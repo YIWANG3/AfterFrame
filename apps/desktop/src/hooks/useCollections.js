@@ -4,10 +4,11 @@
 // every render so a call that lands after an await sees the current state:
 //   t, pushToast                  the failure toasts
 //   scopeRef                      the view on screen (rules are saved from it)
-//   updateScope(patch), goTo(next), openSmartCollection(collection)
+//   updateScope(patch), goTo(next), openSmartCollection(collection),
+//   scopeToSave()
 //   bumpCatalogRevision()         membership changes move the map's points
 //   refreshBrowse(ids)               re-browse the folder on screen
-//   dropLoadedItems(ids)          rows taken out of the folder on screen
+//   takeOut(call), dropLoadedItems(ids, since)   photos taken out of the folder on screen
 
 import { useEffect, useRef, useState } from "react";
 import api from "../api";
@@ -159,16 +160,33 @@ export default function useCollections(bridgeRef, catalogKey = null) {
   // the place, which also empties the filter bar: what was a refinement is now
   // its rules.
   // Inside a folder with folders under it (and them showing), the saved rule
-  // follows the whole subtree.
-  const rulesOnScreen = () => {
-    const scope = bridgeRef.current.scopeRef.current;
-    return rulesFromScope(scope, { hasSubfolders: !!scope.collectionId && descendantIds(collections, scope.collectionId).length > 0 });
+  // follows the whole subtree. A search is saved as what it was read as, so
+  // its answer is waited for, and may be nothing there is to save.
+  const rulesOnScreen = async () => {
+    const scope = await bridgeRef.current.scopeToSave();
+    const rules = rulesFromScope(scope, { hasSubfolders: !!scope.collectionId && descendantIds(collections, scope.collectionId).length > 0 });
+    if (!rules) throw new Error(bridgeRef.current.t("smartCollectionNothing"));
+    return rules;
   };
+
+  // One at a time: what is saved may be waited for, and a second click means
+  // the same.
+  const savingRef = useRef(null);
+  const [savingSmartCollection, setSavingSmartCollection] = useState(false);
+  function saveOnce(save) {
+    if (!savingRef.current) {
+      setSavingSmartCollection(true);
+      savingRef.current = save().finally(() => {
+        savingRef.current = null;
+        setSavingSmartCollection(false);
+      });
+    }
+    return savingRef.current;
+  }
 
   async function saveSmartCollection(name) {
     const bridge = bridgeRef.current;
-    const rules = rulesOnScreen();
-    if (!rules) return null;
+    const rules = await rulesOnScreen();
     const col = await api.createCollection(name, "smart", rules);
     const saved = (await loadCollections()).find((c) => c.collection_id === col.collection_id);
     // Never leave a smart collection that lost its conditions on the way in:
@@ -190,8 +208,7 @@ export default function useCollections(bridgeRef, catalogKey = null) {
   //   editing                → the bar's conditions replace its top layer
   async function updateSmartCollectionRules(collectionId) {
     const bridge = bridgeRef.current;
-    const rules = rulesOnScreen();
-    if (!rules) return;
+    const rules = await rulesOnScreen();
     await api.updateCollection(collectionId, { rules });
     const saved = (await loadCollections()).find((c) => c.collection_id === collectionId);
     if (saved) bridge.openSmartCollection(saved);
@@ -203,7 +220,7 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     if (!rules) return null;
     const ids = [];
     for (let offset = 0; ; offset += 500) {
-      const page = await api.browseImages({ status: "all", base: rules, limit: 500, offset });
+      const page = await api.browseImages({ status: "all", base: rules, limit: 500, offset, complete: true });
       ids.push(...(page || []).map((row) => row.asset_id));
       if (!page || page.length < 500) break;
     }
@@ -309,10 +326,10 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     const bridge = bridgeRef.current;
     const targetIds = [...new Set((assetIds || []).filter(Boolean))];
     if (!targetIds.length) return;
-    await api.collectionRemoveItems(collectionId, targetIds, { includeDescendants: removesFromSubtree(collectionId) });
+    const [, since] = await bridge.takeOut(() => api.collectionRemoveItems(collectionId, targetIds, { includeDescendants: removesFromSubtree(collectionId) }));
     bridge.bumpCatalogRevision();
     await loadCollections();
-    if (bridge.scopeRef.current.collectionId === collectionId) bridge.dropLoadedItems(targetIds);
+    if (bridge.scopeRef.current.collectionId === collectionId) bridge.dropLoadedItems(targetIds, since);
     // Shown through an ancestor: the photo may still be there by way of
     // another folder, so ask again instead of dropping it.
     else if (showsFolder(collectionId)) await bridge.refreshBrowse(targetIds);
@@ -328,8 +345,9 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     if (!fromId || !toId || fromId === toId || !targetIds.length) return;
     const target = collections.find((c) => c.collection_id === toId);
     let undo;
+    let since;
     try {
-      undo = await api.collectionMoveItems(fromId, toId, targetIds, { includeDescendants: removesFromSubtree(fromId) });
+      [undo, since] = await bridge.takeOut(() => api.collectionMoveItems(fromId, toId, targetIds, { includeDescendants: removesFromSubtree(fromId) }));
     } catch (error) {
       bridge.pushToast?.({ title: bridge.t("photosMoveFailed"), message: String(error?.message || error), tone: "error" });
       return;
@@ -339,7 +357,7 @@ export default function useCollections(bridgeRef, catalogKey = null) {
       await loadCollections();
       // The photos may still show here by way of the target (it is inside the
       // folder on screen) or another folder under it: ask again rather than drop.
-      if (bridge.scopeRef.current.collectionId === fromId && !showsFolder(toId)) bridge.dropLoadedItems(targetIds);
+      if (bridge.scopeRef.current.collectionId === fromId && !showsFolder(toId)) bridge.dropLoadedItems(targetIds, since);
       else if (showsFolder(fromId) || showsFolder(toId)) await bridge.refreshBrowse(targetIds);
     };
     await settle();
@@ -366,8 +384,9 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     createCollection,
     moveCollection,
     moveCollections,
-    saveSmartCollection,
-    updateSmartCollectionRules,
+    savingSmartCollection,
+    saveSmartCollection: (name) => saveOnce(() => saveSmartCollection(name)),
+    updateSmartCollectionRules: (collectionId) => saveOnce(() => updateSmartCollectionRules(collectionId)),
     snapshotSmartCollection,
     reorderCollections,
     reorderingCollections,

@@ -30,7 +30,7 @@ test("catalog size includes indexes, WAL and nested previews, never original lin
   put(path.join(dir, "originals", "private.jpg"), 2000);
   put(path.join(dir, "raw-edit-cache", "raw.jpg"), 12);
   put(path.join(dir, "video-proxies", "video.mp4"), 14);
-  put(path.join(dir, "models", "chinese-clip-b16-u8", "image.onnx"), 49);
+  put(path.join(dir, "models", "siglip2-base-patch16-224", "vision_model.onnx"), 49);
   put(path.join(dir, "people-compiled-models", "model", "bin"), 29);
   put(path.join(dir, "stickers", "custom"), 100);
   fs.symlinkSync(path.join(dir, "originals"), path.join(catalog, "previews", "link"),

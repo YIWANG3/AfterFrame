@@ -2,6 +2,7 @@
 // locating, facet options, and the writes to one photo (rating, flag,
 // description, delete).
 
+import { isNameOf, narrow, nameMeaning, stemOf } from "../../../shared/fileNames.mjs";
 import { familyOf, formatLabel } from "../../../shared/formats.mjs";
 import { loadSampleLibrary } from "./samples";
 import { assets, collections, folderAssetIds, newAssetId, showDescription } from "./state";
@@ -9,6 +10,34 @@ import { aggregateTags, facetUniverse, groupedTagOptions, matchesFacetFilters, m
 import { ensureTagRows } from "./tags";
 
 let sampleLoad = null;
+
+const BETWEEN = "\\s,，、;；|｜";
+const PIECE = new RegExp(`"([^"]+)"|“([^”]+)”|[^${BETWEEN}"“”]+`, "gu");
+
+// A file the library has is one name, spaces and all: it gets the quotation
+// marks it was written without.
+function withMarks(text) {
+  const spaced = [...new Set(assets.map(({ stem }) => stem.normalize("NFC")).filter((stem) => /\s/.test(stem)))].sort((a, b) => b.length - a.length);
+  if (!spaced.length) return text;
+  const stems = spaced.map((stem) => stem.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join("|");
+  return text.normalize("NFC").replace(new RegExp(`"[^"]+"|“[^”]+”|(?<![^${BETWEEN}])(?:${stems})\\.\\w+(?![^${BETWEEN}])`, "giu"),
+    (name) => (/^["“]/.test(name) || stemOf(name) === null ? name : `"${name}"`));
+}
+
+// ＤＳＣ０１４４２ is DSC01442, as an input method for Chinese may write it. But
+// a file that is there as it is written is that one.
+const narrowed = (text) => text.replace(PIECE, (piece, straight, curly) => (
+  straight || curly || (stemOf(piece) !== null && assets.some(({ stem }) => isNameOf(piece, stem))) ? piece : narrow(piece)));
+
+// The names in a list. Numbers of three digits or more, or files' names, and
+// nothing else make one ("2024 2025" is two years).
+function readList(text) {
+  const pieces = [...text.matchAll(PIECE)].map(([piece, straight, curly]) => (straight ?? curly ?? (stemOf(piece) === null ? piece.normalize("NFKC") : piece)).trim()).filter(Boolean);
+  const names = pieces.filter((piece) => stemOf(piece) !== null || (/\d/.test(piece) && piece.length > 2));
+  const keywords = [...new Map(names.map((name) => [nameMeaning(name), name])).values()].slice(0, 500);
+  const isName = (piece) => stemOf(piece) !== null || /^[\w-]*\d{3}[\w-]*$/.test(piece);
+  return { keywords, isList: keywords.length > 1 && pieces.every(isName) && !keywords.every((piece) => /^(?:19|20)\d\d$/.test(piece)) };
+}
 
 // `ids`: only those photos of the view (the grid's refresh during an import
 // asks so for the ones it hasn't got). `fullWindow` is not needed here: every
@@ -158,41 +187,35 @@ export const catalogMethods = {
   },
 
   // ── browse ──
-  locateImageAsset: async ({ assetId, collectionId, includeDescendants, ...scope } = {}) => {
+  locateImageAsset: async ({ assetId, collectionId, ...scope } = {}) => {
     const rows = collectionId
-      ? await browseCollection(collectionId, { limit: Number.MAX_SAFE_INTEGER, includeDescendants })
+      ? await browseCollection(collectionId, { ...scope, limit: Number.MAX_SAFE_INTEGER })
       : await browseImages({ ...scope, limit: Number.MAX_SAFE_INTEGER });
     const index = rows.findIndex((row) => row.asset_id === assetId);
     return { index: index < 0 ? null : index };
   },
   browseImages,
-  // Find by list: each keyword against the file names in one place, as the
-  // sidecar's find-by-keywords answers (50 is its FIND_MATCH_LIMIT).
-  findByKeywords: async ({ keywords = [], status = "all", collectionId, includeDescendants, base, filters } = {}) => {
-    let list = assets;
-    if (collectionId) {
-      const member = new Set(folderAssetIds(collectionId, includeDescendants));
-      list = list.filter((a) => member.has(a.asset_id));
-    } else if (base) list = list.filter((a) => matchesRules(a, base));
-    else if (status === "rated") list = list.filter((a) => a.app_rating > 0);
-    else if (status === "matched" || status === "missing") list = [];
-    if (filters) list = list.filter((a) => matchesFacetFilters(a, filters));
+  // The search box. There is no reading a sentence here: a text is looked up as
+  // words, unless it is a list and nothing else, or called one. Each name is
+  // looked up as the sidecar does (50 is its FIND_MATCH_LIMIT).
+  find: async ({ text = "", place = {}, asList = false, ignore = [] } = {}) => {
+    const words = withMarks(narrowed(withMarks(text)));
+    const { keywords: written, isList } = readList(words);
+    // Taken off the list by the user; what is left is one still.
+    const keywords = written.filter((name) => !ignore.includes(`name:${name}`));
+    const answer = { words, filters: [], conditions: [], ids: [], alike: [], weaker: [], none: false, pictures: "unused", list: null };
+    if (!keywords.length || !(isList || asList)) return { ...answer, plain: true, names: keywords.length };
+    const photos = await (place.collectionId
+      ? browseCollection(place.collectionId, { ...place, limit: Infinity }) : browseImages({ ...place, limit: Infinity }));
     const limit = 50;
-    const seen = new Set();
-    const found = [];
-    for (const keyword of keywords) {
-      const text = String(keyword || "").trim();
-      const folded = text.toLowerCase();
-      if (!folded || seen.has(folded)) continue;
-      seen.add(folded);
-      const hits = list.filter((a) => String(a.stem || a.file_name || "").toLowerCase().includes(folded));
-      found.push({
-        keyword: text,
-        count: hits.length,
-        matches: hits.slice(0, limit).map((a) => ({ asset_id: a.asset_id, file_name: a.file_name || a.stem })),
-      });
-    }
-    return { limit, keywords: found };
+    const found = keywords.map((keyword) => {
+      const hits = photos.filter((photo) => matchesFacetFilters(photo, { name_contains: keyword }));
+      return { keyword, count: hits.length, matches: hits.slice(0, limit).map(({ asset_id, file_name, stem }) => ({ asset_id, file_name: file_name || stem })) };
+    });
+    // Too broad for a pick is left out, and with nothing but that there is no
+    // photo. One that isn't there yet stays in: it may be imported.
+    const names = found.filter(({ count }) => count <= limit).map(({ keyword }) => keyword);
+    return { ...answer, words: "", filters: names.length ? [{ name_contains: names }] : [], none: !names.length, list: { limit, keywords: found, aside: [] }, names: 0 };
   },
   // The web catalog has no gazetteer; the Discover page falls back to
   // month groups when both lists are empty.
@@ -260,8 +283,11 @@ export const catalogMethods = {
     for (const a of assets) if (ids.has(a.asset_id)) { a.app_flag = value; updated += 1; }
     return { ok: true, flag, updated };
   },
-  deleteImageAssets: async (assetIds) => {
-    const ids = idSet(assetIds);
+  deleteImageAssets: async ({ assetIds, only }) => {
+    const there = assets.filter((asset) => assetIds.includes(asset.asset_id));
+    const removed = there.filter((asset) => only !== "rejected" || asset.app_flag === -1);
+    const ids = idSet(removed.map((asset) => asset.asset_id));
+    const kept = there.map((asset) => asset.asset_id).filter((id) => !ids.has(id));
     for (let i = assets.length - 1; i >= 0; i--) {
       if (ids.has(assets[i].asset_id)) {
         for (const u of assets[i]._objectUrls || []) URL.revokeObjectURL(u);
@@ -272,7 +298,7 @@ export const catalogMethods = {
     for (const row of collections) {
       row.asset_ids = row.asset_ids.filter((id) => !ids.has(id));
     }
-    return { removed: ids.size };
+    return { removed: removed.map(({ asset_id }) => ({ asset_id })), kept };
   },
   copyText: (text) => navigator.clipboard?.writeText?.(String(text ?? "")),
 };

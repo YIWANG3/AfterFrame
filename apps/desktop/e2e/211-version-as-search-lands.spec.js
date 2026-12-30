@@ -65,8 +65,9 @@ function launchHolding(testName) {
       ipcMain.handle("workspace:browse", async (event, options) => {
         const result = await browse(event, options);
         const firstPage = options?.packedIndex && !options?.offset;
-        const hold = firstPage && Object.values(race.holds)
-          .find((h) => h.armed && h.search === (options?.search || ""));
+        // Text is asked about first (find); the browse has what that came to.
+        const words = options?.search?.words ?? options?.search ?? "";
+        const hold = firstPage && Object.values(race.holds).find((h) => h.armed && h.search === words);
         if (hold) {
           hold.armed = false;
           hold.held = true;

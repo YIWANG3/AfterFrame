@@ -219,14 +219,18 @@ const mediaHttp = createMediaHttpServer({ allowlist: media });
 
 // Sidecar transport lives in ./sidecar/transport.js — resident process,
 // one-shot fallback, secret handoff, detached jobs.
-const semanticModel = require("./semanticModel");
+const pictureModel = require("./pictureModel");
 const sidecarTransport = createSidecarTransport({
-  semanticDir: semanticModel.directory(app.getPath("userData")),
+  semanticDir: pictureModel.directory(app.getPath("userData")),
   rootDir,
   sidecarSrc,
   isPackaged,
   resourcesPath: process.resourcesPath,
   getCatalogPath: catalog.path,
+  // Words find what an import or an upgrade had not indexed yet.
+  onIndexed: (catalogPath) => {
+    if (catalogPath === catalog.path()) agentBridge.broadcastCatalogChanged("search", { reason: "indexed" });
+  },
 });
 // Only the JSON entry point is bound here, and only to feed the verb layer
 // below — nothing in main.js or the ipc/mcp modules assembles sidecar argv by
@@ -349,7 +353,6 @@ async function performSwitch(nextCatalogPath, recent) {
   // the watched folders being started gets its runner in the catalog it was asked for
   // in, and goes on there.
   while (tasks.jobLaunch()) await tasks.jobLaunch().catch(() => {});
-  sidecarCommands.cancelSemanticQueries();
   browse.cancelReferences();
   console.log("[ipc:switch-catalog] nextCatalogPath:", nextCatalogPath, "scratchCatalogPath:", scratchCatalogPath);
   if (!nextCatalogPath && !scratchCatalogPath) {
@@ -430,7 +433,7 @@ require("./ipc/catalogSources").register(host);
 editorsIpc.register(host);
 services.set("watcher", watcherModule.register(host));
 jobsIpc.register(host);
-const semantic = require("./ipc/semantic").register(host, net.fetch.bind(net));
+const semantic = require("./ipc/semantic").register(host, net.fetch.bind(net), () => sidecarTransport.stopLane("search"));
 aiIpc.register(host);
 services.set("annotation", annotationIpc.register(host));
 services.set("people", peopleIpc.register(host, net.fetch.bind(net)));
@@ -634,7 +637,6 @@ app.on("window-all-closed", () => {
 app.on("will-quit", () => {
   semantic.cancelTransfer();
   services.people.cancelTransfer();
-  sidecarCommands.cancelSemanticQueries();
   browse.cancelReferences();
   removeUnfinished();
   heldOriginals.releaseAll();

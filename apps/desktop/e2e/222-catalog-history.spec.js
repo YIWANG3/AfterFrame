@@ -155,3 +155,27 @@ test("a folder that is no catalog is refused in words, and the open catalog stay
     expect(fs.existsSync(`${photos}.afcatalog`)).toBe(false);
   } finally { await closeApp(app, root); }
 });
+
+// Its photos have the same ids in a copy of the library: only the library
+// itself tells them apart.
+test("a question about photos goes away with their library", async () => {
+  test.slow();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-question-"));
+  const { app, window, catalogDir } = await launchApp({ testName: "question", reuseUserDataDir: root });
+  try {
+    await expect(galleryCards(window)).toHaveCount(14, { timeout: 30_000 });
+    const other = path.join(root, "Copy.afcatalog");
+    fs.cpSync(path.join(__dirname, "fixtures", "test-catalog.afcatalog"), other, { recursive: true });
+    const question = window.getByText("Remove from catalog", { exact: true });
+    await galleryCards(window).first().click();
+    await window.keyboard.press("Backspace");
+    await expect(question).toBeVisible();
+    await openFromMenu(app, other);
+    await expect(window.getByTestId("library-switcher")).toContainText("Copy", { timeout: 30_000 });
+    await expect(question).toHaveCount(0);
+    await expect(galleryCards(window)).toHaveCount(14);
+    for (const library of [catalogDir, other]) {
+      expect(sqlite(path.join(library, "catalog.sqlite3"), "SELECT count(*) FROM image_lookup_registry"), library).toBe("14");
+    }
+  } finally { await closeApp(app, root); }
+});

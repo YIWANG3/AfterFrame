@@ -139,7 +139,7 @@ export const collectionMethods = {
       if (row.kind !== "manual") continue;
       for (const id of row.asset_ids || []) (doomed.has(row.collection_id) ? inside : elsewhere).add(id);
     }
-    const photos = [...inside].filter((id) => !elsewhere.has(id)).map((id) => ({ asset_id: id, path: null }));
+    const photos = [...inside].filter((id) => !elsewhere.has(id)).map((id) => ({ asset_id: id }));
     return { folders: doomed.size, total: inside.size, shared: inside.size - photos.length, photos };
   },
   collectionAddItems: async (collectionId, assetIds) => {

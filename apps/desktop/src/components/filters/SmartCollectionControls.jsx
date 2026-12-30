@@ -4,6 +4,8 @@ import { Funnel, Save, SlidersHorizontal } from "lucide-react";
 import InlineEdit from "../InlineEdit";
 import { ACTION_CHIP } from "./Popover";
 
+const SAVE_CHIP = `${ACTION_CHIP} disabled:cursor-not-allowed disabled:opacity-50`;
+
 // What the bar offers depends on the layer the user is working in
 // (hooks/workspaceLogic.js):
 //   a status view or folder, refined → "Save as smart collection"
@@ -22,11 +24,11 @@ export default function SmartCollectionControls({ smart }) {
           <SlidersHorizontal className="h-3 w-3" />
           <span className="max-w-[140px] truncate">{t("filter.editingSmart", { name: smart.activeName })}</span>
         </span>
-        <button type="button" className={ACTION_CHIP} onClick={() => smart.onCancelEdit?.()}>{t("filter.cancelEdit")}</button>
+        <button type="button" className={SAVE_CHIP} disabled={smart.saving} onClick={() => smart.onCancelEdit?.()}>{t("filter.cancelEdit")}</button>
         <button
           type="button"
-          className={`${ACTION_CHIP} disabled:cursor-not-allowed disabled:opacity-50`}
-          disabled={!smart.dirty || !smart.canSave}
+          className={SAVE_CHIP}
+          disabled={smart.saving || !smart.dirty || !smart.canSave}
           title={smart.canSave ? undefined : t("filter.needsCondition")}
           onClick={() => smart.onSaveEdit?.()}
         >
@@ -51,12 +53,12 @@ export default function SmartCollectionControls({ smart }) {
   return (
     <>
       {smart.activeName && (
-        <button type="button" className={ACTION_CHIP} onClick={() => smart.onNarrow?.()} title={t("filter.narrowSmartHint", { name: smart.activeName })}>
+        <button type="button" className={SAVE_CHIP} disabled={smart.saving} onClick={() => smart.onNarrow?.()} title={t("filter.narrowSmartHint", { name: smart.activeName })}>
           <Save className="h-3 w-3" />
           <span className="max-w-[160px] truncate">{t("filter.narrowSmart", { name: smart.activeName })}</span>
         </button>
       )}
-      <button type="button" className={ACTION_CHIP} onClick={() => setNaming(true)}>
+      <button type="button" className={SAVE_CHIP} disabled={smart.saving} onClick={() => setNaming(true)}>
         <Funnel className="h-3 w-3" />
         {smart.activeName ? t("filter.saveSmartAs") : t("filter.saveSmart")}
       </button>

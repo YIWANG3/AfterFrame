@@ -98,11 +98,24 @@ export function permanentDeletePlan(trashUnsupported) {
   };
 }
 
-// What a finished Delete from Disk tells the user, out of `total` photos:
-// all to the Trash, all deleted for good, or some of each, with both counts.
+// The files of a photo, a row of the grid, say: a pair has two.
+export const filesOfPhoto = (photo) => [photo.image_path, photo.pair_raw_path].filter(Boolean);
+
+// How many files the first question of a Delete from Disk is about, and how
+// many of them are a paired RAW, which the grid doesn't show.
+export function filesOfPhotos(photos) {
+  return { files: photos.flatMap(filesOfPhoto).length, raw: photos.filter((photo) => photo.pair_raw_path).length };
+}
+
+// What a finished Delete from Disk tells the user: all to the Trash, all
+// deleted for good, or some of each, with both counts. Out of `total` photos,
+// or in files, where the question counted those.
+const deleted = (trashed, permanent) => {
+  if (!permanent) return { kind: "trash", count: trashed };
+  return trashed ? { kind: "mixed", count: trashed, permanent } : { kind: "permanent", count: permanent };
+};
 export function diskDeleteSummary(result, total) {
   const permanent = Math.min(Number(result?.permanentPhotos || 0), total);
-  if (!permanent) return { kind: "trash", count: total };
-  if (permanent >= total) return { kind: "permanent", count: total };
-  return { kind: "mixed", count: total - permanent, permanent };
+  return deleted(total - permanent, permanent);
 }
+export const diskDeletedFiles = (result) => deleted(Number(result?.trashed || 0), Number(result?.permanentlyDeleted || 0));

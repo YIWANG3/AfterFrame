@@ -1,0 +1,222 @@
+{
+  "one": [
+    "/Volumes/CARD 1/DCIM/100CANON/IMG_1234.JPG",
+    "/My Photos/100CANON/IMG_1234.JPG",
+    "//nas/100CANON/IMG_1234.JPG",
+    "\\\\nas\\2025\\101MSDCF\\DSC01234.ARW",
+    "D:\\My Photos\\100CANON\\IMG_1234.JPG",
+    "D:/DCIM/100CANON/IMG_1234.JPG",
+    "IMG_1234-5678.jpg",
+    "IMG_1234_5678.jpg",
+    "/photos/2025年 100/1234 5678.jpg"
+  ],
+  "several": [
+    "D:\\DCIM\\IMG_1234.JPG, D:\\DCIM\\IMG_1240.JPG",
+    "/My Photos/IMG_1234.JPG /My Photos/IMG_1240.JPG",
+    "//nas/100CANON/IMG_1234.JPG; //nas/100CANON/IMG_1240.JPG",
+    "IMG_1234.jpg IMG_1240.jpg",
+    "IMG_1234.jpg,IMG_1240.jpg",
+    "IMG_1234.jpg、IMG_1240.jpg",
+    "1723/1746/1754.jpg",
+    "1723 / 1746 / 1754"
+  ],
+  "with_words": [
+    [
+      "2025年 四星 ",
+      "IMG_1234-5678.jpg",
+      ""
+    ],
+    [
+      "",
+      "IMG_1234-5678.jpg",
+      " cat"
+    ],
+    [
+      "cat ",
+      "/My Photos/100CANON/IMG_1234.JPG",
+      ""
+    ],
+    [
+      "cat ",
+      "D:\\My Photos\\100CANON\\IMG_1234.JPG",
+      " 2025年"
+    ],
+    [
+      "",
+      "IMG_1234_5678.jpg",
+      " 2024"
+    ]
+  ],
+  "is_of": [
+    [
+      "1723",
+      "B0001723",
+      true
+    ],
+    [
+      "1723",
+      "IMG_17235",
+      true
+    ],
+    [
+      "img_17",
+      "IMG_1723",
+      true
+    ],
+    [
+      "1723",
+      "IMG_172",
+      false
+    ],
+    [
+      "IMG_1723.jpg",
+      "IMG_1723",
+      true
+    ],
+    [
+      "img_1723.JPG",
+      "IMG_1723",
+      true
+    ],
+    [
+      "IMG_1723.CR3",
+      "img_1723",
+      true
+    ],
+    [
+      "IMG_1723.3FR",
+      "IMG_1723",
+      true
+    ],
+    [
+      "IMG_1723.jpg",
+      "IMG_17235",
+      false
+    ],
+    [
+      "IMG_1723.jpg",
+      "DSC_IMG_1723",
+      false
+    ],
+    [
+      "1723.jpg",
+      "IMG_1723",
+      false
+    ],
+    [
+      "13.jpg",
+      "IMG_13",
+      false
+    ],
+    [
+      "13.jpg",
+      "13",
+      true
+    ],
+    [
+      "IMG_1234.1.jpg",
+      "IMG_1234.1",
+      true
+    ],
+    [
+      "IMG_1234.1.jpg",
+      "IMG_1234",
+      false
+    ],
+    [
+      "2025年猫.jpg",
+      "2025年猫",
+      true
+    ],
+    [
+      "2025年猫.jpg",
+      "2025年狗",
+      false
+    ],
+    [
+      "IMG_1723.txt",
+      "IMG_1723",
+      false
+    ],
+    [
+      "Café 1723.jpg",
+      "Café 1723",
+      true
+    ],
+    [
+      "café 17",
+      "CAFé 1723",
+      true
+    ],
+    [
+      "100%.jpg",
+      "100%",
+      true
+    ],
+    [
+      "100%",
+      "1000",
+      false
+    ],
+    [
+      "a_1",
+      "ab1",
+      false
+    ],
+    [
+      "1723e",
+      "1723é",
+      false
+    ],
+    [
+      "1723é",
+      "1723é",
+      true
+    ],
+    [
+      "1723é.jpg",
+      "1723é",
+      true
+    ],
+    [
+      "B0016108 (2).jpg",
+      "B0016108 (2)",
+      true
+    ],
+    [
+      "B0016108 (2).jpg",
+      "B0016108 (20)",
+      false
+    ],
+    [
+      "B0016108 (2).jpg",
+      "B0016108",
+      false
+    ],
+    [
+      "１７２３",
+      "IMG_1723",
+      true
+    ],
+    [
+      "1723",
+      "IMG_１７２３",
+      true
+    ],
+    [
+      "ｉｍｇ_17",
+      "IMG_1723",
+      true
+    ],
+    [
+      "IMG_1723.jpg",
+      "ＩＭＧ_1723",
+      false
+    ],
+    [
+      "ＩＭＧ_1723.jpg",
+      "ＩＭＧ_1723",
+      true
+    ]
+  ]
+}

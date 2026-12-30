@@ -3,8 +3,10 @@ import {
   FLAG_VALUES,
   deletedFromDisk,
   diskDeleteSummary,
+  diskDeletedFiles,
   descriptionFields,
   descriptionPatch,
+  filesOfPhotos,
   flagFields,
   flagPatch,
   normalizeDescription,
@@ -119,6 +121,18 @@ describe("permanentDeletePlan", () => {
   it("is empty for an answer without any (an older main process, or nothing refused)", () => {
     expect(permanentDeletePlan(undefined).photos).toBe(0);
     expect(permanentDeletePlan(["a", "b"]).photos).toBe(0);
+  });
+});
+
+describe("what is asked and said of a pair counts both its files", () => {
+  it("in the question", () => {
+    expect(filesOfPhotos([{ image_path: "/a.jpg", pair_raw_path: "/a.dng" }, { image_path: "/b.jpg", pair_raw_path: null }])).toEqual({ files: 3, raw: 1 });
+    expect(filesOfPhotos([])).toEqual({ files: 0, raw: 0 });
+  });
+  it("and once it is done", () => {
+    expect(diskDeletedFiles({ trashed: 3, permanentlyDeleted: 0 })).toEqual({ kind: "trash", count: 3 });
+    expect(diskDeletedFiles({ trashed: 0, permanentlyDeleted: 2 })).toEqual({ kind: "permanent", count: 2 });
+    expect(diskDeletedFiles({ trashed: 1, permanentlyDeleted: 2 })).toEqual({ kind: "mixed", count: 1, permanent: 2 });
   });
 });
 

@@ -17,12 +17,12 @@ import { topmostPaths } from "../components/diskFolderCards";
 import { createRefreshGate } from "./refreshGate";
 import { usePref } from "./usePref";
 import { folderBase } from "./workspaceLogic";
-import { diskDeleteSummary } from "./assetMutationLogic";
+import { diskDeletedFiles, filesOfPhotos } from "./assetMutationLogic";
 
 // How often the tree is asked again while an import runs.
 export const BUSY_REFRESH_INTERVAL_MS = 30_000;
 
-// What Move to Trash on a folder says it did (diskDeleteSummary).
+// What Move to Trash on a folder says it did (diskDeletedFiles).
 const DELETED_TOAST = { trash: "diskFolders.trashed", permanent: "diskFolders.deletedPermanently", mixed: "diskFolders.deletedMixed" };
 const pathList = (value) => (Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : undefined);
 
@@ -73,7 +73,7 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, bu
     const rows = [];
     for (let offset = 0; ; offset += 500) {
       const page = await api.browseImages({ status: "all", base: folderBase(path, true), limit: 500, offset });
-      for (const row of page || []) rows.push({ asset_id: row.asset_id, image_path: row.image_path });
+      for (const row of page || []) rows.push({ asset_id: row.asset_id, image_path: row.image_path, pair_raw_path: row.pair_raw_path });
       if (!page || page.length < 500) break;
     }
     return rows;
@@ -205,6 +205,7 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, bu
     const chosen = topmost(list || []);
     if (!chosen.length) return;
     const photos = [];
+    const catalogPath = workspaceRef.current.info?.catalogPath;
     try {
       const seen = new Set();
       for (const folder of chosen) {
@@ -220,32 +221,43 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, bu
     }
     if (!photos.length) return;
     const canTrash = api.can("fileSystem");
+    const { files, raw } = filesOfPhotos(photos);
     const shownPaths = chosen.slice(0, 3).map((folder) => folder.path).join("\n") + (chosen.length > 3 ? "\n…" : "");
     const choice = await choose({
       title: chosen.length === 1 ? t("diskFolders.removeTitle", { name: chosen[0].name }) : t("diskFolders.removeTitleMany", { count: chosen.length }),
       message: chosen.length === 1 ? t("diskFolders.removeMsg", { count: photos.length }) : t("diskFolders.removeMsgMany", { count: photos.length }),
-      detail: `${t("diskFolders.removeDetail")} ${chosen.length === 1 ? chosen[0].path : `\n${shownPaths}`}`,
+      detail: [
+        t("diskFolders.removeDetail"),
+        canTrash && raw ? tApp("trashIncludesRaw", { raw: tApp("pairedRawFiles", { count: raw }) }) : null,
+        chosen.length === 1 ? chosen[0].path : `\n${shownPaths}`,
+      ].filter(Boolean).join(" "),
       choices: [
         { id: "library", label: t("diskFolders.removeFromLibrary") },
-        ...(canTrash ? [{ id: "trash", label: t("diskFolders.removeToTrash", { count: photos.length }), danger: true }] : []),
+        ...(canTrash ? [{ id: "trash", label: t("diskFolders.removeToTrash", { count: files }), danger: true }] : []),
       ],
       cancelLabel: tApp("cancel"),
       danger: true,
     });
     if (!choice) return;
-    const ids = photos.map((photo) => photo.asset_id);
     try {
+      let kept = 0; // they changed while the question was open: the delete said so
       if (choice === "library") {
-        await workspaceRef.current.deleteImageAssets(ids);
-        pushToast?.({ title: t("diskFolders.removed", { count: ids.length }), ttl: 4000 });
+        const result = await workspaceRef.current.deleteImageAssets(photos, { catalogPath });
+        kept = result.kept;
+        if (result.removed) pushToast?.({ title: t("diskFolders.removed", { count: result.removed }), ttl: 4000 });
       } else {
-        const result = await workspaceRef.current.deleteImageAssetsFromDisk(ids, photos.map((photo) => photo.image_path).filter(Boolean));
+        const result = await workspaceRef.current.deleteImageAssetsFromDisk(photos, { catalogPath });
+        kept = result?.changed?.length || 0;
         if (result?.failed?.length) pushToast?.({ title: tApp(result.permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: result.failed.length }), tone: "error", ttl: 5000 });
         // (Photos whose drive isn't connected stayed; the delete said so, #518.)
-        else if (!result?.offline?.length && !result?.cancelled) {
-          const summary = diskDeleteSummary(result, ids.length);
+        else if (!result?.offline?.length && !result?.cancelled && !kept) {
+          const summary = diskDeletedFiles(result);
           pushToast?.({ title: t(DELETED_TOAST[summary.kind], { count: summary.count, permanent: summary.permanent }), ttl: 4000 });
         }
+      }
+      if (kept) {
+        await refresh();
+        return;
       }
       // The photos are out either way: only a later import would notice.
       await workspaceRef.current.forgetFolders(chosen.map((folder) => folder.path))

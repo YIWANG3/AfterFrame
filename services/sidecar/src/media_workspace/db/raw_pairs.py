@@ -52,6 +52,9 @@ MERGED_RAW_ID_SQL = (
     f" AND rp_merged.state = 'paired' AND {_MERGE_ON})"
 )
 
+# The photos that have one of these RAWs merged into them (then a subquery).
+MERGED_INTO_SQL = f"SELECT image_asset_id FROM raw_pairs WHERE state = 'paired' AND {_MERGE_ON} AND raw_asset_id IN"
+
 
 # ── the setting ─────────────────────────────────────────────────────────────
 
@@ -322,23 +325,21 @@ def hidden_raw_ids(connection: sqlite3.Connection, asset_ids: list[str]) -> set[
     return hidden
 
 
-def companion_files(connection: sqlite3.Connection, asset_ids: list[str]) -> list[dict]:
-    """The merged RAWs of these photos as files: what deleting or copying
-    the photos has to take along."""
+def files_of(connection: sqlite3.Connection, asset_ids: list[str]) -> dict[str, list[dict]]:
+    """The files of each of these photos that is in the catalog, as the user
+    sees it: its own and, of a merged pair, the RAW's. The RAW by itself is no
+    photo then, though it may have been one when somebody was asked about it."""
+    hidden = hidden_raw_ids(connection, asset_ids)
+    asset_ids = [asset_id for asset_id in asset_ids if asset_id not in hidden]
     raws = merged_raws(connection, asset_ids)
-    if not raws:
-        return []
-    marks = ",".join("?" * len(raws))
-    paths = {
-        str(row[0]): str(row[1])
-        for row in connection.execute(
-            f"SELECT asset_id, canonical_path FROM assets WHERE asset_id IN ({marks})", list(raws.values()),
-        )
-    }
-    return [
-        {"asset_id": image_id, "raw_asset_id": raw_id, "raw_path": paths.get(raw_id)}
-        for image_id, raw_id in raws.items()
-    ]
+    ids = expand_ids(connection, asset_ids)
+    paths: dict[str, str] = {}
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        paths.update((str(row[0]), str(row[1])) for row in connection.execute(
+            f"SELECT asset_id, canonical_path FROM assets WHERE asset_id IN ({','.join('?' * len(chunk))})", chunk))
+    return {asset_id: [{"asset_id": own, "path": paths[own], "raw": own != asset_id} for own in (asset_id, raws.get(asset_id)) if own in paths]
+            for asset_id in dict.fromkeys(asset_ids) if asset_id in paths}
 
 
 def forget_assets(connection: sqlite3.Connection, asset_ids: list[str]) -> None:

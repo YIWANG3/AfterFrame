@@ -65,11 +65,12 @@ test("a pasted list shows its photos, says what each other number found, and goe
   // It is the search, not one more condition in the filter bar.
   await expect(w().getByTestId("name-filter-chip")).toHaveCount(0);
 
-  // The client did not mean 001: off the list with a click.
+  // The client did not mean 001: off the list with a click, and the message
+  // stays as it was sent.
   await chip("001").click();
   await expect(cards()).toHaveCount(3);
   await expect(chip("001")).toHaveCount(0);
-  await expect(box()).toHaveValue("B0016108, 6707, 0695, 9999");
+  await expect(box()).toHaveValue("这几张：B0016108.JPG, 6707 | 0695，还有9999, 和 001, 共12张 谢谢");
 
   await w().getByTestId("find-list-add").click();
   await expect(w().getByTestId("find-list-apply")).toHaveText("Add 3 Photos");
@@ -96,7 +97,7 @@ test("inside a collection the list is looked up there, and can be looked up ever
 
   // A new collection is made inside the one it was found in.
   await expect(sidebar("Final")).toHaveClass(/bg-selected/, { timeout: 15_000 });
-  expect(await cardStems()).toEqual(["0Y1A6707-9"]);
+  await expect.poll(cardStems).toEqual(["0Y1A6707-9"]);
   const all = await collections();
   expect(all.find((c) => c.name === "Final").parent_collection_id).toBe(all.find((c) => c.name === "Picks").collection_id);
 
@@ -160,6 +161,150 @@ test("a list and the filter bar narrow together, and leaving either leaves the o
   await w().getByRole("button", { name: /^Clear/ }).last().click();
   await expect(cards()).toHaveCount(14);
   await expect(box()).toHaveValue("");
+});
+
+test("what else a list asks for holds for its photos, and what is the message's own is named", async () => {
+  await box().fill("5 stars 003 6707 9999");
+  await expect(cards()).toHaveCount(1); // 003 has no star
+  await expect(chip("003")).toHaveAttribute("data-status", "none");
+  const star = strip().locator("[data-search-condition='rating']");
+  await expect(star).toHaveText("5★");
+  // One name off the list takes nothing else with it.
+  await chip("9999").click();
+  await expect(chip("9999")).toHaveCount(0);
+  await expect(chip("003")).toHaveAttribute("data-status", "none");
+  await expect(star).toHaveText("5★");
+  await expect(cards()).toHaveCount(1);
+  await star.click();
+  await expect(cards()).toHaveCount(2);
+  await expect(star).toHaveCount(0);
+  await expect(chip("003")).toHaveCount(0);
+
+  await box().fill("Hi Ann, I looked at them yesterday: 003 and 6707 please");
+  await expect(cards()).toHaveCount(2);
+  await expect(w().getByTestId("pick-list-aside")).toHaveText("Not used: yesterday");
+
+  // One file among words is no list, whatever numbers are in it.
+  await box().fill("002-orange.jpg 5 stars");
+  await expect(strip()).toHaveCount(0);
+  await expect(cards()).toHaveCount(0);
+  await box().fill("");
+  await expect(cards()).toHaveCount(14);
+});
+
+test("a photo that is rated out of a list is not added with it", async () => {
+  const rate = (stem, stars) => w().evaluate(async ({ name, rating }) => {
+    const row = (await window.mediaWorkspace.browseImages({ status: "all", limit: 100, offset: 0 })).find((each) => each.stem === name);
+    await window.mediaWorkspace.setAssetRating([row.asset_id], rating);
+  }, { name: stem, rating: stars });
+  await rate("003-yellow", 5);
+  await box().fill("5 stars 003-yellow.jpg 0Y1A6707-9.jpg");
+  await expect(cards()).toHaveCount(2);
+  await expect(summary()).toContainText("2 photos found");
+  // With the key, as anyone would.
+  await w().locator("[data-image-path*='003-yellow']").first().click();
+  await w().keyboard.press("3");
+  await expect(cards()).toHaveCount(1);
+  await expect(summary()).toContainText("1 photo found");
+  await expect(chip("003-yellow.jpg")).toHaveAttribute("data-status", "none");
+  await w().getByTestId("find-list-add").click();
+  await expect(w().getByTestId("find-list-apply")).toHaveText("Add 1 Photo");
+  await w().getByTestId("find-list-folder-name").fill("Five stars");
+  await w().getByTestId("find-list-apply").click();
+  await expect(sidebar("Five stars")).toHaveClass(/bg-selected/, { timeout: 15_000 });
+  expect(await stemsIn("Five stars")).toEqual(["0Y1A6707-9"]);
+  await rate("003-yellow", 0);
+  await sidebar("All Assets").click();
+  await expect(cards()).toHaveCount(14);
+});
+
+test("a list that cannot be looked up says so and is saved as nothing, and one still looked up is saved as it was at the click", async () => {
+  await ctx.app.evaluate(({ ipcMain }) => {
+    const channel = "workspace:find";
+    const find = ipcMain._invokeHandlers.get(channel);
+    ipcMain.removeHandler(channel);
+    globalThis.lists = { fail: true, held: null };
+    ipcMain.handle(channel, async (...given) => {
+      if (globalThis.lists.fail) throw new Error("Injected lookup failure");
+      await globalThis.lists.held;
+      return find(...given);
+    });
+    globalThis.mendLists = () => { ipcMain.removeHandler(channel); ipcMain.handle(channel, find); };
+  });
+  const saveButton = w().getByRole("button", { name: "Save as smart collection" });
+  const saveAs = async (name) => {
+    await saveButton.click();
+    await w().locator("[data-smart-name-input] input").fill(name);
+    await w().keyboard.press("Enter");
+  };
+  const rulesOf = async (name) => (await collections()).find((c) => c.name === name)?.rules;
+  const refused = w().getByTestId("toast-card").filter({ hasText: "could not be read" });
+  const failed = w().getByTestId("search-failed");
+  const setLists = (patch) => ctx.app.evaluate((_electron, next) => Object.assign(globalThis.lists, next), patch);
+
+  // Its words are looked up, and no photo has both.
+  await box().fill("003 6707");
+  await expect(failed).toBeVisible();
+  await expect(cards()).toHaveCount(0);
+  await expect(box()).toHaveValue("003 6707");
+  await saveAs("Refused");
+  await expect(refused).toHaveCount(1);
+  expect(await rulesOf("Refused")).toBeUndefined();
+  await w().keyboard.press("Escape");
+
+  // The button beside it asks again, as Enter does.
+  await setLists({ fail: false });
+  await failed.getByRole("button", { name: "Try Again" }).click();
+  await expect(failed).toHaveCount(0);
+  await expect(cards()).toHaveCount(2);
+  await expect(strip()).toBeVisible();
+
+  // One condition more, and the photos inside it cannot be asked for: the list
+  // that was there is not taken for the answer.
+  await setLists({ fail: true });
+  // Asked again and not answered: it is there still, says that it may be of
+  // before, and nothing is added or saved.
+  const stale = w().getByTestId("search-stale");
+  await box().press("Enter");
+  await expect(stale).toBeVisible();
+  await expect(cards()).toHaveCount(2);
+  await expect(w().getByTestId("find-list-add")).toBeDisabled();
+  await saveAs("Of before");
+  await expect(refused.last()).toBeVisible();
+  await expect(saveButton).toBeEnabled();
+  expect(await rulesOf("Of before")).toBeUndefined();
+  await w().keyboard.press("Escape");
+  await setLists({ fail: false });
+  await stale.getByRole("button", { name: "Try Again" }).click();
+  await expect(stale).toHaveCount(0);
+  await expect(w().getByTestId("find-list-add")).toBeEnabled();
+  await setLists({ fail: true });
+
+  await w().getByTitle("Rating ≥ 4").click();
+  await expect(failed).toBeVisible();
+  await expect(strip()).toHaveCount(0);
+  await expect(cards()).toHaveCount(0);
+  await setLists({ fail: false });
+  await box().press("Enter");
+  await expect(failed).toHaveCount(0);
+  await expect(cards()).toHaveCount(1);
+  expect(await cardStems()).toEqual(["0Y1A6707-9"]);
+  await w().getByRole("button", { name: /^Clear/ }).last().click();
+  await expect(cards()).toHaveCount(14);
+
+  // It takes its time, and the user goes on typing.
+  await ctx.app.evaluate(() => { globalThis.lists.held = new Promise((resolve) => { globalThis.lists.release = resolve; }); });
+  await box().fill("003 6707");
+  await saveAs("Two of them");
+  await expect(saveButton).toBeDisabled();
+  await box().fill("003 6707 010");
+  await ctx.app.evaluate(() => globalThis.lists.release());
+  await expect(w().locator("[data-smart-collection]").filter({ hasText: "Two of them" })).toHaveClass(/bg-selected/);
+  expect((await rulesOf("Two of them")).filters).toEqual({ name_contains: ["003", "6707"] });
+  await expect(cards()).toHaveCount(2);
+  await ctx.app.evaluate(() => globalThis.mendLists());
+  await sidebar("All Assets").click();
+  await expect(cards()).toHaveCount(14);
 });
 
 test("a list saved in a smart collection is a chip among its conditions, and opens in the box again", async () => {

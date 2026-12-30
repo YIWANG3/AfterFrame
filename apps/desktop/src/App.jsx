@@ -58,13 +58,14 @@ import SampleCatalogBanner from "./components/SampleCatalogBanner";
 import SampleTourSpotlight from "./components/SampleTourSpotlight";
 import MissingFilesBar from "./components/MissingFilesBar";
 import useMissingFiles from "./hooks/useMissingFiles";
+import useRejectedPhotos from "./hooks/useRejectedPhotos";
 import GalleryCompare from "./components/GalleryCompare";
 import CollageOverlay from "./components/CollageOverlay";
 import DiscoverView, { prefetchDiscover } from "./components/DiscoverView";
 import FilterBar from "./components/FilterBar";
 import FilterGroupsDialog from "./components/FilterGroupsDialog";
 import { activeFilterCount, filtersWith, refinementCount } from "./hooks/workspaceLogic";
-import { diskDeleteSummary } from "./hooks/assetMutationLogic";
+import { diskDeletedFiles, filesOfPhotos } from "./hooks/assetMutationLogic";
 import MapDrawer from "./components/map/MapDrawer";
 import MapResizeHandle from "./components/map/MapResizeHandle";
 // The feature modules' library views (features/<id>/manifest.mjs
@@ -89,10 +90,9 @@ import TagBatchDialog from "./components/TagBatchDialog";
 import CollectionExportDialog from "./components/CollectionExportDialog";
 import ExportPhotosDialog from "./components/ExportPhotosDialog";
 import PickListStrip from "./components/PickListStrip";
-import SearchSection from "./components/SearchSection";
+import SearchStrip from "./components/SearchStrip";
 import useSemanticStatus from "./hooks/useSemanticStatus";
-import usePhotoSearch from "./hooks/usePhotoSearch";
-import { sectionsOf } from "./hooks/photoSearchLogic";
+import useImageSearch from "./hooks/useImageSearch";
 import TagsView from "./components/TagsView";
 import StatsView from "./components/StatsView";
 import { isBinding, loadShortcuts, matchShortcut, shortcutLabel } from "./shortcuts/store";
@@ -121,10 +121,9 @@ const COMPACT_THUMB_SIZE = 132;
 // Reveal in Finder on photos from more folders than this asks first: Finder
 // opens a window for each.
 const REVEAL_CONFIRM_FOLDERS = 10;
-// What a Delete from Disk of a collection's photos, or of the rejected ones,
-// says it did (diskDeleteSummary): to the Trash, deleted for good, or both.
+// What a Delete from Disk of a collection's photos says it did
+// (diskDeletedFiles): to the Trash, deleted for good, or both.
 const DELETED_FOLDER_TOAST = { trash: "folders.deletedToTrash", permanent: "folders.deletedPermanently", mixed: "folders.deletedMixed" };
-const DELETED_REJECTED_TOAST = { trash: "rejected.trashed", permanent: "rejected.deletedPermanently", mixed: "rejected.deletedMixed" };
 
 function hasSelfDragMarkers() {
   return window.__mediaWorkspaceDraggingAssetIds != null
@@ -274,7 +273,7 @@ export default function App() {
   }
   // How far the visual search is prepared, counted only while someone searches.
   const [searchActive, setSearchActive] = useState(false);
-  const semantic = useSemanticStatus(workspace.info?.catalogPath, searchActive || workspace.reference?.query != null);
+  const semantic = useSemanticStatus(workspace.info?.catalogPath, searchActive || workspace.found?.pictures === "used");
   const [sampleBusy, setSampleBusy] = useState(false);
   const [proofMode, setProofMode] = useState(false);
   // The lightbox's details pane: left as it was, in or out.
@@ -799,7 +798,7 @@ export default function App() {
       void deleteFromDisk(trashTargetIds());
     } else if (action === "edit:delete-rejected") {
       if (editorItem) return;
-      void deleteRejected();
+      deleteRejected();
     } else if (action === "edit:copy") {
       // Edit › Copy (the menu item, or ⌘C the renderer left to it).
       // Text first, as role:"copy" would: a text field's selection — also
@@ -1337,8 +1336,9 @@ export default function App() {
   // The photos a client's list names (PickListStrip) go into a folder, an
   // existing one or a new one (made inside the folder on screen, when there
   // is one), and that folder is where the user lands to look them over.
-  async function addPickList({ assetIds, folderId, newFolderName }) {
+  async function addPickList({ folderId, newFolderName }) {
     try {
+      const assetIds = await workspaceRef.current.collectListed();
       const folder = folderId
         ? workspace.collections.find((c) => c.collection_id === folderId)
         : await workspace.createCollection(newFolderName, workspace.activeCollectionId || null);
@@ -1448,7 +1448,9 @@ export default function App() {
     const under = new Set(roots.flatMap((c) => descendantIds(all, c.collection_id))).size;
     const contents = (await Promise.resolve(api.collectionContents(rootIds)).catch(() => null)) || { total: 0, shared: 0, photos: [] };
     const own = contents.photos || [];
+    const { files, raw } = filesOfPhotos(own);
     const many = roots.length > 1;
+    const catalogPath = workspace.info?.catalogPath;
     const title = many ? tNav("folders.deleteConfirmTitleMany", { count: roots.length }) : tNav("folders.deleteConfirmTitleOne", { name: roots[0].name });
     const cancelLabel = tNav("folders.deleteCancel");
     let choice = "folder";
@@ -1459,11 +1461,12 @@ export default function App() {
         detail: [
           contents.shared > 0 ? tNav("folders.deleteShared", { count: contents.shared }) : null,
           under > 0 ? tNav("folders.deleteSubfolders", { count: under }) : null,
+          raw > 0 && api.can("fileSystem") ? t("trashIncludesRaw", { raw: t("pairedRawFiles", { count: raw }) }) : null,
         ].filter(Boolean).join(" ") || undefined,
         choices: [
           { id: "folder", label: tNav(many ? "folders.deleteOnlyFolders" : "folders.deleteOnlyFolder") },
           { id: "library", label: tNav("folders.deleteFromLibrary", { count: own.length }) },
-          ...(api.can("fileSystem") ? [{ id: "trash", label: tNav("folders.deleteToTrash", { count: own.length }), danger: true }] : []),
+          ...(api.can("fileSystem") ? [{ id: "trash", label: tNav("folders.deleteToTrash", { count: files }), danger: true }] : []),
         ],
         cancelLabel,
         danger: true,
@@ -1480,26 +1483,24 @@ export default function App() {
       if (!approved) return false;
     }
     try {
-      const assetIds = own.map((photo) => photo.asset_id);
-      let failed = 0;
-      let permanentFailed = 0;
       let summary = null;
-      if (choice === "library") await workspaceRef.current.deleteImageAssets(assetIds);
+      if (choice === "library") {
+        // Photos that changed while the question was open stay, and the folder with them.
+        const { kept } = await workspaceRef.current.deleteImageAssets(own, { catalogPath });
+        if (kept) return false;
+      }
       if (choice === "trash") {
-        const result = await workspaceRef.current.deleteImageAssetsFromDisk(assetIds, own.map((photo) => photo.path).filter(Boolean));
-        failed = result?.failed?.length || 0;
-        permanentFailed = result?.permanentFailed || 0;
-        summary = diskDeleteSummary(result, assetIds.length);
-        // Photos on an offline drive or a cancelled permanent-delete stayed:
-        // keep the folder that holds them too.
-        if (result?.offline?.length || result?.cancelled) {
-          if (failed) pushToast({ title: t(permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: failed }), tone: "error", ttl: 5000 });
-          return false;
-        }
+        const result = await workspaceRef.current.deleteImageAssetsFromDisk(own, { catalogPath });
+        const failed = result?.failed?.length || 0;
+        if (failed) pushToast({ title: t(result.permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: failed }), tone: "error", ttl: 5000 });
+        // Photos whose files couldn't be deleted, on an offline drive, of a
+        // cancelled permanent-delete, or that changed while the question was
+        // open stayed: keep the folder that holds them too.
+        if (failed || result?.offline?.length || result?.cancelled || result?.changed?.length) return false;
+        summary = diskDeletedFiles(result);
       }
       for (const id of rootIds) await workspaceRef.current.deleteCollection(id);
-      if (failed) pushToast({ title: t(permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: failed }), tone: "error", ttl: 5000 });
-      else if (choice === "library") pushToast({ title: tNav("folders.deletedFromLibrary", { count: assetIds.length }), ttl: 4000 });
+      if (choice === "library") pushToast({ title: tNav("folders.deletedFromLibrary", { count: own.length }), ttl: 4000 });
       else if (choice === "trash") pushToast({ title: tNav(DELETED_FOLDER_TOAST[summary.kind], { count: summary.count, permanent: summary.permanent }), ttl: 4000 });
       return true;
     } catch (error) {
@@ -1508,48 +1509,8 @@ export default function App() {
     }
   }
 
-  // Lightroom's "Delete Rejected Photos…": the rejected photos of the view on
-  // screen, out of the library or into the Trash, the user's choice.
-  async function deleteRejected() {
-    if (viewMode !== "assets" || noCatalog) return;
-    let rejected;
-    try {
-      rejected = await workspaceRef.current.collectRejected();
-    } catch (error) {
-      pushToast({ title: t("rejected.failed"), message: String(error?.message || error), tone: "error", ttl: 6000 });
-      return;
-    }
-    if (!rejected.length) {
-      pushToast({ title: t("rejected.none"), message: t("rejected.noneHint", { key: shortcutLabel("flag.reject") || "X" }), ttl: 4000 });
-      return;
-    }
-    const ids = rejected.map((row) => row.asset_id);
-    const canTrash = api.can("fileSystem");
-    const choice = await choose({
-      title: t("rejected.title"),
-      message: t("rejected.msg", { count: ids.length }),
-      detail: t(canTrash ? "rejected.detail" : "rejected.detailLibraryOnly"),
-      choices: [
-        { id: "library", label: t("rejected.removeFromLibrary") },
-        ...(canTrash ? [{ id: "trash", label: t("rejected.moveToTrash"), danger: true }] : []),
-      ],
-      cancelLabel: t("cancel"),
-      danger: true,
-    });
-    if (choice === "library") {
-      await workspaceRef.current.deleteImageAssets(ids);
-      pushToast({ title: t("rejected.removed", { count: ids.length }), ttl: 4000 });
-    } else if (choice === "trash") {
-      const paths = rejected.map((row) => row.image_path).filter(Boolean);
-      const result = await workspaceRef.current.deleteImageAssetsFromDisk(ids, paths);
-      if (result?.failed?.length) {
-        pushToast({ title: t(result.permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: result.failed.length }), tone: "error", ttl: 5000 });
-      } else if (!result?.offline?.length && !result?.cancelled) {
-        // (Photos whose drive isn't connected stayed; the delete said so.)
-        const summary = diskDeleteSummary(result, ids.length);
-        pushToast({ title: t(DELETED_REJECTED_TOAST[summary.kind], { count: summary.count, permanent: summary.permanent }), ttl: 4000 });
-      }
-    }
+  function deleteRejected() {
+    if (viewMode === "assets" && !noCatalog) void deleteRejectedPhotos();
   }
 
   // Reveal in Finder (⌘↩, the right-click menu): the photos' files, every one
@@ -1674,8 +1635,7 @@ export default function App() {
     : null;
   // A search keeps the name of the place it looks in: what it is for is in
   // the search box.
-  const galleryTitle = workspace.reference?.query != null ? workspace.reference.title
-    : workspace.activeCollectionId
+  const galleryTitle = workspace.activeCollectionId
     ? (pathOf(workspace.collections, workspace.activeCollectionId) || tNav("filter.folder"))
     : workspace.activeFolderPath ? folderName(workspace.activeFolderPath)
     : workspace.reference ? tNav("reference.results")
@@ -1686,17 +1646,13 @@ export default function App() {
   const canSearch = !!workspace.info?.catalogPath && !workspace.editingSmartCollection;
   const pictures = canSearch && semantic?.available ? semantic : null;
   const canSearchImages = canSearch && api.has("searchReference");
-  const search = usePhotoSearch({
-    workspaceRef, workspace, catalogPath: workspace.info?.catalogPath, title: galleryTitle, libraryTitle: tNav("browse.all"), personGroup: peopleGroup,
-    ready: pictures?.installed && pictures.indexed !== 0 ? pictures : null,
+  const imageSearch = useImageSearch({
+    workspaceRef, workspace, catalogPath: workspace.info?.catalogPath, personGroup: peopleGroup,
     onShown: () => {
       setSelectedIds([]);
       setSelectionAnchorId(null);
     },
   });
-  const moreBelow = !!search.showWeaker && !workspace.browserHasMore;
-  const searchSections = useMemo(() => sectionsOf(currentItems, workspace.reference, { foot: moreBelow }),
-    [currentItems, workspace.reference, moreBelow]);
   function returnToSearch() {
     const { scope, personGroup } = workspace.returnToSearch();
     setPeopleGroup(personGroup);
@@ -1707,6 +1663,7 @@ export default function App() {
   // them in bulk.
   const missingView = viewMode === "assets" && workspace.showsMissingOnly;
   const missingFiles = useMissingFiles({ workspaceRef, pushToast });
+  const deleteRejectedPhotos = useRejectedPhotos({ workspaceRef, pushToast });
   // What its bar acts on: a multi-selection of photos still in the view (a
   // relinked one has just left it), else the whole view. One photo is always
   // selected (the Inspector's); it has the Inspector's Relink and the context
@@ -1826,7 +1783,7 @@ export default function App() {
         return true;
       }
       case "photo.deleteRejected":
-        void deleteRejected();
+        deleteRejected();
         return true;
       case "folder.up": {
         const parent = workspace.activeCollectionId ? parentIdOf(workspace.collections, workspace.activeCollectionId) : null;
@@ -2287,12 +2244,13 @@ export default function App() {
                 searchBox={{
                   query: workspace.query,
                   setQuery: workspace.setQuery,
-                  search,
+                  onSubmit: workspace.searchNow,
+                  image: imageSearch,
                   pictures,
                   canSearchImages,
                   reference: workspace.reference,
                   onClearReference: returnToSearch,
-                  list: workspace.list,
+                  found: workspace.found,
                   onFindAsList: () => workspace.findAsList(),
                   onPickTag: (tag) => {
                     workspace.setQuery("");
@@ -2300,11 +2258,13 @@ export default function App() {
                     setShowFilters(true);
                   },
                   onSetUp: () => openSettings("analysis"),
+                  onOpen: canSearch && api.has("warmFind") ? () => { void api.warmFind().catch(() => {}); } : null,
                   onActive: setSearchActive,
                   onImageOver: () => setDropActive(false),
                 }}
                 onDeleteSelected={selectedIds.length ? () => void deleteAssets(shownTargetIds()) : null}
                 sort={workspace.sort}
+                searching={workspace.searching}
                 inFolder={!!workspace.activeCollectionId}
                 inDiskFolder={!!workspace.activeFolderPath}
                 hasSubfolders={workspace.activeCollectionId
@@ -2330,7 +2290,7 @@ export default function App() {
                 onToggleMap={mapDrawer.toggleMap}
                 showFilters={filterBarVisible}
                 onToggleFilters={() => setShowFilters((v) => !v)}
-                filterCount={refinementCount({ filters: workspace.otherFilters, query: workspace.query })}
+                filterCount={refinementCount({ filters: workspace.filters, query: workspace.query })}
                 activityJobs={workspace.jobs}
                 lastFinishedJob={workspace.lastFinishedJob}
                 onCancelJob={workspace.cancelJob}
@@ -2350,14 +2310,14 @@ export default function App() {
                   facetScope={workspace.facetScope}
                   folders={manualFolders}
                   onEditGroups={() => setFilterGroupsOpen(true)}
-                  // A list of names is in the search box, or goes back there.
-                  hideNames={!!workspace.list}
+                  // A list of names goes back to the search box.
                   onEditNames={(names) => {
-                    workspace.setQuery(names.join(", "));
+                    workspace.editNames(names);
                     focusSearch();
                   }}
                   smart={{
                     canSave: workspace.canSaveSmartCollection,
+                    saving: workspace.savingSmartCollection,
                     dirty: workspace.smartCollectionDirty,
                     activeName: activeSmartCollection?.name || null,
                     onSave: async (name) => {
@@ -2438,28 +2398,29 @@ export default function App() {
                 )}
                 <div className="min-h-0 overflow-hidden">
                 <Gallery
-                  emptySearch={!currentItems.length && (workspace.searchSettled || workspace.reference?.query != null) ? {
+                  emptySearch={!currentItems.length && workspace.searchSettled && !workspace.found?.list ? {
                     query: workspace.query.trim(), place: galleryTitle, filtered: activeFilterCount(workspace.filters) > 0,
-                    busy: search.busy === "text",
+                    weaker: workspace.found?.showWeaker ? 0 : workspace.found?.weaker.length || 0,
+                    onWeaker: workspace.showWeaker,
                     onClear: () => workspace.setQuery(""),
-                    onWiden: search.searchEverywhere || (workspace.searchAllAssets ? () => workspace.searchAllAssets(peopleGroup) : null),
-                    onPictures: search.canSubmit && !search.busy && !search.error ? search.submit : null,
+                    onWiden: workspace.searchAllAssets ? () => workspace.searchAllAssets(peopleGroup) : null,
                   } : null}
-                  sections={searchSections}
-                  renderSection={(section, part) => (
-                    <SearchSection section={section} part={part} reference={workspace.reference} search={search}
-                      count={workspace.browserHasMore ? workspace.reference[workspace.reference.weaker ? "pictureIds" : "strongIds"].length
-                        : searchSections.find((entry) => entry.key === section).items.length}
-                      prepared={semantic?.indexed < semantic?.total ? { indexed: semantic.indexed, total: semantic.total } : null} />
-                  )}
-                  header={workspace.list ? (
-                    <PickListStrip key={workspace.query} list={workspace.list} folders={manualFolders} onApply={addPickList}
-                      onRemove={(keyword) => {
-                        const left = workspace.list.keywords.map((entry) => entry.keyword).filter((name) => name !== keyword);
-                        if (left.length) workspace.findAsList(left.join(", "));
-                        else workspace.setQuery("");
-                      }}
+                  header={workspace.found?.list ? (
+                    <PickListStrip key={workspace.query} found={workspace.found} folders={manualFolders} onApply={addPickList}
+                      onDropCondition={workspace.dropCondition} pending={workspace.searchPending} onRetry={workspace.searchNow}
+                      onRemove={workspace.dropName}
                       onSearchAll={workspace.inPlace && workspace.searchAllAssets ? () => workspace.searchAllAssets(peopleGroup) : null} />
+                  ) : workspace.found && (workspace.searching || workspace.found.failed || workspace.found.stale) && !workspace.reference ? (
+                    <SearchStrip
+                      found={currentItems.length ? workspace.found : { ...workspace.found, weaker: [] }}
+                      pending={workspace.searchPending}
+                      prepared={workspace.found.pictures === "used" && semantic?.indexed < semantic?.total
+                        ? { indexed: semantic.indexed, total: semantic.total } : null}
+                      onDrop={workspace.dropCondition}
+                      onShowWeaker={workspace.showWeaker}
+                      onRetry={workspace.searchNow}
+                      onSearchAll={currentItems.length && workspace.inPlace && workspace.searchAllAssets
+                        ? () => workspace.searchAllAssets(peopleGroup) : null} />
                   ) : workspace.activeCollectionId && descendantIds(workspace.collections, workspace.activeCollectionId).length ? (
                     <SubcollectionStrip
                       collections={workspace.collections}

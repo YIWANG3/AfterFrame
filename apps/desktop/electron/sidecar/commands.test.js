@@ -24,6 +24,29 @@ test("a filename fragment beginning with a dash stays a search value in every vi
   assert.ok(asked[7].includes("--query=--status"));
 });
 
+test("what a search came to goes to every view in one argument, and its question in others", async () => {
+  const asked = [];
+  const commands = createSidecarCommands(async (argv) => { asked.push(argv); return []; });
+  const search = { words: "sea", ids: ["b", "a"], filters: [{ rating_min: 4 }], alike: ["a"], none: true, weaker: ["c"] };
+  await commands.browseImages({ search, sort: "relevance" });
+  await commands.browseCollection("c", { search });
+  await commands.locateImageAsset({ assetId: "a", search });
+  await commands.browseMapPoints({ search });
+  await commands.facetValues({ search });
+  await commands.searchFacet({ field: "camera", search });
+  for (const argv of asked) assert.ok(argv.includes(`--found=${JSON.stringify({ words: "sea", ids: ["b", "a"], filters: [{ rating_min: 4 }], alike: ["a"], none: true })}`), argv[0]);
+  asked.length = 0;
+  await commands.browseImages({ base: { search: "sea" } });
+  await commands.browseImages({ base: { search: "sea" }, complete: true });
+  assert.deepEqual(asked.map((argv) => argv.includes("--complete")), [false, true]);
+  asked.length = 0;
+  await commands.find({ text: "--sea", place: { status: "rated" }, ignore: ["date"] });
+  await commands.find({ text: "sea", place: {}, ignore: [], asList: false, asWritten: false });
+  await commands.find({ text: "1723", asList: true, asWritten: true });
+  await commands.warmFind();
+  assert.deepEqual(asked, [["find", "--text=--sea", "--place", '{"status":"rated"}', "--ignore", '["date"]'], ["find", "--text=sea"], ["find", "--text=1723", "--as-list", "--as-written"], ["find", "--warm"]]);
+});
+
 test("MCP carries displayed dimension, ratio and byte filters into saved groups", () => {
   const { smartRulesFrom } = require("../mcp/tools/shared");
   const filters = {
@@ -33,12 +56,9 @@ test("MCP carries displayed dimension, ratio and byte filters into saved groups"
   assert.deepEqual(smartRulesFrom(filters).filters, filters);
 });
 
-test("MCP smart collections only need a newer reader for the new search syntax", () => {
+test("MCP smart collections keep the text of their search as it was given", () => {
   const { smartRulesFrom } = require("../mcp/tools/shared");
-  assert.equal(smartRulesFrom({ query: "sunset" }).search_mode, undefined);
-  for (const query of ["京都 夜景", "DSC_1", "100%", '"sunset"']) {
-    assert.equal(smartRulesFrom({ query }).search_mode, "terms");
-  }
+  assert.deepEqual(smartRulesFrom({ query: ' "Blue Moon" DSC_1 ', rating_min: 4 }), { status: "all", search: '"Blue Moon" DSC_1', filters: { rating_min: 4 } });
 });
 
 test("an overwritten photo is taken in by the resident sidecar, and when that is busy by a process that waits", async () => {
@@ -140,6 +160,22 @@ test("the files of a selection are asked for once per photo, and not at all for 
   await commands.assetFiles(["a", "b", "a", null]);
   assert.deepEqual(await commands.assetFiles([]), []);
   assert.deepEqual(asked, [["asset-files", "--asset-id", "a", "--asset-id", "b"]]);
+});
+
+test("a delete says which photos, with which files, and that they are to be rejected still", async () => {
+  const asked = [];
+  const commands = createSidecarCommands(async (argv) => { asked.push(argv); return {}; });
+  await commands.photoFiles(["a", "a", null, "b"]);
+  assert.deepEqual(await commands.photoFiles([]), {});
+  await commands.deleteImageAssets(["a", "b"]);
+  await commands.deleteImageAssets(["a"], { onlyRejected: true, files: { a: ["/a.jpg", "/a.dng"] } });
+  await commands.removeMissing(["a", "b"]);
+  assert.deepEqual(asked, [
+    ["photo-files", "--asset-id", "a", "--asset-id", "b"],
+    ["delete-image-assets", "--asset-id", "a", "--asset-id", "b"],
+    ["delete-image-assets", "--asset-id", "a", "--only-rejected", "--files", '{"a":["/a.jpg","/a.dng"]}'],
+    ["remove-missing-assets", "--asset-id", "a", "--asset-id", "b"],
+  ]);
 });
 
 test("the originals of the cards in view are asked about once each, at most 500, and not at all for none", async () => {

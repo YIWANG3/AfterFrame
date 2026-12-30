@@ -5,14 +5,15 @@
 // photos whose files were back, and confirming dropped their records,
 // ratings, tags and collection places for good. Now it checks the photos it
 // is about to remove first: one whose file is back leaves the view and is
-// left out, and when all of them are back there is nothing to confirm.
+// left out, and when all of them are back there is nothing to confirm. It
+// checks once more when it is answered: a drive may be back by then.
 // (While the view's own check runs, the bar's actions wait: 158.)
 
 const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { launchApp, closeApp, byImagePath, importThroughToolbar, galleryCards, showFacet } = require("./helpers/app");
+const { launchApp, closeApp, byImagePath, importAndWait, importThroughToolbar, galleryCards, showFacet } = require("./helpers/app");
 const { writeUniqueJpeg } = require("./helpers/images");
 
 test.describe("the Missing view's Remove", () => {
@@ -91,11 +92,75 @@ test.describe("the Missing view's Remove", () => {
 
   test("Remove All: when every file is back there is nothing to confirm and nothing goes", async () => {
     await bar().getByRole("button", { name: "Remove All from Library…" }).click();
-    await expect(w().getByText("Its file is back on disk: nothing to remove")).toBeVisible({ timeout: 15_000 });
+    await expect(w().getByText("Its file is on disk: nothing to remove")).toBeVisible({ timeout: 15_000 });
     await expect(w().getByRole("button", { name: "Remove", exact: true })).toHaveCount(0);
     await expect(galleryCards(w())).toHaveCount(0, { timeout: 15_000 });
     const b = await rowById(ids.b);
     expect(b).not.toBeNull();
     expect(b.exists_on_disk).toBe(true);
+  });
+
+  test("a file that comes back while it asks is kept", async () => {
+    fs.renameSync(files.b, `${files.b}.away`);
+    await missingChip().click();
+    await expect(missingChip()).toHaveAttribute("aria-pressed", "false");
+    await missingChip().click();
+    await expectShowing(["b"]);
+    await expect(checking()).toHaveCount(0, { timeout: 15_000 });
+    await expect(w().getByText("Its file is on disk: nothing to remove")).toHaveCount(0, { timeout: 15_000 });
+
+    await bar().getByRole("button", { name: "Remove All from Library…" }).click();
+    await expect(w().getByText("Remove this missing photo from the library?")).toBeVisible({ timeout: 15_000 });
+    fs.renameSync(`${files.b}.away`, files.b);
+    await w().getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(w().getByText("Its file is on disk: nothing to remove")).toBeVisible({ timeout: 15_000 });
+    expect(await rowById(ids.b)).toMatchObject({ exists_on_disk: true });
+  });
+
+  // One photo, two files: with its JPG gone it is in the view, and it is not
+  // gone while its RAW is there.
+  test("a pair whose RAW is on disk is kept", async () => {
+    const [jpg, raw] = ["JPG", "dng"].map((type) => path.join(shoot, `DSC_0001.${type}`));
+    for (const file of [jpg, raw]) fs.copyFileSync(path.join(__dirname, "fixtures", "raw", `luna-morning${path.extname(file).toLowerCase()}`), file);
+    expect((await importAndWait(ctx.mcpPort, { image_dirs: [shoot] })).status).toBe("succeeded");
+    const pair = await w().evaluate((file) => window.mediaWorkspace.browseImages({ status: "all", limit: 1000 })
+      .then((rows) => rows.find((row) => row.image_path === file)), jpg);
+    expect(pair.pair_raw_path).toBe(raw);
+    ids.pair = pair.asset_id;
+    fs.rmSync(jpg);
+    for (const pressed of ["false", "true"]) {
+      await missingChip().click();
+      await expect(missingChip()).toHaveAttribute("aria-pressed", pressed);
+    }
+    await expectShowing(["pair"]);
+    await expect(checking()).toHaveCount(0, { timeout: 15_000 });
+    await expect(w().getByText("Its file is on disk: nothing to remove")).toHaveCount(0, { timeout: 15_000 });
+
+    await bar().getByRole("button", { name: "Remove All from Library…" }).click();
+    await expect(w().getByText("Its file is on disk: nothing to remove")).toBeVisible({ timeout: 15_000 });
+    expect(await rowById(ids.pair)).toMatchObject({ pair_raw_path: raw });
+  });
+
+  // A folder whose rights changed (a share, say): its photos can't be looked
+  // for, which is not the same as gone.
+  test("photos in a folder that may not be read are left alone", async () => {
+    test.skip(process.platform === "win32", "takes a folder's rights away with chmod");
+    fs.renameSync(files.b, `${files.b}.away`);
+    for (const pressed of ["false", "true"]) {
+      await missingChip().click();
+      await expect(missingChip()).toHaveAttribute("aria-pressed", pressed);
+    }
+    await expect(cardById(ids.b)).toBeVisible({ timeout: 15_000 });
+    await expect(checking()).toHaveCount(0, { timeout: 15_000 });
+    fs.renameSync(`${files.b}.away`, files.b);
+    fs.chmodSync(shoot, 0);
+    try {
+      await bar().getByRole("button", { name: "Remove All from Library…" }).click();
+      await expect(w().getByText(/left alone: (its|their) drive isn’t connected, or (its|their) folder can’t be read/)).toBeVisible({ timeout: 15_000 });
+      await expect(w().getByRole("button", { name: "Remove", exact: true })).toHaveCount(0);
+      expect(await rowById(ids.b)).not.toBeNull();
+    } finally {
+      fs.chmodSync(shoot, 0o755);
+    }
   });
 });

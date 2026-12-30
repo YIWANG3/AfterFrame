@@ -1,8 +1,7 @@
 // Flat facade over the bridge. The request/response methods are generated
 // from shared/ipcChannels.mjs — declare a new one there and it exists here,
 // in preload.js and in the two tests that keep the three aligned. Only the
-// subscriptions, sync values and the one argument-reshaping method are
-// written out below.
+// subscriptions and sync values are written out below.
 
 import i18n from "i18next";
 import { invoke, bridge } from "./client";
@@ -26,7 +25,6 @@ const api = {
   can: (flag) => !flag || bridge().capabilities?.[flag] !== false,
 
   // ── hand-written: not plain invokes ──
-  deleteImageAssetsFromDisk: (...args) => invoke("deleteImageAssetsFromDisk", ...args),
   getPathForFile: (...args) => invoke("getPathForFile", ...args),
   getMediaServerPort: (...args) => invoke("getMediaServerPort", ...args),
   onFullscreen: (...args) => invoke("onFullscreen", ...args),

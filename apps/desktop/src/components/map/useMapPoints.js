@@ -28,6 +28,8 @@ function cachePut(key, points) {
 export default function useMapPoints({ enabled, status, collectionId, includeDescendants = true, search, filters, base, catalogKey, refreshToken }) {
   const requestIdRef = useRef(0);
 
+  // Words, or what the search made of them ({ words, filters, ids }).
+  const asked = (typeof search === "string" ? search.trim() : search) || null;
   const nonGeoFilters = { ...(filters || {}) };
   delete nonGeoFilters.geo;
   // Key on what the query actually uses: a folder replaces the status, and is
@@ -38,7 +40,7 @@ export default function useMapPoints({ enabled, status, collectionId, includeDes
     includeDescendants: collectionId ? includeDescendants !== false : null,
     status: collectionId || base ? null : status,
     base: collectionId ? null : base || null,
-    search: (search || "").trim() || null,
+    search: asked,
     filters: nonGeoFilters,
     refreshToken: refreshToken || 0,
   });
@@ -62,7 +64,7 @@ export default function useMapPoints({ enabled, status, collectionId, includeDes
             status,
             collectionId: collectionId || undefined,
             includeDescendants: collectionId ? includeDescendants !== false : undefined,
-            search: (search || "").trim() || undefined,
+            search: asked || undefined,
             filters: Object.keys(nonGeoFilters).length ? nonGeoFilters : undefined,
             // The smart collection being viewed: the map mirrors the grid under it.
             base: collectionId ? undefined : base || undefined,

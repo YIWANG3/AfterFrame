@@ -16,8 +16,16 @@ const CHECK_SOURCES_MAX = 500;
 // stopped and begin again, and such a catalog would never open.
 const UPGRADE_TIMEOUT_MS = 10 * 60_000;
 
+// What narrows a view: text, or what a search of the box came to (find below).
 // Keep each --search=value in one argument. A fragment such as -NR-3
 // would otherwise be read as another option by argparse.
+function searchArgv(search) {
+  if (!search) return [];
+  if (typeof search === "string") return [`--search=${search}`];
+  const { words = "", ids = [], filters = [], alike = [], none = false } = search;
+  return [`--found=${JSON.stringify({ words, ids, filters, alike, none })}`];
+}
+
 // argv for the view a facet query is counted inside; shared by facet-values
 // and search-facet so the two can never disagree about it.
 // `includeDescendants`: inside a folder, read the folders under it too.
@@ -26,7 +34,7 @@ function facetViewArgv({ collectionId, includeDescendants, status, search, filte
   if (collectionId) argv.push("--collection-id", String(collectionId));
   if (collectionId && includeDescendants) argv.push("--include-descendants");
   if (status) argv.push("--status", String(status));
-  if (search) argv.push(`--search=${search}`);
+  argv.push(...searchArgv(search));
   if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
   if (base && !collectionId) argv.push("--base", JSON.stringify(base));
   return argv;
@@ -88,7 +96,6 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
     }
     return callJson(argv).then((rows) => rows || []);
   }
-  const searches = new Set();
   return {
     // ── Browse / read ────────────────────────────────────────────────────
     // `base`: the rules of the smart collection being viewed — the set that
@@ -97,7 +104,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       const argv = ["locate-image-asset", "--asset-id", String(assetId), "--status", String(status)];
       if (collectionId) argv.push("--collection-id", String(collectionId));
       if (collectionId && includeDescendants) argv.push("--include-descendants");
-      if (search) argv.push(`--search=${search}`);
+      argv.push(...searchArgv(search));
       if (sort) argv.push("--sort", String(sort));
       if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       if (base) argv.push("--base", JSON.stringify(base));
@@ -105,18 +112,21 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
     },
     // `fullWindow` { start, count } and `ids`: the grid's refresh while an
     // import runs (liveRefreshArgv below).
-    browseImages({ status = "all", limit = 120, offset = 0, search, sort, filters, base, similarTo, fullWindow, ids, galleryIndex, packedIndex } = {}) {
+    // `complete`: the photos are written down, not just shown. It waits for
+    // the text index to have all of them.
+    browseImages({ status = "all", limit = 120, offset = 0, search, sort, filters, base, similarTo, fullWindow, ids, galleryIndex, packedIndex, complete } = {}) {
       const argv = [
         "browse-images",
         "--status", String(status),
         "--limit", String(limit),
         "--offset", String(offset),
       ];
-      if (search) argv.push(`--search=${search}`);
+      argv.push(...searchArgv(search));
       if (sort) argv.push("--sort", String(sort));
       if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       if (base) argv.push("--base", JSON.stringify(base));
       if (similarTo) argv.push("--similar-to", String(similarTo));
+      if (complete) argv.push("--complete");
       return gallery(argv, { fullWindow, ids, galleryIndex, packedIndex });
     },
     // Whether the originals of these photos are there now:
@@ -157,7 +167,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       if (collectionId) argv.push("--collection-id", String(collectionId));
       else argv.push("--status", String(status));
       if (collectionId && includeDescendants) argv.push("--include-descendants");
-      if (search) argv.push(`--search=${search}`);
+      argv.push(...searchArgv(search));
       if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       if (base && !collectionId) argv.push("--base", JSON.stringify(base));
       if (minPrecision) argv.push("--min-precision", String(minPrecision));
@@ -253,7 +263,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
         "--offset", String(offset),
       ];
       if (includeDescendants) argv.push("--include-descendants");
-      if (search) argv.push(`--search=${search}`);
+      argv.push(...searchArgv(search));
       if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       if (sort) argv.push("--sort", String(sort));
       return gallery(argv, { fullWindow, ids, galleryIndex, packedIndex });
@@ -355,11 +365,13 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       return callJson(["notice-raw-pairs"]);
     },
 
-    // The RAWs merged into these photos, as files ({asset_id, raw_asset_id, raw_path}).
-    rawPairFiles(assetIds) {
+    // The files of these photos as the user sees them, a merged RAW among
+    // them, and whether each is rejected:
+    // { assetId: { files: [{ asset_id, path, raw }], rejected } }.
+    photoFiles(assetIds) {
       const ids = [...new Set((assetIds || []).filter(Boolean))];
-      if (!ids.length) return Promise.resolve([]);
-      return callJson(["raw-pair-files", ...ids.flatMap((id) => ["--asset-id", String(id)])]);
+      if (!ids.length) return Promise.resolve({});
+      return callJson(["photo-files", ...ids.flatMap((id) => ["--asset-id", String(id)])]);
     },
 
     // Copy Files To… / Move Files To… (../fileTransfer.js, db/transfer.py):
@@ -799,10 +811,23 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       return callJson(["get-annotation", "--asset-id", String(assetId)]);
     },
 
-    deleteImageAssets(assetIds) {
+    // Photos out of the catalog, a merged RAW with its JPG. With
+    // `onlyRejected`, and with `files` ({ assetId: [path, …] }), one that
+    // isn't rejected any more, or has other files, is kept; that is looked at
+    // as it is removed. → { removed: [a record each], kept: [assetId, …],
+    // unsure: [assetId, …] }, the last for removeMissing.
+    deleteImageAssets(assetIds, { onlyRejected = false, files = null } = {}) {
       const argv = ["delete-image-assets"];
       for (const id of assetIds) argv.push("--asset-id", String(id));
-      return callJson(argv).then((rows) => rows || []);
+      if (onlyRejected) argv.push("--only-rejected");
+      if (files) argv.push("--files", JSON.stringify(files));
+      return callJson(argv);
+    },
+
+    // Of these photos, the ones that have no file any more, looked for now.
+    // → the same; `unsure`: the ones of `kept` there is no telling of.
+    removeMissing(assetIds) {
+      return callJson(["remove-missing-assets", ...assetIds.flatMap((id) => ["--asset-id", String(id)])]);
     },
 
     // `editRecipe`: the recipe the file was made of (shared/editRecipe.mjs createRecipe), in
@@ -937,37 +962,29 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
 
     // How many photos have their look-alike hash (and feature print), and
     // how many still need one.
-    semanticVocabulary() {
-      return callJson(["semantic-vocabulary"]);
-    },
     semanticStatus(counts = false, changes = false) {
       return callJson(["semantic-status", ...(counts ? ["--counts"] : []), ...(changes ? ["--changes"] : [])]);
     },
     clearSemanticIndex() {
       return callJson(["clear-semantic-index"]);
     },
-    semanticSearchActive: () => searches.size > 0,
-    cancelSemanticQueries() {
-      for (const controller of searches) controller.abort();
+
+    // ── The search box (find.py) ─────────────────────────────────────────
+    // `place`: the view to search in. `ignore`: the conditions the user
+    // took off, by kind, a person as "person:Mimi". `asList`: the text is a list
+    // of names, whatever it looks like. `asWritten`: it is a list or words.
+    // → { words, conditions, filters, ids, alike, weaker, pictures, list, names }.
+    find({ text = "", place, ignore, asList = false, asWritten = false } = {}) {
+      const argv = ["find", `--text=${text}`];
+      if (place && Object.keys(place).length) argv.push("--place", JSON.stringify(place));
+      if (ignore?.length) argv.push("--ignore", JSON.stringify(ignore));
+      if (asList) argv.push("--as-list");
+      if (asWritten) argv.push("--as-written");
+      return callJson(argv);
     },
-    async semanticSearch(query, signal, scope) {
-      if (scope !== undefined && (!scope || typeof scope !== "object" || Array.isArray(scope) ||
-          Object.keys(scope).some((key) => !["status", "search", "filters", "base", "collectionId", "includeDescendants",
-            "similarTo"].includes(key)))) throw new Error("Invalid semantic search scope");
-      if (typeof query !== "string" || !query.trim() || query.length > 512) throw new Error("Invalid description");
-      const controller = new AbortController();
-      searches.add(controller);
-      try {
-        // Keep both the description and private view data off the command line.
-        const input = Buffer.from(scope ? JSON.stringify({ query: query.trim(), scope }) : query.trim(), "utf8");
-        if (input.byteLength > 16 * 1024 * 1024) throw new Error("Semantic search scope too large");
-        return await callJsonOneShot(scope ? ["semantic-search", "--scoped"] : ["semantic-search"], 45_000, {
-          input, background: true,
-          signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
-        });
-      } finally {
-        searches.delete(controller);
-      }
+    // The box was opened: start the process and read the model.
+    warmFind() {
+      return callJson(["find", "--warm"]);
     },
 
     visualStatus() {

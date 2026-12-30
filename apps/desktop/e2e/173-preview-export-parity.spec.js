@@ -563,9 +563,10 @@ async function barIdSaved() {
   await settled();
   const layout = await backdoor("getLayout");
   const shown = await previewRaw(ctx.window, 0.5);
+  // Before the save: in a small window its Saved card covers the words as it fades in.
+  const screen = await toRaw(sharp(await captureElement(ctx.app, ctx.window, view)).extract(area));
   const file = await save("bar-id");
   expect((await sharp(file).metadata()).width).toBe(area.width);
-  const screen = await toRaw(sharp(await captureElement(ctx.app, ctx.window, view)).extract(area));
   barId = { layout, shown, file, area, screen };
   return barId;
 }

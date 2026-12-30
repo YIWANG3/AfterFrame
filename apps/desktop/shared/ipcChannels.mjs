@@ -14,9 +14,8 @@
 // generates its entries from it, and two tests hold the rest in line:
 //   src/api/apiSurface.test.js     facade / preload / web bridge parity
 //   electron/ipcChannels.test.js   every channel here has exactly one handler
-// Methods that are not a plain invoke (event subscriptions, sendSync values,
-// the one that reshapes its arguments) stay hand-written in preload.js and
-// src/api/index.js.
+// Methods that are not a plain invoke (event subscriptions, sendSync values)
+// stay hand-written in preload.js and src/api/index.js.
 //
 // Web build: src/api/browser/bridge.js implements a subset of these names in
 // the browser; the parity test only asks that it names nothing else.
@@ -42,7 +41,6 @@ export const CORE_IPC_METHODS = [
   ["browseImages", "workspace:browse", 1],
   ["checkSources", "workspace:check-sources", 1],
   ["locateImageAsset", "workspace:locate-image-asset", 1],
-  ["findByKeywords", "workspace:find-by-keywords", 1],
   ["browseMapPoints", "workspace:browse-map-points", 1],
   ["yearThumbnails", "workspace:year-thumbnails", 1],
   ["resolveAiLocations", "workspace:resolve-ai-locations", 0],
@@ -148,6 +146,7 @@ export const CORE_IPC_METHODS = [
   ["setCameraName", "app:set-camera-name", 2],
   ["listCameraMakes", "workspace:camera-makes", 0],
   ["deleteImageAssets", "workspace:delete-image-assets", 1],
+  ["deleteImageAssetsFromDisk", "workspace:delete-image-assets-from-disk", 1],
   ["setAssetRating", "workspace:set-asset-rating", 2],
   ["setAssetFlag", "workspace:set-asset-flag", 2],
   ["setAssetDescription", "workspace:set-asset-description", 2],
@@ -176,17 +175,16 @@ export const CORE_IPC_METHODS = [
   ["startPreviewGeneration", "workspace:preview-start", 1],
   ["getColorsStatus", "workspace:colors-status", 0],
   ["startColorAnalysis", "workspace:colors-start", 1],
-  ["semanticVocabulary", "workspace:semantic-vocabulary", 1],
   ["semanticStatus", "workspace:semantic-status", 1],
   ["semanticAction", "workspace:semantic-action", 1],
-  ["semanticSearch", "workspace:semantic-search", 1],
-  ["cancelSemantic", "workspace:cancel-semantic", 1],
   ["getSemanticJob", "workspace:semantic-job", 1],
   ["startLocalOcr", "workspace:local-ocr-start", 1],
   ["getLocalOcrStatus", "workspace:local-ocr-status", 1],
   ["clearLocalText", "workspace:clear-local-text", 1],
   ["getVisualStatus", "workspace:visual-status", 0],
   ["startVisualAnalysis", "workspace:visual-start", 1],
+  ["find", "workspace:find", 1],
+  ["warmFind", "workspace:warm-find", 0],
   ["getAnalysisStatus", "workspace:analysis-status", 0],
   ["setTextAutoOnImport", "workspace:set-text-auto", 1],
   ["findSimilar", "workspace:find-similar", 1],

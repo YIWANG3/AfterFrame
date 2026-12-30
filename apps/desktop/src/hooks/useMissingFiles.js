@@ -7,9 +7,12 @@
 // The view's photos are the ones the last check of the disk found missing,
 // and a file put back since is still among them until the next check. So
 // Remove checks the photos it is about to remove first and leaves out the
-// ones that are back (useWorkspace.stillMissing): what it counts and removes
-// is what is missing now. Relink needs no such check: the sidecar looks at
-// each original's own place first, and one that is back is only marked so.
+// ones that are back, or of which a RAW paired with them is there, and the
+// ones that can't be looked for now (useWorkspace.stillMissing): what it
+// counts is what is missing now. The question can stay open while a drive is
+// plugged in, or taken out, so the sidecar looks for each once more as it
+// removes them. Relink needs no such check: the sidecar looks at each
+// original's own place first, and one that is back is only marked so.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -40,24 +43,30 @@ export default function useMissingFiles({ workspaceRef, pushToast }) {
   };
 
   const remove = (ids) => run(t("missingView.removeFailed"), async () => {
+    const catalogPath = workspaceRef.current.info?.catalogPath;
     const targets = await targetsOf(ids);
     if (!targets.length) return;
-    const list = await workspaceRef.current.stillMissing(targets);
-    if (!list.length) {
-      pushToast?.({ title: t("missingView.allBack", { count: targets.length }), ttl: 5000 });
+    // Left alone as there is no telling of them, and why none is removed.
+    const leftAlone = (count) => (count ? t("missingView.unsure", { count }) : undefined);
+    const nothingRemoved = (left, count) => pushToast?.({ title: leftAlone(left) || t("missingView.allBack", { count }), ttl: left ? 7000 : 5000 });
+    const { missing, unsure } = await workspaceRef.current.stillMissing(targets);
+    if (!missing.length) {
+      nothingRemoved(unsure, targets.length);
       return;
     }
     const ok = await confirm({
       title: t("missingView.removeTitle"),
-      message: t("missingView.removeMsg", { count: list.length }),
-      detail: t("missingView.removeDetail"),
+      message: t("missingView.removeMsg", { count: missing.length }),
+      detail: [t("missingView.removeDetail"), leftAlone(unsure)].filter(Boolean).join(" "),
       confirmLabel: t("missingView.removeConfirm"),
       cancelLabel: tApp("cancel"),
       danger: true,
     });
     if (!ok) return;
-    await workspaceRef.current.deleteImageAssets(list);
-    pushToast?.({ title: t("missingView.removed", { count: list.length }), ttl: 4000 });
+    const result = await workspaceRef.current.deleteImageAssets(missing.map((id) => ({ asset_id: id })), { catalogPath, only: "missing" });
+    const left = unsure + result.unsure;
+    if (!result.removed) nothingRemoved(left, missing.length);
+    else pushToast?.({ title: t("missingView.removed", { count: result.removed }), message: leftAlone(left), ttl: left ? 7000 : 4000 });
   });
 
   const relink = (ids) => run(t("missingView.failed"), async () => {

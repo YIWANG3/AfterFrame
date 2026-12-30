@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from media_workspace.db import connect, init_db, list_image_assets, list_map_points, upsert_image_asset, upsert_registry
+from media_workspace.db import connect, init_db, list_image_assets, list_map_points, search_index, upsert_image_asset, upsert_registry
 from media_workspace.db.browse import (
     browse_collection,
     count_image_assets,
@@ -55,6 +55,8 @@ class TwoLayerTests(unittest.TestCase):
         self.connection.commit()
 
     def stems(self, **view):
+        self.connection.commit()
+        search_index.refresh(self.connection)
         return sorted(row["stem"] for row in list_image_assets(self.connection, view.pop("status", "all"), **view))
 
     def test_a_refinement_only_narrows_inside_the_base(self):
@@ -96,21 +98,19 @@ class TwoLayerTests(unittest.TestCase):
         self.assertEqual(self.stems(search='“Blue Moon” urban'), ["a"])
         self.assertEqual(self.stems(search='""'), [])
 
-    def test_new_smart_keywords_and_nested_legacy_phrases_keep_their_own_matching_rules(self):
-        self.assertEqual(self.stems(base={"search": "urban night"}), [])
-        self.assertEqual(self.stems(base={"search": "C_V"}), ["a", "b", "c"])
-        rules = {"search": "urban night", "search_mode": "terms", "base": {"search": "C_V"}}
-        create_collection(self.connection, "New inside old", "smart", json.dumps(rules))
-        saved = next(c for c in list_collections(self.connection) if c["name"] == "New inside old")
+    def test_a_smart_collections_search_is_words_at_every_level(self):
+        rules = {"search": "urban night", "base": {"search": "cfv"}}
+        create_collection(self.connection, "Nights", "smart", json.dumps(rules))
+        self.assertEqual(self.stems(base=rules), ["a", "c"])
+        saved = next(c for c in list_collections(self.connection) if c["name"] == "Nights")
         self.assertEqual(saved["item_count"], 2)
-        self.assertEqual(saved["rules"]["version"], 2)
-        self.assertEqual(saved["rules"]["base"]["version"], 1)
-        self.assertEqual(self.stems(base=saved["rules"]), ["a", "c"])
-        self.assertEqual(self.stems(base={"search": "C_V", "search_mode": "terms"}), [])
+        self.assertEqual((saved["rules"]["search"], saved["rules"]["base"]["search"]), ("urban night", "cfv"))
+        self.assertEqual(self.stems(base={"search": "ur"}), ["a", "b", "c"])  # the start of a word
+        self.assertEqual(self.stems(base={"search": "rban"}), [])
 
     def test_terms_in_nested_queries_are_independent_and_share_whitespace_rules(self):
         self.connection.execute("UPDATE assets SET user_description = 'one two three four five six' WHERE stem = 'b'")
-        base = {"search": "one two three four five", "search_mode": "terms"}
+        base = {"search": "one two three four five"}
         self.assertEqual(self.stems(base=base, search="six\ufeffthree two CFV urban"), ["b"])
         self.assertEqual(self.stems(base=base, search="six three two CFV missing"), [])
 

@@ -1,5 +1,6 @@
-// The one box that finds photos (docs in hooks/usePhotoSearch.js):
-//   words     keywords as they are typed; Enter looks at the pictures too
+// The one box that finds photos:
+//   a text    what is looked for, as one would say it, searched as it is typed
+//             (useWorkspace, find.py). Enter only skips the pause
 //   a list    two or more numbers or file names, typed or pasted: each looked
 //             up on its own (PickListStrip says what they found)
 //   an image  its button, a drop on the box or a paste: photos that look like
@@ -9,10 +10,10 @@
 // used: nobody picks a kind of search first.
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ImageUp, ListChecks, Search, Tag, X } from "lucide-react";
+import { ImageUp, ListChecks, ScanSearch, Search, Tag, X } from "lucide-react";
 import api from "../api";
 import { Spinner, Z, cx } from "../ui";
-import { looksLikePickList, onOneLine, parsePickList } from "../utils/pickList";
+import { onOneLine } from "../utils/pickList";
 import { groupLabel, tagLabel, useTagGroups } from "./annotation/tagStore";
 
 const IMAGE_TYPES = ".jpg,.jpeg,.png,.webp,.gif,.bmp,.tif,.tiff,.heif,.heic,.avif,.jxl";
@@ -21,6 +22,8 @@ const ROW = "flex w-full items-center gap-2 px-2.5 text-left hover:bg-hover";
 // collection" begins right beside the box in a small window: it stays as wide
 // as the box, and what doesn't fit in a line goes on in the next.
 const DROP = "absolute left-0 top-full mt-1.5 w-full min-w-40 rounded-md border border-border/60 bg-chrome text-[12px] text-text shadow-overlay";
+// As much as find.py takes.
+const LONGEST = 40_000;
 const LABEL = "flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-2";
 
 // The tags the text matches, for the rows below the box.
@@ -44,8 +47,10 @@ export default function SearchBox({
   setQuery,
   autoFocus = false,
   className,
-  // usePhotoSearch's.
-  search,
+  // Enter.
+  onSubmit,
+  // useImageSearch's.
+  image: byImage,
   // What the visual search can do here ({ installed, indexed, total }), or
   // null where there is none (the web app, an older macOS).
   pictures,
@@ -53,12 +58,15 @@ export default function SearchBox({
   // The image searched by, while the grid shows what looks like it.
   reference,
   onClearReference,
-  // The list the grid is showing, and the box's text as one.
-  list,
+  // What the search made of the text, or of the one before it while that is
+  // out; null before there is any. And the text as a list of names.
+  found,
   onFindAsList,
   onPickTag,
   // Opens the settings the visual search is set up in.
   onSetUp,
+  // The box was opened: the search can get ready.
+  onOpen,
   // (boolean): someone is searching, so the counts are worth asking for.
   onActive,
   // A file from outside is over the box, not over the grid it imports into.
@@ -72,13 +80,12 @@ export default function SearchBox({
   const [over, setOver] = useState(false);
   const text = query.trim();
   const image = reference?.thumbnail ? reference : null;
-  const isList = !!list || looksLikePickList(query);
-  const names = isList || reference ? 0 : parsePickList(query).length;
+  const isList = !!found?.list;
+  const names = isList || reference ? 0 : found?.names || 0;
   const tagHits = useTagHits(query, !!onPickTag && !isList);
-  const ready = pictures?.installed && pictures.indexed !== 0;
-  const offersPictures = !!pictures && !!text && !isList && !reference;
-  const open = focused && !closed && !search.error && !search.busy
-    && (offersPictures || names > 1 || tagHits.length > 0);
+  const offersSetUp = !!pictures && !(pictures.installed && pictures.indexed !== 0) && !!text && !!found && !isList && !reference;
+  const open = focused && !closed && !byImage.error && !byImage.busy
+    && (offersSetUp || names > 1 || tagHits.length > 0);
 
   const active = focused && !!text;
   useEffect(() => {
@@ -87,22 +94,17 @@ export default function SearchBox({
     return () => onActive?.(false);
   }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function submit() {
-    // Not set up: the row that says so stays, as the answer to Enter.
-    if (!offersPictures || ready) setClosed(true);
-    if (search.canSubmit) void search.submit();
-  }
-
   function onKeyDown(event) {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
       event.preventDefault();
-      submit();
+      setClosed(true);
+      onSubmit();
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      if (search.busy) search.cancel();
-      else if (search.error) search.clearError();
+      if (byImage.busy) byImage.cancel();
+      else if (byImage.error) byImage.clearError();
       else event.currentTarget.blur();
     }
   }
@@ -115,7 +117,7 @@ export default function SearchBox({
     if (canSearchImages && (files.length ? !pasted.trim() || (files.length === 1 && pasted.includes(files[0].name)) : !pasted)) {
       event.preventDefault();
       event.stopPropagation();
-      void search.searchImage(files.length ? files : null);
+      void byImage.search(files.length ? files : null);
     } else if (/[\r\n\t]/.test(pasted.trim())) {
       // One line would run the numbers of a column together.
       event.preventDefault();
@@ -146,7 +148,7 @@ export default function SearchBox({
         event.preventDefault();
         event.stopPropagation();
         setOver(false);
-        void search.searchImage(event.dataTransfer.files);
+        void byImage.search(event.dataTransfer.files);
       }}
     >
       {image ? (
@@ -162,12 +164,13 @@ export default function SearchBox({
         value={query}
         autoFocus={autoFocus}
         onChange={(event) => { setClosed(false); setQuery(event.target.value); }}
-        onFocus={() => setFocused(true)}
+        onFocus={() => { setFocused(true); onOpen?.(); }}
         onClick={() => setClosed(false)}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
         // ⌘F (src/shortcuts) focuses this box.
         data-toolbar-search="true"
+        maxLength={LONGEST}
         aria-label={t("toolbar.search")}
         placeholder={t(over ? "search.dropImage" : image ? "search.narrow" : "toolbar.search")}
         title={text ? undefined : t("toolbar.searchHint")}
@@ -175,14 +178,14 @@ export default function SearchBox({
         spellCheck={false}
         className="h-8 min-w-0 flex-1 rounded-md border border-border/70 bg-app py-0 pl-2 pr-1 text-[12px] text-text outline-none placeholder:text-muted2 focus:border-accent/50"
       />
-      {search.busy ? (
-        <button type="button" data-testid="search-busy" aria-label={t("search.cancel")} title={t(search.busy === "image" ? "search.imageBusy" : "search.busy")}
-          onClick={search.cancel} className="mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted">
+      {byImage.busy ? (
+        <button type="button" data-testid="search-busy" aria-label={t("search.cancel")} title={t("search.imageBusy")}
+          onClick={byImage.cancel} className="mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted">
           <Spinner className="h-3.5 w-3.5" />
         </button>
       ) : text && (
         <button type="button" data-testid="search-clear" aria-label={t("gallery.clearSearch")} title={t("gallery.clearSearch")}
-          onMouseDown={(event) => event.preventDefault()} onClick={() => { search.clearError(); setQuery(""); }}
+          onMouseDown={(event) => event.preventDefault()} onClick={() => { byImage.clearError(); setQuery(""); }}
           className="mr-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted2 hover:text-text">
           <X className="h-3 w-3" />
         </button>
@@ -191,7 +194,7 @@ export default function SearchBox({
         <>
           <input type="file" hidden ref={picker} data-testid="reference-file" accept={IMAGE_TYPES} tabIndex={-1}
             onChange={(event) => {
-              if (event.target.files.length) void search.searchImage(event.target.files);
+              if (event.target.files.length) void byImage.search(event.target.files);
               event.target.value = "";
             }} />
           <button type="button" data-testid="reference-open" aria-label={t("search.byImage")} title={t("search.byImageHint")}
@@ -202,11 +205,11 @@ export default function SearchBox({
         </>
       )}
 
-      {search.error ? (
+      {byImage.error ? (
         <div role="alert" data-testid="search-error" style={{ zIndex: Z.dropdown }}
           className={cx(DROP, "motion-popover flex items-start gap-2 px-2.5 py-2")}>
-          <span className="min-w-0 flex-1">{t(search.error.kind === "image" ? `reference.${search.error.code}` : `search.${search.error.code}`)}</span>
-          <button type="button" aria-label={t("search.dismiss")} onClick={search.clearError} className="mt-0.5 shrink-0 text-muted2 hover:text-text">
+          <span className="min-w-0 flex-1">{t(`reference.${byImage.error}`)}</span>
+          <button type="button" aria-label={t("search.dismiss")} onClick={byImage.clearError} className="mt-0.5 shrink-0 text-muted2 hover:text-text">
             <X className="h-3 w-3" />
           </button>
         </div>
@@ -215,28 +218,15 @@ export default function SearchBox({
           // The box keeps the focus, and with it these rows, until a row is used.
           onMouseDown={(event) => event.preventDefault()}
           className={cx(DROP, "overflow-hidden py-1")}>
-          {offersPictures && (ready ? (
-            <button type="button" data-testid="search-pictures" onClick={submit} className={cx(ROW, "py-1.5 text-[12px] text-text")}>
-              <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-accent" />
-              <span className={LABEL}>
-                {t("search.submit")}
-                {pictures.indexed < pictures.total && (
-                  <span data-testid="search-prepared" className="text-[10.5px] tabular-nums text-muted2">
-                    {t("search.prepared", { indexed: pictures.indexed, total: pictures.total })}
-                  </span>
-                )}
-              </span>
-              <kbd className="shrink-0 text-[11px] text-muted2">⏎</kbd>
-            </button>
-          ) : (
+          {offersSetUp && (
             <button type="button" data-testid="search-set-up" onClick={() => { setClosed(true); onSetUp(); }} className={cx(ROW, "py-1.5 text-[12px] text-muted")}>
-              <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-muted2" />
+              <ScanSearch aria-hidden="true" className="h-4 w-4 shrink-0 text-muted2" />
               <span className={LABEL}>
                 {t(pictures.installed ? "search.notPrepared" : "search.notSetUp")}
                 <span className="text-accent">{t("search.setUp")}</span>
               </span>
             </button>
-          ))}
+          )}
           {names > 1 && (
             <button type="button" data-testid="search-as-list" onClick={() => { setClosed(true); onFindAsList(); }} className={cx(ROW, "py-1.5 text-[12px] text-text")}>
               <ListChecks aria-hidden="true" className="h-4 w-4 shrink-0 text-muted" />

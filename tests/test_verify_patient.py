@@ -167,6 +167,19 @@ class PatientVerifyTest(unittest.TestCase):
         self.assertEqual((get_job(self.connection, job_id) or {})["status"], "cancelled")
         self.assertEqual(self.flags(), [1, 1])
 
+    def test_a_photo_that_cannot_be_looked_for_is_not_said_to_be_missing(self) -> None:
+        """It keeps what an earlier check said of it, which Remove must not go by."""
+        paths = self.photos(2)
+        for path in paths:
+            path.unlink()
+        ids = [row[0] for row in self.connection.execute("SELECT asset_id FROM assets ORDER BY canonical_path")]
+        self.assertEqual(sorted(verify_assets(self.connection, asset_ids=ids, patient=True)["missing_ids"]), sorted(ids))
+        for state in ("offline", "unknown"):
+            answer = {str(paths[0]): ("missing", None), str(paths[1]): (state, None)}
+            with mock.patch("media_workspace.db.maintenance.verify_all", return_value=answer):
+                result = verify_assets(self.connection, asset_ids=ids, patient=True)
+            self.assertEqual((result["missing_ids"], result["offline"] + result["unchecked"], self.flags()), ([ids[0]], 1, [0, 0]), state)
+
     def test_the_missing_views_remove_checks_just_its_photos_and_waits_for_the_share(self) -> None:
         # All three flagged missing by an earlier check; the first and third
         # came back since, the second didn't. Remove checks the first two.
@@ -182,6 +195,7 @@ class PatientVerifyTest(unittest.TestCase):
             (result["checked"], result["present"], result["missing"], result["recovered"], result["unchecked"]), (2, 1, 1, 1, 0),
         )
         self.assertEqual(self.flags(), [1, 0, 0])
+        self.assertEqual(result["missing_ids"], [ids[1]])
         self.assertEqual(verify_assets(self.connection, asset_ids=[])["checked"], 0)
         args = cli._get_parser().parse_args(
             ["--catalog", str(self.catalog.root), "verify-assets", "--asset-id", ids[0], "--asset-id", ids[1], "--patient"],

@@ -11,6 +11,7 @@ from media_workspace.db import (
     init_db,
     list_assets_for_annotation,
     list_map_points,
+    search_index,
     upsert_image_asset,
     upsert_registry,
 )
@@ -163,6 +164,8 @@ class NestedCollectionTests(unittest.TestCase):
         ordered = [row["stem"] for row in browse_collection(self.connection, self.trips, include_descendants=True)]
         self.assertEqual(ordered[0], "a")
         # Search and facets still narrow inside the subtree.
+        self.connection.commit()
+        search_index.refresh(self.connection)
         self.assertEqual(self.stems(browse_collection(self.connection, self.trips, search="b.jpg", include_descendants=True)), ["b"])
 
     def test_removing_from_the_subtree_view_takes_the_photo_out_of_every_folder_under_it(self):

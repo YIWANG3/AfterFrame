@@ -7,8 +7,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from media_workspace.db import SCHEMA_VERSION, init_db, raw_pairs
+from media_workspace.db import SCHEMA_VERSION, init_db, raw_pairs, search_index
 from media_workspace.db.migrations import MIGRATIONS, MIN_SUPPORTED_SCHEMA_VERSION, SchemaMigrationError
+from media_workspace.db.smart_rules import parse_rules
 from media_workspace.discover import set_reverse_geocoder_for_tests
 
 
@@ -392,6 +393,8 @@ class VersionedUpgradeTest(unittest.TestCase):
         cases = {
             16: (self._prepare_v15_faces_and_groups, self._check_people),
             17: (self._prepare_v16_ratings, self._check_ratings),
+            18: (self._prepare_v17_words, self._check_words),
+            19: (self._prepare_v18_vectors, self._check_vectors),
         }
         self.assertEqual(set(cases), set(range(16, SCHEMA_VERSION + 1)),
                          "Register an old-catalog upgrade case for each new schema version")
@@ -428,6 +431,67 @@ class VersionedUpgradeTest(unittest.TestCase):
         row = connection.execute("SELECT app_rating, app_flag, rating_origin, flag_origin FROM assets").fetchone()
         self.assertEqual(tuple(row), (4, 0, "user", "user"))
         self.assertEqual(connection.execute("SELECT count(*) FROM catalog_sources").fetchone()[0], 0)
+
+    def _prepare_v17_words(self, connection: sqlite3.Connection) -> None:
+        connection.execute(
+            "INSERT INTO assets (asset_id, asset_type, canonical_path, stem, normalized_stem, stem_key, extension, "
+            "fingerprint, file_size, modified_time) VALUES ('image_c', 'image', '/p/c.jpg', 'c', 'c', 'c', '.jpg', 'fp', 1, '2026-01-01')"
+        )
+        connection.execute("INSERT INTO asset_tags (asset_id, tag, source) VALUES ('image_c', '京都', 'user')")
+        for (name,) in connection.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'search%'").fetchall():
+            connection.execute(f"DROP TRIGGER {name}")
+        for table in ("search_index", "search_docs", "search_dirty"):
+            connection.execute(f"DROP TABLE {table}")
+        connection.execute("DELETE FROM app_settings WHERE setting_key = 'search_index_version'")
+
+    def _check_words(self, connection: sqlite3.Connection) -> None:
+        # Opening only notes the photos; the rows are built afterwards.
+        self.assertEqual([row[0] for row in connection.execute("SELECT asset_id FROM search_dirty")], ["image_c"])
+        self.assertEqual(connection.execute("SELECT tag FROM asset_tags").fetchone()[0], "京都")
+        self.assertEqual(search_index.refresh(connection), 1)
+        self.assertEqual(connection.execute("SELECT count(*) FROM search_index WHERE search_index MATCH ?",
+                                            (search_index.term_query("京都"),)).fetchone()[0], 1)
+
+    def _prepare_v18_vectors(self, connection: sqlite3.Connection) -> None:
+        connection.execute(
+            "INSERT INTO assets (asset_id, asset_type, canonical_path, stem, normalized_stem, stem_key, extension, "
+            "fingerprint, file_size, modified_time) VALUES ('image_d', 'image', '/p/d.jpg', 'd', 'd', 'd', '.jpg', 'fp', 1, '2026-01-01'),"
+            # Relinked by hand to a file of another name, and kept the old one.
+            " ('raw_e', 'raw', '/p/DSC 9988.ARW', 'IMG_1723', 'img-1723', 'img-1723', '.dng', 'fe', 1, '2026-01-01'),"
+            " ('image_f', 'image', 'D:\\p\\É.x.JPG', 'É.x', 'as it was', '', '.jpg', 'ff', 1, '2026-01-01')"
+        )
+        connection.execute("INSERT INTO raw_metadata_cache (raw_asset_id, path, stem, normalized_stem, stem_key, file_size, modified_time, fingerprint) "
+                           "VALUES ('raw_e', '/p/DSC 9988.ARW', 'IMG_1723', 'img-1723', 'img-1723', 1, '2026-01-01', 'fe')")
+        connection.execute("DROP TABLE asset_semantic")
+        connection.execute("""CREATE TABLE asset_semantic (asset_id TEXT PRIMARY KEY REFERENCES assets(asset_id) ON DELETE CASCADE,
+            model TEXT NOT NULL, vector BLOB NOT NULL, fingerprint TEXT NOT NULL, file_size INTEGER NOT NULL, modified_time TEXT NOT NULL)""")
+        connection.execute("INSERT INTO asset_semantic VALUES ('image_d', 'old', x'00', 'fp', 1, '2026-01-01')")
+        for name, rules in (
+            ("terms", {"version": 2, "status": "all", "search": "a b", "search_mode": "terms", "filters": {}, "base": {"version": 1, "search": "c"}}),
+            ("under", {"version": 1, "status": "all", "filters": {"tag": "x"}, "base": {"version": 2, "search": "c", "search_mode": "terms"}}),
+            ("plain", {"version": 1, "status": "all", "search": "a_b", "filters": {}}),
+            ("phrase", {"version": 1, "status": "all", "search": "red  fox", "filters": {}, "base": {"version": 1, "search": "a c"}}),
+        ):
+            connection.execute("INSERT INTO collections (collection_id, name, kind, rules_json) VALUES (?, ?, 'smart', ?)", (name, name, json.dumps(rules)))
+
+    def _check_vectors(self, connection: sqlite3.Connection) -> None:
+        # Another model's vectors go. They are made again, and get ids.
+        self.assertEqual(connection.execute("SELECT count(*) FROM asset_semantic").fetchone()[0], 0)
+        # A photo is called what its file is.
+        names = {row[0]: row[1:] for row in map(tuple, connection.execute("SELECT asset_id, stem, normalized_stem, stem_key, extension FROM assets"))}
+        self.assertEqual(names, {"image_d": ("d", "d", "d", ".jpg"), "raw_e": ("DSC 9988", "dsc-9988", "dsc-9988", ".arw"), "image_f": ("É.x", "as it was", "", ".jpg")})
+        self.assertEqual(connection.execute("SELECT stem, stem_key FROM raw_metadata_cache").fetchone()[:], ("DSC 9988", "dsc-9988"))
+        for _ in range(2):
+            connection.execute("INSERT OR REPLACE INTO asset_semantic (asset_id, model, vector, fingerprint, file_size, modified_time) "
+                               "VALUES ('image_d', 'new', zeroblob(1536), 'fp', 1, '2026-01-01')")
+        self.assertEqual([row[0] for row in connection.execute("SELECT vector_id FROM asset_semantic")], [2])
+        # Smart collections keep their searches, looked up the one way there is.
+        kept = {row[0]: parse_rules(row[1]) for row in connection.execute("SELECT name, rules_json FROM collections")}
+        self.assertEqual((kept["terms"]["search"], kept["terms"]["base"]["search"]), ("a b", "c"))
+        self.assertEqual((kept["under"]["filters"], kept["under"]["base"]["search"]), ({"tag": "x"}, "c"))
+        self.assertEqual(kept["plain"]["search"], "a_b")
+        # Before search_mode the words of a search had to stand side by side.
+        self.assertEqual((kept["phrase"]["search"], kept["phrase"]["base"]["search"]), ('"red fox"', '"a c"'))
 
     def _prepare_v15_faces_and_groups(self, connection: sqlite3.Connection) -> None:
         # Pets (v16) added a subject to face rows and groups. All existing

@@ -21,7 +21,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from media_workspace.catalog import ensure_catalog
-from media_workspace.db import connect, init_db, list_image_assets, summary, upsert_image_asset, upsert_registry
+from media_workspace.db import connect, init_db, list_image_assets, search_index, summary, upsert_image_asset, upsert_registry
 from media_workspace.db import visual as db_visual
 from media_workspace.db.browse import count_image_assets, locate_image_asset
 from media_workspace.db.visual import (
@@ -345,6 +345,8 @@ class VisualJobTest(unittest.TestCase):
 
     def test_external_reference_filters_and_locates_only_the_ranked_subset(self):
         base = {"visual_ids": ["image_two", "image_one_again", "image_one"]}
+        self.connection.commit()
+        search_index.refresh(self.connection)
         rows = list_image_assets(self.connection, "all", base=base, search="one", limit=1, offset=1)
         self.assertEqual([r["asset_id"] for r in rows], ["image_one"])
         self.assertEqual(count_image_assets(self.connection, "all", base=base), 3)
