@@ -1,4 +1,4 @@
-"""Where cli.py, external/sync.py and some tests still import the job runners
+"""Where cli.py, external/sync.py and two tests still import the job runners
 from. Each job is a module of jobs/; what they share is jobs/lifecycle.py."""
 from .jobs.ai_repaint_job import run_ai_repaint_job
 from .jobs.annotation_job import run_annotation_job

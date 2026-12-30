@@ -18,7 +18,7 @@ from media_workspace import annotation, raw_decode
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import connect, create_job, init_db, list_assets_for_annotation, raw_pairs, set_catalog_path
 from media_workspace.db.assets import annotation_scope
-from media_workspace.job_runner import run_annotation_job
+from media_workspace.jobs.annotation_job import run_annotation_job
 from media_workspace.reverse_lookup import resolve_image_batch
 
 FIXTURES = Path(__file__).resolve().parents[1] / "apps" / "desktop" / "e2e" / "fixtures"
