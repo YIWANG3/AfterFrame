@@ -19,8 +19,12 @@ _OURS = ".running"  # locked for as long as the run that made the directory live
 def work_directory(data: Path, *, keep: bool = False) -> Iterator[Path]:
     """A directory of this run's own, removed at the end. Never another run's,
     and nothing that this command didn't make: all that is ever removed is a
-    directory called work-… with a lock file in it that nobody holds."""
+    directory whose mark says that it was made here as this very one, once
+    nobody holds that."""
     import fcntl
+
+    def signed(path: Path) -> str:
+        return f"npm run eval:search {path.name} {path.stat().st_ino}\n"
 
     def hold(path: Path, mode: str) -> object | None:
         held = path.open(mode)
@@ -35,12 +39,14 @@ def work_directory(data: Path, *, keep: bool = False) -> Iterator[Path]:
         mark = left / _OURS
         if left.is_symlink() or not left.is_dir() or mark.is_symlink() or not mark.is_file():
             continue
-        if held := hold(mark, "r"):
+        if mark.stat().st_size < 1000 and mark.read_bytes() == signed(left).encode() and (held := hold(mark, "r")):
             shutil.rmtree(left)
             held.close()
     work = Path(tempfile.mkdtemp(prefix="work-", dir=data))
     # Locked before it has its name, so that no other run ever finds it open.
     held = hold(work / f"{_OURS}.new", "w")
+    held.write(signed(work))
+    held.flush()
     os.rename(work / f"{_OURS}.new", work / _OURS)
     try:
         yield work

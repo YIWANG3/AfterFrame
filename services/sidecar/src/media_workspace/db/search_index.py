@@ -25,8 +25,10 @@ from collections.abc import Callable, Iterable
 from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 from ..formats import IMPORTABLE_EXTENSIONS
+from .tags import literal_like
 
 # Raise it when documents or tokenizing change: every row is then rebuilt.
 INDEX_VERSION = 2
@@ -147,6 +149,19 @@ ON_DISK = re.compile(r"//?[^/]+/|[A-Za-z]:[\\/]|\\\\")
 FILE_NAME = re.compile(rf"[^/\\\s][^/\\]*(?:{'|'.join(map(re.escape, sorted(IMPORTABLE_EXTENSIONS)))})", re.IGNORECASE)
 
 
+def on_disk(path: str, *, starts: bool = False, ends: bool = False) -> tuple[str, list[object]]:
+    """The photos with this in their path, written with either slash, in one
+    letter or a letter and its accent. A file's is also its JPEG's, which is
+    the photo in the grid where the RAW has one."""
+    path = path.replace("\\", "/")
+    ways = [literal_like(way)[starts:-1 if ends else None] for way in dict.fromkeys((unicodedata.normalize("NFC", path), unicodedata.normalize("NFD", path)))]
+    like = " OR ".join(["REPLACE(canonical_path, '\\', '/') LIKE ? ESCAPE '!'"] * len(ways))
+    photos = f"SELECT asset_id FROM assets WHERE {like}"
+    if not FILE_NAME.fullmatch(path.rpartition("/")[2]):
+        return photos, [*ways]
+    return f"{photos} UNION SELECT image_asset_id FROM image_lookup_registry WHERE raw_asset_id IN ({photos})", [*ways, *ways]
+
+
 def spaced(text: object) -> str:
     """Text as both the index and a query spell it."""
     from ..geo_resolver import simplified
@@ -200,6 +215,55 @@ def scene_words() -> dict[str, str]:
     return words | {concept["zh"]: concept["en"] for concept in concepts}
 
 
+@lru_cache(maxsize=1)
+def _everyday() -> frozenset[str]:
+    return frozenset(word.lower() for pair in scene_words().items() for word in pair)
+
+
+@lru_cache(maxsize=1024)
+def sight(name: str) -> str | None:
+    """The English name of a sight, not of a town called Sunset. Nor of an
+    everyday word: there is a Märket in the sea and an air base called 海鸥."""
+    from ..place_search import fold, load_place_names
+
+    if len(name) < 2 or name.lower() in _everyday() or (names := load_place_names()) is None:
+        return None
+    wanted = fold(name)
+    return next((place["en"] for place in names.named(name, 3)
+                 if place["en"] and place["precision_level"] == "exact" and wanted in (fold(place["en"]), fold(place["zh"] or ""))), None)
+
+
+# 东京塔 and 东京站 are of the city, and names of their own.
+KIND_OF_SIGHT = r"(?:铁?塔|(?:火?车)?站|大?桥|[港湾寺庙宫城湖山岛]|城堡|古[城镇]|老街|(?:动物|植物)?公?园|机场|博物馆|美术馆|大?教堂|神社|大学|图书馆|歌?剧院|大厦|码头|体育[场馆])"
+_CHINESE_NAME = re.compile(f"[{_CJK}·]{{2,}}")
+_IN_A_CITY = re.compile(KIND_OF_SIGHT)
+
+
+class Sight(NamedTuple):
+    english: str | None
+    city: str = ""  # of one that is on no list: the city it is named after,
+    kind: str = ""  # and what it is
+
+
+@lru_cache(maxsize=1024)
+def chinese_sight(term: str) -> Sight | None:
+    """金门大桥 is written on its photos as Golden Gate Bridge, and 巴黎塔,
+    which is on no list, as a Paris tower."""
+    from ..place_search import load_place_names
+
+    if term in scene_words() or not _CHINESE_NAME.fullmatch(term) or (names := load_place_names()) is None:
+        return None
+    if english := sight(term):
+        return Sight(english)
+    for at in range(2, len(term)):
+        if _IN_A_CITY.fullmatch(term, at):
+            city = next(iter(names.named(term[:at], 1)), None)
+            if city and city["en"] and city["precision_level"] == "locality":
+                kind = scene_words().get(term[at:])
+                return Sight(f"{city['en']} {kind}" if kind else None, term[:at], term[at:])
+    return None
+
+
 def term_query(term: str) -> str | None:
     """The FTS5 expression for one term; None when it holds no word at all."""
     whole = _anywhere(term)
@@ -210,6 +274,11 @@ def term_query(term: str) -> str | None:
         ways = [f"{_ONE_CHARACTER} : {whole}", f'"{spaced(term).strip()}{_ALONE_MARK}"']
     if english := scene_words().get(term):  # tags and captions are often in English: 灯笼, a lantern
         ways.append(f"{{tag caption}} : {_phrase(english)}")
+    elif named := chinese_sight(term):
+        if named.english:  # a folder or a collection called that may hold anything
+            ways.append(f"{{tag place caption}} : {_phrase(named.english)}")
+        if named.city:  # a tower in Paris
+            ways.append(f"({_anywhere(named.city)} AND {term_query(named.kind)})")
     if date := _WRITTEN_DATE.fullmatch(term):
         ways.append(f"taken : {_phrase('-'.join(part.zfill(2) for part in date.groups() if part))}")
     elif _DATE.search(term):  # one date, not a number and a word
@@ -222,12 +291,6 @@ def term_query(term: str) -> str | None:
             ways.append(f"gear : {_as_named(_phrase(apart) or '')}")
     ways = list(dict.fromkeys(ways))
     return f"({' OR '.join(ways)})" if len(ways) > 1 else whole
-
-
-def english_query(name: str) -> str:
-    """What is written about a photo in English, whatever it is asked in. A
-    folder or a collection called that may hold anything."""
-    return f"{{tag place caption}} : {_phrase(name)}"
 
 
 @lru_cache(maxsize=256)

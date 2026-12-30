@@ -86,6 +86,10 @@ class PlaceNames:
             at = names.find(pattern, end)
         return found
 
+    def named(self, name: str, limit: int) -> list[dict[str, Any]]:
+        """Places by that very name, most notable first."""
+        return self._scan(f"{_SEP}{fold(name)}{_SEP}".encode(), limit, set())
+
     def search(self, query: str, limit: int) -> list[dict[str, Any]]:
         """Places by that very name, then whose name starts with it, then with
         a word that does, then with it anywhere; each most notable first."""

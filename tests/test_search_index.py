@@ -174,6 +174,21 @@ class SearchWordsTest(SearchTestCase):
             r"\\nas\portrait\5星": {"nas"}, "//nas/portrait/": {"nas"}, "/photos/home/": {"cat"}, "/Old/photos/home/": {"copy"}, "/photos/Café/": {"accent"},
         })
 
+    def test_a_file_is_found_by_its_whole_path(self) -> None:
+        """disk_names.json is also what the box is tested with, which looks
+        up a list of files in another way (utils/pickList.js)."""
+        names = json.loads((Path(__file__).parent / "disk_names.json").read_text(encoding="utf-8"))["one"]
+        for number, name in enumerate(names):
+            path = name if "/" in name or "\\" in name else f"/one/{name}"
+            self.add_photo(f"it{number}", path, {})
+            self.add_photo(f"copy{number}", f"{path}.bak.jpg", {})
+        self.db.commit()
+        search_index.refresh(self.db)
+        for number, name in enumerate(names):
+            self.assertFinds({f'"{name}"': {f"it{number}"}})
+            if "/" in name or "\\" in name:  # typed on: the start of the other one's
+                self.assertFinds({f'"{name}.b"': {f"copy{number}"}})
+
     def test_a_word_is_a_word(self) -> None:
         # "cat" is neither Cathedral nor location; 京都 is not 东京都.
         self.assertFinds({"cat": {"cat"}, "cats": {"cat"}, "京都": {"church"}, "东京": {"tower"}, "東京": {"tower"}})

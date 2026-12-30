@@ -1,6 +1,7 @@
 """What the search box reads out of a text (search_query.py)."""
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -81,8 +82,20 @@ class SearchQueryTests(unittest.TestCase):
             with self.subTest(text):
                 query = asked(text)
                 self.assertEqual((query.words, query.scene, [condition.kind for condition in query.conditions]), (words, scene, kinds))
+        self.assertEqual([asked(text).files for text in ('"IMG 1.jpg" 五星', '“/photos/2025/” 猫 "日落"', '"7153" IMG_1.jpg')], [("IMG 1.jpg",), ("/photos/2025/",), ()])
         self.assertEqual(asked('去年 "猫"').english, "cat")
         self.assertEqual(asked("\ue000 猫").words, "猫")
+
+    def test_a_file_that_is_there_is_no_sentence(self):
+        names = replace(NAMES, is_file=lambda name: name == "2025年 My cat.jpg")
+        for text, words, kinds in (("2025年 My cat.jpg", '"2025年 My cat.jpg"', []), ("2025年 My dog.jpg", "dog.jpg", ["date"])):
+            with self.subTest(text):
+                query = asked(text, names)
+                self.assertEqual((query.words, [condition.kind for condition in query.conditions]), (words, kinds))
+
+    def test_a_sight_named_after_its_city_stays_one_name(self):
+        names = replace(NAMES, sight=lambda _text: None)
+        self.assertEqual([asked(text, names).words for text in ("巴黎塔", "巴黎塔的日落", "巴黎的塔", "日本塔")], ["巴黎塔", "巴黎塔 日落", "巴黎 塔", "日本 塔"])
 
     def test_dates_are_calendar_days(self):
         for text, first, last in (

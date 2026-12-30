@@ -68,14 +68,13 @@ class Library:
         # Whose notes say what is to be seen; one the picture search has no
         # vector of, or only one of the file as it was, is no fault of it.
         try:
-            pictured = {row[0] for row in db.execute("""
-                SELECT asset_id FROM asset_semantic s JOIN assets a USING (asset_id)
-                WHERE s.fingerprint = a.fingerprint AND s.file_size = a.file_size AND s.modified_time = a.modified_time""")}
+            self._seen_by = dict(db.execute("""
+                SELECT asset_id, s.model FROM asset_semantic s JOIN assets a USING (asset_id)
+                WHERE s.fingerprint = a.fingerprint AND s.file_size = a.file_size AND s.modified_time = a.modified_time"""))
         except sqlite3.OperationalError:  # an older catalog
-            pictured = set()
-        noted = {number for number, row in enumerate(rows) if row[11]}
-        self.annotated = {number for number in noted if rows[number][0] in pictured}
-        self.unpictured = len(noted) - len(self.annotated)
+            self._seen_by = {}
+        self._noted = {row[0] for row in rows if row[11]}
+        self.judge({*self._seen_by.values()})
         self.models: dict[str, set[int]] = defaultdict(set)
         self.lenses: dict[str, set[int]] = defaultdict(set)
         self.makes: dict[str, set[int]] = defaultdict(set)
@@ -110,6 +109,12 @@ class Library:
                   place.get(number, ""), row[10] or "")
             for number, row in enumerate(rows)
         ]
+
+    def judge(self, models: set[str]) -> None:
+        """What is right is said of photos with notes that every version can
+        compare: each reads the vectors of its own model alone."""
+        self.annotated = {self.index[asset_id] for asset_id in self._noted if models and models <= {self._seen_by.get(asset_id)}}
+        self.unpictured = len(self._noted) - len(self.annotated)
 
     def _groups(self, db: sqlite3.Connection, sql: str) -> dict[str, set[int]]:
         found: dict[str, set[int]] = defaultdict(set)

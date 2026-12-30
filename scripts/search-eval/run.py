@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from copies import digest, digest_of, half_of, leave_the_pictures, take_notes_off, work_directory  # noqa: E402
-from evaluate import evaluate, load_run, pack, save_run, table  # noqa: E402
+from evaluate import evaluate, last_run, load_run, pack, save_run, table  # noqa: E402
 from library import Library  # noqa: E402
 from questions import BOX_KEYS, VISUAL_KEYS, Maker, hand_questions, others, visual_questions  # noqa: E402
 from serve import Labels, make_server, serve  # noqa: E402
@@ -134,6 +134,11 @@ class Version:
             found = pool.map(lambda part: self.ask("whole", copy, part[0], queries=part[1], **job), enumerate(parts))
             return {query: answer for part, answers in zip(parts, found, strict=True) for query, answer in zip(part, answers, strict=True)}
 
+    def by_words(self, copy: str, queries: list[str]) -> dict:
+        """What it finds without the pictures, by query."""
+        queries = list(dict.fromkeys(queries))
+        return dict(zip(queries, self.ask("text", copy, queries=queries), strict=True)) if queries else {}
+
 
 def written(path: Path) -> list:
     """What somebody wrote for the evaluation, if they did."""
@@ -216,6 +221,7 @@ def bench(options: argparse.Namespace, work: Path, say: Callable[[str], None]) -
         for about, future in zip(abouts, opened, strict=True):
             about["prepared"] = future.result()
 
+        library.judge({about["prepared"]["model"] for about in abouts})
         # Without the model, or a vector, nothing is ever found: no right answer.
         for name, about in zip(names, abouts, strict=True):
             state = about["prepared"]
@@ -225,11 +231,13 @@ def bench(options: argparse.Namespace, work: Path, say: Callable[[str], None]) -
                 why = f"{name}认不出 {options.model} 里的模型（文件不全，或不是它要的版本）"
             elif not why and state["pictures"] != "used":
                 why = "图库里没有它的画面索引。先在 App 里建好"
+        if not why and not library.annotated:
+            why = "没有一张有说明的照片，是各版用的模型都有画面向量的"
         if why:
             remarks.append(f"没有算画面和搜索框的分：{why}。")
         if library.unpictured:
             share = 100 * library.unpictured / (library.unpictured + len(library.annotated))
-            remarks.append(f"有说明的照片里，{library.unpictured} 张（{share:.1f}%）没有画面向量，或向量是文件改动前的。它们不参加画面和搜索框的判分。")
+            remarks.append(f"有说明的照片里，{library.unpictured} 张（{share:.1f}%）没有画面向量，或向量是文件改动前的、别的模型的。它们不参加画面和搜索框的判分。")
 
         bare = half_of(library.photos[number].asset_id for number in library.annotated)
         if not why:
@@ -278,6 +286,7 @@ def run(options: argparse.Namespace, data: Path) -> dict:
             say(f"完整搜索框：{len({*visual})} 个描述只看画面，{len({*box})} 个词和画面都看，{len(own)} 个手写的（{about['name']}）")
             for kind, copy, queries in (("visual", "bare", visual), ("box", "half", box), ("hand", "full", own)):
                 about[kind] = version.answers(copy, queries) if ready.pictures else {}
+            about["words"] = version.by_words("half", box)
             if own and not ready.pictures:
                 about["hand"] = {query: found if isinstance(found, dict) else {"photos": found, "strong": len(found)}
                                  for query, found in zip(own, version.ask("text", part=1, queries=own), strict=True)}
@@ -292,7 +301,7 @@ def run(options: argparse.Namespace, data: Path) -> dict:
         for version, about in zip(versions, described, strict=True):
             if source_digest(version.checkout) != about["digest"]:
                 remarks.append(f"评测期间{about['name']}的代码被改过，这次的结果可能混了两份代码。")
-            answers = [answer for kind in ("text", "hand", "visual", "box") for answer in about[kind].values() if isinstance(answer, dict)]
+            answers = [answer for kind in ("text", "hand", "visual", "box", "words") for answer in about[kind].values() if isinstance(answer, dict)]
             if errors := [answer["error"] for answer in answers if "error" in answer]:
                 remarks.append(f"{about['name']}有 {len(errors)} 个查询报错，按没找到算。第一个：{errors[0]}")
             if unseen := sum(answer.get("pictures") == "unused" for kind in ("visual", "box") for answer in about[kind].values()):
@@ -304,7 +313,7 @@ def run(options: argparse.Namespace, data: Path) -> dict:
             "notes": sorted(library.annotated), "bare": sorted(ready.bare), "questions": packed, "timed": timed, "versions": described,
             "from": {"questions": digest_of(packed), "model": ready.model, "evaluation": digest(HERE, [*HERE.glob("*.py"), *HERE.glob("*.json")])},
         }
-        save_run(data / "runs" / f"{result['made'].replace(':', '')}.json.gz", result)
+        save_run(data / "runs", result)
         say("完成")
         return result
 
@@ -355,10 +364,10 @@ def main() -> int:
         data = data_directory(arguments.data)
         labels = Labels(data / "labels.json")
         if arguments.report:
-            saved = sorted((data / "runs").glob("*.json.gz"))
+            saved = last_run(data / "runs")
             if not saved:
                 raise Problem("还没有跑过评测。先运行 npm run eval:search。")
-            result = load_run(saved[-1])
+            result = load_run(saved)
         else:
             result = run(settings(data, arguments), data)
         scored = evaluate(result, labels.load())

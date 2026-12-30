@@ -287,6 +287,12 @@ class FindTests(unittest.TestCase):
         add_collection_items(self.db, self.db.execute("SELECT collection_id FROM collections").fetchone()[0], ["street"])
         self.assertEqual(self.find("东京塔 7153")["ids"], ["IMG_07153"])
         self.assertEqual(self.find("东京塔")["ids"], ["IMG_07153"])
+        # A tower in Tokyo is one too, by whatever words it is both.
+        self.photo("antenna", at=(35.65, 139.70), tags=["tower"])
+        self.photo("elsewhere", tags=["tower"])
+        self.db.execute("UPDATE asset_locations SET city_en = 'Tokyo', city_zh = '东京都'")
+        self.db.commit()
+        self.assertCountEqual(self.find("东京塔")["ids"], ["IMG_07153", "antenna"])
 
     def test_a_translated_word_is_a_word(self):
         self.installed.return_value = False
@@ -309,6 +315,76 @@ class FindTests(unittest.TestCase):
         for text in ("2025年 四星 猫", '2025年 四星 "猫"', "2025年 四星 “猫”", '"猫" 四星 2025年'):
             self.assertEqual(self.find(text)["ids"], ["wanted"], text)
         self.assertEqual(self.find('"2025年 四星" 猫')["ids"], ["other"])
+
+    def test_a_file_in_quotation_marks_is_asked_for_whatever_else_shows_it(self):
+        self.photo("IMG_07153", caption="a cat", seen={"cat": 0.12})
+        self.photo("IMG_8888", tags=["cat"], seen={"cat": 0.15})
+        self.photo("IMG_9999", seen={"cat": 0.06})
+        for text in ("7153 cat", '"7153" cat', "IMG_07153.jpg cat", '"IMG_07153.jpg" cat', "cat “IMG_07153.jpg”", '"/photos/IMG_07153.jpg" cat', 'cat "/photos/IMG_07153.jpg"'):
+            with self.subTest(text):
+                answer = self.find(text)
+                found = Found.read(json.dumps(answer))
+                self.assertEqual((answer["ids"], answer["weaker"], self.shown(answer)), (["IMG_07153"], [], ["IMG_07153"]))
+                self.assertEqual(count_image_assets(self.db, "all", search=found), 1)
+                self.assertIsNone(locate_image_asset(self.db, "IMG_8888", search=found, sort="relevance"))
+        self.assertEqual(self.find('"/photos/IMG_07154.jpg" cat')["ids"], [])
+        # A folder's name leaves what is in it, and any other words are only
+        # kept from being read as conditions: the pictures are asked too.
+        self.assertEqual((self.find('"/photos/" cat')["ids"], self.find('"/photos/" cat')["weaker"]), (["IMG_8888", "IMG_07153"], ["IMG_9999"]))
+        self.photo("only-seen", seen={"cat": 0.13})
+        self.assertIn("only-seen", self.find('"cat"')["ids"])
+
+    def test_a_file_is_looked_up_by_all_of_its_name(self):
+        """My is no word to look for, but it is a part of that name."""
+        self.photo("My Photo")
+        self.photo("My-Photo")
+        self.assertEqual(self.find("My Photo.jpg")["ids"], ["My Photo"])
+        self.assertEqual(self.find("my photo.JPG")["ids"], ["My Photo"])
+        # No file is called that: words, that end in one's name.
+        self.assertEqual(self.find("a photo of My-Photo.jpg")["ids"], ["My-Photo"])
+
+    def test_a_saved_search_finds_what_the_search_did(self):
+        """A smart collection keeps the words, not the answer."""
+        self.installed.return_value = False
+        self.photo("IMG_07153", caption="the Golden Gate Bridge")
+        self.photo("IMG_8888", caption="Golden Gate Bridge, a Paris tower")
+        self.photo("other", caption="a gate, a bridge")
+        for text, ids in (("金门大桥", ["IMG_07153", "IMG_8888"]), ("7153 金门大桥", ["IMG_07153"]), ("金门大桥 7153", ["IMG_07153"]), ("巴黎塔 金门大桥", ["IMG_8888"]),
+                          ("金门大桥的照片", ["IMG_07153", "IMG_8888"]), ("金门大桥 9234", [])):
+            with self.subTest(text):
+                answer = self.find(text)
+                saved = {"status": "all", "search": answer["words"], "filters": {}}
+                self.assertEqual((answer["ids"], answer["alike"]), (ids, []))
+                self.assertCountEqual([row["asset_id"] for row in list_image_assets(self.db, "all", base=saved)], ids)
+                self.assertEqual(count_image_assets(self.db, "all", base=saved), len(ids))
+        self.db.execute("UPDATE assets SET user_description = NULL WHERE asset_id = 'IMG_07153'")
+        self.db.commit()
+        search_index.refresh(self.db)
+        saved = {"status": "all", "search": "金门大桥", "filters": {}}
+        self.assertEqual([row["asset_id"] for row in list_image_assets(self.db, "all", base=saved)], ["IMG_8888"])
+
+    def test_every_word_has_to_be_there_however_many(self):
+        self.installed.return_value = False
+        words = "ocean blue kite hill train snow lamp river stone field cloud road"
+        self.photo("IMG_07153", caption=f"Golden Gate Bridge {words}")
+        self.photo("IMG_8888", caption=f"Golden Gate Bridge {words}")
+        for text, ids in ((f"7153 {words}", ["IMG_07153"]), (f"{words} 7153", ["IMG_07153"]), (f"金门大桥 {words} 7153", ["IMG_07153"]), (f"金门大桥 {words} 9234", []),
+                          (f"金门大桥 {words} IMG_8888.jpg", ["IMG_8888"]), (f"{words} {words} /photos/IMG_8", ["IMG_8888"]), (f"{words} lemon", [])):
+            with self.subTest(text):
+                self.assertEqual(self.find(text)["ids"], ids)
+
+    def test_a_full_stop_is_nothing_to_look_for(self):
+        self.installed.return_value = False
+        self.photo("a", caption="Cats & dogs. A skyline in Kyoto, Japan.")
+        self.photo("wow!", caption="cats")
+        self.db.execute("INSERT INTO asset_locations (asset_id, latitude, longitude, min_latitude, max_latitude, min_longitude, max_longitude, source, country_code, city_en, city_zh) "
+                        "VALUES ('a', 0, 0, 0, 0, 0, 0, 'exif', 'JP', 'Kyoto', '京都')")
+        self.db.commit()
+        for text in ("a skyline in Kyoto.", "Skyline in Kyoto , Japan .", "cats & dogs", "dogs, cats", "cats + dogs!"):
+            with self.subTest(text):
+                self.assertEqual(self.find(text)["ids"], ["a"])
+        self.assertEqual(len(list_image_assets(self.db, "all", search="cats & dogs")), 1)  # nor in a saved search, or one over MCP
+        self.assertEqual(self.find("!")["ids"], ["wow!"])  # by itself it can only be a name's
 
     def test_vectors_follow_the_library(self):
         self.photo("a", seen={"cat": 0.13})

@@ -118,6 +118,33 @@ test("a search saves as words, and a saved one finds what the box finds, also wh
   await shown("001-red");
 });
 
+test("a sight is found by its Chinese name where the photo says it in English, also once that is saved", async () => {
+  const db = path.join(ctx.catalogDir, "catalog.sqlite3");
+  sqlite(db, "UPDATE assets SET user_description = 'The Golden Gate Bridge at dusk' WHERE stem = '004-green'");
+  await ctx.window.getByRole("button", { name: /^All Assets/ }).click();
+  await search().fill("金门大桥");
+  await shown("004-green");
+  await ctx.window.getByRole("button", { name: "Save as smart collection" }).click();
+  const name = ctx.window.locator("[data-smart-name-input] input");
+  await name.fill("The bridge");
+  await name.press("Enter");
+  await expect(smart("The bridge")).toHaveClass(/bg-selected/);
+  await expect(smart("The bridge")).toContainText("1");
+  await shown("004-green");
+
+  // Saved right after the last key: what the box says, not what it said before.
+  await smart("The bridge").click({ button: "right" });
+  await ctx.window.locator("[data-menu-item='edit-rules']").click();
+  await expect(search()).toHaveValue("金门大桥");
+  await search().fill("京都");
+  await shown("001-red", "002-orange");
+  await search().fill("DSC00012");
+  await ctx.window.locator("[data-filter-actions]").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(ctx.window.locator("[data-smart-editing]")).toHaveCount(0);
+  await shown("002-orange");
+  expect(JSON.parse(sqlite(db, "SELECT rules_json FROM collections WHERE name = 'The bridge'")).search).toBe("DSC00012");
+});
+
 test("quotation marks keep what is between them, and what is next to them still says when and how good", async () => {
   await ctx.window.getByRole("button", { name: /^All Assets/ }).click();
   const conditions = ctx.window.locator("[data-search-condition]");

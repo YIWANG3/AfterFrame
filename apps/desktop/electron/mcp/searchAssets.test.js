@@ -7,7 +7,7 @@ function tools(answer, { catalog = () => "A", browseImages } = {}) {
   const requests = [];
   const questions = [];
   const commands = {
-    find: async (question) => { questions.push(question); return { words: "", conditions: [], filters: [], also: [], ids: [], alike: [], weaker: [], pictures: "used", partial: false, ...answer }; },
+    find: async (question) => { questions.push(question); return { words: "", conditions: [], filters: [], ids: [], alike: [], weaker: [], pictures: "used", partial: false, ...answer }; },
     browseImages: async (args) => { requests.push(args); return browseImages ? browseImages() : []; },
     verifyAssets: async () => {},
   };

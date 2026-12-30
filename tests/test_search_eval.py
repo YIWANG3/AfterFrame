@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
+import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -16,8 +19,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "search-eval"))
 
+import copies  # noqa: E402
 from copies import digest, half_of, leave_the_pictures, take_notes_off, work_directory  # noqa: E402
-from evaluate import _score, evaluate, load_run, pack, save_run, table  # noqa: E402
+from evaluate import _score, evaluate, last_run, load_run, only_seen, pack, save_run, table  # noqa: E402
 from library import Library  # noqa: E402
 from questions import (  # noqa: E402
     BOX_KEYS,
@@ -30,9 +34,11 @@ from questions import (  # noqa: E402
     others,
     visual_questions,
 )
+from run import Problem  # noqa: E402
 from score import Score, change, first_page, gained, percentile, score_absent, score_original, score_text, score_visual  # noqa: E402
 from serve import Labels, make_server, preview_file  # noqa: E402
 from snapshot import snapshot  # noqa: E402
+from sweep import numbers, read  # noqa: E402
 from words import kin, plain, root, split_model, tokens  # noqa: E402
 
 from media_workspace.db import connect, init_db  # noqa: E402
@@ -156,7 +162,18 @@ class ScoreTests(unittest.TestCase):
         late = score_visual([*range(100, 195), 1], 96, {1}, {1}, {1})
         self.assertEqual((late.recall, late.precision, late.first, late.rank, late.known), (1.0, 1.0, 0.0, 1 / 96, 0.0))
         self.assertEqual(late.total, 0.5)
-        self.assertEqual(score_text([1], set(), set(), judged={1}).total, 0.0)  # marked wrong
+        # One in twenty is known, and right. Whether the others are, nobody says: with
+        # every one of them marked wrong the same answer is worth less, not more.
+        self.assertEqual(score_visual(range(20), 20, {0}, {0}, {0}).total, 1.0)
+        self.assertLess(score_visual(range(20), 20, {0}, {0}, set(range(20))).total, 0.6)
+
+    def test_marks_that_only_say_what_is_wrong_are_no_score(self):
+        for found in ([], [1], [2, 3, 4]):
+            self.assertIsNone(score_text(found, set(), set(), judged={1}).total, found)
+            self.assertIsNone(score_visual(found, len(found), set(), set(), {1}).total, found)
+        self.assertEqual((score_text([1], set(), set(), judged={1}).precision, score_text([2], set(), set(), judged={1}).precision), (0.0, None))
+        self.assertIsNone(score_original([1], 1, set()).total)
+        self.assertIsNone(_score(Question("hand", "cat", judged={1}), {"error": "broken"})[0].total)
 
     def test_the_picture_search(self):
         found = [1, 2, 9, 5]
@@ -183,11 +200,17 @@ class ScoreTests(unittest.TestCase):
         def scores(*totals):
             return [Score(None, None, None, total, 0) for total in totals]
 
-        self.assertEqual(gained(scores(0.25, 0.5, None), scores(0.5, 0.75, 1.0)), (0.25, 0.0))  # by the same, each time
-        middle, sure = gained(scores(0.0, 1.0, 0.0, 1.0), scores(1.0, 0.0, 1.0, 0.9))
+        self.assertEqual(gained((scores(0.25, 0.5, None), scores(0.5, 0.75, 1.0))), (0.25, 0.0))  # by the same, each time
+        middle, sure = gained((scores(0.0, 1.0, 0.0, 1.0), scores(1.0, 0.0, 1.0, 0.9)))
         self.assertAlmostEqual(middle, 0.225)
         self.assertGreater(sure, middle)
-        self.assertIsNone(gained(scores(0.5), scores(0.6)))
+        self.assertIsNone(gained((scores(0.5), scores(0.6))))
+        # The difference between two averages in which each category counts the
+        # same: not the other way round because one of them has more questions.
+        many, few = (scores(*[0.5] * 10), scores(*[0.6] * 10)), (scores(0.5, 0.5), scores(0.3, 0.3))
+        self.assertAlmostEqual(gained(many, few)[0], -0.05)
+        self.assertAlmostEqual(gained(many, few, (scores(None), scores(None)))[0], -0.05)
+        self.assertIsNone(gained(many, (scores(0.5), scores(0.6))))
 
     def test_percentiles(self):
         self.assertEqual((percentile(range(1, 101), 0.5), percentile(range(1, 101), 0.95), percentile([7], 0.95), percentile([], 0.5)), (50, 95, 7, None))
@@ -200,10 +223,14 @@ class WorkDirectoryTests(unittest.TestCase):
 
     def test_nothing_it_did_not_make_is_removed(self):
         others = [self.data / name for name in ("work", "work-notes", "work-empty", "kept-one", "runs")]
+        others.append(self.data / "work-personal")
         for directory in others:
             directory.mkdir()
             if directory.name != "work-empty":
                 (directory / "notes.txt").write_text("mine")
+        # Somebody's own, whatever is in it: an empty one, or the mark of another directory.
+        (self.data / "work-personal" / ".running").write_text("a job of mine")
+        (self.data / "work-notes" / ".running").touch()
         elsewhere = self.data / "elsewhere"
         elsewhere.mkdir()
         (elsewhere / ".running").touch()
@@ -217,11 +244,14 @@ class WorkDirectoryTests(unittest.TestCase):
         self.assertEqual((self.data / "work-notes" / "notes.txt").read_text(), "mine")
 
     def test_runs_at_once_and_runs_that_were_killed(self):
-        dead = self.data / "work-dead"
-        dead.mkdir()
-        (dead / ".running").touch()  # held by nobody
+        killed = "import os, sys; from pathlib import Path; from copies import work_directory\nwith work_directory(Path(sys.argv[1])) as work: print(work.name, flush=True); os._exit(9)"
+        dead = self.data / subprocess.run([sys.executable, "-c", killed, str(self.data)], capture_output=True, text=True, cwd=Path(copies.__file__).parent).stdout.strip()
+        self.assertTrue((dead / ".running").is_file())  # held by nobody
+        shutil.copytree(dead, self.data / "work-copy")
+        shutil.copytree(dead, self.data / "elsewhere" / dead.name)
         with work_directory(self.data) as one:
             self.assertFalse(dead.exists())
+            self.assertTrue((self.data / "work-copy" / ".running").exists() and (self.data / "elsewhere" / dead.name).exists())
             (one / "copy").touch()
             with work_directory(self.data) as other:
                 self.assertNotEqual(one, other)
@@ -235,6 +265,31 @@ class WorkDirectoryTests(unittest.TestCase):
         with work_directory(self.data):
             pass
         self.assertTrue((kept / "copy").exists())
+
+    def test_two_runs_of_one_second_are_two(self):
+        made = {"made": "2026-01-01T20:00:00"}
+        paths = [save_run(self.data / "runs", made | {"number": number}) for number in range(3)]
+        self.assertEqual([load_run(path)["number"] for path in paths], [0, 1, 2])
+        self.assertEqual({*(self.data / "runs").iterdir()}, {*paths})  # nothing half written is left
+        for number, path in enumerate(paths):
+            os.utime(path, (number, number))
+        self.assertEqual(last_run(self.data / "runs"), paths[2])
+        with self.assertRaises(TypeError):
+            save_run(self.data / "runs", made | {"number": object()})
+        self.assertEqual(len([*(self.data / "runs").iterdir()]), 3)
+        self.assertIsNone(last_run(self.data))
+
+    def test_numbers_to_try(self):
+        find = self.data / "find.py"
+        find.write_text("import x\n_NEAREST = 5  # photos\n_SURE = 0.65\n_FAR = (0.0, False)\n_NAME = 'x'\n\ndef f():\n    _IN = 1\n")
+        own = numbers(find)
+        self.assertEqual(own, {"_NEAREST": 5, "_SURE": 0.65})
+        found = read("_NEAREST=3 _SURE=1", own)
+        self.assertEqual((found, type(found["_NEAREST"]), type(found["_SURE"])), ({"_NEAREST": 3, "_SURE": 1.0}, int, float))
+        self.assertEqual(read("", own), {})
+        for wrong in ("_NEAREST=2.5", "_NEAREST=0", "_NEAREST=-1", "_SURE=nan", "_SURE=inf", "_SURE=-0.1", "_SURE", "_SURE=", "_SURE=x", "_SURRE=0.6", "_FAR=1", "=1"):
+            with self.assertRaises(Problem, msg=wrong):
+                read(wrong, own)
 
     def test_a_digest_is_of_what_is_in_the_files(self):
         for name in ("a.py", "b.json"):
@@ -379,6 +434,7 @@ class LibraryTests(unittest.TestCase):
                 self.assertEqual({library.photos[number].asset_id for number in question.must}, {f"z-{number}" for number in range(8, 16)})
             joined = [question for question in questions if question.category == "box-with"]
             self.assertTrue(joined)
+            self.assertEqual(len({question.text for question in joined}), len(joined))
             for question in joined:
                 self.assertTrue(question.must)
                 self.assertTrue(question.must <= question.right <= library.annotated)
@@ -418,7 +474,21 @@ class LibraryTests(unittest.TestCase):
                 db.execute("UPDATE assets SET fingerprint = 'changed' WHERE asset_id = 'c-church'")
                 db.commit()
             library = Library(path)
-            self.assertEqual(({library.photos[number].asset_id for number in library.annotated}, library.unpictured), ({"a-bridge", "d-tower"}, 2))
+            def judged():
+                return {library.photos[number].asset_id for number in library.annotated}
+
+            self.assertEqual((judged(), library.unpictured), ({"a-bridge", "d-tower"}, 2))
+            library.judge({"m"})
+            self.assertEqual((judged(), library.unpictured), ({"a-bridge", "d-tower"}, 2))
+            # A version reads the vectors of its own model alone, however many of the others work.
+            with closing(connect(path)) as db:
+                db.execute("UPDATE asset_semantic SET model = 'retired' WHERE asset_id = 'a-bridge'")
+                db.commit()
+            library = Library(path)
+            library.judge({"m"})
+            self.assertEqual((judged(), library.unpictured), ({"d-tower"}, 3))
+            library.judge({"m", "retired"})  # nothing that both versions can compare
+            self.assertEqual((judged(), library.unpictured), (set(), 4))
 
     def test_no_notes_are_no_notes(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -440,11 +510,30 @@ class LibraryTests(unittest.TestCase):
                      self.library)
         self.assertEqual((known.must, known.right, known.judged), ({index["a-bridge"]}, {index["a-bridge"]}, None))
         self.assertEqual((by_hand[0].must, by_hand[0].judged), ({index["a-bridge"]}, {index["a-bridge"], index["b-cat"]}))
+        # What the library was said not to have, and has: how much of it nobody knows, so it
+        # is no question any more, of the words or of the pictures.
+        there = [Question(category, "cat", nothing=True) for category in ("none", "absent", "box-absent")]
+        apply_labels(there, {question.key: {"b-cat": True} for question in there}, self.library)
+        for question in there:
+            answer = [index["b-cat"]] if question.category == "none" else {"photos": [index["b-cat"]], "strong": 1}
+            self.assertIsNone(_score(question, answer)[0].total, question.category)
+            self.assertFalse(question.nothing)
+        # Somebody only looked at what was found, and there is nothing of it: that stays the answer.
+        nothing = Question("absent", "cat", nothing=True)
+        apply_labels([nothing], {"absent:cat": {"b-cat": False}}, self.library)
+        self.assertEqual([_score(nothing, {"photos": [index["b-cat"]], "strong": strong})[0].total for strong in (0, 1)], [1.0, 0.0])
         # The same word asked of the tags and of the pictures: two questions,
         # and marks for the one say nothing about the other.
         tag, scene = Question("tag", "night", {1}, {1}), Question("scene", "night", {1}, {1})
         apply_labels([tag, scene], {"scene:night": {"d-tower": False}}, self.library)
         self.assertEqual((tag.must, index["d-tower"] in scene.right), ({1}, False))
+
+    def test_what_only_the_pictures_can_find(self):
+        """Without its notes a photo still has a person, a place, a date and a
+        camera: what the words find by those is not the pictures' doing."""
+        question = Question("box-with", "2025 cat", {1, 2}, {1, 2, 3, 4}, judged={1, 2, 3, 4})
+        self.assertEqual(only_seen(question, {2, 3, 4, 5}, [[3, -1], [], {"error": "broken"}]), {2, 4})
+        self.assertEqual(only_seen(question, {2, 3, 4, 5}, []), {2, 3, 4})
 
     def test_a_run_is_scored_again_with_marks(self):
         tower, bridge, cat = (self.library.index[name] for name in ("d-tower", "a-bridge", "b-cat"))
@@ -459,8 +548,7 @@ class LibraryTests(unittest.TestCase):
             "versions": [{**version, "text": {"night": []}, "hand": {"foggy bridge": {"photos": [], "strong": 0}}, "box": {}, "visual": {"foggy bridge": found}, "times": [40.0]},
                          {**version, "name": "新版", "text": {"night": [tower]}, "hand": {"foggy bridge": {"error": "broken"}}, "box": {}, "visual": {"foggy bridge": found}, "times": [2.0]}],
         }
-        path = Path(self.folder.name) / "run.json.gz"
-        save_run(path, run)
+        path = save_run(Path(self.folder.name) / "runs", run)
         result = evaluate(load_run(path), {})
         by_category = {category["key"]: category for category in result["categories"]}
         self.assertEqual([version["total"] for version in by_category["tag"]["versions"]], [0.0, 1.0])

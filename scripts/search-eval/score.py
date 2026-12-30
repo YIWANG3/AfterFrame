@@ -20,11 +20,12 @@ class Score:
     there is nothing to say. `total` sums it up.
 
     With the pictures also `hidden`: the share of the right photos that is
-    only among the weaker matches; `unnoted`: of the ones whose notes the
-    search did not have, the share that is shown; `known`: the share of the
-    first 20 that anything is known about. A photo nothing is known about
-    keeps its place and counts for nothing, so `first`, `rank` and `total` are
-    the least the answer is worth, and `known` says how much may be missing."""
+    only among the weaker matches; `unnoted`: of the ones that only their look
+    can find, the share that is shown; `known`: the share of the first 20 that
+    anything is known about. A photo nothing is known about keeps its place
+    and is neither right nor wrong. Were it known, `total` could be more (it is
+    right) or less (it is wrong, or one of many right ones that were missed):
+    `known` says how much of the answer was judged at all."""
 
     recall: float | None
     precision: float | None
@@ -71,8 +72,8 @@ def score_text(found: Sequence[int], must: set[int], right: set[int], *, nothing
     if judged is not None and not judged:
         return Score(None, None, None, None, count)
     told = found if judged is None else [photo for photo in found if photo in judged]
-    if judged is not None and not must:  # marked, and every one of them wrong
-        return Score(None, 0.0 if told else None, None, 0.0 if told else 1.0, count)
+    if judged is not None and not must:  # marked, and every one of them wrong: what is right, nobody said
+        return Score(None, 0.0 if told else None, None, None, count)
     recall = len(must.intersection(found)) / len(must) if must else None
     precision = sum(photo in right for photo in told) / len(told) if told else None
     first = first_page(found, must, right)
@@ -87,7 +88,7 @@ def score_visual(found: Sequence[int], strong: int, must: set[int], right: set[i
     # words, not for a picture: either shows it.
     shown = found[:strong]
     score = score_text(shown, right, right, judged=judged)
-    if not right:
+    if score.total is None:
         return score
     page = shown[:FIRST]
     return replace(score, hidden=_share(right, found[strong:]), unnoted=_share(right & unnoted, shown),
@@ -102,6 +103,8 @@ def score_original(found: Sequence[int], strong: int, must: set[int], unnoted: s
     """A sentence about one photo: how far down that photo is. The others
     may fit the sentence as well, so nothing is said of them."""
     shown = found[:strong]
+    if not must:  # marked: it is not that photo
+        return Score(None, None, None, None, strong)
     first = first_page(shown, must, must) or 0.0
     return Score(_share(must, shown), None, first, first, strong, rank=rank(shown, must), hidden=_share(must, found[strong:]), unnoted=_share(must & unnoted, shown))
 
@@ -130,14 +133,20 @@ def change(old: Score, new: Score) -> str:
     return "same" if abs(difference) < SAME else "better" if difference > 0 else "worse"
 
 
-def gained(old: Sequence[Score], new: Sequence[Score]) -> tuple[float, float] | None:
-    """How much better the same questions were answered, on average, and how
-    far that is to be trusted: 1.96 standard errors to either side."""
-    by = [after.total - before.total for before, after in zip(old, new, strict=True) if before.total is not None and after.total is not None]
-    if len(by) < 2:
-        return None
-    middle = sum(by) / len(by)
-    return middle, 1.96 * math.sqrt(sum((value - middle) ** 2 for value in by) / (len(by) - 1) / len(by))
+def gained(*categories: tuple[Sequence[Score], Sequence[Score]]) -> tuple[float, float] | None:
+    """How much better the same questions were answered, and roughly how far
+    that is to be trusted: 1.96 standard errors to either side, as if no two
+    questions were about the same photos. Of several categories each counts
+    the same, as in the averages: this is the difference between two of them."""
+    middles, errors = [], []
+    for old, new in categories:
+        by = [after.total - before.total for before, after in zip(old, new, strict=True) if before.total is not None and after.total is not None]
+        if len(by) == 1:
+            return None
+        if by:
+            middles.append(middle := sum(by) / len(by))
+            errors.append(sum((value - middle) ** 2 for value in by) / (len(by) - 1) / len(by))
+    return (sum(middles) / len(middles), 1.96 * math.sqrt(sum(errors)) / len(errors)) if middles else None
 
 
 def summary(scores: Sequence[Score]) -> dict:

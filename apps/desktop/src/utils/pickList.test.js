@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import names from "../../../../tests/disk_names.json";
 import { MAX_KEYWORDS, listedNames, looksLikePickList, onOneLine, parsePickList, pickStatus, pickedAssetIds } from "./pickList";
 
 describe("parsePickList", () => {
@@ -49,12 +50,11 @@ describe("parsePickList", () => {
   });
 
   it("takes one path for a path and several for a list", () => {
-    for (const path of ["D:\\DCIM\\100CANON\\IMG_1234.JPG", "/Volumes/CARD 1/DCIM/100CANON/IMG_1234.JPG", "\\\\nas\\2025\\101MSDCF\\DSC01234.ARW", "\"D:\\100CANON\\IMG_1234.JPG\""]) {
-      expect(looksLikePickList(path), path).toBe(false);
+    for (const name of names.one) {
+      for (const text of [name, `"${name}"`, `“${name}”`, ` ${name}\n`]) expect(looksLikePickList(text), text).toBe(false);
     }
-    expect(looksLikePickList("D:\\DCIM\\IMG_1234.JPG, D:\\DCIM\\IMG_1240.JPG")).toBe(true);
-    expect(looksLikePickList("1723 / 1746 / 1754")).toBe(true);
-    expect(looksLikePickList("1723/1746/1754")).toBe(true);
+    for (const name of ['"2025-01-02 1234.jpg"', "“IMG 1234 5678.3FR”"]) expect(looksLikePickList(name), name).toBe(false);
+    for (const list of [...names.several, "1723/1746/1754", '"IMG_1234.jpg" "IMG_1240.jpg"']) expect(looksLikePickList(list), list).toBe(true);
   });
 
   it("lists a keyword once, whatever its case", () => {

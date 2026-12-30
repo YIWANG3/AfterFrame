@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from functools import cache
 
+from .db import search_index
 from .db.search_index import FILE_NAME, ON_DISK
 
 MAX_LENGTH = 512
@@ -48,6 +49,8 @@ class Vocabulary:
     is_word: Callable[[str], bool] = lambda _word: False
     # The English name of a sight anywhere in the world.
     sight: Callable[[str], str | None] = lambda _text: None
+    # Whether a photo's file is called that.
+    is_file: Callable[[str], bool] = lambda _text: False
 
 
 @dataclass(frozen=True)
@@ -59,6 +62,7 @@ class Query:
     sight: bool  # one place in the world, not a kind of thing
     places: tuple[str, ...]
     conditions: tuple[Condition, ...]
+    files: tuple[str, ...] = ()  # in quotation marks: a photo has to be that one, whatever it shows
 
 
 # ── dates ───────────────────────────────────────────────────────────────────
@@ -215,7 +219,7 @@ _TAKEN_AT = re.compile(r"(?:^|(?<=\s))我?在([^\s的]+?)拍摄?的?")  # 在海
 _NOT_A_PLACE = re.compile(r"^(?:料理|餐厅|广场|菜|餐馆|风格|国)")
 # 东京塔 and Osaka Station are of the place, and names of their own: what they
 # look like is told by the whole name.
-_NAMED_AFTER = re.compile(r"(?:铁?塔|(?:火?车)?站|大?桥|[港湾寺庙宫城湖山岛]|城堡|古[城镇]|老街|(?:动物|植物)?公?园|机场|博物馆|美术馆|大?教堂|神社|大学|图书馆|歌?剧院|大厦|码头|体育[场馆])(?=$|[\s的])")
+_NAMED_AFTER = re.compile(rf"{search_index.KIND_OF_SIGHT}(?=$|[\s的])")
 _CAPITAL = re.compile(r"\s[A-Z0-9][\w'’-]*")
 _CAPITAL_BEFORE = re.compile(r"(?:^|\s)[A-Z][\w'’-]*\s$")
 
@@ -262,7 +266,8 @@ def _read(text: str, names: Vocabulary | None, ignore: frozenset[str], skip: fro
     today = today or date.today()
     typed = text.strip()
     path = _QUOTED.fullmatch(typed)
-    if ON_DISK.match(path[1] or path[2] if path else typed):  # one, spaces and all: nothing in it is a date or to be seen
+    if ON_DISK.match(path[1] or path[2] if path else typed) or (
+            " " in typed and FILE_NAME.fullmatch(typed) and names.is_file(typed)):  # one, spaces and all: nothing in it is a date or to be seen
         return Query(typed, typed if path or '"' in typed or " " not in typed else f'"{typed}"', "", None, False, (), ())
     quoted = [match[0] for match in _QUOTED.finditer(typed)]
     held = iter(range(len(quoted)))
@@ -302,9 +307,10 @@ def _read(text: str, names: Vocabulary | None, ignore: frozenset[str], skip: fro
             at, name = found
             written = scene[at:at + len(name)]
             places.append(written)
-            words = _spaced(words, written)
-            if (_NAMED_AFTER.match(scene, at + len(name)) if _HAN.search(name) else
-                    scene[at].isupper() and (_CAPITAL.match(scene, at + len(name)) or _CAPITAL_BEFORE.search(scene[:at]))):
+            kind = _NAMED_AFTER.match(scene, at + len(name)) if _HAN.search(name) else None
+            whole = written + kind[0] if kind else written
+            words = _spaced(words, whole if search_index.chinese_sight(whole) else written)
+            if kind or (scene[at].isupper() and not _HAN.search(name) and (_CAPITAL.match(scene, at + len(name)) or _CAPITAL_BEFORE.search(scene[:at]))):
                 continue
             before = _PLACE_CUE.sub("", scene[:at])
             after = _PHOTOS_ZH.sub("", scene[at + len(name):], count=1) if before != scene[:at] else scene[at + len(name):]
@@ -313,13 +319,10 @@ def _read(text: str, names: Vocabulary | None, ignore: frozenset[str], skip: fro
             scene, words = _strip_edges(_tidy(scene)), _strip_edges(_PLACE_WORDS.sub(" ", words))
         words = _terms(words, names)
     words = _HELD.sub(lambda match: quoted[ord(match[0]) - 0xE000], _collapse(words))
-    scene = _collapse(_HELD.sub(lambda match: _seen_in(quoted[ord(match[0]) - 0xE000][1:-1]), scene))
+    files = tuple(text for part in quoted if ON_DISK.match(text := part[1:-1]) or FILE_NAME.fullmatch(text))
+    scene = _collapse(_HELD.sub(lambda match: " " if (text := quoted[ord(match[0]) - 0xE000][1:-1]) in files else f" {text} ", scene))
     english, sight = (None, False) if literal else in_english(scene, names)
-    return Query(typed, words, scene, english, sight, tuple(places), tuple(conditions))
-
-
-def _seen_in(quoted: str) -> str:
-    return " " if ON_DISK.match(quoted) or FILE_NAME.fullmatch(quoted) else f" {quoted} "
+    return Query(typed, words, scene, english, sight, tuple(places), tuple(conditions), files)
 
 
 def _term_around(text: str, at: int, end: int) -> str:
@@ -362,7 +365,7 @@ def _terms(words: str, names: Vocabulary) -> str:
     """What the text index is asked for: one phrase per thing."""
     found: list[str] = []
     for term in words.split():
-        found += _parts(term, names.tags) or ([part for part in re.split("的", term) if part] if _HAN.fullmatch(term) else [term])
+        found += [term] if search_index.chinese_sight(term) else _parts(term, names.tags) or ([part for part in re.split("的", term) if part] if _HAN.fullmatch(term) else [term])
     asked = [term for term in found if term.lower().strip(".,;:!?") not in _SMALL_WORDS]
     return " ".join(asked or found)
 
@@ -547,20 +550,7 @@ def _read_lens(left: Callable[[], str], names: Vocabulary, take: Callable[[str, 
 
 # ── the library's names ─────────────────────────────────────────────────────
 
-def _sight(text: str) -> str | None:
-    """The English name of a sight, not of a town called Sunset."""
-    from .place_search import fold, load_place_names
-
-    if len(text) < 2 or (names := load_place_names()) is None:
-        return None
-    wanted = fold(text)
-    return next((place["en"] for place in names.search(text, 3)
-                 if place["en"] and place["precision_level"] == "exact" and wanted in (fold(place["en"]), fold(place["zh"] or ""))), None)
-
-
 def vocabulary(connection: sqlite3.Connection) -> Vocabulary:
-    from .db.search_index import city_names, country_names, scene_words
-
     people = connection.execute(
         "SELECT name, group_id FROM person_groups WHERE name IS NOT NULL AND TRIM(name) != '' AND state != 'ignored'").fetchall()
     cameras = connection.execute("""
@@ -570,25 +560,22 @@ def vocabulary(connection: sqlite3.Connection) -> Vocabulary:
     places: dict[str, str] = {}
     for city_en, city_zh, admin, locality, code in connection.execute(
             "SELECT DISTINCT city_en, city_zh, admin1, locality, country_code FROM asset_locations"):
-        for name in (*city_names(city_en, city_zh), admin, locality, *country_names(code)):
+        for name in (*search_index.city_names(city_en, city_zh), admin, locality, *search_index.country_names(code)):
             if name and len(name) > 1:
                 places.setdefault(name, "")
-                if city_en and name in city_names(None, city_zh):
+                if city_en and name in search_index.city_names(None, city_zh):
                     places[name] = city_en
     # A tag of the user's own may have a Chinese name for one in English.
     tags = {name: "" for name, in connection.execute("SELECT DISTINCT tag FROM asset_tags")}
-    kinds = scene_words()
-    tags |= kinds | {alias: tag for alias, tag in connection.execute("SELECT alias, tag FROM tag_aliases") if tag.isascii()}
+    tags |= search_index.scene_words() | {alias: tag for alias, tag in connection.execute("SELECT alias, tag FROM tag_aliases") if tag.isascii()}
 
     def is_word(word: str) -> bool:
         return connection.execute("SELECT 1 FROM search_index WHERE search_index MATCH ? LIMIT 1",
                                   (f'{{tag caption}} : "{word.replace(chr(34), " ")}"',)).fetchone() is not None
 
-    # There is a Märket in the sea and an air base called 海鸥.
-    common = {word.lower() for pair in kinds.items() for word in pair}
-
-    def sight(text: str) -> str | None:
-        return None if text.lower() in common else _sight(text)
+    def is_file(name: str) -> bool:
+        photos, given = search_index.on_disk(f"/{name}", ends=True)
+        return connection.execute(f"SELECT EXISTS ({photos})", given).fetchone()[0] == 1
 
     return Vocabulary([(row[0].strip(), row[1]) for row in people], [(row[0], row[1] or "") for row in cameras],
-                      [row[0] for row in lenses], places, tags, is_word, sight)
+                      [row[0] for row in lenses], places, tags, is_word, search_index.sight, is_file)

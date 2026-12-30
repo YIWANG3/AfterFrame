@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
+import tempfile
 from collections import defaultdict
+from collections.abc import Iterable
 from pathlib import Path
 
 from questions import BOX, BOX_KEYS, HAND, NAMES, NOTHING, SENTENCES, TEXT, VISUAL, VISUAL_KEYS, Question, apply_labels
@@ -40,10 +43,27 @@ class Index:
         self.index = {photo[0]: number for number, photo in enumerate(photos)}
 
 
-def save_run(path: Path, run: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with gzip.open(path, "wt", encoding="utf-8", compresslevel=5) as file:
-        json.dump(run, file, ensure_ascii=False, separators=(",", ":"))
+def save_run(directory: Path, run: dict) -> Path:
+    """All of it or nothing, and never over another, of the same second."""
+    directory.mkdir(parents=True, exist_ok=True)
+    handle, part = tempfile.mkstemp(dir=directory, prefix=".", suffix=".part")
+    try:
+        with open(handle, "wb") as file, gzip.open(file, "wt", encoding="utf-8", compresslevel=5) as packed:
+            json.dump(run, packed, ensure_ascii=False, separators=(",", ":"))
+        name, number = run["made"].replace(":", ""), 1
+        while True:
+            path = directory / f"{name}{f'-{number}' if number > 1 else ''}.json.gz"
+            try:
+                os.link(part, path)  # unlike a rename, never in the place of one that is there
+                return path
+            except FileExistsError:
+                number += 1
+    finally:
+        os.unlink(part)
+
+
+def last_run(directory: Path) -> Path | None:
+    return max(directory.glob("*.json.gz"), key=lambda path: path.stat().st_mtime_ns, default=None)
 
 
 def load_run(path: Path) -> dict:
@@ -63,21 +83,28 @@ def unpack(item: dict, notes: set[int]) -> Question:
     return Question(item["category"], item["text"], set(item["must"]), set(item["right"]), item["nothing"], judged)
 
 
-def _score(question: Question, answer: dict | list, bare: set[int] = frozenset()) -> tuple[Score, list[int], list[int]]:
+def only_seen(question: Question, bare: set[int], worded: Iterable[dict | list]) -> set[int]:
+    """The right photos that only their look can find: their notes were taken
+    away (`bare`), and by words alone no version finds them (`worded`). Who is
+    in a photo, where and when it was taken is known without notes too."""
+    return (question.right & bare).difference(*(found for found in worded if isinstance(found, list)))
+
+
+def _score(question: Question, answer: dict | list, unnoted: set[int] = frozenset()) -> tuple[Score, list[int], list[int]]:
     """An answer: {"photos": [...], "strong": n} where only the first n are
     shown, a list where all are, {"error": ...} where there is none. With its
     score the photos shown, and those behind "show more"."""
     if isinstance(answer, dict):
         if "error" in answer:  # nor is it the right answer that there is nothing
-            missed = None if question.nothing else 0.0
-            return Score(missed, None, missed, None if question.judged == set() else 0.0, 0), [], []
+            missed = 0.0 if question.right and question.judged != set() else None
+            return Score(missed, None, missed, 0.0 if question.nothing else missed, 0), [], []
         found, strong = answer["photos"], answer["strong"]
         if question.nothing:
             score = score_absent(strong)
         elif question.category in SENTENCES:
-            score = score_original(found, strong, question.must, bare)
+            score = score_original(found, strong, question.must, unnoted)
         else:
-            score = score_visual(found, strong, question.must, question.right, question.judged or set(), bare)
+            score = score_visual(found, strong, question.must, question.right, question.judged or set(), unnoted)
         return score, found[:strong], found[strong:]
     return score_text(answer, question.must, question.right, nothing=question.nothing, judged=question.judged), answer, []
 
@@ -114,7 +141,9 @@ def evaluate(run: dict, labels: dict[str, dict[str, bool]]) -> dict:
     notes = set(run["notes"])
     questions = [unpack(item, notes) for item in run["questions"]]
     marked = sum(question.category not in OWN and question.marked_as in labels for question in questions)
+    denied = sum(question.nothing for question in questions)
     apply_labels(questions, labels, Index(run["photos"]))
+    denied -= sum(question.nothing for question in questions)
     versions = run["versions"]
     bare = set(run["bare"])
     shown: set[int] = set()
@@ -125,13 +154,14 @@ def evaluate(run: dict, labels: dict[str, dict[str, bool]]) -> dict:
         row: dict = {"c": question.category, "t": question.text, "must": len(question.must), "right": len(question.right),
                      "nothing": question.nothing, "versions": [], "marks": question.marked_as}
         own = []
+        unnoted = only_seen(question, bare, [version.get("words", {}).get(question.text, []) for version in versions]) if question.category in BOX_KEYS else frozenset()
         for number, version in enumerate(versions):
             # A question of the user's own may be one that was made, too.
             kind = "visual" if question.category in VISUAL_KEYS else "box" if question.category in BOX_KEYS else "hand" if question.category == "hand" else "text"
             answer = version[kind].get(question.text)
             if answer is None:  # the pictures were not searched
                 break
-            score, found, weaker = _score(question, answer, bare if kind == "box" else frozenset())
+            score, found, weaker = _score(question, answer, unnoted)
             own.append(score)
             scores[question.category][number].append(score)
             first, more = ([[photo, _mark(question, photo)] for photo in photos[:FIRST] if photo >= 0] for photos in (found, weaker))
@@ -152,7 +182,7 @@ def evaluate(run: dict, labels: dict[str, dict[str, bool]]) -> dict:
         rows.append(row)
     categories = [
         {"key": key, "name": NAMES[key], "versions": [summary(found) for found in scores[key]], "changes": changes[key],
-         "gained": gained(*scores[key]) if len(versions) == 2 else None}
+         "gained": gained(tuple(scores[key])) if len(versions) == 2 else None}
         for key in NAMES if key in scores
     ]
 
@@ -162,7 +192,8 @@ def evaluate(run: dict, labels: dict[str, dict[str, bool]]) -> dict:
         return [{name: mean(category["versions"][number][name] for category in categories if category["key"] in keys)
                  for name in MEASURES} for number in range(len(versions))]
 
-    remarks = [*run["remarks"], *([f"有 {marked} 道自动出的题按你的标注改了答案，和没有标注时的分数不能直接比。"] if marked else [])]
+    remarks = [*run["remarks"], *([f"有 {marked} 道自动出的题按你的标注改了答案，和没有标注时的分数不能直接比。"] if marked else []),
+               *([f"其中 {denied} 道“应该没有结果”的题，图库里其实有，不再算分。"] if denied else [])]
     return {
         "made": run["made"], "catalog": run["catalog"], "photoCount": len(run["photos"]), "notes": remarks,
         "versions": [{key: version[key] for key in ("name", "path", "branch", "commit", "dirty", "digest", "prepared", "loading")} | {"times": _times(run, number)}

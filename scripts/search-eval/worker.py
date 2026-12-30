@@ -83,21 +83,31 @@ def whole(job: dict, connection) -> list:
     numbers = _numbers(job)
     tries = job.get("tries") or [{}]
     own = {name: getattr(find, name) for change in tries for name in change}
+
+    def answer(query: str) -> dict:
+        try:
+            rows, weaker, pictures = search(query, EVERYTHING, ids_only=True)
+            if pictures in ("missing", "empty"):  # nothing was compared, which is not the answer that there is none
+                raise RuntimeError(f"the pictures took no part ({pictures})")
+            photos = [row["asset_id"] for row in rows]
+            return {"photos": [numbers.get(asset_id, -1) for asset_id in (*photos, *weaker)], "strong": len(photos), "pictures": pictures}
+        except Exception as error:  # noqa: BLE001
+            return _failed(error)
+
+    def set_to(change: dict) -> None:
+        for name, value in {**own, **change}.items():
+            setattr(find, name, value)
+
     found = []
-    for query in job["queries"]:
-        answers = []
-        for change in tries:
-            for name, value in {**own, **change}.items():
-                setattr(find, name, value)
-            try:
-                rows, weaker, pictures = search(query, EVERYTHING, ids_only=True)
-                if pictures in ("missing", "empty"):  # nothing was compared, which is not the answer that there is none
-                    raise RuntimeError(f"the pictures took no part ({pictures})")
-                photos = [row["asset_id"] for row in rows]
-                answers.append({"photos": [numbers.get(asset_id, -1) for asset_id in (*photos, *weaker)], "strong": len(photos), "pictures": pictures})
-            except Exception as error:  # noqa: BLE001
-                answers.append(_failed(error))
-        found.append(answers if job.get("tries") else answers[0])
+    try:
+        for query in job["queries"]:
+            answers = []
+            for change in tries:
+                set_to(change)
+                answers.append(answer(query))
+            found.append(answers if job.get("tries") else answers[0])
+    finally:
+        set_to({})
     return found
 
 

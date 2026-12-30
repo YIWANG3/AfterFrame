@@ -35,7 +35,7 @@ BOX = (
     ("box-scene", "搜索框：景物和地标", 120), ("box-with", "搜索框：条件加景物", 120), ("box-sentence", "搜索框：整句描述", 80),
     ("box-absent", "搜索框：应该没有结果", 60),
 )
-HAND = (("hand", "手写查询（文字）", 0), ("hand-visual", "手写查询（画面）", 0))
+HAND = (("hand", "手写查询（完整搜索框）", 0), ("hand-visual", "手写查询（只看画面）", 0))
 NAMES = {key: name for key, name, _ in (*TEXT, *VISUAL, *BOX, *HAND)}
 VISUAL_KEYS = {*(key for key, *_ in VISUAL), "hand-visual"}
 BOX_KEYS = {key for key, *_ in BOX}
@@ -442,12 +442,16 @@ def visual_questions(library: Library, translated: Iterable[dict] = ()) -> list[
               if not library.may_find(text)] if library.annotated else []
     found: dict[str, list[Question]] = {}
     for (key, _, limit), questions in zip(VISUAL, (scenes, _pairs(library, concepts), sights, *_sentences(library, translated), absent), strict=True):
-        found[key] = _pick(key, _new({question.text: question for question in questions}.values()), limit, _text)
+        found[key] = _pick(key, _new(_once(questions)), limit, _text)
     # Of the box the same things are asked: a batch has none of the other's.
-    boxes = ([*found["scene"], *found["sight"]], _with(library, found["scene"]), [*found["sentence"], *found["sentence-zh"]], found["absent"])
+    boxes = ([*found["scene"], *found["sight"]], _once(_with(library, found["scene"])), [*found["sentence"], *found["sentence-zh"]], found["absent"])
     for (key, _, limit), questions in zip(BOX, boxes, strict=True):
         found[key] = [replace(question, category=key) for question in _pick(key, questions, limit, _text)]
     return [question for questions in found.values() for question in questions]
+
+
+def _once(questions: Iterable[Question]) -> Iterable[Question]:
+    return {question.text: question for question in questions}.values()
 
 
 def _text(question: Question) -> str:
@@ -488,8 +492,9 @@ def _with(library: Library, scenes: list[Question]) -> list[Question]:
 
 
 def hand_questions(entries: list) -> list[Question]:
-    """The user's own queries, asked of the text and of the pictures. Their
-    answers are only what somebody marked in the report."""
+    """The user's own queries, asked of the whole search box as it is, and of
+    the pictures alone. Their answers are only what somebody marked in the
+    report, the same for both."""
     texts = list(dict.fromkeys(" ".join(str(entry["text"] if isinstance(entry, dict) else entry).split()) for entry in entries))
     return [Question(category, text, judged=set()) for category, *_ in HAND for text in texts if text]
 
@@ -503,8 +508,8 @@ def apply_labels(questions: list[Question], labels: dict[str, dict[str, bool]], 
         yes, no = ({photo for photo, ok in marks.items() if ok is wanted} for wanted in (True, False))
         question.must = (question.must | yes) - no
         question.right = (question.right | yes) - no
-        if question.judged is not None:
+        if yes and question.nothing:  # there are some, and who knows how many
+            question.nothing, question.judged = False, set()
+        elif question.judged is not None:
             question.judged = question.judged | set(marks)
-        if yes:
-            question.nothing = False
 

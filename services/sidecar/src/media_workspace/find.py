@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from . import picture_model, search_query
 from .db import search_index
-from .db.browse import _SEARCH_TERM, Found, _search_clause, _view_where, _words_clause
+from .db.browse import _SEARCH_TERM, Found, _search_clause, _view_where, words_condition
 from .db.facets import _LOCATION_OWNER
 
 if TYPE_CHECKING:
@@ -55,6 +55,7 @@ _CHANCE_MOST = 10_000
 _STRONG = "{who tag place album gear taken}"
 _WEIGHTS = ((_STRONG, 1.0), ("{caption}", 0.7))
 _ELSEWHERE = 0.5
+_WORDS_WEIGHED = 12  # of a longer text only the first
 _PLACE_BONUS = 0.5
 _LOOK = 0.5
 
@@ -204,19 +205,14 @@ def _docs(connection: sqlite3.Connection, query: str) -> set[int]:
     return {row[0] for row in connection.execute("SELECT rowid FROM search_index WHERE search_index MATCH ?", (query,))}
 
 
-def _terms(words: str) -> list[str]:
-    return list(dict.fromkeys(match[1] or match[2] or match[0] for match in _SEARCH_TERM.finditer(words)))[:12]
-
-
-def _word_weights(connection: sqlite3.Connection, words: str, english: str | None = None) -> list[dict[int, float]]:
+def _word_weights(connection: sqlite3.Connection, words: str) -> list[dict[int, float]]:
     """For each word, how much it says about the photos it was found in."""
-    weights, terms = [], _terms(words)
+    weights = []
+    terms = list(dict.fromkeys(match[1] or match[2] or match[0] for match in _SEARCH_TERM.finditer(words)))[:_WORDS_WEIGHED]
     queries = [query for term in terms if (query := search_index.term_query(term))]
-    # The last may be the start of a word, if it is none itself (browse._words_clause).
+    # The last may be the start of a word, if it is none itself (browse.words_condition).
     if queries and (starts := search_index.starts_query(terms[-1])) and not _docs(connection, queries[-1]):
         queries[-1] = starts
-    if english:
-        queries.append(search_index.english_query(english))
     for query in queries:
         by_doc: dict[int, float] = {}
         for columns, weight in reversed(_WEIGHTS):
@@ -304,14 +300,14 @@ def find(connection: sqlite3.Connection, text: str, *, place: dict | None = None
     answer: dict[str, Any] = {
         "words": query.words, "filters": filters,
         "conditions": [{"kind": condition.kind, "label": condition.label} for condition in query.conditions],
-        "also": (), "ids": [], "alike": [], "weaker": [], "pictures": "unused",
+        "ids": [], "alike": [], "weaker": [], "pictures": "unused",
         "partial": not complete,  # some photos' words were not to be had yet
     }
     if not query.words:
         return answer
     place = place or {}
     seen = look(connection, query, names, place.get("filters"))
-    answer |= {"pictures": seen.pictures, "also": seen.also}
+    answer["pictures"] = seen.pictures
 
     # Everything there that meets the conditions; then which of it has the words.
     source, params = _within(connection, place, Found("", (), tuple(filters)))
@@ -319,9 +315,9 @@ def find(connection: sqlite3.Connection, text: str, *, place: dict | None = None
         SELECT assets.asset_id, docs.doc_id, assets.meta_capture_time, assets.stem,
                EXISTS (SELECT 1 FROM asset_locations AS loc WHERE loc.asset_id = {_LOCATION_OWNER}) AS located
         {source}""", params).fetchall()
-    source, params = _within(connection, place, Found(query.words, (), tuple(filters), also=seen.also))
+    source, params = _within(connection, place, Found(query.words, (), tuple(filters)))
     has_words = {row[0] for row in connection.execute(f"SELECT assets.asset_id {source}", params)}
-    wordings = [weights for words in ((query.words,), seen.also[::-1]) if words and (weights := _word_weights(connection, *words))] if has_words else []
+    weights = _word_weights(connection, query.words) if has_words else []
 
     sure: list[tuple[float, str, str, str]] = []
     maybe: list[tuple[float, str, str, str]] = []
@@ -339,7 +335,7 @@ def find(connection: sqlite3.Connection, text: str, *, place: dict | None = None
         if is_like and not elsewhere:
             alike.add(asset_id)
         if asset_id in has_words:
-            rank += max((sum(by_doc.get(doc_id, _ELSEWHERE) for by_doc in weights) / len(weights) for weights in wordings), default=_ELSEWHERE)
+            rank += sum(by_doc.get(doc_id, _ELSEWHERE) for by_doc in weights) / len(weights) if weights else _ELSEWHERE
             sure.append((rank, taken or "", stem, asset_id))
         elif asset_id in alike:
             sure.append((rank, taken or "", stem, asset_id))
@@ -359,7 +355,6 @@ def find(connection: sqlite3.Connection, text: str, *, place: dict | None = None
 class Seen(NamedTuple):
     near: dict[str, tuple[float, bool]]  # by asset: how near, and whether that is near enough to be meant
     pictures: str  # whether they were asked: unused, missing (no model), empty (no vectors), used
-    also: tuple[str, ...]  # (what the words name in English, the words that are no part of that name)
     named: set[int] | None  # the photos (doc_id) with the names in the text, which no picture shows
     there: set[int]  # and those at the places in it
 
@@ -368,15 +363,10 @@ def look(connection: sqlite3.Connection, query: search_query.Query, names: searc
     """What the pictures alone say to a text, asked with the filter bar set."""
     scene, named = _to_see(connection, query.scene)
     english, sight = (query.english, query.sight) if scene == query.scene else search_query.in_english(scene, names)
-    # 东京塔 is written on its photos as Tokyo Tower. (What a tag is in English
-    # the text index knows itself.)
-    also: tuple[str, ...] = ()
-    if english and ", " not in english and scene not in names.tags:
-        also = (english, " ".join(f'"{term}"' for term in _terms(query.words) if term not in scene))
     has_names = None
-    if named:  # each as a whole, as the words are looked up: 7153 is in IMG_07153 too
-        clause, params = _words_clause(" ".join(f'"{name}"' for name in named))
-        has_names = {row[0] for row in connection.execute(f"SELECT assets.doc_id FROM search_docs AS assets WHERE {clause[4:]}", params)}
+    if named := [*query.files, *named]:  # each as a whole, as the words are looked up: 7153 is in IMG_07153 too
+        condition, params = words_condition(" ".join(f'"{name}"' for name in named))
+        has_names = {row[0] for row in connection.execute(f"SELECT assets.doc_id FROM search_docs AS assets WHERE {condition}", params)}
     there: set[int] = set()
     for name in query.places:
         if name_query := search_index.term_query(name):
@@ -388,7 +378,7 @@ def look(connection: sqlite3.Connection, query: search_query.Query, names: searc
         among = {row[0] for row in connection.execute(f"SELECT assets.asset_id, docs.doc_id {source}", params)
                  if (has_names is None or row[1] in has_names) and (not there or row[1] in there)}
     near, pictures = _pictures(connection, scene, english, sight=sight, among=among)
-    return Seen(near, pictures, also, has_names, there)
+    return Seen(near, pictures, has_names, there)
 
 
 def _pictures(connection: sqlite3.Connection, scene: str, english: str | None, *, sight: bool,
