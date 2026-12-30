@@ -7,7 +7,8 @@ const { once } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createSidecarTransport, devPython } = require("./transport");
+const { createSidecarTransport } = require("./transport");
+const { devPython, devPythonLaunch } = require("./devPython");
 const { createSidecarCommands } = require("./commands");
 const { createRecipeFiles } = require("../editRecipes");
 const EXAMPLES = require("../../shared/fixtures/edit-document.json");
@@ -231,8 +232,44 @@ test("the dev sidecar runs python on Windows, python3 elsewhere, AFTERFRAME_PYTH
 
   const { transport, calls } = recordingTransport({ platform: "win32" });
   transport.launchJob(["run-import-job", "--job-id", "j1"]);
-  assert.equal(calls[0].cmd, devPython("win32", process.env));
+  assert.equal(calls[0].cmd, devPythonLaunch("win32", process.env).cmd);
   assert.deepEqual(calls[0].args.slice(0, 2), ["-m", "media_workspace"]);
+});
+
+// The launcher would start the real one as a second process, and Windows 11 opens a
+// console in Windows Terminal for that one, for every job.
+test("on Windows a venv's Python is started without its launcher", () => {
+  const VENV = "C:\\venv\\Scripts\\python.exe";
+  const BASE = "C:\\Python312\\python.exe";
+  const STORE = "C:\\WindowsApps\\python.exe";
+  const disk = (contents) => {
+    const read = (file) => {
+      if (!(file in contents)) throw Object.assign(new Error(`ENOENT: ${file}`), { code: "ENOENT" });
+      return contents[file];
+    };
+    return { lstatSync: read, readFileSync: read };
+  };
+  const files = {
+    [VENV]: "", [BASE]: "", [STORE]: "",
+    "C:\\venv\\pyvenv.cfg": "home = C:\\Python312\r\ninclude-system-site-packages = false\r\nversion = 3.12.10\r\n",
+  };
+  const venv = { cmd: BASE, env: { __PYVENV_LAUNCHER__: VENV } };
+  const launch = (env, contents = files) => devPythonLaunch("win32", env, disk(contents));
+
+  assert.deepEqual(launch({ AFTERFRAME_PYTHON: VENV }), venv);
+  assert.deepEqual(launch({ Path: "C:\\none;C:\\venv\\Scripts;C:\\Python312" }), venv, "an activated venv, from the PATH");
+
+  const plain = { cmd: "python", env: {} };
+  assert.deepEqual(launch({ Path: "C:\\Python312;C:\\venv\\Scripts" }), plain, "the first on the PATH, as Windows picks it");
+  assert.deepEqual(launch({ Path: "C:\\WindowsApps;C:\\venv\\Scripts" }), plain, "the Microsoft Store's too");
+  assert.deepEqual(launch({}), plain);
+  assert.deepEqual(launch({ AFTERFRAME_PYTHON: BASE }), { cmd: BASE, env: {} });
+
+  // A venv whose Python is gone fails as it did, with the launcher's own message.
+  const { [BASE]: _gone, ...without } = files;
+  assert.deepEqual(launch({ AFTERFRAME_PYTHON: VENV }, without), { cmd: VENV, env: {} });
+  // Elsewhere a venv's python is the interpreter itself.
+  assert.deepEqual(devPythonLaunch("darwin", { AFTERFRAME_PYTHON: "/venv/bin/python" }), { cmd: "/venv/bin/python", env: {} });
 });
 
 test("the packaged sidecar is media-workspace.exe on Windows", () => {
