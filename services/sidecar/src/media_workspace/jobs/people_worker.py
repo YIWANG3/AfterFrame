@@ -1,6 +1,6 @@
-"""The people-worker processes a people scan hands its photos to: how many,
-and starting, sending to and closing one. Knows nothing of the catalog;
-people_index_job.py does."""
+"""The people-worker processes a people scan hands its photos to: how many, and
+sending, answering and closing. Knows nothing of the catalog or of what is in
+a request; people_index_job.py does."""
 from __future__ import annotations
 
 import json
@@ -109,3 +109,54 @@ class _PeopleWorker:
             worker.stdout.close()
         # The drain thread closes stderr when the worker's end closes.
         self._drain.join(timeout=1)
+
+
+class PeopleWorkerPool:
+    """Up to `size` workers, one photo each at a time. A worker is started
+    only for a photo that has none free."""
+
+    def __init__(self, argv: list[str], size: int) -> None:
+        self._argv = argv
+        self._size = size
+        self._answers: queue.Queue = queue.Queue()
+        self._live: list[_PeopleWorker] = []
+        self._started: list[_PeopleWorker] = []  # all of them, to close
+        self._idle: list[_PeopleWorker] = []
+        self.in_flight = 0
+
+    def has_room(self) -> bool:
+        return bool(self._idle) or len(self._live) < self._size
+
+    def send(self, photo: dict[str, Any], request: dict[str, Any]) -> None:
+        """`photo` comes back with the answer to `request`."""
+        if self._idle:
+            worker = self._idle.pop()
+        else:
+            worker = _PeopleWorker(self._argv, self._answers)
+            self._live.append(worker)
+            self._started.append(worker)
+        worker.busy = photo
+        worker.send(request)
+        self.in_flight += 1
+
+    def answer(self) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """Wait for a worker: its photo and what it answered, or None when it
+        was an idle one that went away (the next photo starts another)."""
+        worker, line = self._answers.get()
+        if worker.busy is None:
+            if line is None and worker in self._live:
+                self._live.remove(worker)
+                if worker in self._idle:
+                    self._idle.remove(worker)
+            return None
+        photo, worker.busy = worker.busy, None
+        self.in_flight -= 1
+        if line is None:
+            raise RuntimeError(worker.died() or "People Worker stopped before returning a response")
+        response = json.loads(line)
+        self._idle.append(worker)
+        return photo, response
+
+    def close(self) -> None:
+        for worker in self._started:
+            worker.close()

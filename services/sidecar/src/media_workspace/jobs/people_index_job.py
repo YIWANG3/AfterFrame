@@ -3,9 +3,9 @@ photo that hasn't been read yet, then the people they group into. This is the
 catalog's side of it; the processes that read the photos are people_worker.py."""
 from __future__ import annotations
 
-import json
 import os
-import queue
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +21,7 @@ from ..db import (
 )
 from ..disk_space import JobSpace
 from .lifecycle import JobCancelled, JobPaused, _as_dict, _check_cancel, _check_pause, _fraction, _mark_cancelled
-from .people_worker import _PeopleWorker, people_worker_count
+from .people_worker import PeopleWorkerPool, people_worker_count
 
 
 def _index_unchanged(file_stat: os.stat_result | None, known_hash: object, size: object, mtime: object) -> bool:
@@ -50,26 +50,447 @@ def _refresh_index_stat(connection, file_stat: os.stat_result | None, asset_id: 
     )
 
 
-def _mark_people_paused(
-    connection,
-    job_id: str,
-    payload: dict[str, Any],
-    result: dict[str, Any],
-    cursor: dict[str, Any],
-    progress: float,
-) -> dict[str, Any]:
-    final = {**result, "paused": True, "current_phase": {"status": "paused"}}
-    update_job(
-        connection,
-        job_id,
-        status="paused",
-        payload=payload,
-        result=final,
-        progress=progress,
-        resume_cursor=cursor,
-        error_text=None,
-    )
-    return final
+@dataclass(frozen=True)
+class _ScanModel:
+    """A model the workers load: its name in the catalog, and its files."""
+
+    id: str
+    version: str
+    path: Path
+    manifest_hash: str
+    compiled_path: Path | None
+
+
+def _worker_argv(worker: Path, faces: _ScanModel, pets: _ScanModel | None) -> list[str]:
+    return [str(worker), "--model", str(faces.path),
+            *(["--compiled-model", str(faces.compiled_path)] if faces.compiled_path else []),
+            *(["--pet-model", str(pets.path)] if pets else []),
+            *(["--pet-compiled-model", str(pets.compiled_path)] if pets and pets.compiled_path else []),
+            "--serve"]
+
+
+class _PeopleScan:
+    """One people_index job under way: the photos it goes over, how far it is
+    (`cursor`), and what it has counted (`stats`)."""
+
+    def __init__(
+        self, connection, job: dict[str, Any], faces: _ScanModel, pets: _ScanModel | None,
+        *, pet_threshold: float | None, cluster_every: int, asset_ids: list[str] | None, limit: int | None,
+    ) -> None:
+        self.connection = connection
+        self.job_id: str = job["job_id"]
+        self.faces = faces
+        self.pets = pets
+        self.pet_threshold = pet_threshold
+        self.cluster_every = cluster_every
+        self.space = JobSpace(connection, self.job_id, self.checkpoint)
+        prior_payload = _as_dict(job.get("payload"))
+        self.force = bool(prior_payload.get("force"))
+        self.candidates = self._candidates(prior_payload.get("resolved_asset_ids"), asset_ids, limit)
+        total = len(self.candidates)
+        # Where the job's last run got to: the first photo not done yet, and
+        # those done past it.
+        resumed = _as_dict(job.get("resume_cursor"))
+        offset = int(resumed.get("offset", 0) or 0)
+        if offset < 0 or offset > total:
+            offset = 0
+        self.done: set[int] = {
+            int(position) for position in (resumed.get("done") or [])
+            if isinstance(position, int) and offset < position < total
+        }
+        self.cursor: dict[str, Any] = {"offset": offset, "total": total}
+        self.next_position = offset
+        self.analyzed_since_cluster = 0
+        self.payload: dict[str, Any] = {
+            **prior_payload,
+            "model_id": faces.id,
+            "model_version": faces.version,
+            "model_path": str(faces.path.resolve()),
+            **({
+                "pet_model_id": pets.id,
+                "pet_model_version": pets.version,
+                "pet_model_path": str(pets.path.resolve()),
+                "pet_manifest_hash": pets.manifest_hash,
+                "pet_threshold": pet_threshold,
+            } if pets else {}),
+            "resolved_asset_ids": [str(candidate["asset_id"]) for candidate in self.candidates],
+            "phase": "people_pets_index" if pets else "people_index",
+            "phase_label": "Analyze People and Pets" if pets else "Analyze People",
+            "phase_index": 1,
+            "phase_count": 2,
+        }
+        prior_result = _as_dict(job.get("result"))
+        self.stats: dict[str, Any] = {
+            "processed": max(int(prior_result.get("processed", 0) or 0), offset + len(self.done)),
+            "total": total,
+            "analyzed": int(prior_result.get("analyzed", 0) or 0),
+            "skipped": int(prior_result.get("skipped", 0) or 0),
+            "faces": int(prior_result.get("faces", 0) or 0),
+            "failed": int(prior_result.get("failed", 0) or 0),
+            **({"pets": int(prior_result.get("pets", 0) or 0)} if pets else {}),
+        }
+
+    def _candidates(self, stored_scope: object, asset_ids: list[str] | None, limit: int | None) -> list[dict[str, Any]]:
+        """The photos to go over. A resumed job keeps those it began with."""
+        requested_ids = [str(asset_id) for asset_id in asset_ids] if asset_ids is not None else None
+        if isinstance(stored_scope, list):
+            requested_ids = [str(asset_id) for asset_id in stored_scope]
+            limit = None
+        faces, pets = self.faces, self.pets
+        upsert_face_model(
+            self.connection,
+            model_id=faces.id,
+            model_version=faces.version,
+            kind="arcface",
+            manifest_hash=faces.manifest_hash,
+            commit=False,
+        )
+        if pets:
+            upsert_face_model(
+                self.connection,
+                model_id=pets.id,
+                model_version=pets.version,
+                kind="pet",
+                manifest_hash=pets.manifest_hash,
+                commit=False,
+            )
+        return list_people_index_candidates(
+            self.connection,
+            model_id=faces.id,
+            model_version=faces.version,
+            asset_ids=requested_ids,
+            limit=limit,
+            pet_model_id=pets.id if pets else None,
+            pet_model_version=pets.version if pets else None,
+        )
+
+    def checkpoint(self) -> None:
+        _check_cancel(self.connection, self.job_id)
+        _check_pause(self.connection, self.job_id)
+
+    def begin(self) -> None:
+        offset, total = self.cursor["offset"], len(self.candidates)
+        update_job(
+            self.connection,
+            self.job_id,
+            status="running",
+            payload=self.payload,
+            result={**self.stats, "current_phase": {"status": "running"}},
+            progress=_fraction(offset + len(self.done), total),
+            resume_cursor={"offset": offset, "total": total, **({"done": sorted(self.done)} if self.done else {})},
+            pause_requested=False,
+            increment_attempt=True,
+            error_text=None,
+        )
+
+    # Phase 1: every photo read once.
+
+    def analyze(self, pool: PeopleWorkerPool) -> None:
+        """Send the photos out and write what comes back. A pause request found
+        when the next photo is taken raises JobPaused once the photos already
+        sent are written."""
+        pausing = False
+        while True:
+            # Keep every worker busy, one photo each. A photo is taken (and
+            # the cancel and pause checked) only when a worker is free for
+            # it, and a worker is started only for a photo that needs one.
+            while not pausing and pool.has_room():
+                try:
+                    photo = self.next_photo()
+                except JobPaused:
+                    pausing = True  # let the photos already sent finish
+                    break
+                if photo is None:
+                    break
+                pool.send(photo, photo["request"])
+            if pool.in_flight == 0:
+                break
+            answered = pool.answer()
+            if answered is not None:
+                self.record(*answered)
+        if pausing:
+            raise JobPaused()
+
+    def next_photo(self) -> dict[str, Any] | None:
+        """The next photo for a worker, completing on the way the ones the
+        stat gate skips; None when there are no more. Raises on a cancel or
+        pause request, before taking the photo it was asked at."""
+        while self.next_position < len(self.candidates):
+            position = self.next_position
+            # Done already: before the resume point, or among those after it.
+            if position < self.cursor["offset"] or position in self.done:
+                self.next_position += 1
+                continue
+            self.checkpoint()
+            self.space.check_catalog()
+            self.next_position += 1
+            candidate = self.candidates[position]
+            known_hash = candidate.get("input_hash") if candidate.get("index_status") == "indexed" and not self.force else None
+            known_pet_hash = candidate.get("pet_input_hash") if candidate.get("pet_index_status") == "indexed" and not self.force else None
+            # Cheap pre-decode gate: an already-indexed file with unchanged
+            # size+mtime skips without a worker round trip (no decode, no pixel
+            # hash). Any stat difference falls through to the worker's
+            # pixel-level check, which still catches content edits that a
+            # restored mtime would hide. With pets, both halves must pass.
+            # A half that passes on its own keeps what it has even though the
+            # photo goes to the worker for the other half: the pixel hash
+            # isn't stable across macOS versions, and a drifted hash must not
+            # re-detect faces (and drop them from their people) just because
+            # pets were turned on.
+            file_stat = None
+            try:
+                file_stat = os.stat(str(candidate["canonical_path"]))
+            except OSError:
+                pass
+            faces_unchanged = _index_unchanged(file_stat, known_hash, candidate.get("file_size"), candidate.get("file_mtime"))
+            pets_unchanged = bool(self.pets) and _index_unchanged(
+                file_stat, known_pet_hash, candidate.get("pet_file_size"), candidate.get("pet_file_mtime")
+            )
+            if faces_unchanged and (not self.pets or pets_unchanged):
+                self.stats["skipped"] = int(self.stats["skipped"]) + 1
+                self.complete(position)
+                continue
+            return {
+                "position": position,
+                "candidate": candidate,
+                "file_stat": file_stat,
+                "faces_unchanged": faces_unchanged,
+                "pets_unchanged": pets_unchanged,
+                "request": {
+                    "id": str(candidate["asset_id"]),
+                    "asset_path": str(candidate["canonical_path"]),
+                    **({"known_input_hash": known_hash} if known_hash else {}),
+                    **({"known_pet_input_hash": known_pet_hash} if self.pets and known_pet_hash else {}),
+                },
+            }
+        return None
+
+    def complete(self, position: int) -> None:
+        """Photo `position` is done (committed or skipped): the resume point
+        is the first one that isn't."""
+        self.done.add(position)
+        first = self.cursor["offset"]
+        while first in self.done:
+            self.done.discard(first)
+            first += 1
+        total = len(self.candidates)
+        self.cursor = {"offset": first, "total": total, **({"done": sorted(self.done)} if self.done else {})}
+        self.stats["processed"] = first + len(self.done)
+        update_job(
+            self.connection,
+            self.job_id,
+            payload=self.payload,
+            result={**self.stats, "current_phase": {"status": "running"}},
+            progress=self._progress(),
+            resume_cursor=self.cursor,
+            error_text=None,
+        )
+
+    def record(self, photo: dict[str, Any], response: dict[str, Any]) -> None:
+        """Write one worker's answer for one photo."""
+        asset_id = str(photo["candidate"]["asset_id"])
+        if str(response.get("id", "")) != asset_id:
+            raise RuntimeError("People Worker returned a response for an unexpected asset")
+        if not response.get("ok"):
+            self._record_failure(asset_id, self.faces, str(response.get("error") or "People Worker failed"), commit=True)
+            self.stats["failed"] = int(self.stats["failed"]) + 1
+            self.complete(photo["position"])
+            return
+        input_hash = response.get("input_hash")
+        if not isinstance(input_hash, str) or not input_hash:
+            raise RuntimeError("People Worker returned no input_hash")
+        faces_analyzed = self._record_faces(photo, response, asset_id, input_hash)
+        pets_analyzed = self.pets is not None and self._record_pets(self.pets, photo, response, asset_id, input_hash)
+        if faces_analyzed or pets_analyzed:
+            self.stats["analyzed"] = int(self.stats["analyzed"]) + 1
+            self.analyzed_since_cluster += 1
+        else:
+            self.stats["skipped"] = int(self.stats["skipped"]) + 1
+        self.connection.commit()
+        self.complete(photo["position"])
+        # Long scans should surface people progressively, not only at
+        # the end: re-cluster periodically so candidates appear on the
+        # wall while the scan is still running.
+        if self.cluster_every > 0 and self.analyzed_since_cluster >= self.cluster_every:
+            interim = self._cluster_faces(self.checkpoint)
+            interim_pets = self._cluster_pets(self.checkpoint)
+            self.connection.commit()
+            self.stats["groups"] = interim["groups"]
+            if interim_pets is not None:
+                self.stats["pet_groups"] = interim_pets["groups"]
+            self.analyzed_since_cluster = 0
+
+    def _record_faces(self, photo: dict[str, Any], response: dict[str, Any], asset_id: str, input_hash: str) -> bool:
+        """Whether they were analyzed, not skipped as unchanged."""
+        file_stat, model = photo["file_stat"], self.faces
+        if photo["faces_unchanged"] or response.get("skipped"):
+            _refresh_index_stat(self.connection, file_stat, asset_id, model.id, model.version)
+            return False
+        faces = response.get("faces")
+        if not isinstance(faces, list):
+            raise RuntimeError("People Worker returned an invalid faces payload")
+        replace_asset_faces(
+            self.connection,
+            asset_id=asset_id,
+            model_id=model.id,
+            model_version=model.version,
+            input_hash=input_hash,
+            faces=faces,
+            file_size=file_stat.st_size if file_stat is not None else None,
+            file_mtime=file_stat.st_mtime if file_stat is not None else None,
+            commit=False,
+        )
+        self.stats["faces"] = int(self.stats["faces"]) + len(faces)
+        return True
+
+    def _record_pets(self, model: _ScanModel, photo: dict[str, Any], response: dict[str, Any], asset_id: str, input_hash: str) -> bool:
+        """Whether they were analyzed, not skipped as unchanged or failed."""
+        file_stat, animals = photo["file_stat"], response.get("animals")
+        if photo["pets_unchanged"] or response.get("animals_skipped"):
+            _refresh_index_stat(self.connection, file_stat, asset_id, model.id, model.version)
+            return False
+        if not isinstance(animals, list):
+            # The pet half failed while the faces came back: record
+            # it for the pet model only, so the next scan retries.
+            self._record_failure(asset_id, model, str(response.get("animals_error") or "People Worker returned no animals"), commit=False)
+            return False
+        replace_asset_faces(
+            self.connection,
+            asset_id=asset_id,
+            model_id=model.id,
+            model_version=model.version,
+            input_hash=input_hash,
+            faces=animals,
+            file_size=file_stat.st_size if file_stat is not None else None,
+            file_mtime=file_stat.st_mtime if file_stat is not None else None,
+            pets=True,
+            commit=False,
+        )
+        self.stats["pets"] = int(self.stats.get("pets", 0)) + len(animals)
+        return True
+
+    def _record_failure(self, asset_id: str, model: _ScanModel, error_text: str, *, commit: bool) -> None:
+        upsert_people_asset_index(
+            self.connection,
+            asset_id=asset_id,
+            model_id=model.id,
+            model_version=model.version,
+            input_hash=None,
+            status="failed",
+            face_count=0,
+            error_text=error_text,
+            commit=commit,
+        )
+
+    # Phase 2: the people and pets they are.
+
+    def _cluster_faces(self, checkpoint: Callable[[], None] | None) -> dict[str, int]:
+        return rebuild_candidate_groups(
+            self.connection,
+            model_id=self.faces.id,
+            model_version=self.faces.version,
+            checkpoint=checkpoint,
+            commit=False,
+        )
+
+    def _cluster_pets(self, checkpoint: Callable[[], None] | None) -> dict[str, int] | None:
+        if not self.pets:
+            return None
+        return rebuild_candidate_groups(
+            self.connection,
+            model_id=self.pets.id,
+            model_version=self.pets.version,
+            threshold=self.pet_threshold if self.pet_threshold is not None else PET_CLUSTER_THRESHOLD,
+            checkpoint=checkpoint,
+            commit=False,
+        )
+
+    def cluster_and_finish(self, resume_cursor: dict[str, Any]) -> dict[str, Any]:
+        """Group the faces into candidates, then mark the job done."""
+        clustering_payload = {
+            **self.payload,
+            "phase": "people_pets_cluster" if self.pets else "people_cluster",
+            "phase_label": "Build People and Pet Candidates" if self.pets else "Build People Candidates",
+            "phase_index": 2,
+            "phase_count": 2,
+        }
+        update_job(
+            self.connection,
+            self.job_id,
+            payload=clustering_payload,
+            result={**self.stats, "current_phase": {"status": "running"}},
+            progress=0.92,
+        )
+        grouping = self._cluster_faces(self.checkpoint)
+        pet_grouping = self._cluster_pets(self.checkpoint)
+        self.connection.commit()
+        final = {
+            **self.stats,
+            "groups": grouping["groups"],
+            "group_members": grouping["members"],
+            **({"pet_groups": pet_grouping["groups"]} if pet_grouping is not None else {}),
+            "current_phase": None,
+        }
+        update_job(
+            self.connection,
+            self.job_id,
+            status="succeeded",
+            payload={**clustering_payload, "phase": None, "phase_label": None},
+            result=final,
+            progress=1.0,
+            resume_cursor=resume_cursor,
+            error_text=None,
+        )
+        return final
+
+    # The other ways it ends.
+
+    def _progress(self) -> float:
+        return _fraction(int(self.stats["processed"]), len(self.candidates))
+
+    def pause(self) -> dict[str, Any]:
+        final = {**self.stats, "paused": True, "current_phase": {"status": "paused"}}
+        update_job(
+            self.connection,
+            self.job_id,
+            status="paused",
+            payload=self.payload,
+            result=final,
+            progress=self._progress(),
+            resume_cursor=self.cursor,
+            error_text=None,
+        )
+        return final
+
+    def cancel(self) -> dict[str, Any]:
+        if self.force and self.analyzed_since_cluster:
+            # The photos done again have new faces, out of the unnamed people
+            # they were in. Nothing else would group them: a later scan has
+            # no photo left to analyze that would say so.
+            self._cluster_faces(None)
+            self._cluster_pets(None)
+            self.connection.commit()
+        final = _mark_cancelled(
+            self.connection,
+            self.job_id,
+            self.payload,
+            result={**self.stats, "resume_cursor": self.cursor},
+            progress=self._progress(),
+        )
+        update_job(self.connection, self.job_id, resume_cursor=self.cursor)
+        return final
+
+    def fail(self, error: Exception) -> None:
+        update_job(
+            self.connection,
+            self.job_id,
+            status="failed",
+            payload=self.payload,
+            result={**self.stats, "current_phase": None},
+            progress=self._progress(),
+            resume_cursor=self.cursor,
+            error_text=str(error),
+        )
 
 
 def run_people_index_job(
@@ -130,438 +551,31 @@ def run_people_index_job(
         raise FileNotFoundError("People Worker is not available; PEOPLE_WORKER_PATH must point to the packaged binary")
     if not model_path.exists():
         raise FileNotFoundError(f"People model is missing: {model_path}")
-    pets = bool(pet_model_id and pet_model_version and pet_model_path and pet_manifest_hash)
-    if pets and pet_model_path is not None and not pet_model_path.exists():
-        raise FileNotFoundError(f"Pet model is missing: {pet_model_path}")
-    pet_id = str(pet_model_id) if pets else ""
-    pet_version = str(pet_model_version) if pets else ""
+    faces = _ScanModel(model_id, model_version, model_path, manifest_hash, compiled_model_path)
+    pets = None
+    if pet_model_id and pet_model_version and pet_model_path and pet_manifest_hash:
+        if not pet_model_path.exists():
+            raise FileNotFoundError(f"Pet model is missing: {pet_model_path}")
+        pets = _ScanModel(pet_model_id, pet_model_version, pet_model_path, pet_manifest_hash, pet_compiled_model_path)
 
-    def checkpoint() -> None:
-        _check_cancel(connection, job_id)
-        _check_pause(connection, job_id)
-
-    space = JobSpace(connection, job_id, checkpoint)
-    prior_payload = _as_dict(job.get("payload"))
-    prior_result = _as_dict(job.get("result"))
-    force = bool(prior_payload.get("force"))
-    stored_scope = prior_payload.get("resolved_asset_ids")
-    requested_ids = [str(asset_id) for asset_id in asset_ids] if asset_ids is not None else None
-    if isinstance(stored_scope, list):
-        requested_ids = [str(asset_id) for asset_id in stored_scope]
-        limit = None
-
-    upsert_face_model(
-        connection,
-        model_id=model_id,
-        model_version=model_version,
-        kind="arcface",
-        manifest_hash=manifest_hash,
-        commit=False,
+    scan = _PeopleScan(
+        connection, job, faces, pets,
+        pet_threshold=pet_threshold, cluster_every=cluster_every, asset_ids=asset_ids, limit=limit,
     )
-    if pets:
-        upsert_face_model(
-            connection,
-            model_id=pet_id,
-            model_version=pet_version,
-            kind="pet",
-            manifest_hash=str(pet_manifest_hash),
-            commit=False,
-        )
-    candidates = list_people_index_candidates(
-        connection,
-        model_id=model_id,
-        model_version=model_version,
-        asset_ids=requested_ids,
-        limit=limit,
-        pet_model_id=pet_id or None,
-        pet_model_version=pet_version or None,
-    )
-    resolved_asset_ids = [str(candidate["asset_id"]) for candidate in candidates]
-    cursor = _as_dict(job.get("resume_cursor"))
-    offset = int(cursor.get("offset", 0) or 0)
-    if offset < 0 or offset > len(candidates):
-        offset = 0
-    done: set[int] = {
-        int(position) for position in (cursor.get("done") or [])
-        if isinstance(position, int) and offset < position < len(candidates)
-    }
-    payload: dict[str, Any] = {
-        **prior_payload,
-        "model_id": model_id,
-        "model_version": model_version,
-        "model_path": str(model_path.resolve()),
-        **({
-            "pet_model_id": pet_id,
-            "pet_model_version": pet_version,
-            "pet_model_path": str(Path(str(pet_model_path)).resolve()),
-            "pet_manifest_hash": pet_manifest_hash,
-            "pet_threshold": pet_threshold,
-        } if pets else {}),
-        "resolved_asset_ids": resolved_asset_ids,
-        "phase": "people_pets_index" if pets else "people_index",
-        "phase_label": "Analyze People and Pets" if pets else "Analyze People",
-        "phase_index": 1,
-        "phase_count": 2,
-    }
-    stats: dict[str, Any] = {
-        "processed": max(int(prior_result.get("processed", 0) or 0), offset + len(done)),
-        "total": len(candidates),
-        "analyzed": int(prior_result.get("analyzed", 0) or 0),
-        "skipped": int(prior_result.get("skipped", 0) or 0),
-        "faces": int(prior_result.get("faces", 0) or 0),
-        "failed": int(prior_result.get("failed", 0) or 0),
-        **({"pets": int(prior_result.get("pets", 0) or 0)} if pets else {}),
-    }
-    update_job(
-        connection,
-        job_id,
-        status="running",
-        payload=payload,
-        result={**stats, "current_phase": {"status": "running"}},
-        progress=_fraction(offset + len(done), len(candidates)),
-        resume_cursor={"offset": offset, "total": len(candidates), **({"done": sorted(done)} if done else {})},
-        pause_requested=False,
-        increment_attempt=True,
-        error_text=None,
-    )
+    scan.begin()
+    if not scan.candidates:
+        return scan.cluster_and_finish({"offset": 0, "total": 0})
 
-    def cluster_pets() -> dict[str, int] | None:
-        if not pets:
-            return None
-        return rebuild_candidate_groups(
-            connection,
-            model_id=pet_id,
-            model_version=pet_version,
-            threshold=pet_threshold if pet_threshold is not None else PET_CLUSTER_THRESHOLD,
-            checkpoint=checkpoint,
-            commit=False,
-        )
-
-    def cluster_and_finish(resume_cursor: dict[str, int]) -> dict[str, Any]:
-        """Phase 2: group the faces into candidates, then mark the job done."""
-        clustering_payload = {
-            **payload,
-            "phase": "people_pets_cluster" if pets else "people_cluster",
-            "phase_label": "Build People and Pet Candidates" if pets else "Build People Candidates",
-            "phase_index": 2,
-            "phase_count": 2,
-        }
-        update_job(
-            connection,
-            job_id,
-            payload=clustering_payload,
-            result={**stats, "current_phase": {"status": "running"}},
-            progress=0.92,
-        )
-        grouping = rebuild_candidate_groups(
-            connection,
-            model_id=model_id,
-            model_version=model_version,
-            checkpoint=checkpoint,
-            commit=False,
-        )
-        pet_grouping = cluster_pets()
-        connection.commit()
-        final = {
-            **stats,
-            "groups": grouping["groups"],
-            "group_members": grouping["members"],
-            **({"pet_groups": pet_grouping["groups"]} if pet_grouping is not None else {}),
-            "current_phase": None,
-        }
-        update_job(
-            connection,
-            job_id,
-            status="succeeded",
-            payload={**clustering_payload, "phase": None, "phase_label": None},
-            result=final,
-            progress=1.0,
-            resume_cursor=resume_cursor,
-            error_text=None,
-        )
-        return final
-
-    if not candidates:
-        return cluster_and_finish({"offset": 0, "total": 0})
-
-    answers: queue.Queue = queue.Queue()
-    pool: list[_PeopleWorker] = []  # the live ones
-    started: list[_PeopleWorker] = []  # all of them, to close
-    idle: list[_PeopleWorker] = []
-    worker_count = max(1, workers or people_worker_count())
-    worker_argv = [str(resolved_worker), "--model", str(model_path),
-                   *(["--compiled-model", str(compiled_model_path)] if compiled_model_path else []),
-                   *(["--pet-model", str(pet_model_path)] if pets else []),
-                   *(["--pet-compiled-model", str(pet_compiled_model_path)] if pets and pet_compiled_model_path else []),
-                   "--serve"]
-    active_cursor: dict[str, Any] = {"offset": offset, "total": len(candidates)}
-    analyzed_since_cluster = 0
-    next_position = offset
-
-    def complete(position: int) -> None:
-        """Photo `position` is done (committed or skipped): the resume point
-        is the first one that isn't."""
-        nonlocal active_cursor
-        done.add(position)
-        first = active_cursor["offset"]
-        while first in done:
-            done.discard(first)
-            first += 1
-        active_cursor = {"offset": first, "total": len(candidates), **({"done": sorted(done)} if done else {})}
-        stats["processed"] = first + len(done)
-        update_job(
-            connection,
-            job_id,
-            payload=payload,
-            result={**stats, "current_phase": {"status": "running"}},
-            progress=_fraction(int(stats["processed"]), len(candidates)),
-            resume_cursor=active_cursor,
-            error_text=None,
-        )
-
-    def next_photo() -> dict[str, Any] | None:
-        """The next photo for a worker, completing on the way the ones the
-        stat gate skips; None when there are no more. Raises on a cancel or
-        pause request, before taking the photo it was asked at."""
-        nonlocal next_position
-        while next_position < len(candidates):
-            position = next_position
-            # Done already: before the resume point, or among those after it.
-            if position < active_cursor["offset"] or position in done:
-                next_position += 1
-                continue
-            checkpoint()
-            space.check_catalog()
-            next_position += 1
-            candidate = candidates[position]
-            known_hash = candidate.get("input_hash") if candidate.get("index_status") == "indexed" and not force else None
-            known_pet_hash = candidate.get("pet_input_hash") if candidate.get("pet_index_status") == "indexed" and not force else None
-            # Cheap pre-decode gate: an already-indexed file with unchanged
-            # size+mtime skips without a worker round trip (no decode, no pixel
-            # hash). Any stat difference falls through to the worker's
-            # pixel-level check, which still catches content edits that a
-            # restored mtime would hide. With pets, both halves must pass.
-            # A half that passes on its own keeps what it has even though the
-            # photo goes to the worker for the other half: the pixel hash
-            # isn't stable across macOS versions, and a drifted hash must not
-            # re-detect faces (and drop them from their people) just because
-            # pets were turned on.
-            file_stat = None
-            try:
-                file_stat = os.stat(str(candidate["canonical_path"]))
-            except OSError:
-                pass
-            faces_unchanged = _index_unchanged(file_stat, known_hash, candidate.get("file_size"), candidate.get("file_mtime"))
-            pets_unchanged = pets and _index_unchanged(
-                file_stat, known_pet_hash, candidate.get("pet_file_size"), candidate.get("pet_file_mtime")
-            )
-            if faces_unchanged and (not pets or pets_unchanged):
-                stats["skipped"] = int(stats["skipped"]) + 1
-                complete(position)
-                continue
-            return {
-                "position": position,
-                "candidate": candidate,
-                "file_stat": file_stat,
-                "faces_unchanged": faces_unchanged,
-                "pets_unchanged": pets_unchanged,
-                "request": {
-                    "id": str(candidate["asset_id"]),
-                    "asset_path": str(candidate["canonical_path"]),
-                    **({"known_input_hash": known_hash} if known_hash else {}),
-                    **({"known_pet_input_hash": known_pet_hash} if pets and known_pet_hash else {}),
-                },
-            }
-        return None
-
-    def record(photo: dict[str, Any], response: dict[str, Any]) -> None:
-        """Write one worker's answer for one photo."""
-        nonlocal analyzed_since_cluster
-        candidate = photo["candidate"]
-        file_stat = photo["file_stat"]
-        if str(response.get("id", "")) != str(candidate["asset_id"]):
-            raise RuntimeError("People Worker returned a response for an unexpected asset")
-        if not response.get("ok"):
-            upsert_people_asset_index(
-                connection,
-                asset_id=str(candidate["asset_id"]),
-                model_id=model_id,
-                model_version=model_version,
-                input_hash=None,
-                status="failed",
-                face_count=0,
-                error_text=str(response.get("error") or "People Worker failed"),
-                commit=True,
-            )
-            stats["failed"] = int(stats["failed"]) + 1
-            complete(photo["position"])
-            return
-        input_hash = response.get("input_hash")
-        if not isinstance(input_hash, str) or not input_hash:
-            raise RuntimeError("People Worker returned no input_hash")
-        analyzed = False
-        if photo["faces_unchanged"] or response.get("skipped"):
-            _refresh_index_stat(connection, file_stat, str(candidate["asset_id"]), model_id, model_version)
-        else:
-            faces = response.get("faces")
-            if not isinstance(faces, list):
-                raise RuntimeError("People Worker returned an invalid faces payload")
-            replace_asset_faces(
-                connection,
-                asset_id=str(candidate["asset_id"]),
-                model_id=model_id,
-                model_version=model_version,
-                input_hash=input_hash,
-                faces=faces,
-                file_size=file_stat.st_size if file_stat is not None else None,
-                file_mtime=file_stat.st_mtime if file_stat is not None else None,
-                commit=False,
-            )
-            stats["faces"] = int(stats["faces"]) + len(faces)
-            analyzed = True
-        if pets:
-            animals = response.get("animals")
-            if photo["pets_unchanged"] or response.get("animals_skipped"):
-                _refresh_index_stat(connection, file_stat, str(candidate["asset_id"]), pet_id, pet_version)
-            elif isinstance(animals, list):
-                replace_asset_faces(
-                    connection,
-                    asset_id=str(candidate["asset_id"]),
-                    model_id=pet_id,
-                    model_version=pet_version,
-                    input_hash=input_hash,
-                    faces=animals,
-                    file_size=file_stat.st_size if file_stat is not None else None,
-                    file_mtime=file_stat.st_mtime if file_stat is not None else None,
-                    pets=True,
-                    commit=False,
-                )
-                stats["pets"] = int(stats.get("pets", 0)) + len(animals)
-                analyzed = True
-            else:
-                # The pet half failed while the faces came back: record
-                # it for the pet model only, so the next scan retries.
-                upsert_people_asset_index(
-                    connection,
-                    asset_id=str(candidate["asset_id"]),
-                    model_id=pet_id,
-                    model_version=pet_version,
-                    input_hash=None,
-                    status="failed",
-                    face_count=0,
-                    error_text=str(response.get("animals_error") or "People Worker returned no animals"),
-                    commit=False,
-                )
-        if analyzed:
-            stats["analyzed"] = int(stats["analyzed"]) + 1
-            analyzed_since_cluster += 1
-        else:
-            stats["skipped"] = int(stats["skipped"]) + 1
-        connection.commit()
-        complete(photo["position"])
-        # Long scans should surface people progressively, not only at
-        # the end: re-cluster periodically so candidates appear on the
-        # wall while the scan is still running.
-        if cluster_every > 0 and analyzed_since_cluster >= cluster_every:
-            interim = rebuild_candidate_groups(
-                connection,
-                model_id=model_id,
-                model_version=model_version,
-                checkpoint=checkpoint,
-                commit=False,
-            )
-            interim_pets = cluster_pets()
-            connection.commit()
-            stats["groups"] = interim["groups"]
-            if interim_pets is not None:
-                stats["pet_groups"] = interim_pets["groups"]
-            analyzed_since_cluster = 0
-
+    pool = PeopleWorkerPool(_worker_argv(resolved_worker, faces, pets), max(1, workers or people_worker_count()))
     try:
-        in_flight = 0
-        pausing = False
-        while True:
-            # Keep every worker busy, one photo each. A photo is taken (and
-            # the cancel and pause checked) only when a worker is free for
-            # it, and a worker is started only for a photo that needs one.
-            while not pausing and (idle or len(pool) < worker_count):
-                try:
-                    photo = next_photo()
-                except JobPaused:
-                    pausing = True  # let the photos already sent finish
-                    break
-                if photo is None:
-                    break
-                if idle:
-                    worker = idle.pop()
-                else:
-                    worker = _PeopleWorker(worker_argv, answers)
-                    pool.append(worker)
-                    started.append(worker)
-                worker.busy = photo
-                worker.send(photo["request"])
-                in_flight += 1
-            if in_flight == 0:
-                break
-            worker, line = answers.get()
-            if worker.busy is None:
-                # An idle worker that went away: the next photo starts another.
-                if line is None and worker in pool:
-                    pool.remove(worker)
-                    if worker in idle:
-                        idle.remove(worker)
-                continue
-            photo, worker.busy = worker.busy, None
-            in_flight -= 1
-            if line is None:
-                raise RuntimeError(worker.died() or "People Worker stopped before returning a response")
-            record(photo, json.loads(line))
-            idle.append(worker)
-        if pausing:
-            raise JobPaused()
-        return cluster_and_finish(active_cursor)
+        scan.analyze(pool)
+        return scan.cluster_and_finish(scan.cursor)
     except JobPaused:
-        return _mark_people_paused(
-            connection,
-            job_id,
-            payload,
-            stats,
-            active_cursor,
-            _fraction(int(stats["processed"]), len(candidates)),
-        )
+        return scan.pause()
     except JobCancelled:
-        if force and analyzed_since_cluster:
-            # The photos done again have new faces, out of the unnamed people
-            # they were in. Nothing else would group them: a later scan has
-            # no photo left to analyze that would say so.
-            rebuild_candidate_groups(connection, model_id=model_id, model_version=model_version, commit=False)
-            if pets:
-                rebuild_candidate_groups(
-                    connection, model_id=pet_id, model_version=pet_version,
-                    threshold=pet_threshold if pet_threshold is not None else PET_CLUSTER_THRESHOLD, commit=False,
-                )
-            connection.commit()
-        final = _mark_cancelled(
-            connection,
-            job_id,
-            payload,
-            result={**stats, "resume_cursor": active_cursor},
-            progress=_fraction(int(stats["processed"]), len(candidates)),
-        )
-        update_job(connection, job_id, resume_cursor=active_cursor)
-        return final
+        return scan.cancel()
     except Exception as error:
-        update_job(
-            connection,
-            job_id,
-            status="failed",
-            payload=payload,
-            result={**stats, "current_phase": None},
-            progress=_fraction(int(stats["processed"]), len(candidates)),
-            resume_cursor=active_cursor,
-            error_text=str(error),
-        )
+        scan.fail(error)
         raise
     finally:
-        for worker in started:
-            worker.close()
+        pool.close()
