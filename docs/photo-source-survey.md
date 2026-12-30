@@ -7,7 +7,7 @@
 - **现在真正能用的只有 Lightroom Classic 和 Capture One Catalog。** Lightroom 在真实目录上跑通了导入和二次同步。Capture One 只有合成数据的测试。
 - **最大的缺口不在某个来源，而在离线照片。** 文件此刻读不到的照片不建任何记录。一个 166,957 张的真实目录，外接盘没接时只有 3,389 张能加进来。这一条不解决，加再多来源也只能看到接着硬盘的那部分。
 - **darktable、Immich、Apple 照片都读得出来，这次用真软件验证了读法。** 三者的难度差别很大：darktable 是读一个本地数据库，Immich 要走网络和登录，Apple 照片在开了 iCloud 优化存储的电脑上不联网几乎拿不到画面。
-- **建议顺序**：离线条目 → Capture One 真实目录验证 → darktable 和 RapidRAW（便宜）→ Immich → Apple 照片。Lightroom 云端版和 DxO 先不做。
+- **顺序**：离线条目 → Capture One 真实目录验证 → darktable 和 RapidRAW 的旁车（便宜）→ Apple 照片。Immich 先不做（2026-12-30 定），Lightroom 云端版和 DxO 也先不做。
 
 ## 一览
 
@@ -21,7 +21,7 @@
 | Capture One Session | 没有 | 没验证，只查了官方资料 | `.cosessiondb` 加各文件夹下的 `.cos` 旁车 | 用户选中 Session 文件夹 | Mac、Windows | 2 到 3 天 |
 | darktable | 没有 | **真软件建库验证了表结构** | `library.db` 和 `data.db`，或它写的 XMP 旁车 | 读用户配置目录。darktable 开着时有锁 | Mac、Windows、Linux | 2 到 3 天 |
 | RapidRAW | 没有 | 本机 29 个真实旁车加源码核对 | 照片旁边的 `IMG.jpg.rrdata`（JSON） | 跟文件夹一样 | Mac、Windows、Linux | 1 天，要兼容新旧两种写法 |
-| Immich | 没有，有草稿 #421 | **本机 v4.0.1 服务器验证了读取** | 服务器的 HTTP 接口 | 服务器地址加 API Key 或登录 | 全平台 | 2 周以上 |
+| Immich | 没有，有草稿 #421 | **本机 v4.0.1 服务器验证了读取** | 服务器的 HTTP 接口 | 服务器地址加 API Key 或登录 | 全平台 | 2 周以上，先不做 |
 | Apple 照片 | 没有 | **真实图库验证了授权和读取** | 系统的 PhotoKit 接口，经一个 Swift 小程序 | 系统弹窗授权访问照片图库 | 只有 Mac | 1.5 到 2 周 |
 | DxO PhotoLab | 没有 | 没验证，只查了公开资料 | 自己的数据库加 `.dop` 旁车 | 读用户资料目录 | Mac、Windows，两边格式不同 | 3 到 4 天，建议先不做 |
 | Lightroom（云端版） | 没有 | 本机的库是空的，只看到表结构 | 本地 `.lrlibrary` 是没有文档的文档库，官方接口要 Adobe 审批 | Adobe 合作方资格 | 全平台 | 先不做 |
@@ -97,7 +97,7 @@ darktable 同样如此。实测它运行时在配置目录里留 `library.db.loc
 - 没有用装好的软件打一次星再读回来，新写法只核对了源码。
 - 当成又一种旁车处理即可，两种写法都要认。调整参数不读。
 
-### Immich（本机服务器验证了读取）
+### Immich（先不做，本机服务器验证了读取）
 
 用官方的 Docker 配置在本机起了 v4.0.1，上传 4 张公开样片，设了收藏、星级、说明，建了一个相册。
 
@@ -136,7 +136,7 @@ darktable 同样如此。实测它运行时在配置目录里留 `library.db.loc
 - **没验证的**：关键词和说明（较新的系统接口里有，这次没试）、相册的层级、实况照片和连拍怎么表示。Apple 照片没有星级。
 - **按需取原图是可以的。** PhotoKit 取图时允许联网，系统就会从 iCloud 下载这一张，并回报进度。所以可以平时只显示缩略图，用户打开大图或点「下载原图」时再取。这是接口文档写明的行为，这次没有实测下载，速度和失败情况不清楚。
 - **只有 Mac。**
-- 因为优化存储这一条，把它排到 Immich 后面。
+- 因为优化存储这一条，它排在旁车之后。
 
 ### DxO PhotoLab（没验证，建议先不做）
 
