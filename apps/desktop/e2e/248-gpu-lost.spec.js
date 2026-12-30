@@ -174,14 +174,14 @@ for (const waits of [[0, 5], [15, 30], [60, 120]]) test(`the graphics process en
   }
 });
 
-test("the graphics process stops: the window answers again by itself, with the edit", async () => {
+test("the graphics process stops: the window answers again by itself, with the edit", async ({}, testInfo) => {
   test.setTimeout(90_000);
   await openEditorOn(ctx.window, photo);
   await pickTool(ctx.window, "none");
   await insertText(ctx.window, "Graphics stopped");
   await rendered();
   await ctx.window.waitForTimeout(800);
-  const [stageBefore, fileBefore] = [await stage(), await saved("stopped-before.png")];
+  const [stageBefore, fileBefore] = [await stage(testInfo.outputPath("stage-before.png")), await saved("stopped-before.png")];
   const [was, since] = [await gpuPid(ctx.app), await backs()];
   stopGpu(was);
   const from = Date.now();
@@ -198,7 +198,7 @@ test("the graphics process stops: the window answers again by itself, with the e
   console.log("held for", Date.now() - from, "ms");
   expect(apart(fileBefore, await sharp(held).removeAlpha().raw().toBuffer()).far).toBeLessThan(0.001);
   await canvasesBack(since);
-  await stageBack(stageBefore);
+  await stageBack(stageBefore, testInfo.outputPath("stage-after.png"));
   await ctx.window.keyboard.press("ControlOrMeta+z"); // the edit can be gone on with
   await rendered();
   expect(apart(fileBefore, await saved("stopped-undone.png")).far).toBeGreaterThan(0.001);

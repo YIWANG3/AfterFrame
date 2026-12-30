@@ -9,6 +9,9 @@ since it has a console (a hidden one) for them to share.
 
 On Windows a program also outlives the sidecar that started it, unless
 end_with_this_process() ties it to the sidecar.
+
+And the sidecar itself is started there with more than it was meant to have:
+let_go_of_inherited_pipes().
 """
 
 from __future__ import annotations
@@ -30,6 +33,52 @@ def no_window() -> NoWindow:
     """Keywords for subprocess.run() and Popen() that start a console program
     without a window on Windows; none elsewhere."""
     return {"creationflags": CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+
+
+def let_go_of_inherited_pipes() -> None:
+    """Windows: close the pipes and sockets this process was given besides its
+    own stdin, stdout and stderr. Once, as the process starts, before it opens
+    or starts anything. Nothing elsewhere.
+
+    Node starts a program there with every handle of the app that can be
+    inherited, not only the three meant for it (until libuv 1.53; Electron 43
+    has 1.52). One of those can be the pipe Chromium is just handing to its
+    graphics process, as both start with the app. Chromium learns that this
+    process has ended only from that pipe closing, which it doesn't while a
+    sidecar holds the other end: a display driver that faulted then left the
+    window frozen for good, waiting for a process that was gone.
+
+    Which pipe is whose is not looked at: asking for a pipe's name waits while
+    somebody reads from it. Consoles are left alone, since a program's
+    connection to its own is an inheritable handle too."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.GetProcessHandleCount.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetStdHandle.argtypes = [wintypes.DWORD]
+    kernel32.GetStdHandle.restype = wintypes.HANDLE
+    kernel32.GetHandleInformation.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetFileType.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    own = {kernel32.GetStdHandle(which & 0xFFFFFFFF) for which in (-10, -11, -12)}
+    left = wintypes.DWORD()
+    if not kernel32.GetProcessHandleCount(kernel32.GetCurrentProcess(), ctypes.byref(left)):
+        return
+    flags = wintypes.DWORD()
+    # Handles are multiples of 4, and an inherited one has the number it had in the app.
+    for handle in range(4, 1 << 18, 4):
+        if not kernel32.GetHandleInformation(handle, ctypes.byref(flags)):
+            continue
+        # HANDLE_FLAG_INHERIT, FILE_TYPE_PIPE. Python's own are never inheritable.
+        if flags.value & 1 and handle not in own and kernel32.GetFileType(handle) == 3:
+            kernel32.CloseHandle(handle)
+        left.value -= 1
+        if not left.value:
+            return
 
 
 _job = None

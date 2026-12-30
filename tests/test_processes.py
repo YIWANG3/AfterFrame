@@ -1,11 +1,18 @@
 """Every program the sidecar starts is started without a window on Windows:
 there a background job's ExifTool, RAW decoder or video tool otherwise opens
 a terminal window on the user's screen (media_workspace.processes). Nothing
-shows it on macOS, so the sources are checked."""
+shows it on macOS, so the sources are checked.
+
+And the sidecar keeps no pipe of the app's that it was started with there."""
 from __future__ import annotations
 
 import ast
+import json
+import os
+import subprocess
 import sys
+import tempfile
+import threading
 import unittest
 from collections.abc import Iterator
 from pathlib import Path
@@ -67,6 +74,54 @@ class NoWindowTest(unittest.TestCase):
                     missing.append(f"{where}:{call.lineno}")
         self.assertIn("exiftool.py", " ".join(starts))  # it finds them
         self.assertEqual(missing, [])
+
+
+@unittest.skipUnless(sys.platform == "win32", "only Windows hands a program every inheritable handle")
+class InheritedPipesTest(unittest.TestCase):
+    """The pipe stands for the one Chromium gives its graphics process: held by a
+    sidecar, the app never learns that process has ended (e2e/248-gpu-lost)."""
+
+    def _started_with_a_pipe(self, *args: str) -> tuple[subprocess.Popen, threading.Thread]:
+        """`python args`, started as Node starts it, and a thread that ends once
+        nobody holds the pipe that could be inherited meanwhile."""
+        reads, writes = os.pipe()
+        os.set_inheritable(writes, True)
+        # A venv's python.exe starts the real one and would hold the pipe itself.
+        python = getattr(sys, "_base_executable", sys.executable)
+        env = {**os.environ, "__PYVENV_LAUNCHER__": sys.executable} if python != sys.executable else None
+        child = subprocess.Popen([python, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, close_fds=False, env=env)
+        os.close(writes)
+
+        def read_to_the_end() -> None:
+            os.read(reads, 1)
+            os.close(reads)
+
+        closed = threading.Thread(target=read_to_the_end, daemon=True)
+        closed.start()
+
+        def end() -> None:
+            child.kill()
+            child.communicate()
+            closed.join(10)
+
+        self.addCleanup(end)
+        return child, closed
+
+    def test_a_program_is_given_it(self) -> None:
+        child, closed = self._started_with_a_pipe("-c", "print('started', flush=True); input()")
+        self.assertEqual(child.stdout.readline().strip(), b"started")
+        closed.join(1)
+        self.assertTrue(closed.is_alive())
+
+    def test_the_sidecar_lets_go_of_it_and_answers(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            child, closed = self._started_with_a_pipe("-m", "media_workspace", "--catalog", str(Path(tmp) / "a.afcatalog"), "serve")
+            self.assertTrue(json.loads(child.stdout.readline())["ready"])
+            closed.join(10)
+            self.assertFalse(closed.is_alive(), "the sidecar still holds the pipe")
+            child.stdin.write(json.dumps({"id": 1, "argv": ["summary"]}).encode() + b"\n")
+            child.stdin.flush()
+            self.assertEqual(json.loads(child.stdout.readline())["code"], 0)
 
 
 if __name__ == "__main__":
