@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from copies import digest, digest_of, half_of, leave_the_pictures, take_notes_off, work_directory  # noqa: E402
-from evaluate import evaluate, last_run, load_run, pack, save_run, table  # noqa: E402
+from evaluate import Incomplete, evaluate, last_run, load_run, pack, save_run, table  # noqa: E402
 from library import Library  # noqa: E402
 from questions import BOX_KEYS, VISUAL_KEYS, Maker, hand_questions, others, visual_questions  # noqa: E402
 from serve import Labels, make_server, serve  # noqa: E402
@@ -384,7 +384,7 @@ def main() -> int:
         server = make_server(result["photos"], catalog, labels, lambda: page(evaluate(result, labels.load())), arguments.port)
         serve(server, browser=not arguments.no_browser)
         return 0
-    except (Problem, SnapshotError) as problem:
+    except (Problem, SnapshotError, Incomplete) as problem:
         print(f"\n{problem}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

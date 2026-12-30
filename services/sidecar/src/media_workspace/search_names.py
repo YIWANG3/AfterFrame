@@ -20,6 +20,7 @@ import unicodedata
 from collections.abc import Callable, Iterable, Iterator
 from itertools import pairwise
 from typing import NamedTuple, Protocol
+from urllib.parse import unquote
 
 from .db.search_index import FILE_NAME, ON_DISK, SMALL
 from .formats import IMPORTABLE_EXTENSIONS
@@ -54,6 +55,9 @@ _TOKEN = re.compile(rf"[^{_BETWEEN}]+")
 # Its end is an end: not in a.jpg.bak.jpg, but in B0001723.3FR和B0001724.3FR.
 _EXTENSION = re.compile(rf"(?:{'|'.join(map(re.escape, sorted(IMPORTABLE_EXTENSIONS, key=len, reverse=True)))})(?![A-Za-z0-9_]|\.[A-Za-z0-9])", re.IGNORECASE)
 _PATH = re.compile(rf"(?<![^\s,，、;；|：(（{_FIRST}-{_LAST}])(?://?[^/\s][^/]*/|[A-Za-z]:[\\/]|\\\\(?=\S))")
+_FILE_URL = re.compile(r"\bfile://(?=/)\S+")
+# ＤＳＣ０１４４２, as an input method for Chinese may write it.
+_NARROW = {ord(wide): unicodedata.normalize("NFKC", wide) for wide in map(chr, range(0xFF10, 0xFF5B)) if wide.isalnum()}
 _NAME_LENGTH = 255
 # How much is asked of the library, however long the text: names, and paths
 # with something after them that may be of them.
@@ -100,15 +104,13 @@ def read(text: str, library: Library) -> Names:
         kind = "path" if ON_DISK.match(said) else "file" if FILE_NAME.fullmatch(said) else "phrase"
         return hold(Part(match[0], said, kind))
 
-    left = _QUOTED.sub(quoted, HELD.sub(" ", text))
+    left = _QUOTED.sub(quoted, HELD.sub(" ", _FILE_URL.sub(lambda match: unquote(match[0][len("file://"):]), text))).translate(_NARROW)
     left = _hold_paths(left, library, hold)
     ends = [match for match in _EXTENSION.finditer(left) if match.start()]
     wanted: dict[tuple[int, int], str] = {
         (start, end.end()): left[start:end.start()] for end in ends[:_ENDS_TRIED] for start in _starts(left, end.start())}
     others = [match[0] for match in _TOKEN.finditer(left) if len(re.findall(r"\d+", match[0])) > 1]
     others += [part.text if part.kind == "phrase" else _stem(part.text) for part in parts]
-    if len(text) <= _NAME_LENGTH:
-        others.append(text)
     asked = [name for name in [*wanted.values(), *others] if name]
     asked += [cut for name in asked if (cut := _COPY.sub("", name)) != name]
     stems = library.stems(dict.fromkeys(asked)) if asked else {}
@@ -123,8 +125,8 @@ def read(text: str, library: Library) -> Names:
     pieces, at = [], 0
     for start, end in sorted(taken):
         name = left[start:end]
-        if folded(_stem(name)) not in stems:  # a copy of one that is there: that one
-            name = _file_name(name, stems) + name[len(_stem(name)):] if folded(_COPY.sub("", _stem(name))) in stems else name
+        if folded(_stem(name)) not in stems and folded(_COPY.sub("", _stem(name))) in stems:  # a copy of one that is there: that one
+            name = _file_name(name, stems)
         pieces += [left[at:start], hold(_part(name, "file"))]
         at = end
     return Names("".join([*pieces, left[at:]]), parts, stems)
@@ -141,7 +143,7 @@ def _stem(name: str) -> str:
 
 
 _MARKS = frozenset(",，、;；:：|")
-_OPENS = frozenset("(（[【《")
+_OPENS = "(（[【《〈「『‘'+&"
 
 
 def _starts(text: str, end: int) -> Iterator[int]:
@@ -172,9 +174,9 @@ def _like_files(text: str, ends: list[re.Match[str]]) -> Iterator[tuple[int, int
                 start = token.start()
             name = text[start:token.end()]
         before = end.end()
-        if start + len(name) < end.start() or not name.strip("(（[【《"):
+        if start + len(name) < end.start() or not name.strip(_OPENS):
             continue
-        start += len(name) - len(name := name.lstrip("(（[【《"))
+        start += len(name) - len(name := name.lstrip(_OPENS))
         # Words may run into it, but not into a year: 还有B0016108.JPG, 2025年猫.jpg.
         own = _OWN.search(name)
         if own and re.search(r"\d{3}", own[0]) and not _YEAR.fullmatch(own[0]):
@@ -294,10 +296,13 @@ def listed(names: Names, left: str, *, called: bool = False) -> Listed:
 
 def _file_name(text: str, stems: dict[str, str]) -> str:
     """What a file is looked up by: all of its name where the library has one
-    called that, whatever its type (a client is sent the JPEG of a RAW), and
-    otherwise what a name may have in it."""
+    called that, whatever its type (a client is sent the JPEG of a RAW), or
+    where it is too little to go by (13.jpg, a.jpg). Otherwise what a name may
+    have in it."""
     name = re.split(r"[\\/]", text)[-1]
     stem = _stem(name)
     alone = _COPY.sub("", stem)
     own = stems.get(folded(stem)) or stems.get(folded(alone))
-    return own + name[len(stem):] if own else alone
+    if own:
+        return own + name[len(stem):]
+    return alone if re.search(r"\d{3}", alone) else name

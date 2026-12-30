@@ -24,10 +24,27 @@ def work_directory(data: Path, *, keep: bool = False) -> Iterator[Path]:
     nobody holds that."""
     import fcntl
 
+    def remove(left: Path, made: os.stat_result) -> None:
+        """Out of the way first, to where nobody else puts anything: what goes
+        by the name now may be another's, and is then put back."""
+        aside = Path(tempfile.mkdtemp(prefix="gone-", dir=data))
+        try:
+            left.rename(aside / left.name)
+        except OSError:  # gone
+            aside.rmdir()
+            return
+        if os.path.samestat(os.lstat(aside / left.name), made):
+            shutil.rmtree(aside)
+        elif os.path.lexists(left):
+            print(f"{left.name} 不是评测建的，移到了 {aside}")  # and there is yet another
+        else:
+            (aside / left.name).rename(left)
+            aside.rmdir()
+
     def signed(path: Path, number: int) -> bytes:
         return f"npm run eval:search {path.name} {number}\n".encode()
 
-    def abandoned(left: Path) -> BinaryIO | None:
+    def abandoned(left: Path) -> tuple[BinaryIO, os.stat_result] | None:
         """Its mark, locked, if a run that was killed left it. Looked at
         through what was opened: another may stand there a moment later."""
         try:
@@ -42,21 +59,26 @@ def work_directory(data: Path, *, keep: bool = False) -> Iterator[Path]:
         try:
             fcntl.flock(mark, fcntl.LOCK_EX | fcntl.LOCK_NB)
             if mark.read(1000) == signed(left, made.st_ino) and os.path.samestat(made, os.lstat(left)):
-                return mark
+                return mark, made
         except OSError:  # held by its run, or gone
             pass
         mark.close()
         return None
 
-    for left in data.glob("work-*"):
-        if mark := abandoned(left):
-            shutil.rmtree(left)
-            mark.close()
+    # And what a run that was killed was just removing.
+    for left in [*data.glob("work-*"), *data.glob("gone-*/work-*")]:
+        if found := abandoned(left):
+            remove(left, found[1])
+            found[0].close()
+            if left.parent != data:
+                with contextlib.suppress(OSError):  # something else is in it
+                    left.parent.rmdir()
     work = Path(tempfile.mkdtemp(prefix="work-", dir=data))
     # Locked before it has its name, so that no other run ever finds it open.
+    made = os.lstat(work)
     held = (work / f"{_OURS}.new").open("wb")
     fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    held.write(signed(work, work.stat().st_ino))
+    held.write(signed(work, made.st_ino))
     held.flush()
     os.rename(work / f"{_OURS}.new", work / _OURS)
     try:
@@ -70,7 +92,7 @@ def work_directory(data: Path, *, keep: bool = False) -> Iterator[Path]:
             work.rename(kept)
             print(f"副本留在 {kept}")
         elif ours:
-            shutil.rmtree(work)
+            remove(work, made)
         held.close()
 
 

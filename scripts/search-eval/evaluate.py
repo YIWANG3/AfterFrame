@@ -71,6 +71,19 @@ def load_run(path: Path) -> dict:
         return json.load(file)
 
 
+class Incomplete(Exception):
+    """A saved run of which something is missing."""
+
+
+def _check(run: dict) -> None:
+    """Every version was asked the same. By words alone (`words`) one may have
+    failed to answer; only_seen() knows what to make of that."""
+    versions = run["versions"]
+    if not all(isinstance(version.get(kind), dict) for version in versions for kind in ("text", "hand", "visual", "box", "words")) or any(
+            versions[0][kind].keys() != version[kind].keys() for version in versions for kind in ("text", "hand", "visual", "box")):
+        raise Incomplete(f"{run['made']} 的记录不完整，算不了分。请重跑 npm run eval:search。")
+
+
 def pack(question: Question) -> dict:
     """`judged` is all photos (None), only the marked ones, or those with notes."""
     judged = None if question.judged is None else "notes" if question.judged else "marks"
@@ -144,6 +157,7 @@ def _times(run: dict, version: int) -> dict:
 
 def evaluate(run: dict, labels: dict[str, dict[str, bool]]) -> dict:
     """What the report shows. Photos are numbers, their place in run["photos"]."""
+    _check(run)
     notes = set(run["notes"])
     questions = [unpack(item, notes) for item in run["questions"]]
     marked = sum(question.category not in OWN and question.marked_as in labels for question in questions)

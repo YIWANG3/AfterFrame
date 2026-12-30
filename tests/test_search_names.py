@@ -108,6 +108,21 @@ class NamesTests(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual((self.listed(text), self.kinds(text)), (names, []))
 
+    def test_what_stands_around_a_name_is_not_of_it(self):
+        for text in ("IMG_1234.jpg?", "(IMG_1234.jpg)", "《IMG_1234.jpg》", "「IMG_1234.jpg」", "‘IMG_1234.jpg’", "'IMG_1234.jpg'", "帮我找IMG_1234.jpg", "ＩＭＧ_１２３４.jpg", '"IMG_1234.jpg'):
+            with self.subTest(text):
+                self.assertEqual((self.read(text).listed, self.read(text).files), ((), ("IMG_1234.jpg",)))
+        self.assertEqual(self.read("file:///My%20Photos/100CANON/IMG_1234.JPG").files, ("/My Photos/100CANON/IMG_1234.JPG",))
+        self.assertEqual(self.listed("IMG_0001.JPG+IMG_0001.CR3 IMG_0002.JPG"), ["IMG_0001", "IMG_0002"])
+        # A copy of a file that is there is that one.
+        self.assertEqual((self.read("B0016108 (2).jpg").files, self.read("B0016109 (2).jpg").files), (("B0016108.jpg",), ("B0016109 (2).jpg",)))
+
+    def test_a_short_name_is_looked_up_whole(self):
+        """Any photo has an a in its name, and many a 13."""
+        self.assertEqual(self.listed("a.jpg b.jpg"), ["a.jpg", "b.jpg"])
+        self.assertEqual(self.listed("Photo 12.jpg, Photo 13.jpg"), ["12.jpg", "13.jpg"])
+        self.assertEqual(self.listed("/photos/2025年/01.jpg /photos/2025年/02.jpg"), ["01.jpg", "02.jpg"])
+
     def test_a_name_with_spaces_is_one_if_there_is_such_a_file(self):
         self.assertEqual((self.read("IMG 1234 5678.jpg").listed, self.read("IMG 1234 5678.jpg").words), ((), '"IMG 1234 5678.jpg"'))
         self.assertEqual(self.read("四星 IMG 1234 5678.jpg 猫").files, ("IMG 1234 5678.jpg",))

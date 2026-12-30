@@ -13,7 +13,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from contextlib import closing, redirect_stdout
+from contextlib import closing, redirect_stdout, suppress
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "search
 
 import copies  # noqa: E402
 from copies import digest, half_of, leave_the_pictures, take_notes_off, work_directory  # noqa: E402
-from evaluate import _score, evaluate, last_run, load_run, only_seen, pack, save_run, table  # noqa: E402
+from evaluate import Incomplete, _score, evaluate, last_run, load_run, only_seen, pack, save_run, table  # noqa: E402
 from library import Library  # noqa: E402
 from questions import (  # noqa: E402
     BOX_KEYS,
@@ -279,6 +279,39 @@ class WorkDirectoryTests(unittest.TestCase):
             pass
         self.assertEqual((left / "notes.txt").read_text(), "mine")
         self.assertTrue((self.data / "moved" / "copy").exists())
+
+    def test_what_took_its_place_after_the_last_look_is_put_back(self):
+        # Of a run that was killed, and of this one.
+        with work_directory(self.data) as work:
+            left = self.data / "work-left"
+            shutil.copytree(work, left)
+        (left / ".running").write_text(f"npm run eval:search work-left {left.stat().st_ino}\n")
+        rename, swapped = Path.rename, []
+
+        def late(path, target):
+            if path.name.startswith("work-") and path.parent == self.data and path.name not in swapped:
+                swapped.append(path.name)
+                rename(path, self.data / f"moved-{len(swapped)}")
+                path.mkdir()
+                (path / "notes.txt").write_text("mine")
+            return rename(path, target)
+
+        with patch.object(Path, "rename", late), work_directory(self.data) as work:
+            (work / "copy").touch()
+        self.assertEqual(swapped, ["work-left", work.name])
+        for name in swapped:
+            self.assertEqual((self.data / name / "notes.txt").read_text(), "mine")
+        self.assertTrue((self.data / "moved-1").exists() and (self.data / "moved-2" / "copy").exists())
+        self.assertEqual([*self.data.glob("gone-*")], [])
+
+    def test_a_removal_that_was_cut_short_is_finished(self):
+        with patch("shutil.rmtree", side_effect=KeyboardInterrupt), suppress(KeyboardInterrupt), work_directory(self.data) as work:
+            pass
+        gone, = self.data.iterdir()
+        self.assertEqual([path.name for path in gone.iterdir()], [work.name])
+        with work_directory(self.data):
+            self.assertFalse(gone.exists())
+        self.assertEqual([*self.data.iterdir()], [])
 
     def test_the_copies_can_be_kept(self):
         with redirect_stdout(StringIO()), work_directory(self.data, keep=True) as work:
@@ -582,12 +615,19 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual([(version["questions"], version["scored"], version["total"]) for version in by["tag"]["versions"]], [(2, 1, 1.0)] * 2)
         self.assertEqual(by["tag"]["changes"], {"better": 0, "worse": 0, "same": 1, "unknown": 1})
         self.assertEqual([version["pictures"] for version in result["questions"][0]["versions"]], ["used"] * 2)
+        # Not a run that some of is missing of: one version's answer, or a part older ones didn't have.
+        for broken in ({"words": None}, {"box": {"night": answer}}, {"text": {}}):
+            with self.assertRaisesRegex(Incomplete, "请重跑"):
+                evaluate({**run, "versions": [run["versions"][0], {**run["versions"][1], **broken}]}, {})
+        without = {key: value for key, value in run["versions"][1].items() if key != "words"}
+        with self.assertRaisesRegex(Incomplete, "请重跑"):
+            evaluate({**run, "versions": [without]}, {})
 
     def test_a_run_is_scored_again_with_marks(self):
         tower, bridge, cat = (self.library.index[name] for name in ("d-tower", "a-bridge", "b-cat"))
         questions = [Question("tag", "night", {tower}, {tower}), *hand_questions(["foggy bridge"])]
         prepared = {"schema": 19}
-        version = {"name": "旧版", "path": "/x", "branch": "", "commit": "abc", "dirty": False, "digest": "d", "prepared": prepared, "loading": None, "pictureTimes": []}
+        version = {"name": "旧版", "path": "/x", "branch": "", "commit": "abc", "dirty": False, "digest": "d", "prepared": prepared, "loading": None, "pictureTimes": [], "words": {}}
         found = {"photos": [cat, bridge], "strong": 2, "ms": 5.0}
         run = {
             "made": "2026-01-01T00:00:00", "catalog": "/none", "bare": [], "batch": 0, "remarks": [], "notes": [tower, bridge, cat],

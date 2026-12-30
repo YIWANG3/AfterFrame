@@ -86,10 +86,13 @@ def main() -> int:
     scores: list[dict[str, list[Score]]] = [defaultdict(list) for _ in tries]
     for question in questions:
         box = question.category in BOX_KEYS
-        unnoted = only_seen(question, ready.bare, [words[question.text]]) if box else set()
+        alone, answers = words.get(question.text), found["half" if box else "bare"].get(question.text)
+        if answers is None:
+            raise Problem(f"“{question.text}”没有搜成，请重跑")
+        unnoted = only_seen(question, ready.bare, [alone]) if box else set()
         if unnoted is None:
-            raise Problem(f"“{question.text}”关掉画面再搜时报错：{words[question.text]['error']}")
-        for number, answer in enumerate(found["half" if box else "bare"][question.text]):
+            raise Problem(f"“{question.text}”关掉画面再搜时报错：{alone['error'] if alone else '没有答案'}")
+        for number, answer in enumerate(answers):
             if "error" in answer:
                 raise Problem(f"“{question.text}”报错：{answer['error']}")
             scores[number][question.category].append(_score(question, answer, unnoted)[0])
