@@ -1,0 +1,1033 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>AfterFrame 产品计划 · 从拷卡到交付</title>
+<link rel="icon" href="../assets/brand/favicon.png">
+<!-- AfterFrame brand typeface · license
+Copyright (c) 2010, NHN Corporation (http://www.nhncorp.com),
+with Reserved Font Name Nanum, Naver Nanum, NanumGothic, Naver NanumGothic, NanumMyeongjo,
+Naver NanumMyeongjo, NanumBrush, Naver NanumBrush, NanumPen, Naver NanumPen
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+
+This license is copied below, and is also available with a FAQ at: http://scripts.sil.org/OFL
+
+SIL OPEN FONT LICENSE
+Version 1.1 - 26 February 2007
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide development of collaborative font projects,
+to support the font creation efforts of academic and linguistic communities, and to provide a free and open framework
+in which fonts may be shared and improved in partnership with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and redistributed freely as long as they are not sold
+by themselves.
+The fonts, including any derivative works, can be bundled, embedded, redistributed and/or sold with any software provided
+that any reserved names are not used by derivative works.
+The fonts and derivatives, however, cannot be released under any other type of license.
+The requirement for fonts to remain under this license does not apply to any document created using the fonts or their derivatives.
+
+
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright Holder(s) under this license and clearly marked as such.
+ This may include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting, or substituting ? in part or in whole ?
+ any of the components of the Original Version, by changing formats or by porting the Font Software to a new environment.
+
+"Author" refers to any designer, engineer, programmer, technical writer or other person who contributed to the Font Software.
+
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining a copy of the Font Software, to use, study, copy, merge,
+embed, modify, redistribute, and sell modified and unmodified copies of the Font Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,in Original or Modified Versions,
+    may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled, redistributed and/or sold with any software,
+    provided that each copy contains the above copyright notice and this license. These can be included either as stand-alone text files,
+    human-readable headers or in the appropriate machine-readable metadata fields within text or binary files as long as those fields
+    can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font Name(s) unless explicit written
+    permission is granted by the corresponding Copyright Holder. This restriction only applies to the primary font name as presented
+    to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font Software shall not be used to promote, endorse or advertise
+    any Modified Version, except to acknowledge the contribution(s) of the Copyright Holder(s) and the Author(s) or with their explicit
+    written permission.
+
+5) The Font Software, modified or unmodified, in part or in whole, must be distributed entirely under this license, and must not be distributed
+    under any other license. The requirement for fonts to remain under this license does not apply to any document created using
+    the Font Software.
+
+
+
+TERMINATION
+This license becomes null and void if any of the above conditions are not met.
+
+
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT.
+IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE
+OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.
+
+-->
+<style>
+@font-face{font-family:AfterFrame;src:url("data:font/woff;base64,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") format("woff");font-weight:400;font-display:swap}
+:root{
+ --paper:#faf9f6;--panel:#fff;--ink:#20221f;--soft:#535651;--muted:#686962;--rule:#dcdcd4;
+ --warm:#a43d1c;--wash:#f7ece5;--over:#f0efe9;--pos:#38634e;--front:#fff;--inkbtn:#232521;
+ --night:#1d211f;--note:#bec4be;--amber:#ffb185;--sand:#fff8f0;--nightline:#414540;
+ --limit:1160px;--gap:clamp(24px,5vw,74px);--side:clamp(20px,6vw,95px);
+ --body:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",sans-serif;
+ --display:"Songti SC","STSong","Noto Serif CJK SC","Source Han Serif SC","SimSun",serif;
+ --num:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+}
+@media(prefers-color-scheme:dark){:root{--paper:#181a19;--panel:#212422;--ink:#f5f3ec;--soft:#c8cbc4;--muted:#b0b3ac;--rule:#393d39;--warm:#ffad82;--wash:#392d26;--over:#292d2a;--pos:#99cdac;--front:#161812;--inkbtn:#f5f2ed;--night:#101311;--nightline:#343a36}}
+*{box-sizing:border-box}
+html{scroll-padding-top:86px;scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.78 var(--body);-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}
+::selection{background:#ffbf9c;color:#28170e}
+button,a,input,textarea,summary{touch-action:manipulation}
+a{color:inherit;text-decoration:none}
+p a,.links a,.ext{color:var(--warm);text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 35%,transparent);text-underline-offset:4px}
+button,input,textarea{font:inherit;color:inherit}
+button{border:none;padding:0;background:none;cursor:pointer}
+button:focus-visible,a:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px solid #448feb;outline-offset:4px}
+button:disabled{opacity:.45;cursor:default}
+button,a,summary{ -webkit-tap-highlight-color:transparent }
+p,h1,h2,h3,h4,figure,dl,dd,ol,ul,fieldset{margin:0}
+p,li,dd{ text-wrap:pretty }
+h1,h2,h3,h4{font-weight:600;letter-spacing:-.025em;text-wrap:balance}
+svg{width:1.14em;height:1.14em;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle;flex:none}
+img{display:block;max-width:100%}
+[hidden]{display:none!important}
+.wrap{width:min(calc(100% - 2 * var(--side)),var(--limit));margin-inline:auto}
+.num{font-family:var(--num);font-variant-numeric:tabular-nums}
+.sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.btn,.textlink{display:inline-flex;gap:10px;align-items:center;justify-content:center;font-size:14px;font-weight:550;white-space:nowrap;line-height:1.4;min-height:44px}
+.btn{padding:0 20px;background:var(--inkbtn);color:var(--front);border-radius:32px;transition:background .18s}
+.textlink{color:var(--ink)}
+.textlink svg{transition:transform .2s}
+.iconbtn{display:inline-grid;place-items:center;width:41px;height:44px;color:var(--soft)}
+.mast{position:sticky;top:0;background:color-mix(in srgb,var(--paper) 94%,transparent);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-bottom:1px solid var(--rule);z-index:5}
+.mast .wrap,.brand,.brandset,nav,.mast-tools{display:flex;align-items:center}
+.mast .wrap{min-height:74px;justify-content:space-between;gap:22px}
+.brand{gap:10px;font:25px/1 AfterFrame,Georgia,serif}
+.brand img{width:35px;height:auto;aspect-ratio:1;border-radius:23%;background:#000}
+.brand span{position:relative;top:.05em}
+.brandset small{font-size:14px;color:var(--muted);margin-left:18px;padding-left:17px;border-left:1px solid var(--rule);line-height:1.3;white-space:nowrap}
+nav{gap:clamp(18px,2.7vw,42px);height:74px}
+nav a{position:relative;display:flex;align-items:center;height:100%;font-size:14px;color:var(--soft)}
+nav a[aria-current]{color:var(--ink);font-weight:550}
+nav a[aria-current]:after{content:"";position:absolute;height:2px;background:var(--warm);bottom:0;inset-inline:0}
+.mast-tools{gap:12px}
+.review-link{display:inline-flex;align-items:center;gap:11px;padding:7px 15px;border-radius:30px;border:1px solid var(--rule);line-height:1.55;font-size:14px;font-weight:500}
+.review-link[data-active]{border-color:var(--warm);color:var(--warm)}.review-link .num{color:var(--warm);font-size:12px}
+.hero{display:grid;grid-template-columns:minmax(0, .91fr) minmax(0,1.09fr);align-items:center;gap:clamp(22px,4vw,62px);padding-block:clamp(38px,4.4vw,66px) clamp(40px,4.9vw,76px)}
+.kicker{display:flex;flex-wrap:wrap;align-items:center;gap:12px;color:var(--warm);font-size:13px;line-height:1.5;font-weight:600;letter-spacing:.07em}
+.kicker:before{content:"";height:1.5px;width:27px;background:currentColor;display:block}
+.kicker time{color:var(--muted);font:12px var(--num);letter-spacing:.04em;padding-left:2px}
+h1{margin:21px 0 23px;font:700 clamp(46px,5.26vw,76px)/1.16 var(--display);letter-spacing:-.055em}
+.rule{font-size:clamp(17px,1.45vw,20px);line-height:1.77;font-weight:500}
+.hint{font-size:15px;line-height:1.86;color:var(--soft);margin-top:14px;max-width:31em}
+.hint strong{color:var(--ink)}
+.hero-actions{display:flex;align-items:center;gap:24px;margin-top:27px}
+.cover{position:relative;isolation:isolate;overflow:hidden;border-radius:5px;background:#705044;aspect-ratio:1.55}
+.cover img{width:100%;height:100%;object-fit:cover}
+.cover figcaption{position:absolute;bottom:0;left:0;right:0;display:flex;align-items:center;justify-content:space-between;gap:.75em;padding:56px 21px 15px;color:#fff;font-size:12px;font-weight:500;letter-spacing:.04em;background:linear-gradient(transparent,rgba(9,10,7,.60));text-shadow:0 1px 5px #25251f}
+.cover figcaption span{display:flex;align-items:center;gap:8px}
+.cover figcaption .num{letter-spacing:.08em}
+section{padding:clamp(50px,5.3vw,80px) 0}
+#first{padding-top:clamp(35px,3.5vw,55px);border-top:1px solid var(--rule)}
+.lead{display:flex;justify-content:space-between;gap:15px 55px;align-items:end;margin-bottom:34px}
+h2{font-size:clamp(27px,2.5vw,36px);line-height:1.35;margin-top:11px}
+.lead p,.sub{font-size:15px;color:var(--soft);line-height:1.8}
+.lead p{max-width:490px;flex-basis:44%}
+.sequence{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(20px,3.4vw,54px);border-top:1px solid var(--rule)}
+.sequence article{position:relative;padding:24px 0 12px;min-width:0}
+.sequence article:before{position:absolute;top:-1px;left:0;width:30px;height:2px;background:var(--ink);content:""}
+.sequence article:first-child:before{background:var(--warm)}
+.step-top{display:flex;align-items:center;gap:12px;margin-bottom:10px;min-height:27px}
+.step-index{font:italic 24px/1.08 Georgia,var(--display);letter-spacing:-.04em;color:var(--muted)}
+.sequence article:first-child .step-index{color:var(--warm)}
+.pill{font-size:12px;line-height:1.5;color:var(--warm);background:var(--wash);padding:2px 9px;border-radius:20px;font-weight:550}
+h3{font-size:21px;line-height:1.45}
+.sequence p{font-size:15px;color:var(--soft);margin-top:10px;line-height:1.82}
+details>summary{list-style:none;cursor:pointer}
+summary::-webkit-details-marker{display:none}
+.plus{width:18px;height:18px;display:inline-flex;position:relative;align-items:center;justify-content:center;flex:none;vertical-align:middle}
+.plus:after,.plus:before{height:1.6px;width:13px;background:currentColor;content:"";position:absolute}
+.plus:after{transform:rotate(90deg);transition:transform .16s}
+details[open]>summary .plus:after{transform:rotate(0)}
+.sequence summary,.ref summary{margin-top:10px;display:inline-flex;align-items:center;gap:5px;min-height:40px;color:var(--warm);font-size:14px;font-weight:550}
+.expand{font-size:14px;color:var(--soft);border-top:1px dotted var(--rule);padding:13px 0 0}
+.expand strong{color:var(--ink)}
+.expand ul{padding-left:18px}
+.expand li+li{margin-top:9px}
+.guardrail{margin-top:24px;display:flex;gap:14px;padding:18px 22px;border-radius:5px;background:var(--over);font-size:14px;color:var(--soft);align-items:flex-start}
+.guardrail strong{color:var(--ink);white-space:nowrap}
+.guardrail svg{margin-top:3px;color:var(--warm);font-size:17px}
+#demo{background:var(--night);color:var(--sand)}
+#demo .kicker{color:var(--amber)}
+#demo .lead p,#demo .sub{color:var(--note)}
+.demo-grid{display:grid;grid-template-columns:1.1fr 1fr;gap:clamp(30px,5vw,84px);align-items:center}
+.frame-panel{min-width:0}
+.frames{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.frame{display:block;aspect-ratio:1.35;position:relative;border-radius:3px;isolation:isolate;width:100%;min-width:0}
+.frame img{width:100%;height:100%;object-fit:cover;border-radius:inherit;opacity:.85;transition:opacity .15s}
+.frame .num{position:absolute;bottom:0;inset-inline:0;padding:22px 8px 4px;color:#fff;text-align:left;font-size:12px;line-height:1.4;text-shadow:0 1px 4px #000;background:linear-gradient(transparent,rgba(0,0,0,.7));border-radius:inherit}
+.frame[aria-pressed=true]{outline:2px solid var(--amber);outline-offset:3px}
+.frame[aria-pressed=true] img,.frame:hover img{opacity:1}
+.frame[aria-pressed=true]:after{content:"✓";position:absolute;top:5px;right:5px;width:19px;height:19px;display:grid;place-items:center;border-radius:100%;font:bold 13px/1 var(--body);color:#29241d;background:var(--amber)}
+.frame:focus-visible{box-shadow:0 0 0 3px #468bfc}
+.caption{display:flex;justify-content:space-between;font-size:13px;color:var(--note);gap:8px;margin-top:16px;line-height:1.6}
+.caption b{color:var(--sand);font-weight:500}
+.cases{display:flex;flex-wrap:wrap;gap:6px}
+.cases button{padding:8px 14px;min-height:38px;color:var(--note);border:1px solid var(--nightline);font-size:13px;line-height:1.55;border-radius:35px}
+.cases button[aria-pressed=true]{background:var(--sand);border-color:var(--sand);color:var(--night);font-weight:600}
+.tally{font-size:18px;font-weight:450;display:flex;gap:14px 22px;align-items:baseline;flex-wrap:wrap;line-height:1.42;margin:18px 0 16px}
+.tally span{white-space:nowrap}
+.tally b{font:400 38px/1 Georgia,serif}
+.tally span:first-child,.mark{color:var(--amber)}
+.outputs{border-bottom:1px solid var(--nightline)}
+.outrow{border-top:1px solid var(--nightline);display:grid;grid-template-columns:minmax(80px,1fr) minmax(80px,1.2fr) auto;align-items:center;gap:10px;min-height:45px;font-size:14px;padding-block:7px}
+.outrow .num{font-size:12px;color:var(--note)}
+.outrow strong{font-weight:500}
+.dim{color:var(--note)}
+.result-text{margin-top:13px;color:var(--note);font-size:14px;line-height:1.8;min-height:3.6em}
+.explain{margin-top:28px;border-top:1px solid var(--nightline);color:var(--note);padding-top:16px;font-size:13px;line-height:1.8}
+.explain summary{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.explain p{padding-top:10px}
+
+
+#next{border-bottom:1px solid var(--rule)}
+.stages{border-bottom:1px solid var(--rule)}
+.stages details{border-top:1px solid var(--rule)}
+.stages summary{display:grid;grid-template-columns:155px minmax(200px,1fr) 1.6fr 32px;align-items:center;gap:14px;padding:21px 0}
+.stage{font-size:13px;color:var(--warm);font-weight:550;display:flex;gap:13px;align-items:center}
+.stage .num{font-size:12px;letter-spacing:.06em}
+.stages summary strong{font-size:18px;font-weight:600;line-height:1.5}
+.stages .note{font-size:14px;line-height:1.75;color:var(--soft)}
+.stages .plus{width:32px;height:32px;color:var(--soft);background:var(--over);border-radius:50%}
+.stages details[open] .plus{color:var(--warm);background:var(--wash)}
+.stage-body{display:grid;grid-template-columns:1fr 1fr;gap:var(--gap);margin:0 40px 24px 169px;padding-top:5px}
+.stage-body p{font-size:14px;line-height:1.9;color:var(--soft)}
+.stage-body b{display:block;margin-bottom:3px;font-weight:600;color:var(--ink)}
+.test{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.1fr);gap:20px var(--gap);margin-top:38px}
+.test h3{font-size:20px}
+.test p{font-size:15px;color:var(--soft)}
+.test b{color:var(--ink);font-weight:600}
+#feedback{margin:0 auto}
+#feedback .lead{align-items:center}
+.record{display:grid;grid-template-columns:1.22fr 1fr;gap:clamp(32px,6vw,96px)}
+.questions{border-top:1px solid var(--rule)}
+fieldset{border:0;border-bottom:1px solid var(--rule);padding:17px 0 22px;min-width:0}
+fieldset h3{display:flex;align-items:baseline;gap:11px;font-size:17px;margin-bottom:11px}
+fieldset h3 span{font-size:12px;font-weight:400;color:var(--warm)}
+.choices{display:flex;flex-wrap:wrap;gap:9px}
+.choices button{font-size:14px;line-height:1.5;border-radius:5px;background:var(--panel);border:1px solid var(--rule);color:var(--soft);padding:8px 13px;min-height:40px}
+.choices button[aria-pressed=true]{color:var(--warm);border-color:currentColor;background:var(--wash);font-weight:550}
+.choices button[aria-pressed=true]:before{content:"✓ ";font-size:13px}
+.journal{display:flex;flex-direction:column;gap:12px}
+.journal label{font-size:17px;font-weight:600}
+textarea{padding:15px 17px;resize:vertical;background:var(--panel);color:var(--ink);border:1px solid var(--rule);border-radius:7px;width:100%;flex:1;min-height:144px;line-height:1.76;font-size:16px}
+textarea::placeholder{color:var(--muted)}
+.save-info,#response{color:var(--muted);font-size:13px;line-height:1.7}
+#response:empty{display:none}
+#response{color:var(--pos)}
+.journal-tools{display:flex;gap:22px;align-items:center;flex-wrap:wrap}
+.journal-tools button{gap:8px}
+.copy-fallback{font-size:14px}
+.ref{border-top:1px solid var(--rule);padding-top:8px;padding-bottom:22px}
+.ref summary{font-size:14px;color:var(--soft);gap:10px;margin-bottom:8px}
+.ref .links{font-size:14px;color:var(--soft);display:grid;grid-template-columns:1fr 1fr;gap:10px var(--gap)}
+.links p{margin-bottom:10px}
+.links b{display:block;color:var(--ink);font-size:15px;margin-bottom:4px}
+footer{padding:19px 0 36px;border-top:1px solid var(--rule)}
+.footer{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;font-size:13px;color:var(--muted)}
+.footer div{display:flex;gap:20px;align-items:center;flex-wrap:wrap}
+.footer a{display:inline-flex;gap:4px;align-items:center}
+.print-only{display:none}
+@media (hover:hover){.btn:hover{background:var(--warm);color:var(--paper)}.textlink:hover,nav a:hover,.iconbtn:hover,footer a:hover{color:var(--warm)}.textlink:hover svg{transform:translateX(2px)}.review-link:hover,.choices button:hover{border-color:var(--warm)}.stages summary:hover strong{color:var(--warm)}.cases button:hover{border-color:var(--note)}}
+@media(max-width:1030px){
+ :root{--side:4.8vw}
+ .brandset small{display:none}
+ .hero{gap:3.8vw;grid-template-columns:1fr 1.05fr}
+ h1{font-size:clamp(43px,5.3vw,56px)}
+ .hint{font-size:14px}.rule{font-size:16px}
+ .cover{aspect-ratio:1.27}
+ .hero-actions{gap:20px;margin-top:22px}
+ .lead{gap:15px 24px}
+ .stages summary{grid-template-columns:118px minmax(150px,.9fr) 1.45fr 32px}
+ .stage-body{margin-left:132px;margin-right:26px}
+ .demo-grid{gap:4vw;grid-template-columns:1fr 1.06fr}
+ .frames{gap:9px;grid-template-columns:repeat(3,minmax(0,1fr))}.frame{aspect-ratio:1.53}
+ .cases button{padding-inline:12px}
+ .record{gap:4vw}
+}
+@media(max-width:820px){
+ .mast .wrap{min-height:64px;gap:12px}
+ .brand{font-size:22px;gap:8px}.brand img{width:32px}
+ nav{height:64px;gap:17px}nav a{font-size:13px}
+ .mast-tools{gap:4px}
+ .lead{display:block;margin-bottom:26px}
+ .lead p{max-width:45em;margin-top:10px}
+ .sequence{display:block}
+ .sequence article{padding:20px 0 16px 48px}
+ .sequence article+article{border-top:1px solid var(--rule)}
+ .sequence article:before{width:0}
+ .step-top{position:absolute;left:0;top:20px;flex-flow:column;gap:6px}
+ .step-top .pill{display:none}
+ .sequence article:first-child h3:after{content:none;display:inline-block;vertical-align:middle;font:500 12px/1.6 var(--body);background:var(--wash);margin-left:10px;color:var(--warm);padding:2px 9px;border-radius:18px}
+ .sequence p,.sequence summary{margin-top:5px}
+ .guardrail{margin-top:10px}
+ .record{grid-template-columns:1fr;gap:27px}
+ .journal textarea{min-height:124px}
+ .journal-tools{gap:24px}
+ .stages summary{grid-template-columns:110px 1fr 32px;gap:6px 12px}
+ .stages .note{grid-column:2}
+ .stages .plus{grid-row:1/3;grid-column:3}
+ .stage-body{margin-left:122px;grid-template-columns:1fr;gap:14px}
+ .test{grid-template-columns:1fr;gap:8px;margin-top:28px}
+ .caption{font-size:12px}
+ .cover{aspect-ratio:1.08}
+ .demo-grid{gap:26px}
+ .frame{aspect-ratio:1.25}
+ .cases{gap:5px}.cases button{padding:7px 10px}
+}
+@media(max-width:720px){
+ :root{--side:clamp(18px,5.6vw,36px)}
+ html{scroll-padding-top:68px}
+ nav{display:none}
+ .mast .wrap{min-height:61px}.mast-tools{gap:8px}
+ .review-link{padding:6px 12px;font-size:13px;gap:8px}
+ .hero{grid-template-columns:1fr;gap:25px;padding:30px 0 34px}
+ .hero h1{font-size:clamp(40px,10.75vw,60px);margin:14px 0 15px}
+ .kicker{font-size:12px}.kicker time{font-size:11px}
+ .rule{font-size:clamp(16px,4.35vw,18px);line-height:1.7}
+ .hint{max-width:none;margin-top:9px}
+ .hero-actions{margin-top:17px;gap:22px}.btn{padding-inline:17px}
+ .cover{aspect-ratio:1.7}.cover figcaption{font-size:11px;padding:38px 13px 10px}
+ h2{font-size:clamp(24px,6.4vw,31px);margin-top:8px;line-height:1.4}
+ h3{font-size:19px}
+ .lead p,.sequence p,.test p{font-size:14px}
+ section{padding:39px 0}
+ .lead{margin-bottom:22px}
+ .sequence article{padding:19px 0 10px 39px}
+ .step-top{top:18px}
+ .step-index{font-size:22px}
+ .guardrail{display:block;padding:14px 16px}
+ .guardrail svg{margin:0 6px 2px 0}
+ .guardrail strong{margin-right:6px}
+ .demo-grid{grid-template-columns:1fr;gap:20px}
+ .frames{grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+ .frame{aspect-ratio:1.31}
+ .frame .num{font-size:11px;line-height:1.3;padding:18px 5px 3px}
+ .caption{margin-top:12px}
+ .cases{gap:6px}.cases button{flex:auto;min-height:44px;padding:7px 8px;font-size:13px}
+ .tally{margin-top:15px}
+ .outrow{grid-template-columns:minmax(75px,1fr) minmax(80px,1.1fr) auto;gap:7px}
+ .outrow strong{font-size:13px}
+ .stages summary{grid-template-columns:1fr 32px;gap:7px;padding:19px 0}
+ .stages .note{grid-column:1}
+ .stages .plus{grid-column:2;grid-row:1/4}
+ .stage-body{margin-left:0;margin-right:0}
+ .stage{font-size:12px}
+ .ref .links{grid-template-columns:1fr}
+ .explain{margin-top:20px}
+ fieldset h3{font-size:16px}
+ .choices{gap:8px}
+ .choices button{min-height:44px;padding:8px 12px}
+ .footer{font-size:12px}
+ .footer div{gap:14px}
+}
+@media(max-width:390px){
+ .mast .wrap{gap:6px}.brand{font-size:20px;gap:7px}.brand img{width:29px}
+ .mast-tools{gap:3px}.iconbtn{width:32px}.review-link{padding-inline:10px}
+ .hero h1{font-size:11.5vw}
+ .rule br{display:none}.hint{font-size:14px}
+ .hero-actions,.journal-tools{gap:16px}
+ .btn,.textlink{font-size:13px;gap:6px}
+ .btn{padding-inline:14px}
+ .btn svg{width:15px}
+ .cover{aspect-ratio:1.55}
+ .cases button{font-size:12px;padding-inline:6px}
+ .frame{aspect-ratio:1.13}
+ .outrow{font-size:13px;grid-template-columns:1fr 1.1fr auto}
+ .outrow .num{font-size:11px}
+ .choices button{font-size:13px;padding-inline:10px}
+ .tally b{font-size:32px}.tally{font-size:16px;gap:12px}
+ .caption{flex-wrap:wrap}
+}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+@page{size:A4;margin:16mm 15mm 14mm}
+@media print{
+ :root{--paper:white;--ink:#20221f;--soft:#434640;--muted:#575953;--rule:#c8c8c2;--warm:#9d3219;--over:#f3f2ef;--wash:#f8ebe3;--gap:16pt;--side:0;--nightline:#d0d0cb;--note:#474b47;--sand:var(--ink);--amber:var(--warm)}
+ body{font-size:10pt;line-height:1.6;background:#fff;color:#171815;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ html{scroll-padding:0}.wrap{width:100%}
+ .mast{position:static;border-bottom:1px solid var(--rule);background:#fff}.mast .wrap{min-height:0;padding-bottom:10pt}
+ .brand{font-size:17pt}.brand img{width:22pt}.brandset small{display:inline-block;font-size:10pt}
+ .mast-tools,nav,.hero-actions,.cases,.explain .plus,.stage .plus,.plus,.journal,.questions,.sequence summary,.ref summary,.footer a{display:none!important}
+ .print-only{display:block}.print-only p{margin-bottom:5pt}
+ .hero{grid-template-columns:1.44fr 1fr;gap:15pt;padding:10pt 0}
+ .cover{aspect-ratio:1.53}.cover figcaption{font-size:7.5pt;padding:12pt 9pt 6pt}
+ .hero h1{font-size:29pt;margin:9pt 0}
+ .kicker,.kicker time{font-size:8pt}.hint{font-size:9pt;line-height:1.6;margin-top:5pt}.rule{font-size:10pt;line-height:1.6}
+ section,#first{padding:11pt 0}
+ h2{font-size:17pt;margin-top:4pt}h3,.test h3{font-size:12pt}
+ .lead{display:block;margin-bottom:9pt}
+ .lead p,.sequence p,.test p,.stage-body p,.stages .note,.expand,.ref .links,.guardrail{font-size:9.4pt;line-height:1.54}
+ .lead p{margin-top:4pt;max-width:none}
+ .sequence{display:block}.sequence article{padding:8pt 0 7pt 26pt;border-bottom:1px solid var(--rule)}
+ .sequence article:before,.sequence article:first-child h3:after{display:none}
+ .sequence p{margin:2pt 0}.expand{border:0;padding:1pt 0}
+ .step-top{position:absolute;left:0;top:8pt}.step-index{font-size:14pt}.step-top .pill{display:none}
+ .expand li+li{margin-top:1pt}.guardrail{margin-top:8pt;padding:6pt 9pt}
+ #demo,#next{break-before:page;padding-top:0;background:#fff;color:var(--ink)}
+ #demo .lead{margin-bottom:14pt}
+ .demo-grid{display:block}.frames{grid-template-columns:repeat(4,minmax(0,1fr));gap:8pt}
+ .frame{aspect-ratio:1.77}.frame[aria-pressed=true]{outline-color:var(--warm)}
+ .caption{font-size:9pt;margin:6pt 0 10pt}.tally{margin:8pt 0;font-size:13pt}.tally b{font-size:19pt}
+ .outrow{min-height:22pt;font-size:10pt;padding:2pt 0}.result-text{min-height:0;margin:6pt 0;font-size:9.5pt}
+ .explain{font-size:9pt;margin-top:9pt;padding-top:7pt}.explain p{padding-top:4pt}
+ .stages summary{grid-template-columns:90pt auto;gap:3pt 15pt;padding:8pt 0 2pt}
+ .stages summary strong{font-size:11pt}.stage{font-size:9pt}
+ .stages .note{grid-column:1/-1;color:var(--ink);font-weight:500}
+ .stage-body{display:block;margin:0 0 9pt;padding:0}.stage-body p{margin-top:4pt}.stage-body b{display:inline;margin-right:7pt}
+ .test{display:block;margin-top:12pt}.test h3{margin-bottom:5pt}
+ #feedback{break-before:page;padding-top:0}.record{display:block}
+ .print-feedback{white-space:pre-wrap;overflow-wrap:anywhere;padding:12pt 0;border-top:1px solid var(--rule)}
+ .ref .links{display:block}.ref{padding-top:12pt}.ref .links b{font-size:10pt}
+ .footer{font-size:9pt}
+}
+
+#sources{padding-block:clamp(36px,3.6vw,55px) clamp(38px,4.1vw,62px);border-top:1px solid var(--rule)}
+#sources .lead{margin-bottom:27px}
+.cat-demo{display:grid;grid-template-columns:31% minmax(0,1fr);gap:clamp(25px,4.2vw,60px);align-items:center;background:var(--panel);border:1px solid var(--rule);border-radius:7px;padding:clamp(22px,2.5vw,32px)}
+.cat-shot figure{position:relative;overflow:hidden;border-radius:4px}
+.cat-shot img{width:100%;height:auto;aspect-ratio:1.48;object-fit:cover}
+.cat-shot figcaption{position:absolute;bottom:0;left:0;right:0;background:linear-gradient(transparent,rgba(18,15,11,.68));color:white;padding:35px 13px 10px;font-size:12px}
+.cat-shot>div,.cat-total,.cat-controls,.coverage summary{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.cat-shot>div{margin-top:11px;flex-wrap:wrap}
+.cat-shot .num,.cat-total,.cat-versions small{color:var(--muted);font-size:12px;line-height:1.5}
+.cat-total{padding:17px 0 9px;flex-wrap:wrap}
+.cat-total b{font-weight:500;color:var(--ink);font-size:13px}
+.cat-controls{gap:20px}
+.catalog-search{flex:1;display:flex;align-items:center;padding:0 13px;gap:8px;border:1px solid var(--rule);border-radius:8px;min-width:0;background:var(--paper);color:var(--muted)}
+.catalog-search:focus-within{outline:2px solid var(--warm);outline-offset:1px}
+.catalog-search input{min-width:0;width:100%;color:var(--ink);background:none;border:0;padding:0;height:41px;outline:0;font-size:15px}
+.catalog-search input::placeholder{color:var(--muted)}
+.star-check{display:inline-flex;align-items:center;cursor:pointer;gap:8px;font-size:14px;min-height:44px;flex:none}
+.star-check input{accent-color:var(--warm);width:17px;height:17px;margin:0}
+.cat-versions>div{display:grid;grid-template-columns:minmax(140px,1.4fr) minmax(0,1fr) minmax(0,1fr);align-items:center;gap:12px;border-top:1px solid var(--rule);padding:10px 0}
+.cat-versions strong,.cat-versions small{display:block}
+.cat-versions strong{font-size:15px;line-height:1.6;font-weight:600}
+.cat-versions button{display:flex;justify-content:space-between;align-items:center;border-radius:6px;padding:7px 13px;background:var(--paper);font-size:14px;gap:6px;min-height:42px;white-space:nowrap;border:1px solid transparent}
+.cat-versions button[aria-pressed=true]{background:var(--wash);color:var(--warm);border-color:currentColor;font-weight:550}
+.cat-versions button span{font-size:13px;color:var(--warm)}
+.cat-versions button:hover{border-color:var(--warm)}
+#catChoice,#catEmpty{font-size:14px;color:var(--soft);border-top:1px solid var(--rule);padding-top:12px;line-height:1.75}
+#catChoice b{color:var(--ink);font-weight:550}
+#catChoice span{color:var(--muted);font-size:13px}
+#catEmpty button{color:var(--warm);text-decoration:underline;text-underline-offset:4px;padding:5px}
+.cat-state,.cat-rules{display:grid;grid-template-columns:1fr 1fr;gap:15px clamp(22px,4vw,52px);color:var(--soft);font-size:14px;line-height:1.85}
+.cat-state{margin:24px 0}
+.cat-state b,.cat-rules strong{font-weight:600;color:var(--ink)}
+.cat-state p+p b{color:var(--warm)}
+.coverage{border-top:1px solid var(--rule)}
+.coverage summary{font-size:15px;min-height:57px;font-weight:550;padding:14px 0}
+.coverage summary:hover,.coverage[open] summary{color:var(--warm)}
+.catalog-map,.cat-rules{margin-bottom:18px}
+.catalog-map>div{display:grid;grid-template-columns:1fr .8fr 2.55fr;gap:18px;padding:13px 0;border-top:1px dotted var(--rule);font-size:14px}
+.catalog-map p{color:var(--soft)}
+.catalog-map span{color:var(--muted)}
+.catalog-map b{font-weight:550}
+@media(max-width:1030px){
+ .cat-demo{grid-template-columns:27% 1fr;gap:24px}
+ .cat-shot img{aspect-ratio:1.05}
+ .cat-shot>div{gap:3px 9px}
+ .cat-versions button{padding-inline:8px}
+ .cat-versions>div{gap:8px}
+ .cat-shot figcaption{font-size:11px}
+}
+@media(max-width:920px){
+ .cat-demo{grid-template-columns:1fr;gap:12px;padding:20px}
+ .cat-shot{display:flex;align-items:center;gap:14px}
+ .cat-shot figure{width:84px;flex:none}
+ .cat-shot img{aspect-ratio:1.5}
+ .cat-shot figcaption{display:none}
+ .cat-shot>div{align-items:start;flex-direction:column;margin-top:0;gap:2px}
+ .cat-shot .num:after{content:"  ·  示意图"}
+ .catalog-map>div{grid-template-columns:1.2fr 1fr;gap:4px 12px}
+ .catalog-map p{grid-column:1/-1}.catalog-map span{text-align:right}
+}
+@media(min-width:721px) and (max-width:825px){nav{gap:12px}nav a{font-size:12px}}
+@media(max-width:720px){
+ .cat-state,.cat-rules{grid-template-columns:1fr}
+ #sources .lead{margin-bottom:19px}
+ .cat-demo{padding:16px}
+ .cat-controls{gap:11px}.star-check{font-size:13px;gap:6px}
+ .catalog-search input{font-size:16px}.catalog-search{gap:6px;padding-inline:9px}
+ .cat-versions>div{gap:8px;grid-template-columns:1fr 1fr}
+ .cat-versions>div>div{grid-column:1/-1;display:flex;justify-content:space-between;align-items:baseline;gap:6px;flex-wrap:wrap}
+ .cat-versions button{min-height:44px;padding-inline:12px}
+ .cat-versions strong{font-size:14px}
+ .cat-versions small{font-size:12px}
+ .coverage summary{font-size:14px}
+ .cat-total{padding-top:4px;gap:4px}
+ .cat-total b{font-size:12px}
+ .catalog-map>div{font-size:13px}
+}
+@media(max-width:420px){
+ .cat-total>span{font-size:11px}.cat-total{flex-direction:column;align-items:flex-start}
+ .cat-versions button{font-size:13px;padding-inline:9px}
+ .cat-versions button span{font-size:12px}
+ .cat-demo{padding:14px 12px}
+ .cat-versions small{font-size:11px}
+ .catalog-map>div{display:block}.catalog-map span{display:block;text-align:left;font-size:12px;margin:1px 0 5px}
+}
+@media print{
+ #sources{padding-block:9pt 0}
+ #sources .lead{margin-bottom:8pt}
+ .cat-demo{display:block;border:0;border-radius:0;border-top:1px solid var(--rule);padding:0}
+ .cat-shot,.cat-controls,#catChoice,#catEmpty{display:none!important}
+ .cat-total{padding:5pt 0}.cat-total b,.cat-total span{font-size:9pt}
+ .cat-versions>div,.cat-versions>div[hidden]{display:grid!important;grid-template-columns:1.5fr 1fr 1fr;gap:10pt;padding:3pt 0}
+ .cat-versions>div>div{display:flex;align-items:center;gap:5pt}
+ .cat-versions button,.cat-versions button[hidden]{display:flex!important;min-height:0;padding:2pt 6pt;border:0;background:transparent!important;color:var(--ink)!important}
+ .cat-versions button,.cat-versions button span,.cat-versions strong,.cat-versions small{font-size:8.5pt}
+ .cat-state{grid-template-columns:1fr 1fr;gap:12pt;font-size:9pt;line-height:1.5;margin:7pt 0}
+ .coverage summary{display:none}
+ .catalog-map{margin:3pt 0}
+ .catalog-map>div{display:grid;grid-template-columns:1fr .84fr 3.33fr;gap:5pt;padding:2.5pt 0;font-size:8.65pt;line-height:1.37}
+ .catalog-map p{grid-column:3}.catalog-map span{font-size:8.4pt;text-align:left}
+ .cat-rules{font-size:8.9pt;line-height:1.45;margin:6pt 0 0;display:grid;grid-template-columns:1fr 1fr;gap:5pt 12pt}
+ #first{break-before:page;border:0;padding:0}
+ #first .sequence article{padding:14pt 0 12pt 28pt}
+ #first .step-top{top:14pt}
+ #first .sequence p,#first .expand{font-size:10pt;line-height:1.69}
+ #first .expand li+li{margin-top:3pt}
+ #first .guardrail{margin-top:12pt}
+}
+
+</style>
+</head>
+<body id="top">
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+ <symbol id="down" viewBox="0 0 24 24"><path d="M12 4v16M5 13l7 7 7-7"/></symbol>
+ <symbol id="right" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+ <symbol id="open" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+ <symbol id="print" viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 17H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M17.7 12h.7"/><rect x="6" y="14" width="12" height="7" rx="1"/></symbol>
+ <symbol id="mark" viewBox="0 0 24 24"><path d="M5 3h14v18l-7-5-7 5z"/></symbol>
+ <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/></symbol>
+ <symbol id="export" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+ <symbol id="stack" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/></symbol>
+</svg>
+<header class="mast">
+ <div class="wrap">
+  <div class="brandset">
+   <a class="brand" href="#top" aria-label="AfterFrame 返回开头"><img src="../assets/brand/logo-216.webp" alt="" width="35" height="35"><span>AfterFrame</span></a>
+   <small>产品计划</small>
+  </div>
+  <nav aria-label="计划章节">
+   <a href="#sources">多库接入</a><a href="#first">版本与交付</a><a href="#demo">返修演示</a><a href="#next">后续计划</a>
+  </nav>
+  <div class="mast-tools">
+   <button type="button" class="iconbtn" id="printBtn" aria-label="打印完整计划或存储为 PDF" title="打印完整计划"><svg aria-hidden="true"><use href="#print"/></svg></button>
+   <a href="#feedback" class="review-link">评审意见 <span class="num" id="progress">0 / 3</span></a>
+  </div>
+  <div class="print-only">摄影工作流　/　提案 #746</div>
+ </div>
+</header>
+<main>
+ <div class="wrap hero">
+  <div class="intro">
+   <div class="kicker">路线图评审稿 <time datetime="2026-12-30">2026.12.30</time></div>
+   <h1>从拷卡到交付</h1>
+   <p class="rule">打开就能看照片，插卡就能导入。<br>每次拍摄自动归组，不用先建项目。</p>
+   <p class="hint"><strong>AfterFrame 不做修图。</strong>建议先连接已有图库。无论照片在哪个目录，都能一起找、分别选版，修图仍用原来的软件。</p>
+   <div class="hero-actions">
+    <a class="btn" href="#sources">看多库方案 <svg aria-hidden="true"><use href="#down"/></svg></a>
+    <a class="textlink" href="#demo">试一次返修 <svg aria-hidden="true"><use href="#right"/></svg></a>
+   </div>
+  </div>
+  <figure class="cover">
+   <img src="../../apps/desktop/web-photos/B0002675.jpg" alt="夕阳照亮浪花与礁石，右侧的房子坐落在海崖上。">
+   <figcaption><span><svg aria-hidden="true"><use href="#stack"/></svg>海岸系列 · 交付样片</span><span class="num">05 / 12</span></figcaption>
+  </figure>
+ </div>
+ <section class="wrap" id="sources" aria-labelledby="sourceTitle">
+  <div class="lead">
+   <div><div class="kicker">01　桌面首版 · 多图库接入　<a href="https://github.com/YIWANG3/AfterFrame/issues/756">#756 设计与验收</a></div><h2 id="sourceTitle">不必切换图库，一次搜遍所有来源</h2></div>
+   <p>用「添加来源」连接多个 Lightroom Classic 目录、Capture One 图库和文件夹。在同一个相册里跨库选片，原有目录、评分和照片位置保持不变。</p>
+  </div>
+  <div class="cat-demo">
+   <div class="cat-shot">
+    <figure><img src="../../apps/desktop/web-photos/previews/B0002675.jpg" alt="海崖小屋，使用同一张样片说明多个图库的引用关系"><figcaption>原片示意 · 未模拟各软件的调色</figcaption></figure>
+    <div><b>海崖小屋</b><span class="num">B0002675.jpg</span></div>
+   </div>
+   <div class="cat-picker">
+    <div class="cat-controls">
+     <label class="catalog-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></svg>
+      <input type="search" id="catQuery" aria-label="搜索示例中的照片、图库或相册" placeholder="试搜「海崖」「旅行」或 Capture One" autocomplete="off" spellcheck="false">
+     </label>
+     <label class="star-check"><input type="checkbox" id="catFive">只看五星</label>
+    </div>
+    <div class="cat-total"><span>跨库搜索演示 · 点选版本</span><b id="catCount" role="status">1 张原片 · 3 个图库 · 6 个版本</b></div>
+    <div id="catVersions" class="cat-versions" role="group" aria-label="从搜索结果中选中一个版本">
+     <div data-library="旅行 2024" data-package="Lightroom Classic" data-alias="LR LrC 旅行.lrcat">
+      <div><strong>旅行 2024</strong><small>Lightroom Classic</small></div>
+      <button type="button" data-stars="2" aria-pressed="false">彩色主版<span>2 ★</span></button>
+      <button type="button" data-stars="5" data-album="海岸" data-kind="虚拟副本" aria-pressed="true">黑白副本<span>5 ★</span></button>
+     </div>
+     <div data-library="作品 2025" data-package="Lightroom Classic" data-alias="LR LrC 作品.lrcat">
+      <div><strong>作品 2025</strong><small>Lightroom Classic</small></div>
+      <button type="button" data-stars="4" aria-pressed="false">主版本<span>4 ★</span></button>
+      <button type="button" data-stars="5" data-album="印刷" data-kind="虚拟副本" aria-pressed="false">印刷副本<span>5 ★</span></button>
+     </div>
+     <div data-library="客户精选" data-package="Capture One" data-alias="C1 客户精选.cocatalog">
+      <div><strong>客户精选</strong><small>Capture One</small></div>
+      <button type="button" data-stars="1" aria-pressed="false">变体 1<span>1 ★</span></button>
+      <button type="button" data-stars="5" data-album="交付候选" aria-pressed="false">变体 2<span>5 ★</span></button>
+     </div>
+    </div>
+    <div id="catEmpty" hidden>这张样片没有匹配的版本。<button type="button" id="catClear">显示全部</button></div>
+    <div id="catChoice" aria-live="polite"></div>
+   </div>
+  </div>
+  <div class="cat-state">
+   <p><b>当前已有</b>　可以把多个外部目录关联到当前 AfterFrame 图库，手动检查后单向同步。用三个合成目录测试，同一张图保留了六份版本记录。上面用样片演示计划中的搜索和选版。</p>
+   <p><b>首版新增</b>　按来源、相册、关键词与版本星级统一搜索。把不同图库的版本收进同一个 AfterFrame 相册，只保存引用。来源可用时自动检查变化，断盘时保留索引和已有预览。</p>
+  </div>
+  <details class="coverage" id="lr-previews">
+   <summary>Lightroom 修图预览不全时怎么办？<span class="plus" aria-hidden="true"></span></summary>
+   <div class="cat-rules">
+    <p><strong>看照片时</strong>　优先显示匹配所选版本的修图预览。只找到小图、旧预览或相机原片时，标明当前能看到什么。缺图不妨碍查评分、搜相册和选片。</p>
+    <p><strong>需要用图时</strong>　先为选中的版本补图。正式交付接收 Lightroom 导出的文件，不能换成另一版或直接放大预览。可选插件的补图能力还需验证。<a href="https://desk.cyme.io/portal/en/kb/articles/peakto-thumbnail-and-lightroom">Peakto 对缓存缺失的说明</a></p>
+   </div>
+  </details>
+  <details class="coverage" id="catalog-list">
+   <summary>逐项查看接入范围 · Lightroom、Capture One、Apple 照片、darktable、Immich 等<span class="plus" aria-hidden="true"></span></summary>
+   <div class="catalog-map">
+    <div><b>Lightroom Classic</b><span>首版 · 已有读取</span><p>允许同时关联多个 <code>.lrcat</code>。保留每个库的收藏集、标签、旗标和虚拟副本。两个库的同名相册分开显示。</p></div>
+    <div><b>Capture One Catalog</b><span>首版 · 已有读取</span><p>保留专辑和变体。外部引用原位索引，包内托管原片只在用户同意后复制，也可跳过。Session 单独评估。</p></div>
+    <div><b>文件夹、移动硬盘、NAS</b><span>首版 · 基础来源</span><p>与图库结果一并搜索。断盘时显示上次可用时间，重接后验证来源。文件名相同不足以合并原片。</p></div>
+    <div><b>其他 AfterFrame 图库</b><span>后续 · 独立授权</span><p>现有「所有图库」负责切换工作区。跨工作区搜索须逐库授权，默认隔离不同客户的图库，绝不自动并库。</p></div>
+    <div><b>darktable 与 Phocus</b><span>后续 · 分开验证</span><p>先识别 darktable 的 XMP 和编号副本，另测图库数据库。Phocus 先接收导出成片，完整目录读取能力待验证。</p></div>
+    <div><b>Apple 照片</b><span>后续 · macOS 验证</span><p>先验证系统授权范围内的相册和预览。区分本地可用和需要联网的原件，浏览时不默认下载全库。</p></div>
+    <div><b>Immich</b><span>后续 · <a href="https://github.com/YIWANG3/AfterFrame/issues/450">#450</a></span><p>单独维护授权和索引，先只读一个相册。验证会话过期、权限撤销、离线和增量更新，再接入统一搜索。</p></div>
+   </div>
+  </details>
+  <details class="coverage" id="catalog-rules">
+   <summary>刷新、断盘、同图不同星，以及怎样回到原软件<span class="plus" aria-hidden="true"></span></summary>
+   <div class="cat-rules">
+    <p><strong>独立刷新。</strong>每个来源单独记录权限和上次同步时间。源库正在写入时延后更新，断盘不删除，解除关联前说明会保留什么。</p>
+    <p><strong>按版本匹配。</strong>只有五星黑白副本加入了「海岸」相册。试搜「海岸 5星」会命中一版，改搜「海岸 2星」应为空。首版不向外部目录写回。</p>
+    <p><strong>回到对应来源。</strong>能定位时打开对应版本，否则给出目录、相册与版本名。用原片预览时明确标注，交付用已确认的成片。</p>
+    <p><strong>首版验收。</strong>示例中只搜五星命中三版。反复刷新不新增照片，拔盘后其他库仍能搜，重连不丢选片，源文件零改动。</p>
+   </div>
+  </details>
+ </section>
+ <section class="wrap" id="first" aria-labelledby="first-title">
+  <div class="lead">
+   <div><div class="kicker">桌面首版 · 版本与交付</div><h2 id="first-title">从交付文件找回定稿和原片</h2></div>
+   <p>多个来源可以一起选片。首轮用 Lightroom Classic 验证送修和收回成片，确认后能从任何一份交付文件查回来源图库、所选版本和原片。</p>
+  </div>
+  <div class="sequence">
+   <article>
+    <div class="step-top"><span class="step-index">02</span></div>
+    <h3>选中具体版本</h3>
+    <p>已确认是同一张原片的多个版本只占一格。展开看来源和星级。有原软件的渲染预览时，再对比实际构图。</p>
+    <details>
+     <summary><span class="plus" aria-hidden="true"></span>怎么认出同一张照片</summary>
+     <div class="expand"><ul>
+      <li><strong>已有</strong>　Lightroom Classic 和 Capture One 支持手动、单向读取目录信息，未带入完整显影效果。</li>
+      <li><strong>新增</strong>　按来源展开虚拟副本和变体。保存的选片绑定具体版本，后来出现新版本，先对比，再决定要不要替换。后续接入独立 XMP 旁车时也沿用同一规则。</li>
+      <li><strong>验收</strong>　同名异片不合并，两星和四星各自保留。断盘仍能看缓存，缺原图时标出限制。用户能拆开分错的组，文件位置保持不变。</li>
+     </ul></div>
+    </details>
+   </article>
+   <article>
+    <div class="step-top"><span class="step-index">03</span></div>
+    <h3>送修，收回定稿</h3>
+    <p>选出 12 张交给 Lightroom Classic，照常导出 JPEG 或 TIFF。AfterFrame 自动核对返回目录，只请摄影师处理漏片、多版和定稿确认。</p>
+    <details>
+     <summary><span class="plus" aria-hidden="true"></span>如何避免认错版本</summary>
+     <div class="expand"><ul>
+      <li><strong>已有</strong>　可用外部软件打开照片，也能导出选片清单。首轮沿用这两个入口，无需安装插件。</li>
+      <li><strong>新增</strong>　清单记录批次、照片编号、所选版本和备注。带唯一编号的返回件自动关联，只有文件名相似时列出候选。原软件负责生成最终画面。</li>
+      <li><strong>验收</strong>　故意少回 1 张、另一张回两版，哪怕总数仍是 12，也要指出两处问题。收到文件后仍需确认定稿，确认前不自动替换。</li>
+     </ul></div>
+    </details>
+   </article>
+   <article>
+    <div class="step-top"><span class="step-index">04</span></div>
+    <h3>做图包，按需更新</h3>
+    <p>用定稿生成客户文件、小红书和抖音图包。换一张定稿时，先看影响清单，确认后只重新导出相关文件。</p>
+    <details>
+     <summary><span class="plus" aria-hidden="true"></span>插件从哪里开始</summary>
+     <div class="expand"><ul>
+      <li><strong>已有</strong>　拼图、画框、尺寸和压缩能力可以复用。首版建议在「导出」增加两套图包配方。</li>
+      <li><strong>新增</strong>　记录每个输出用到的定稿、顺序和版式。检查清晰度、重名和定位隐私，支持预览、留白和逐张排版。只处理输出副本，不自动发帖。</li>
+      <li><strong>验收</strong>　新批次沿用原排版，旧交付保持可找回。缺定稿时明确列出文件，禁止拿未修 RAW 或预览图顶替。</li>
+     </ul></div>
+    </details>
+   </article>
+  </div>
+  <div class="guardrail"><svg aria-hidden="true"><use href="#mark"/></svg><strong>首版边界</strong><span>保留原图查焦、版本对照、排版和输出。RAW 显影、调色、降噪、精修和生成式修图都留在外部软件。已有工具和旧作品继续兼容，主界面不新增常驻的「项目」入口。</span></div>
+ </section>
+
+ <section id="demo" aria-labelledby="demo-title">
+  <div class="wrap">
+   <div class="lead">
+    <div><div class="kicker">交互演示 · 海岸系列</div><h2 id="demo-title">换一张定稿，哪些文件要重新导出？</h2></div>
+    <p>12 份客户成片、两套各 9 张的社媒图包，再加 1 张拼图，共 31 个文件。点选一张样片，看看换定稿会影响哪些输出。</p>
+   </div>
+   <div class="demo-grid">
+    <div class="frame-panel">
+     <div class="frames" role="group" aria-label="选择返修样片"><button type="button" aria-label="第 1 张，日落沙滩" aria-pressed="false" class="frame" data-id="1"><img alt="" src="../../apps/desktop/web-photos/previews/IMG_8747.jpg"><span class="num">01</span></button>
+<button type="button" aria-label="第 2 张，海雾" aria-pressed="false" class="frame" data-id="2"><img alt="" src="../../apps/desktop/web-photos/previews/B0002668.jpg"><span class="num">02</span></button>
+<button type="button" aria-label="第 3 张，海边码头" aria-pressed="false" class="frame" data-id="3"><img alt="" src="../../apps/desktop/web-photos/previews/B0005678.jpg"><span class="num">03</span></button>
+<button type="button" aria-label="第 4 张，沿岸街区" aria-pressed="false" class="frame" data-id="4"><img alt="" src="../../apps/desktop/web-photos/previews/B0005744.jpg"><span class="num">04</span></button>
+<button type="button" aria-label="第 5 张，海崖小屋" aria-pressed="true" class="frame" data-id="5"><img alt="" src="../../apps/desktop/web-photos/previews/B0002675.jpg"><span class="num">05</span></button>
+<button type="button" aria-label="第 6 张，暮色灯塔" aria-pressed="false" class="frame" data-id="6"><img alt="" src="../../apps/desktop/web-photos/previews/DJI_20260315103124_0939_D.jpg"><span class="num">06</span></button>
+<button type="button" aria-label="第 7 张，蓝色海湾" aria-pressed="false" class="frame" data-id="7"><img alt="" src="../../apps/desktop/web-photos/previews/_E5A0448.jpg"><span class="num">07</span></button>
+<button type="button" aria-label="第 8 张，金色海崖" aria-pressed="false" class="frame" data-id="8"><img alt="" src="../../apps/desktop/web-photos/previews/_MG_8115.jpg"><span class="num">08</span></button>
+<button type="button" aria-label="第 9 张，海上云层" aria-pressed="false" class="frame" data-id="9"><img alt="" src="../../apps/desktop/web-photos/previews/B0031600.jpg"><span class="num">09</span></button>
+<button type="button" aria-label="第 10 张，潮汐湾" aria-pressed="false" class="frame" data-id="10"><img alt="" src="../../apps/desktop/web-photos/previews/IMG_9209-2.jpg"><span class="num">10</span></button>
+<button type="button" aria-label="第 11 张，长桥" aria-pressed="false" class="frame" data-id="11"><img alt="" src="../../apps/desktop/web-photos/previews/0Y1A8721-2.jpg"><span class="num">11</span></button>
+<button type="button" aria-label="第 12 张，桥下余晖" aria-pressed="false" class="frame" data-id="12"><img alt="" src="../../apps/desktop/web-photos/previews/0Y1A8734.jpg"><span class="num">12</span></button></div>
+     <div class="caption"><b id="choiceName">05　海崖小屋</b><span>点选任意一张样片</span></div>
+    </div>
+    <div>
+     <div class="cases" role="group" aria-label="选择返修情形">
+      <button type="button" aria-pressed="true" data-mode="all">替换共用定稿</button>
+      <button type="button" aria-pressed="false" data-mode="client">只换客户版</button>
+      <button type="button" aria-pressed="false" data-mode="missing">缺少新稿</button>
+     </div>
+     <div class="print-only" id="casePrint"></div>
+     <div aria-live="polite" aria-atomic="true" id="demoResult">
+      <div class="tally"><span><b id="hit">4</b> 份<span id="actionWord">待重出</span></span><span><b id="rest">27</b> 份保留</span></div>
+      <div class="outputs" id="outputs"></div>
+      <p class="result-text" id="resultNote"></p>
+     </div>
+    </div>
+   </div>
+   <details class="explain">
+    <summary>查看这 31 个文件用了哪些照片<span class="plus" aria-hidden="true"></span></summary>
+    <p>客户收到 01–12，小红书用 01–09，抖音用 02–10，拼图引用 02、05、08。演示按图包内的顺序编号，因此第 05 张在抖音图包里是第 04 个文件。顺序、封面和排版保持不变。</p>
+    <p>「只换客户版」表示单独给客户交一份新版本，其他图包沿用旧稿。「缺少新稿」表示共用定稿的替换文件不可用。这里用 AfterFrame 自带样片演示计划中的行为，不读取个人图库，也不生成文件。</p>
+   </details>
+  </div>
+ </section>
+
+ <section class="wrap" id="next" aria-labelledby="next-title">
+  <div class="lead">
+   <div><div class="kicker">后续计划</div><h2 id="next-title">先补齐本地流程，再把选片带出门</h2></div>
+   <p>这里列的是建议顺序，尚未排期。每一步都以用户能否顺利完成一次拍摄为准，未启用的能力不增加首次使用步骤。</p>
+  </div>
+  <div class="stages">
+   <details id="card-ingest">
+    <summary><span class="stage"><span class="num">05</span>桌面补齐</span><strong>校验拷卡与归档恢复</strong><span class="note">卡上保留旧照片，再次插卡时优先列出新片。沿用已有目录习惯，工作盘校验过的照片可以先选。</span><span class="plus" aria-hidden="true"></span></summary>
+    <div class="stage-body">
+     <p><b>增量拷贝</b>先前用 Finder 拷过的照片，可以从已授权的工作盘和 Lightroom 目录查找。只把核对过的副本计入已拷贝。断盘或找不到原件时保留待核对项，不能承诺可以清卡。</p>
+     <p><b>沿用熟悉的文件夹</b>按拍摄日期建议 <code>2026/260102 San Francisco/</code>，主题可改，已有文件夹可追加。完成后把本批文件交给摄影师导入 Lightroom。多日旅行如何分组仍待确认。</p>
+     <p><b>从第一张卡开始记</b>借用现有拷贝保护，增加源文件清单和每个目标的完整回读校验。按来源与时间自动归组，允许撤销。卡上零写入，任何时候都不自动清卡。直接接入旧照片时如实标明未核验。</p>
+     <p><b>通过一次恢复演练再开放</b>用两台机身、三张卡、两处存储测试重名、损坏、拔盘和重启。备份完成 987 / 1,000 就明确显示还差 13 份。换盘后从清单找回原片、旁车、工程和旧交付，不能误报校验成功。关联 <a href="https://github.com/YIWANG3/AfterFrame/issues/518">#518</a>。</p>
+    </div>
+   </details>
+   <details>
+    <summary><span class="stage"><span class="num">06</span>移动端验证</span><strong>手机离线选片</strong><span class="note">一次配对，自动传预览和必要信息。看到「可离线查看」就能合盖出门。</span><span class="plus" aria-hidden="true"></span></summary>
+    <div class="stage-body">
+     <p><b>建议同网直传和离线使用免费</b>先支持一台手机、一次拍摄。授权后自动发现，传预览和必要元数据，不上传 RAW。首次传输需两端同时在线，无需填写网址或常开电脑。网络不通时可带走离线包。</p>
+     <p><b>用 1,000 张照片测试</b>飞行模式冷启动、打星、选封面、调整顺序，退出重开后能继续。重新相遇时只回传决定，重复回传无副作用。两端改了同一星级，或定稿已换版时，请用户核对。查焦可留到桌面。</p>
+    </div>
+   </details>
+   <details>
+    <summary><span class="stage"><span class="num">07</span>按需扩展</span><strong>扩展来源和交付插件</strong><span class="note">验证 Apple 照片、darktable 和 Immich 等接入方式。插件直接出现在相关任务里。</span><span class="plus" aria-hidden="true"></span></summary>
+    <div class="stage-body">
+     <p><b>图库先只读</b>先验证一个 <a href="https://github.com/YIWANG3/AfterFrame/issues/450">Immich 相册 #450</a>，看预览不意外下载原件。验证断网、权限撤销和源端移动。darktable 原生旁车可试用本机工具重建预览，Adobe 定稿仍由原软件导出。</p>
+     <p><b>从两套可重复使用的配方开始</b>让另一位作者在不改主程序的情况下增加图包或交接动作。后续允许受限批处理脚本与单图检查，默认只访问选中照片。联网、写回或覆盖需单独授权。插件缺失也能看历史结果。暂缓插件市场。</p>
+    </div>
+   </details>
+   <details>
+    <summary><span class="stage"><span class="num">08</span>付费可选</span><strong>异地取图与云同步</strong><span class="note">只为需要异地取图的人提供。中国大陆的访问体验和成本通过验证后再开放。</span><span class="plus" aria-hidden="true"></span></summary>
+    <div class="stage-body">
+     <p><b>用户不配置服务器</b>托管云同步收费，定价待测。电脑合盖后可取已上传预览。十万张的全库小图加最近千张 2,000 px 大图，估算约 1.22 GB。全量 2,000 px WebP 约 30.69 GB。基于 57 张样片外推，未计多版本和元数据，云预览不算原件备份。</p>
+     <p><b>按地区验证</b>境内优先测本地服务，其他地区评估 R2。三大运营商的宽带和蜂窝网络都要测登录、首图、连续翻片、失败重试与实际带宽费用。未达标的地区先保留本地方案，不静默跨区传图。</p>
+    </div>
+   </details>
+  </div>
+  <div class="test">
+   <h3>什么时候值得继续投入？</h3>
+   <p>建议请 <b>8 位摄影师</b>用相同素材对照原流程。首版要做到定稿误配和漏改均为零，返修用时中位数至少减半，第二次拍摄有至少 <b>4 位主动复用</b>。每轮都复测冷启动、内存和翻片响应。若用户还得先进设置、建项目或弄懂模型，优先简化入口。</p>
+  </div>
+ </section>
+
+ <section class="wrap" id="feedback" aria-labelledby="review-title">
+  <div class="lead">
+   <div><div class="kicker">评审意见</div><h2 id="review-title">这次只定三件事</h2></div>
+   <p>多图库接入放在第一步。之后建议先做版本与交付，用 Lightroom Classic 的导出目录验证，手机先做离线选片。</p>
+  </div>
+  <div class="record">
+   <div class="questions">
+    <fieldset id="order" aria-labelledby="q1">
+     <h3 id="q1"><span class="num">01</span>接入多库后，优先做哪一段？</h3>
+     <div class="choices">
+      <button type="button" aria-pressed="false">版本与交付优先</button>
+      <button type="button" aria-pressed="false">校验拷卡优先</button>
+      <button type="button" aria-pressed="false">两条线并行</button>
+     </div>
+    </fieldset>
+    <fieldset id="editor" aria-labelledby="q2">
+     <h3 id="q2"><span class="num">02</span>先用哪套工具跑通送修和收回？</h3>
+     <div class="choices">
+      <button type="button" aria-pressed="false">Lightroom Classic</button>
+      <button type="button" aria-pressed="false">darktable</button>
+      <button type="button" aria-pressed="false">Capture One</button>
+      <button type="button" aria-pressed="false">Phocus</button>
+     </div>
+    </fieldset>
+    <fieldset id="mobile" aria-labelledby="q3">
+     <h3 id="q3"><span class="num">03</span>手机端第一步做到哪里？</h3>
+     <div class="choices">
+      <button type="button" aria-pressed="false">先做同网与离线</button>
+      <button type="button" aria-pressed="false">同时验证付费云</button>
+      <button type="button" aria-pressed="false">暂缓移动端</button>
+     </div>
+    </fieldset>
+   </div>
+   <div class="journal">
+    <label for="notes">需要调整的地方</label>
+    <textarea id="notes" rows="5" placeholder="哪一步还太复杂？哪些可以删掉，或提前做？"></textarea>
+    <p class="save-info" id="saveHint">意见只保存在当前浏览器。复制或下载后可自行分享，不会自动提交至 GitHub。</p>
+    <div class="journal-tools">
+     <button type="button" id="copyBtn" class="btn"><svg aria-hidden="true"><use href="#copy"/></svg>复制意见</button>
+     <button type="button" id="downloadBtn" class="textlink"><svg aria-hidden="true"><use href="#export"/></svg>下载评审记录</button>
+    </div>
+    <p role="status" id="response"></p>
+    <textarea id="copyFallback" readonly class="copy-fallback" rows="6" hidden aria-label="可手动复制的评审意见"></textarea>
+   </div>
+  </div>
+  <div class="print-only print-feedback" id="printFeedback"></div>
+  <noscript>这份计划可以直接阅读和展开。要试算返修范围或记录意见，请在浏览器中允许本页运行 JavaScript。</noscript>
+ </section>
+ <details class="ref wrap">
+  <summary><span class="plus" aria-hidden="true"></span>对照现有功能与 GitHub 议题</summary>
+  <div class="links">
+   <div>
+    <p><b>这轮已经合并</b>密钥保存 <a href="https://github.com/YIWANG3/AfterFrame/pull/749">#749</a>、搜索引导 <a href="https://github.com/YIWANG3/AfterFrame/pull/750">#750</a>、宠物识别 <a href="https://github.com/YIWANG3/AfterFrame/pull/751">#751</a>、设置迁移 <a href="https://github.com/YIWANG3/AfterFrame/pull/752">#752</a>、标注前确认 <a href="https://github.com/YIWANG3/AfterFrame/pull/753">#753</a> 与按图库授权 <a href="https://github.com/YIWANG3/AfterFrame/pull/754">#754</a>。后续继续检查 <a href="https://github.com/YIWANG3/AfterFrame/issues/747">易用性 #747</a>、<a href="https://github.com/YIWANG3/AfterFrame/issues/725">工具栏层级 #725</a>。</p>
+    <p><b>多库接入的验证范围</b>在同一工作区用<a href="https://github.com/YIWANG3/AfterFrame/blob/46f9119dbb08e41723bc557b5e91e19096de2396/tests/test_catalog_sources.py">合成目录</a>复测，现有 19 项测试通过。另让两份 Lightroom 目录与一份 Capture One 目录引用同一文件，得到三个来源、六条版本记录。重复同步没有新增照片，三个目录文件内容均未改变。修图预览的验证范围与降级规则见<a href="https://github.com/YIWANG3/AfterFrame/issues/756">多数据源提案 #756</a>。</p>
+    <p><b>可以沿用</b><a href="https://github.com/YIWANG3/AfterFrame/blob/46f9119dbb08e41723bc557b5e91e19096de2396/docs/catalog-history-sync.md">已有外部目录同步</a>、<a href="https://github.com/YIWANG3/AfterFrame/issues/499">外部软件打开</a>、<a href="https://github.com/YIWANG3/AfterFrame/blob/46f9119dbb08e41723bc557b5e91e19096de2396/apps/desktop/electron/fileTransfer.js">文件拷贝</a> 和 <a href="https://github.com/YIWANG3/AfterFrame/blob/46f9119dbb08e41723bc557b5e91e19096de2396/apps/desktop/features/manifests.mjs">内部工具清单</a>。首轮暂缓开放通用脚本接口。</p>
+   </div>
+   <div>
+    <p><b>为什么把版本关系放在第一步</b>同一份 XMP 在不同软件中可能对应不同构图。外部工具的正式导出应当单独关联到相应版本。<a href="https://docs.darktable.org/usermanual/5.8/en/overview/sidecar-files/sidecar-import/">读到星级与重现构图分属两个步骤</a>。现有 <a href="https://github.com/YIWANG3/AfterFrame/blob/46f9119dbb08e41723bc557b5e91e19096de2396/services/sidecar/src/media_workspace/metadata.py#L508-L541">旁车查找</a> 也可能只取到一个来源。</p>
+    <p><b>评审依据</b><a href="https://github.com/YIWANG3/AfterFrame/issues/746">摄影工作流提案 #746</a> 记录了拷卡、预览体积实验、插件和跨设备方案。本页给出建议取舍。返修时间、主动复用率和大陆网络体验尚待实测。</p>
+   </div>
+  </div>
+ </details>
+</main>
+<footer>
+ <div class="wrap footer">
+  <span>AfterFrame　·　产品评审稿　/　2026.12.30</span>
+  <div><a href="https://github.com/YIWANG3/AfterFrame/issues/746">提案 #746 <svg aria-hidden="true"><use href="#open"/></svg></a><a href="https://github.com/YIWANG3/AfterFrame/tree/46f9119dbb08e41723bc557b5e91e19096de2396">基线 46f9119d <svg aria-hidden="true"><use href="#open"/></svg></a><a href="#top">回到开头 ↑</a></div>
+ </div>
+</footer>
+<script>
+(function(){
+'use strict';
+const $ = id=>document.getElementById(id);
+const all = sel=>Array.from(document.querySelectorAll(sel));
+all('a[href^="https://"]').forEach(a=>{a.target='_blank';a.rel='noreferrer noopener'});
+const sections=all('nav a').map(a=>[a,document.querySelector(a.hash)]);
+function highlight(){
+ let where='';
+ const reviewing=$('feedback').getBoundingClientRect().top<=Math.max(128,innerHeight*.38);
+ document.querySelector('.review-link').toggleAttribute('data-active',reviewing);
+ if(!reviewing){
+  for(const [a,sec] of sections) if(sec.getBoundingClientRect().top<=128) where=a.hash;
+ }
+ for(const [a] of sections) {
+  if(a.hash===where)a.setAttribute('aria-current','location');
+  else a.removeAttribute('aria-current');
+ }
+}
+window.addEventListener('scroll',highlight,{passive:true});
+window.addEventListener('resize',highlight);highlight();
+const catalogRows=all('#catVersions>div');
+const versionBtns=all('#catVersions button');
+const catText = s=>s.toLowerCase().trim();
+const versionName=b=>b.firstChild.nodeValue.trim();
+function renderCatalog(){
+ const phrase=catText($('catQuery').value).replace(/([1-5])\s*[星★]/g,'$1星'), terms=phrase.split(/[\s+＋]+/).filter(Boolean);
+ let visible=0, catalogs=0;
+ for(const row of catalogRows){
+  const {library,package:application,alias}=row.dataset;
+  const source=catText([library,application,alias,'海崖小屋 B0002675.jpg'].join(' '));
+  let n=0;
+  for(const b of row.querySelectorAll('button')){
+   const label=versionName(b);
+   const rating=b.dataset.stars;
+   const album=b.dataset.album||'';
+   b.setAttribute('aria-label',[library,application,album,label,rating+' 星'].filter(Boolean).join(' · '));
+   const name=[source,album,b.dataset.kind,label,rating+'星'].filter(Boolean).join(' ');
+   b.hidden=!terms.every(term=>name.includes(term))||($('catFive').checked&&rating!=='5');
+   if(!b.hidden)n++;
+  }
+  row.hidden=n===0;
+  visible+=n;
+  if(n>0)catalogs++;
+ }
+ $('catCount').textContent=visible?'1 张原片 · '+catalogs+' 个图库 · '+visible+' 个版本':'0 个匹配版本';
+ $('catEmpty').hidden=visible!==0;
+ const choice=versionBtns.find(b=>b.getAttribute('aria-pressed')==='true');
+ const origin=choice.parentElement.dataset;
+ const selection=document.createElement('b');
+ selection.textContent='已选　'+[origin.library,choice.dataset.album,versionName(choice)].filter(Boolean).join(' / ')+' · '+choice.dataset.stars+' 星';
+ const hint=document.createElement('span');
+ hint.textContent=choice.hidden?'所选版本不在当前筛选结果中，保留原选择。':'交给 '+origin.package+' 处理，收到对应的导出件并确认后才能交付。';
+ $('catChoice').replaceChildren(selection,document.createElement('br'),hint);
+}
+for(const b of versionBtns)b.addEventListener('click',()=>{
+ for(const x of versionBtns)x.setAttribute('aria-pressed',String(b===x));
+ renderCatalog()
+});
+$('catQuery').addEventListener('input',renderCatalog);
+$('catFive').addEventListener('change',renderCatalog);
+$('catClear').addEventListener('click',()=>{
+ $('catQuery').value='';$('catFive').checked=false;renderCatalog();$('catQuery').focus()
+});
+const small=window.matchMedia('(max-width: 560px)');
+const setCatPlaceholder=()=>{$('catQuery').placeholder=small.matches?'试搜「海岸」':'试搜「海岸 5星」「旅行」或 Capture One'};
+setCatPlaceholder();small.addEventListener('change',setCatPlaceholder);renderCatalog();
+const names=["日落沙滩","海雾","海边码头","沿岸街区","海崖小屋","暮色灯塔","蓝色海湾","金色海崖","海上云层","潮汐湾","长桥","桥下余晖"];
+const frameButtons=all('.frame');
+const modeButtons=all('[data-mode]');
+const groups=[
+ {name:'客户成片',ids:[1,2,3,4,5,6,7,8,9,10,11,12],prefix:'Client'},
+ {name:'小红书',ids:[1,2,3,4,5,6,7,8,9],prefix:'RED'},
+ {name:'抖音',ids:[2,3,4,5,6,7,8,9,10],prefix:'DY'},
+ {name:'三联拼图',ids:[2,5,8],prefix:'Grid',single:true}
+];
+const total=groups.reduce((n,g)=>n+(g.single?1:g.ids.length),0);
+let current=5,mode='all';
+const pad=n=>String(n).padStart(2,'0');
+function simulate(){
+ frameButtons.forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.id)===current)));
+ modeButtons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)));
+ $('choiceName').textContent=pad(current)+'　'+names[current-1];
+ $('casePrint').textContent='情形　'+modeButtons.find(b=>b.dataset.mode===mode).textContent;
+ const results=groups.map((g,i)=>{
+  const index=g.ids.indexOf(current);
+  const changed=index!==-1 && (mode!=='client'||i===0);
+  const file=g.prefix+'-'+pad(g.single?1:index+1)+'.jpg';
+  return {label:g.name,count:g.single?1:g.ids.length,file,changed,used:index!==-1}
+ });
+ const hit=results.filter(r=>r.changed).length;
+ $('hit').textContent=hit;
+ $('actionWord').textContent=mode==='missing'?'待补稿':'待重出';
+ $('rest').textContent=total-hit;
+ $('outputs').replaceChildren();
+ results.forEach(r=>{
+  const tr=document.createElement('div');tr.className='outrow';
+  const name=document.createElement('span');name.textContent=r.label+' × '+r.count;
+  const file=document.createElement('span');file.className='num';file.textContent=r.changed?r.file:r.used?'沿用旧版':'未引用';
+  const state=document.createElement('strong');state.className=r.changed?'mark':'dim';
+  state.textContent=r.changed?(mode==='missing'?'等新稿':'重出 1 份'):'保留';
+  tr.append(name,file,state);$('outputs').append(tr);
+ });
+ const detail=mode==='missing'?'缺少第 '+pad(current)+' 张的新定稿。暂停受影响的输出，保留原交付，不用原片或缩略图补位。':
+ mode==='client'?'只给客户交付第 '+pad(current)+' 张的新版本。原社媒图包和拼图继续使用之前确认的版本。':
+ '第 '+pad(current)+' 张被 '+hit+' 个文件引用。确认后生成新批次，保留原顺序、逐张排版和旧交付。';
+ $('resultNote').textContent=detail;
+}
+frameButtons.forEach(b=>b.addEventListener('click',()=>{current=Number(b.dataset.id);simulate()}));
+modeButtons.forEach(b=>b.addEventListener('click',()=>{mode=b.dataset.mode;simulate()}));simulate();
+const fields=all('fieldset');
+const choices = f=>Array.from(f.querySelectorAll('button'));
+const key='afterframe.workflow.746.review.20261230.v1';
+const selected = f=>f.querySelector('[aria-pressed=true]')?.textContent||'';
+const values=()=>Object.fromEntries(fields.map(f=>[f.id,selected(f)]));
+const hasInput=()=>fields.some(selected)||Boolean($('notes').value.trim());
+let saveOK=true;
+function restore(){
+ try{
+  const data=JSON.parse(localStorage.getItem(key)||'{}');
+  if(!data||typeof data!=='object')return;
+  if(typeof data.notes==='string')$('notes').value=data.notes;
+  for(const f of fields)for(const b of choices(f))b.setAttribute('aria-pressed',String(b.textContent===data[f.id]));
+ }catch(e){saveOK=false}
+}
+function summary(){
+ const v=values();
+ return ['# AfterFrame 产品计划 · 评审意见','', '评审稿 2026.12.30　/　基线 46f9119d','https://github.com/YIWANG3/AfterFrame/issues/746','',
+ '1. 多库接入后的优先级　'+(v.order||'未决定'),
+ '2. 首个外部修图流程　'+(v.editor||'未决定'),
+ '3. 手机端范围　'+(v.mobile||'未决定'),'','## 补充意见','',
+ $('notes').value.trim()||'无补充意见',''].join('\n')
+}
+function refresh(save){
+ if(save){
+  try{localStorage.setItem(key,JSON.stringify({...values(),notes:$('notes').value}));saveOK=true}
+  catch(e){saveOK=false}
+ }
+ $('progress').textContent=fields.filter(selected).length+' / 3';
+ $('saveHint').textContent=saveOK?(hasInput()?'已保存在当前浏览器。复制或下载后可自行分享，不会自动提交至 GitHub。':'选择后自动保存在当前浏览器。再点一次可取消，不会自动提交至 GitHub。'):'当前浏览器无法保存。请在关闭页面前复制或下载记录，不会自动提交至 GitHub。';
+ $('printFeedback').textContent=summary().split('\n').slice(5).join('\n').replace('## 补充意见','补充意见');
+ $('response').textContent='';
+ $('copyFallback').hidden=true;$('copyFallback').value='';
+ $('copyBtn').disabled=$('downloadBtn').disabled=!hasInput();
+}
+for(const f of fields)for(const button of choices(f))button.addEventListener('click',()=>{
+ const toggled=button.getAttribute('aria-pressed')==='true';
+ for(const b of choices(f))b.setAttribute('aria-pressed',String(!toggled&&b===button));refresh(true)
+});
+$('notes').addEventListener('input',()=>refresh(true));
+restore();refresh(false);
+$('copyBtn').addEventListener('click',async()=>{
+ const txt=summary();
+ try{
+  await navigator.clipboard.writeText(txt);$('response').textContent='已复制。可以粘贴回对话，继续讨论。';$('copyFallback').hidden=true;
+ }catch(e){
+  const area=$('copyFallback');area.hidden=false;area.value=txt;area.focus();area.select();
+  $('response').textContent='浏览器未允许自动复制。已选中下方内容，请按 ⌘ C 或 Ctrl+C 复制。';
+ }
+});
+$('downloadBtn').addEventListener('click',()=>{
+ const file=new Blob([summary()],{type:'text/markdown;charset=utf-8'});
+ const url=URL.createObjectURL(file);
+ const a=document.createElement('a');a.href=url;a.download='AfterFrame-746-review.md';document.body.append(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),30000);
+ $('response').textContent='已请求下载 AfterFrame-746-review.md。';
+});
+let toClose;
+function prepare(){
+ if(toClose)return;
+ $('catCount').textContent='1 张原片 · 3 个图库 · 6 个版本';
+ toClose=all('details:not([open])');for(const box of toClose)box.open=true;
+}
+function finish(){
+ renderCatalog();if(!toClose)return;for(const box of toClose)box.open=false;toClose=null
+}
+window.addEventListener('beforeprint',prepare);window.addEventListener('afterprint',finish);
+$('printBtn').addEventListener('click',()=>window.print());
+})();
+</script>
+</body>
+</html>
