@@ -504,7 +504,7 @@ test("without the model the words are searched, and one line leads to its settin
   const { app, window: w, catalogDir, userDataDir } = await launchApp({ testName: "search-setup" });
   try {
     await expect(galleryCards(w).first()).toBeVisible();
-    await stubSearch(app, w, catalogDir, {});
+    await stubSearch(app, w, catalogDir, { red: { pictures: "missing" } }); // as find.py says without a model
     const info = (values) => app.evaluate((_, data) => { Object.assign(globalThis.search.info, data); }, values)
       .then(() => w.evaluate(() => window.dispatchEvent(new Event("semantic:changed"))));
     await info({ installed: false, present: false, indexed: 0, stored: 0 });

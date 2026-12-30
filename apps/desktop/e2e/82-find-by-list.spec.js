@@ -96,7 +96,7 @@ test("inside a collection the list is looked up there, and can be looked up ever
 
   // A new collection is made inside the one it was found in.
   await expect(sidebar("Final")).toHaveClass(/bg-selected/, { timeout: 15_000 });
-  expect(await cardStems()).toEqual(["0Y1A6707-9"]);
+  await expect.poll(cardStems).toEqual(["0Y1A6707-9"]);
   const all = await collections();
   expect(all.find((c) => c.name === "Final").parent_collection_id).toBe(all.find((c) => c.name === "Picks").collection_id);
 
