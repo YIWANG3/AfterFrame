@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from media_workspace.db import connect, init_db, list_image_assets
+from media_workspace.db import connect, init_db, list_image_assets, search_index
 from media_workspace.db.browse import browse_collection, count_image_assets
 from media_workspace.db.detail import asset_detail
 from media_workspace.db.jobs import create_job, get_job, request_job_cancel, request_job_pause, request_job_resume
@@ -51,6 +51,8 @@ class LocalTextTests(unittest.TestCase):
             return run_local_ocr_job(self.db, job_id)
 
     def query(self, **kwargs):
+        self.db.commit()
+        search_index.refresh(self.db)
         return [r["asset_id"] for r in list_image_assets(self.db, "all", **kwargs)]
 
     def test_existing_catalog_and_independent_search(self):

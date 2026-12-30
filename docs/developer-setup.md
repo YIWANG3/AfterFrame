@@ -89,6 +89,16 @@ and port 42100 with it. Stop the task "AfterFrame CI runner" first, or unset
 the variable, and start it again afterwards. Or run the spec with
 `npm run e2e:remote -- windows`, below, which takes its turn.
 
+#### Search quality
+
+`npm run eval:search` scores search with a catalog of your own, or two checkouts
+side by side: a couple of thousand questions made from that catalog, in about a
+minute. It works on copies of the database and never writes to the catalog. Run
+it by hand before and after changing what search matches or how it sorts; it is
+in neither `npm run check` nor CI. Its questions, marks and reports are private
+and stay in `data/search-eval/`. See
+[`scripts/search-eval/README.md`](../scripts/search-eval/README.md) (Chinese).
+
 #### E2E on another machine
 
 Every spec opens the app's window and takes the focus, which stops whoever is
@@ -451,13 +461,16 @@ the sidecar (`npm run lint:python`). The Python tools come from the sidecar's
 python3 -m pip install -e "services/sidecar[dev]"
 ```
 
-For optional local semantic search, use CPython 3.12 and install
+For the optional search by what photos show, use CPython 3.12 and install
 `python3 -m pip install -e "services/sidecar[dev,semantic]"`. Standard Mac
 and Windows packages include the runtime. Legacy macOS 12 builds omit it.
-Weights are optional and never fetched by setup, launch or CI. See the
-[model source and offline folder layout](review/2026-12-15-semantic-search.md).
+Weights are optional and never fetched by setup, launch or CI. The folder
+`siglip2-base-patch16-224` holds `vision_model.onnx`, `text_model.onnx` and
+`tokenizer.json`; `picture_model.py` names their source, sizes and hashes.
 To exercise real inference, set `AFTERFRAME_TEST_SEMANTIC` to the absolute
-path of that folder before running `e2e/192-semantic-search.spec.js`.
+path of that folder, and `AFTERFRAME_PYTHON` to a Python with the `semantic`
+extra, before running `e2e/192-semantic-search.spec.js`. How the search works:
+[search.md](search.md) (Chinese).
 
 The sidecar reads photo metadata with ExifTool, which isn't committed:
 `npm run dev` fetches it into `apps/desktop/native/exiftool`, and the Python
@@ -479,7 +492,7 @@ npm --prefix apps/desktop run fetch:models
 npm --prefix apps/desktop run fetch:models -- depth
 ```
 
-DINOv2 Small for pets is available in Settings → Local Models, like Chinese-CLIP.
+DINOv2 Small for pets is available in Settings → Local Models, like SigLIP 2.
 For the native pet tests run `npm --prefix apps/desktop run fetch:models -- pet`.
 That puts the package in native/ for tests only. Packaging excludes it even in a
 checkout with a cached copy.
@@ -664,6 +677,16 @@ Before an upgrade runs, `init_db` copies the database next to itself as
 catalog is not copied). An upgraded catalog cannot be opened by an older app,
 so that copy is the way back. It is written as `<that name>.partial` and renamed
 when it is complete; without a complete copy the upgrade does not run.
+
+The search box looks words up in a text index, `db/search_index.py`: one FTS5
+row per photo, built from the tables that say something about it. It is derived
+and can be thrown away. Nothing that writes to those tables has to update it:
+triggers note the photo in `search_dirty`, and the noted rows are rebuilt before
+a search and once the resident sidecar is idle. To make something new searchable, add it to `_documents` and a
+trigger for its table to `_TRIGGERS`, and raise `INDEX_VERSION`, which has every
+catalog build its rows again (also after a change to the place names or the
+tokenizing). A migration that rebuilds one of those tables drops its triggers;
+`init_db` puts them back, but doesn't know what the migration changed.
 
 Place data (`media_workspace/data/`): `gazetteer.json.gz` (Wikidata, built by
 `research/gazetteer-lab/build_gazetteer.py`) and `countries.json.gz` (Natural

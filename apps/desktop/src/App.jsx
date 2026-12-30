@@ -89,10 +89,9 @@ import TagBatchDialog from "./components/TagBatchDialog";
 import CollectionExportDialog from "./components/CollectionExportDialog";
 import ExportPhotosDialog from "./components/ExportPhotosDialog";
 import PickListStrip from "./components/PickListStrip";
-import SearchSection from "./components/SearchSection";
+import SearchStrip from "./components/SearchStrip";
 import useSemanticStatus from "./hooks/useSemanticStatus";
-import usePhotoSearch from "./hooks/usePhotoSearch";
-import { sectionsOf } from "./hooks/photoSearchLogic";
+import useImageSearch from "./hooks/useImageSearch";
 import TagsView from "./components/TagsView";
 import StatsView from "./components/StatsView";
 import { isBinding, loadShortcuts, matchShortcut, shortcutLabel } from "./shortcuts/store";
@@ -270,7 +269,7 @@ export default function App() {
   if (jumpCatalog && jumpCatalog !== workspace.info?.catalogPath) setJumpCatalog(null);
   // How far the visual search is prepared, counted only while someone searches.
   const [searchActive, setSearchActive] = useState(false);
-  const semantic = useSemanticStatus(workspace.info?.catalogPath, searchActive || workspace.reference?.query != null);
+  const semantic = useSemanticStatus(workspace.info?.catalogPath, searchActive || workspace.found?.pictures === "used");
   const [sampleBusy, setSampleBusy] = useState(false);
   const [proofMode, setProofMode] = useState(false);
   // The lightbox's details pane: left as it was, in or out.
@@ -1669,8 +1668,7 @@ export default function App() {
     : null;
   // A search keeps the name of the place it looks in: what it is for is in
   // the search box.
-  const galleryTitle = workspace.reference?.query != null ? workspace.reference.title
-    : workspace.activeCollectionId
+  const galleryTitle = workspace.activeCollectionId
     ? (pathOf(workspace.collections, workspace.activeCollectionId) || tNav("filter.folder"))
     : workspace.activeFolderPath ? folderName(workspace.activeFolderPath)
     : workspace.reference ? tNav("reference.results")
@@ -1681,17 +1679,13 @@ export default function App() {
   const canSearch = !!workspace.info?.catalogPath && !workspace.editingSmartCollection;
   const pictures = canSearch && semantic?.available ? semantic : null;
   const canSearchImages = canSearch && api.has("searchReference");
-  const search = usePhotoSearch({
-    workspaceRef, workspace, catalogPath: workspace.info?.catalogPath, title: galleryTitle, libraryTitle: tNav("browse.all"), personGroup: peopleGroup,
-    ready: pictures?.installed && pictures.indexed !== 0 ? pictures : null,
+  const imageSearch = useImageSearch({
+    workspaceRef, workspace, catalogPath: workspace.info?.catalogPath, personGroup: peopleGroup,
     onShown: () => {
       setSelectedIds([]);
       setSelectionAnchorId(null);
     },
   });
-  const moreBelow = !!search.showWeaker && !workspace.browserHasMore;
-  const searchSections = useMemo(() => sectionsOf(currentItems, workspace.reference, { foot: moreBelow }),
-    [currentItems, workspace.reference, moreBelow]);
   function returnToSearch() {
     const { scope, personGroup } = workspace.returnToSearch();
     setPeopleGroup(personGroup);
@@ -2281,7 +2275,8 @@ export default function App() {
                 searchBox={{
                   query: workspace.query,
                   setQuery: workspace.setQuery,
-                  search,
+                  onSubmit: workspace.searchNow,
+                  image: imageSearch,
                   pictures,
                   canSearchImages,
                   reference: workspace.reference,
@@ -2294,11 +2289,13 @@ export default function App() {
                     setShowFilters(true);
                   },
                   onSetUp: () => openSettings("models"),
+                  onOpen: canSearch && api.has("warmFind") ? () => { void api.warmFind().catch(() => {}); } : null,
                   onActive: setSearchActive,
                   onImageOver: () => setDropActive(false),
                 }}
                 onDeleteSelected={selectedIds.length ? () => void deleteAssets(shownTargetIds()) : null}
                 sort={workspace.sort}
+                searching={workspace.searching}
                 inFolder={!!workspace.activeCollectionId}
                 inDiskFolder={!!workspace.activeFolderPath}
                 hasSubfolders={workspace.activeCollectionId
@@ -2432,20 +2429,13 @@ export default function App() {
                 )}
                 <div className="min-h-0 overflow-hidden">
                 <Gallery
-                  emptySearch={!currentItems.length && (workspace.searchSettled || workspace.reference?.query != null) ? {
+                  emptySearch={!currentItems.length && workspace.searchSettled ? {
                     query: workspace.query.trim(), place: galleryTitle, filtered: activeFilterCount(workspace.filters) > 0,
-                    busy: search.busy === "text",
+                    weaker: workspace.found?.showWeaker ? 0 : workspace.found?.weaker.length || 0,
+                    onWeaker: workspace.showWeaker,
                     onClear: () => workspace.setQuery(""),
-                    onWiden: search.searchEverywhere || (workspace.searchAllAssets ? () => workspace.searchAllAssets(peopleGroup) : null),
-                    onPictures: search.canSubmit && !search.busy && !search.error ? search.submit : null,
+                    onWiden: workspace.searchAllAssets ? () => workspace.searchAllAssets(peopleGroup) : null,
                   } : null}
-                  sections={searchSections}
-                  renderSection={(section, part) => (
-                    <SearchSection section={section} part={part} reference={workspace.reference} search={search}
-                      count={workspace.browserHasMore ? workspace.reference[workspace.reference.weaker ? "pictureIds" : "strongIds"].length
-                        : searchSections.find((entry) => entry.key === section).items.length}
-                      prepared={semantic?.indexed < semantic?.total ? { indexed: semantic.indexed, total: semantic.total } : null} />
-                  )}
                   header={workspace.list ? (
                     <PickListStrip key={workspace.query} list={workspace.list} folders={manualFolders} onApply={addPickList}
                       onRemove={(keyword) => {
@@ -2454,6 +2444,15 @@ export default function App() {
                         else workspace.setQuery("");
                       }}
                       onSearchAll={workspace.inPlace && workspace.searchAllAssets ? () => workspace.searchAllAssets(peopleGroup) : null} />
+                  ) : workspace.found && !workspace.reference ? (
+                    <SearchStrip
+                      found={currentItems.length ? workspace.found : { ...workspace.found, weaker: [] }}
+                      prepared={workspace.found.pictures === "used" && semantic?.indexed < semantic?.total
+                        ? { indexed: semantic.indexed, total: semantic.total } : null}
+                      onDrop={workspace.dropCondition}
+                      onShowWeaker={workspace.showWeaker}
+                      onSearchAll={currentItems.length && workspace.inPlace && workspace.searchAllAssets
+                        ? () => workspace.searchAllAssets(peopleGroup) : null} />
                   ) : workspace.activeCollectionId && descendantIds(workspace.collections, workspace.activeCollectionId).length ? (
                     <SubcollectionStrip
                       collections={workspace.collections}

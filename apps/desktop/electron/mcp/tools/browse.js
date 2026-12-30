@@ -4,7 +4,7 @@
 const fs = require("node:fs");
 const { readOnlyKind, readRecipe, sourceIdOf, viaOf } = require("../../../shared/editRecipe.mjs");
 const { withKnownWords } = require("../boundWords");
-const { asksForMissing, ANY_OF_ARG, EXCLUDE_ARG, ONE_OR_MANY, compactAsset, facetFiltersFrom, nearToBounds, sweepIfAskingForMissing, withLiveSources } = require("./shared");
+const { ANY_OF_ARG, EXCLUDE_ARG, ONE_OR_MANY, compactAsset, facetFiltersFrom, nearToBounds, sweepIfAskingForMissing, withLiveSources } = require("./shared");
 
 const VIEW_MAX_ASSETS = 8;
 const VIEW_EDGE_PX = 384;
@@ -13,6 +13,11 @@ const VIEW_TIME_BUDGET_MS = 20000;
 const STATS_SECTIONS = ["overview", "gear", "exposure", "orientation", "formats", "culling", "places", "rhythm", "storage"];
 // The sidecar reads at most this many keywords (db/browse.py FIND_KEYWORD_LIMIT).
 const FIND_KEYWORD_MAX = 500;
+// Why a described photo was looked for by its words alone (find.py `pictures`).
+const PICTURES_OFF = {
+  missing: "Words only: the picture model is not installed. The user can add it in Settings > Local Models.",
+  empty: "Words only: no photo is indexed for picture search yet. The user can start it in Settings > Local Models.",
+};
 
 module.exports = (ctx) => {
   const { deps, commands, port, requireCatalog, rememberPreview, resolvePreviewPaths, sharp } = ctx;
@@ -40,16 +45,16 @@ module.exports = (ctx) => {
       // flags and can fold a moved file's two catalog records into one.
       effect: "modify",
       description:
-        "Search photos, videos and audio in the catalog. Free-text `query` matches filename, path, track title, artist, camera, lens, AI caption, OCR text and tags. " +
+        "Search photos, videos and audio in the catalog. Free-text `query` matches people's names, tags and their aliases, places (country, city, sight, in English and Chinese), collection names, the date taken (2025-11-03, November 2025, 2025年11月), filename and folders, track title, artist, camera, lens, description, AI caption and OCR text. " +
         "All filters are AND-combined. Returns compact records including a `thumbnail_url` " +
         "(fetchable over local HTTP) — use view_assets to actually look at the images. " +
         "Results are paginated via limit/offset.",
       inputSchema: {
         type: "object",
         properties: {
-          semantic: { type: "string", maxLength: 512, description: "Describe a scene in Chinese or English. Approximate matches from the optional local Chinese-CLIP index. Rank up to 100 matches within your filters and keyword query. Ignores sort. Cannot combine with similar_to." },
+          semantic: { type: "string", maxLength: 512, description: "What a person would type in the app's search box, in Chinese or English: 'sunset over the sea last summer', '东京 雨夜 四星以上'. Dates, stars, RAW, orientation, people, cameras and lenses in it become conditions; the rest is looked up as words and compared with what the photos show (the optional local picture model; `pictures` in the answer says whether it took part). Up to 400 photos, best first, within your filters and keyword query. Approximate. Ignores sort. Cannot combine with similar_to." },
           similar_to: { type: "string", description: "An asset id: that photo first, then the ones that look like it, nearest first (the look-alike index; see find_similar). Sort is ignored." },
-          query: { type: "string", description: "Match all words across name, path, camera, lens, description, OCR text and tags. Double-quote a phrase. Underscores and % are literal." },
+          query: { type: "string", description: "Whole words, all of which have to match, each in any field; the last may be the start of a word. Double-quote a phrase. A number also matches inside a filename." },
           status: { type: "string", enum: ["all", "matched", "unmatched", "rated", "recent", "missing"], description: "Asset subset; 'recent' = imported in the last 7 days; 'missing' = originals moved or deleted on disk (checks the whole library first). Default all" },
           sort: { type: "string", enum: ["name-asc", "name-desc", "imported-desc", "imported-asc", "captured-desc", "captured-asc", "rating-desc"], description: "Default name-asc" },
           limit: { type: "number", description: "Max results, default 24" },
@@ -135,11 +140,6 @@ module.exports = (ctx) => {
           if (typeof args.semantic !== "string" || !args.semantic.trim() || args.semantic.length > 512) {
             throw new Error("Invalid description");
           }
-          const needsSweep = asksForMissing({ status: args.status, filters });
-          const model = await commands.semanticStatus(needsSweep);
-          if (!model.available || !model.installed) throw new Error("Set up local semantic search in Settings > Local Models first");
-          checkCatalog();
-          if (needsSweep && model.indexed === 0) throw new Error("Index images in Settings > Local Models first");
         }
         // A folder on disk is a place to search in, not a condition a smart
         // collection keeps, so it is search_assets' alone (db/folders.py).
@@ -159,19 +159,27 @@ module.exports = (ctx) => {
         }
         await sweepIfAskingForMissing(commands, { status: args.status, filters });
         checkCatalog();
+        let read;
+        let search = args.query ? String(args.query) : undefined;
         if (args.semantic !== undefined) {
-          const scope = { status: args.status || "all", search: args.query ? String(args.query) : undefined, filters };
-          const scoped = scope.status !== "all" || scope.search || Object.keys(filters).length > 0;
-          const { ids, hasIndex } = await commands.semanticSearch(args.semantic, undefined, scoped ? scope : undefined);
+          const { ids, words, conditions, filters: understood, pictures } = await commands.find({
+            text: args.semantic, place: { status: args.status || "all", filters },
+          });
           checkCatalog();
-          if (!ids.length && !hasIndex) throw new Error("Index images in Settings > Local Models first");
-          base = { visual_ids: ids };
+          // Nothing but conditions ("four stars, last year"): what meets them.
+          if (words) base = { visual_ids: ids };
+          else search = { words: search || "", ids: [], filters: understood };
+          read = {
+            approximate: true, pictures,
+            understood: { words, conditions: conditions.map(({ kind, label }) => ({ kind, label })) },
+            ...(PICTURES_OFF[pictures] ? { note: PICTURES_OFF[pictures] } : {}),
+          };
         }
         const matches = await commands.browseImages({
           status: args.status || "all",
           limit: args.limit || 24,
           offset: args.offset || 0,
-          search: args.query ? String(args.query) : undefined,
+          search,
           sort: args.sort ? String(args.sort) : undefined,
           filters,
           ...(base ? { base } : {}),
@@ -182,7 +190,7 @@ module.exports = (ctx) => {
         checkCatalog();
         for (const row of rows) rememberPreview(row.asset_id, row.preview_path, row.preview_hd_path);
         return {
-          ...(base ? { approximate: true } : {}),
+          ...read,
           count: rows.length,
           assets: rows.map((row) => compactAsset(row, port)),
         };

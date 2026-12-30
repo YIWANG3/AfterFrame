@@ -17,7 +17,7 @@
 import api from "../api";
 import { confirm } from "../components/confirm";
 import { invalidateTags } from "../components/annotation/tagStore";
-import { scopeSearchesText, scopeSelectsByFlag, scopeSelectsByLocation, scopeSelectsByRating, scopeSelectsByTag } from "./workspaceLogic";
+import { scopeSearchesText, scopeSelectsByFlag, scopeSelectsByLocation, scopeSelectsByRating, scopeSelectsByTag, sortOf } from "./workspaceLogic";
 import {
   FLAG_VALUES, descriptionFields, descriptionPatch, flagFields, flagPatch, normalizeDescription,
   deletedFromDisk, patchList, patchRecord, permanentDeletePlan, ratingFields, ratingPatch, rollbackPatch, snapshotFields, uniqueIds,
@@ -71,7 +71,7 @@ export default function useAssetMutations(bridgeRef) {
       // A view that selects by rating loses a photo that no longer qualifies
       // now — and the selection with it, like a delete, so nothing else gets
       // rated by the next key press.
-      refreshWhen: (scope) => scope.sort === "rating-desc" || scopeSelectsByRating(scope),
+      refreshWhen: (scope) => sortOf(scope) === "rating-desc" || scopeSelectsByRating(scope),
       failedTitle: "ratingFailed",
     });
     // The sidebar's Rated count, and its entry (shown once something is

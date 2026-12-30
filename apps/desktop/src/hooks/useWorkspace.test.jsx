@@ -250,3 +250,109 @@ describe("opening a catalog the user picks", () => {
     expect(cards()).toBe(180);
   });
 });
+
+// The search box's text, over a stand-in for the search (find.py).
+describe("searching", () => {
+  let questions; // [{ text, place, ignore, answer, fail }]
+  let browses;
+  const EMPTY = { filters: [], conditions: [], ids: [], weaker: [], pictures: "used" };
+  const asked = () => questions.map(({ text }) => text);
+  const type = async (text, wait = 250) => { act(() => workspace.setQuery(text)); await settle(wait); };
+  const answer = async (index, patch) => { await act(async () => questions.at(index).answer({ words: questions.at(index).text, ...EMPTY, ...patch })); await settle(); };
+
+  beforeEach(async () => {
+    questions = [];
+    browses = [];
+    vi.spyOn(api, "has").mockImplementation((name) => name === "find");
+    api.find = vi.fn((question) => new Promise((resolve, reject) => { questions.push({ ...question, answer: resolve, fail: reject }); }));
+    api.browseImages.mockImplementation(async (options) => {
+      browses.push(options);
+      return [{ asset_id: "b", stem: "sea" }, { asset_id: "a", stem: "sky" }];
+    });
+    await act(() => workspace.refreshAll());
+    browses.length = 0;
+  });
+  afterEach(() => { delete api.find; });
+
+  it("draws the grid once for a question, when it is answered, the best first", async () => {
+    await type("sea 2025");
+    expect(questions[0]).toMatchObject({ text: "sea 2025", place: { status: "all" }, ignore: [], box: true });
+    expect(browses).toEqual([]);
+    expect(workspace).toMatchObject({ searchPending: true, found: null });
+    expect(cards()).toBe(2); // what was there stays
+    await answer(0, { words: "sea", ids: ["b"], filters: [{ date_from: "2025-01-01" }], conditions: [{ kind: "date", label: "2025" }] });
+    expect(browses).toHaveLength(1);
+    expect(browses[0]).toMatchObject({ search: { words: "sea", ids: ["b"], filters: [{ date_from: "2025-01-01" }] }, sort: "relevance" });
+    expect(workspace).toMatchObject({ searchPending: false, searchSettled: true, sort: "relevance", librarySort: "imported-desc", gallerySort: "similar" });
+    expect(workspace.found.conditions).toEqual([{ kind: "date", label: "2025" }]);
+  });
+
+  it("asks at once on Enter, and never for a text that was typed over", async () => {
+    await type("s", 100);
+    await type("sea", 0);
+    act(() => workspace.searchNow());
+    await settle();
+    expect(asked()).toEqual(["sea"]);
+    await type("sea at night");
+    await answer(0, { ids: ["old"] });
+    expect(browses).toEqual([]);
+    await answer(1, { ids: ["new"] });
+    expect(browses.map(({ search }) => search.ids)).toEqual([["new"]]);
+  });
+
+  it("asks again in another place and without a condition taken off, and keeps an order picked for it", async () => {
+    await type("sea 2025");
+    await answer(0, { words: "sea", ids: ["b"], conditions: [{ kind: "date", label: "2025" }] });
+    act(() => workspace.setSort("captured-asc"));
+    await settle();
+    expect(questions).toHaveLength(1);
+    expect(browses.at(-1).sort).toBe("captured-asc");
+    act(() => workspace.dropCondition("date"));
+    await settle();
+    expect(questions[1]).toMatchObject({ text: "sea 2025", ignore: ["date"] });
+    await answer(1, { ids: ["c"] });
+    act(() => workspace.setFilters({ camera: "X" }));
+    await settle();
+    expect(questions[2]).toMatchObject({ ignore: ["date"], place: { filters: { camera: "X" } } });
+    await answer(2, { ids: ["d"] });
+    expect(browses.at(-1)).toMatchObject({ sort: "captured-asc", filters: { camera: "X" }, search: { ids: ["d"] } });
+    act(() => workspace.setQuery(""));
+    await settle();
+    expect(workspace).toMatchObject({ found: null, sort: "imported-desc", searching: false });
+    expect(browses.at(-1)).toMatchObject({ search: undefined, sort: "imported-desc" });
+  });
+
+  it("shows the weaker ones too when asked", async () => {
+    await type("sea");
+    await answer(0, { ids: ["b"], weaker: ["c", "d"] });
+    act(() => workspace.showWeaker());
+    await settle();
+    expect(browses.at(-1).search.ids).toEqual(["b", "c", "d"]);
+    expect(questions).toHaveLength(1);
+  });
+
+  it("looks the words up alone when the search takes long or fails", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await type("sea");
+    await settle(1500);
+    expect(browses).toHaveLength(1);
+    expect(browses[0].search).toBe("sea");
+    await answer(0, { ids: ["b"] });
+    expect(browses.at(-1).search).toMatchObject({ words: "sea", ids: ["b"] });
+    await type("sky");
+    await act(async () => questions[1].fail(new Error("no")));
+    await settle();
+    expect(browses.at(-1).search).toBe("sky");
+  });
+
+  it("reads every photo of the view by its answer, also when that is still out", async () => {
+    await type("sea");
+    let rows;
+    act(() => { void workspace.collectView().then((value) => { rows = value; }); });
+    await settle();
+    expect(questions[1].box).toBe(false);
+    await answer(1, { filters: [{ rating_min: 4 }] });
+    expect(browses[0].search.filters).toEqual([{ rating_min: 4 }]);
+    expect(rows).toHaveLength(2);
+  });
+});

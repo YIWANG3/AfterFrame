@@ -482,8 +482,6 @@ def list_map_points(
         LEFT JOIN asset_locations loc_img ON loc_img.asset_id = assets.asset_id
         LEFT JOIN asset_locations loc_raw ON loc_raw.asset_id = registry.raw_asset_id
         {scope_join}
-        LEFT JOIN asset_ai_annotations AS anno
-            ON anno.asset_id = assets.asset_id
         LEFT JOIN preview_entries
             ON preview_entries.asset_id = assets.asset_id
            AND preview_entries.kind = 'preview'

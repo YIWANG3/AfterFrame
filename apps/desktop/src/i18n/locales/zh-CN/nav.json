@@ -1,22 +1,11 @@
 {
   "search": {
-    "submit": "搜索文字和画面",
-    "words": "文字匹配",
-    "pictures": "画面相近",
-    "prepared": "已准备 {{indexed}} / {{total}} 张",
-    "notSetUp": "画面搜索还没开启",
-    "notPrepared": "还没有照片可按画面搜索",
+    "prepared": "画面已处理 {{indexed}} / {{total}} 张",
+    "notSetUp": "开启后可按画面内容搜索",
+    "notPrepared": "还没有处理过照片的画面",
     "setUp": "去设置",
     "asList_other": "按 {{count}} 个编号找",
-    "showWords": "显示全部 {{count}} 张",
-    "inPictures": "按画面搜索",
-    "looking": "正在按画面搜索“{{query}}”…",
     "showWeaker_other": "再显示 {{count}} 张相关性较低的",
-    "noStrong": "没有高相关的照片",
-    "onlyWeak": "没有高相关的照片，以下是最接近的",
-    "none": "文字和画面里都没有找到。",
-    "failed": "画面搜索没有完成，请重试。",
-    "busy": "正在搜索画面，点击取消",
     "imageBusy": "正在查找相似照片，点击取消",
     "cancel": "取消搜索",
     "byImage": "以图搜图",
@@ -25,7 +14,9 @@
     "narrow": "继续缩小范围",
     "image": "参考图",
     "removeImage": "移除参考图",
-    "dismiss": "关闭"
+    "dismiss": "关闭",
+    "showClosest_other": "显示最接近的 {{count}} 张",
+    "dropCondition": "不按“{{label}}”筛选"
   },
   "zoom": {
     "back": "返回图库",
@@ -85,7 +76,7 @@
     "addMenu": "导入与图库操作",
     "closeSearch": "关闭搜索",
     "search": "搜索",
-    "searchHint": "可粘贴多个编号或文件名逐个查找。用空格隔开的关键词需全部匹配，用双引号搜索完整短语。",
+    "searchHint": "直接说想找什么，例如“去年夏天的海边”“四星以上的竖图”。也可以粘贴多个编号或文件名逐个查找，双引号搜索完整短语。",
     "refresh": "刷新",
     "filters": "筛选",
     "thumbnailSize": "缩略图大小",
@@ -97,6 +88,7 @@
       "waterfall": "瀑布流"
     },
     "sort": {
+      "relevance": "相关度",
       "imported-desc": "导入时间 ↓",
       "imported-asc": "导入时间 ↑",
       "captured-desc": "拍摄时间 ↓",
@@ -652,7 +644,7 @@
       "cancelled": "已取消"
     },
     "phases": {
-      "semantic": "自然语言找图索引",
+      "semantic": "画面内容索引",
       "local_ocr": "本地文字识别",
       "scan_sources": "索引 RAW 源",
       "index_processed_media": "索引图片",
@@ -674,7 +666,7 @@
       "verify_files": "检查文件"
     },
     "jobs": {
-      "semantic": "自然语言找图索引",
+      "semantic": "画面内容索引",
       "local_ocr": "本地文字识别",
       "import": "导入",
       "preview": "预览",

@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from media_workspace.db import browse_collection, connect, init_db, list_image_assets, locate_image_asset
+from media_workspace.db import browse_collection, connect, init_db, list_image_assets, locate_image_asset, search_index
 
 
 class GalleryPositionTest(unittest.TestCase):
@@ -41,6 +41,7 @@ class GalleryPositionTest(unittest.TestCase):
                     self.assertEqual(page[0]["asset_id"], asset_id)
 
     def test_search_status_facets_and_missing(self):
+        search_index.refresh(self.db)
         for scope in [{"search": "name-"}, {"status": "rated"},
                       {"filters": {"rating_min": 3, "camera": "Camera"}}]:
             scope = {"status": "all", **scope}

@@ -29,3 +29,9 @@ test("the sources lane answers at normal priority within the interactive limit, 
   assert.ok(LANES.sources.idleExitMs > 0);
   for (const command of SOURCES_COMMANDS) assert.equal(BACKGROUND_COMMANDS.has(command), false, command);
 });
+
+test("the search has a process of its own, which gives its memory back when idle", () => {
+  assert.equal(laneOf(["find", "--text=sea"]), "search");
+  assert.equal(LANES.search.belowNormal, undefined);
+  assert.ok(LANES.search.idleExitMs >= 60_000);
+});

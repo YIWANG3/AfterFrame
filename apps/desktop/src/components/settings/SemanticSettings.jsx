@@ -50,7 +50,7 @@ export default function SemanticSettings({ catalogPath }) {
       <ModelItem id="semantic-model" icon={ScanSearch} title={t("title")}
         hint={t(!available ? "unavailable" : present ? (installed ? "installed" : "incomplete") : "model")}
         action={(present || available) && (
-          <TransferButton progress={progress} present={present} disabled={!!busy || job?.active}
+          <TransferButton progress={progress} present={present} begun={info.begun} disabled={!!busy || job?.active}
             onAction={(action) => {
               if (action !== "cancel") return run(action);
               api.semanticAction({ action, catalogPath }).then(refresh).catch(() => setError(t("error")));

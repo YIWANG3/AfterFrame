@@ -11,6 +11,7 @@ from media_workspace.db import (
     delete_image_asset_from_catalog,
     init_db,
     list_map_points,
+    search_index,
     upsert_asset_location_from_metadata,
     upsert_image_asset,
     upsert_raw_asset,
@@ -385,6 +386,8 @@ class LocationTestCase(unittest.TestCase):
         self.connection.commit()
 
         def both(**scope):
+            self.connection.commit()
+            search_index.refresh(self.connection)
             gallery = {row["asset_id"] for row in browse_collection(self.connection, "col1", **scope)}
             self.assertEqual(gallery, self._map_asset_ids(collection_id="col1", **scope))
             return gallery

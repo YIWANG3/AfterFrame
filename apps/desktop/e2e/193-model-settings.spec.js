@@ -32,7 +32,7 @@ test("library shortcut lists only supported models and leaves optional files unt
     await manage.click();
     const clip = w.getByTestId("semantic-model");
     await expect(clip).toBeVisible();
-    await expect(clip.getByRole("button", { name: /Search by description/ })).toHaveAttribute("aria-expanded", "false");
+    await expect(clip.getByRole("button", { name: /Search by what photos show/ })).toHaveAttribute("aria-expanded", "false");
     await expect(button(clip, "Import folder…")).toBeHidden();
     const pets = w.getByTestId("pet-model");
     if (!lacks("people")) {
@@ -54,7 +54,7 @@ test("library shortcut lists only supported models and leaves optional files unt
     if (process.platform === "win32") await expect(w.getByTestId("ocr-model")).toContainText("RapidOCR");
     if (process.platform === "darwin") await expect(w.getByTestId("vision-model")).toContainText("Apple Vision");
     await w.evaluate(() => window.__afterframeTest.setLocale("zh-CN"));
-    await expect(clip).toContainText("自然语言找图");
+    await expect(clip).toContainText("按画面内容搜索");
     const shots = process.env.AF_MODEL_SHOTS;
     if (shots) {
       for (const theme of ["light", "dark"]) {
@@ -66,7 +66,7 @@ test("library shortcut lists only supported models and leaves optional files unt
     await w.keyboard.press("ControlOrMeta+,");
     await expect(clip).toBeVisible();
     expect(fs.existsSync(pet.directory(userDataDir))).toBe(false);
-    expect(fs.existsSync(require("../electron/semanticModel").directory(userDataDir))).toBe(false);
+    expect(fs.existsSync(require("../electron/pictureModel").directory(userDataDir))).toBe(false);
   } finally {
     await closeApp(app, userDataDir);
   }

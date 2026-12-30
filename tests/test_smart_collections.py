@@ -5,7 +5,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from media_workspace.db import connect, init_db, list_image_assets, upsert_image_asset, upsert_registry
+from media_workspace.db import connect, init_db, list_image_assets, search_index, upsert_image_asset, upsert_registry
 from media_workspace.db.browse import count_image_assets
 from media_workspace.db.collections import (
     add_collection_items,
@@ -55,6 +55,8 @@ class SmartCollectionTests(unittest.TestCase):
         self.connection.commit()
 
     def stems(self, r):
+        self.connection.commit()
+        search_index.refresh(self.connection)
         rows = list_image_assets(self.connection, r["status"], search=r["search"], filters=r["filters"])
         return sorted(row["stem"] for row in rows)
 
@@ -79,6 +81,7 @@ class SmartCollectionTests(unittest.TestCase):
         self.assertEqual(count_image_assets(self.connection, "all", None, {"date_within_days": 0}), 3)
 
     def test_search_text_and_status_are_part_of_the_rules(self):
+        search_index.refresh(self.connection)
         create_collection(self.connection, "Smart", "smart", rules(status="rated", search="canon"))
         self.assertEqual(self.stems(self.smart()["rules"]), ["recent_five", "recent_two"])
         self.assertEqual(self.smart()["item_count"], 2)
@@ -121,13 +124,10 @@ class SmartCollectionTests(unittest.TestCase):
         out = normalize_rules({"filters": {"camera": "X-T3", "lens": "", "tag": None}, "sort": "rating-desc"})
         self.assertEqual(out, {"version": 1, "status": "all", "search": "", "filters": {"camera": "X-T3"}, "sort": "rating-desc"})
 
-    def test_search_version_distinguishes_terms_from_legacy_and_unknown_rules(self):
-        terms = normalize_rules({"search": "tree sky", "search_mode": "terms"})
-        self.assertEqual(terms["version"], 2)
-        self.assertEqual(parse_rules(json.dumps(terms)), terms)
-        self.assertEqual(normalize_rules({"search": "tree sky"})["version"], 1)
-        for invalid in ({"version": 3}, {"version": 2, "search_mode": None}, {"search_mode": "unknown"}):
-            self.assertIsNone(parse_rules(json.dumps({**terms, **invalid})))
+    def test_rules_of_another_version_are_refused(self):
+        stored = normalize_rules({"search": "tree sky"})
+        self.assertEqual(parse_rules(json.dumps(stored)), stored)
+        self.assertIsNone(parse_rules(json.dumps({**stored, "version": 2})))
 
     def test_every_facet_key_is_one_the_clause_builder_reads(self):
         # FACET_KEYS is what rules are validated against; a key listed there

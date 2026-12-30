@@ -10,6 +10,11 @@ import {
   facetScopeOf,
   filterItemsByQuery,
   filtersWith,
+  foundFor,
+  questionKey,
+  questionOf,
+  searchFor,
+  sortOf,
   hasRefinement,
   refinementCount,
   rejectedFilters,
@@ -475,19 +480,17 @@ describe("two layers: where the user is, and the refinement inside it", () => {
     expect(scopeKeyOf(scope({ base: urban, smartCollectionId: "a" }))).toBe(scopeKeyOf(scope({ base: urban, smartCollectionId: "b" })));
   });
 
-  it("keeps old patterns in the base while editing and saves new terms at the right level", () => {
+  it("editing a smart collection's search edits the words it is saved with, at its own level", () => {
     const rules = { status: "rated", search: "IMG_1234 night", filters: {}, base: urban };
-    const edit = editScopeFromRules({ collection_id: "old", rules });
+    const edit = editScopeFromRules({ collection_id: "nights", rules });
     expect(rulesDirty(edit, rules)).toBe(false);
     expect(rulesFromScope(edit)).toEqual(rules);
-    expect(searchScopeOf(edit)).toEqual({ base: { status: "rated", search: rules.search, base: urban } });
+    expect(searchScopeOf(edit)).toEqual({ search: rules.search, base: { status: "rated", base: urban } });
     expect(facetScopeOf(edit).base).toEqual(searchScopeOf(edit).base);
-    const changed = { ...edit, query: "night IMG_1234" };
-    expect(searchScopeOf(changed)).toEqual({ search: changed.query, base: { status: "rated", base: urban } });
-    const saved = rulesFromScope(changed);
-    expect(saved).toEqual({ ...rules, search: changed.query, search_mode: "terms" });
-    expect(rulesDirty(editScopeFromRules({ collection_id: "new", rules: saved }), saved)).toBe(false);
-    expect(rulesFromScope(scope({ query: "DSC_0012", base: rules }))).toMatchObject({ search_mode: "terms", base: rules });
+    const changed = { ...edit, query: "night" };
+    expect(rulesDirty(changed, rules)).toBe(true);
+    expect(rulesFromScope(changed)).toEqual({ ...rules, search: "night" });
+    expect(rulesFromScope(scope({ query: "DSC_0012", base: rules }))).toEqual({ status: "all", search: "DSC_0012", filters: {}, base: rules });
   });
 
   it("a plain view saves its status, trimmed search and non-empty filters; the viewport never", () => {
@@ -604,6 +607,80 @@ describe("smart collections v2: exclude, rating, any-of groups", () => {
       status: "all", search: "", filters: { in_collection: "pub", exclude: "in_collection" },
       base: { status: "all", search: "", filters: { in_collection: "trip", in_collection_descendants: true } },
     });
+  });
+});
+
+describe("a search's question and answer", () => {
+  const scope = (patch) => ({ ...DEFAULT_SCOPE, query: " sea last year ", ...patch });
+  const found = (patch, over) => {
+    const asked = scope(over);
+    return { ...asked, found: foundFor(asked, { words: "sea", filters: [], conditions: [], ids: [], weaker: [], pictures: "used", ...patch }) };
+  };
+
+  it("asks the text in the place on screen, with what the user took off it", () => {
+    expect(questionOf(scope({ status: "rated", filters: { camera: "X" }, ignore: ["date"] })))
+      .toEqual({ text: "sea last year", place: { status: "rated", filters: { camera: "X" } }, ignore: ["date"] });
+    expect(questionOf(scope({ collectionId: "trip", similarTo: "a" })).place)
+      .toEqual({ collectionId: "trip", includeDescendants: true, similarTo: "a" });
+    expect(questionOf(scope({ query: " " }))).toBeNull();
+    // A smart collection's own text is words, as it is saved.
+    expect(questionOf(scope({ editingRules: true }))).toBeNull();
+    // The order is no part of it, the filters are.
+    expect(questionKey(scope({ sort: "name-asc", searchSort: "name-asc" }))).toBe(questionKey(scope()));
+    expect(questionKey(scope({ filters: { camera: "X" } }))).not.toBe(questionKey(scope()));
+  });
+
+  it("narrows every view by its answer, and only by its own", () => {
+    const answered = found({ filters: [{ date_from: "2025-01-01" }], ids: ["b", "a"], weaker: ["c"] });
+    const search = { words: "sea", filters: [{ date_from: "2025-01-01" }], ids: ["b", "a"] };
+    expect(searchScopeOf(answered).search).toEqual(search);
+    expect(facetScopeOf(answered).search).toEqual(search);
+    expect(searchScopeOf({ ...answered, found: { ...answered.found, showWeaker: true } }).search.ids).toEqual(["b", "a", "c"]);
+    // Another text, not yet answered: its words.
+    expect(searchScopeOf(answered, "sun").search).toBe("sun");
+    expect(searchScopeOf({ ...answered, query: "sun" }).search).toBe("sun");
+    // Words and nothing else are a text like any other.
+    expect(searchScopeOf(found({ words: "sea" })).search).toBe("sea");
+    expect(searchScopeOf({ ...scope(), found: foundFor(scope(), undefined) }).search).toBe("sea last year");
+  });
+
+  it("puts the best first unless another order is picked, for as long as there is a search", () => {
+    const answered = found({ ids: ["a"] });
+    expect(sortOf(answered)).toBe("relevance");
+    expect(sortOf({ ...answered, searchSort: "captured-asc" })).toBe("captured-asc");
+    expect(sortOf({ ...answered, query: "" })).toBe(DEFAULT_SCOPE.sort);
+    expect(sortOf(scope())).toBe(DEFAULT_SCOPE.sort);
+    expect(scopeKeyOf(answered)).not.toBe(scopeKeyOf({ ...answered, searchSort: "name-asc" }));
+  });
+
+  it("forgets what was taken off once the box says something else", () => {
+    const searched = scope({ query: "sea 2025", ignore: ["date"], searchSort: "name-asc" });
+    expect({ ...searched, ...searchFor(searched, "sea 2025 at night") }).toMatchObject({ query: "sea 2025 at night", ignore: ["date"], searchSort: "name-asc" });
+    expect(searchFor(searched, "sea").ignore).toBeUndefined();
+    expect({ ...searched, ...searchFor(searched, "sky 2025") }).toMatchObject({ ignore: [], searchSort: "name-asc" });
+    expect({ ...searched, ...searchFor(searched, " ") }).toMatchObject({ query: "", ignore: [], searchSort: null, found: null });
+  });
+
+  it("saves the words and the conditions, never the pictures", () => {
+    const rules = rulesFromScope(found({ filters: [{ date_from: "2025-01-01" }, { rating_min: 4 }], ids: ["a"] }, { filters: { camera: "X" } }));
+    expect(rules).toEqual({ status: "all", search: "sea", filters: { camera: "X", date_from: "2025-01-01", rating_min: 4 } });
+    // Nothing but conditions.
+    expect(rulesFromScope(found({ words: "", filters: [{ rating_min: 4 }] }))).toEqual({ status: "all", search: "", filters: { rating_min: 4 } });
+  });
+
+  it("keeps a condition that is in the filter bar too underneath it: both hold", () => {
+    expect(rulesFromScope(found({ filters: [{ rating_min: 4 }] }, { status: "recent", filters: { rating_min: 2 } }))).toEqual({
+      status: "all", search: "sea", filters: { rating_min: 2 },
+      base: { status: "recent", search: "", filters: { rating_min: 4 } },
+    });
+    const base = { status: "all", search: "", filters: { tag: "x" } };
+    expect(rulesFromScope(found({ filters: [{ camera: "Y" }] }, { base, filters: { camera: "X", exclude: "camera" } })).base)
+      .toEqual({ status: "all", search: "", filters: { camera: "Y" }, base });
+  });
+
+  it("loses a photo whose rating no longer meets what the text asked", () => {
+    expect(scopeSelectsByRating(found({ filters: [{ rating_min: 4 }] }))).toBe(true);
+    expect(scopeSelectsByRating(found({}))).toBe(false);
   });
 });
 

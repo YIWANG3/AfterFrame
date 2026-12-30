@@ -19,6 +19,10 @@
 //                (db/folders.py). In the background lane it waited for the
 //                Missing view's check of the whole library, 85 s on a share
 //                with a cold cache (B11).
+//   search       the search box's questions (find). The process keeps the
+//                picture model's text half and the photos' vectors in memory,
+//                so it comes when the box is opened and goes once nothing has
+//                been asked for a while. A grid page never waits for it.
 //   background   everything that can take longer: scanning folders, statting
 //                the whole library, reading originals, AI services. It runs
 //                below normal priority and goes away once it has been idle
@@ -72,6 +76,7 @@ const LANES = {
   // Normal priority: its answers are on the cards. The process (about 40 MB)
   // goes away once the grid has been still for a while.
   sources: { timeoutMs: 30_000, idleExitMs: 5 * 60_000 },
+  search: { timeoutMs: 30_000, idleExitMs: 5 * 60_000 },
   // A scan or a Verify of a large library on a network share takes minutes.
   background: { timeoutMs: 10 * 60_000, belowNormal: true, idleExitMs: 60_000 },
 };
@@ -79,6 +84,7 @@ const LANES = {
 function laneOf(command) {
   const verb = String(command?.[0]);
   if (verb === "year-thumbnails") return "thumbnails";
+  if (verb === "find") return "search";
   if (BACKGROUND_COMMANDS.has(verb)) return "background";
   if (SOURCES_COMMANDS.has(verb)) return "sources";
   return "interactive";

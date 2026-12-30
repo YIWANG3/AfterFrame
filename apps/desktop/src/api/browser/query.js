@@ -33,19 +33,18 @@ export function matchesRules(asset, rules, depth = 0) {
   if (!rules || depth >= 4) return true;
   if (rules.status === "rated" && !(asset.app_rating > 0)) return false;
   if (rules.status === "matched") return false;
-  if (rules.search && !matchesSearch(asset, rules.search, rules.search_mode !== "terms")) return false;
+  if (rules.search && !matchesSearch(asset, rules.search)) return false;
   if (!matchesFacetFilters(asset, rules.filters || {})) return false;
   return matchesRules(asset, rules.base, depth + 1);
 }
 
 // Sidecar _search_clause fields, minus paths: stem, camera/lens, annotation
 // caption/detected_text/tags.
-export function matchesSearch(asset, search, legacy = false) {
-  const terms = legacy ? [String(search).toLowerCase()] : searchTerms(search);
+export function matchesSearch(asset, search) {
   const meta = asset.image_metadata || {};
   const ann = asset.annotation;
   const tags = (asset.tags || []).flatMap((tag) => [tag, ...aliasesOf(tag)]);
-  return matchesTerms([asset.stem, meta.camera_model, meta.lens_model, asset.userDescription, ann?.caption, ann?.detected_text, ...tags], terms);
+  return matchesTerms([asset.stem, meta.camera_model, meta.lens_model, asset.userDescription, ann?.caption, ann?.detected_text, ...tags], searchTerms(search));
 }
 
 // Mirrors the sidecar's facet filter semantics (db/browse.py _facet_clauses),

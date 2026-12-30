@@ -15,6 +15,7 @@ from PIL import Image
 
 from media_workspace import audio, cli, db, formats
 from media_workspace.catalog import ensure_catalog
+from media_workspace.db import search_index
 from media_workspace.db.stats import catalog_stats
 from media_workspace.preview_service import PreviewService
 from media_workspace.reverse_lookup import resolve_image_batch
@@ -180,6 +181,8 @@ class AudioTest(unittest.TestCase):
         tags = {"RIFF:Title": "  Nightfall  ", "RIFF:Artist": "Sea Breeze", "Other:Duration": "NaN"}
         with patch("media_workspace.exiftool.read", return_value=tags):
             resolve_image_batch(self.conn, [self.track])
+        self.conn.commit()
+        search_index.refresh(self.conn)
         for search in ("Nightfall", "Sea Breeze"):
             row, = db.list_image_assets(self.conn, "all", search=search)
             meta = json.loads(row["image_metadata_json"])

@@ -62,12 +62,12 @@ export default function usePickList({ workspaceRef, itemById, pushToast }) {
     let items;
     try {
       if (collection.kind === "smart") {
-        const scope = scopeFromRules(collection, workspace.sort);
+        const scope = scopeFromRules(collection, workspace.librarySort);
         if (!scope) return fail(t("pickList.collectionFailed"));
         items = await api.browseImages({ ...options, status: scope.status, base: scope.base, sort: scope.sort });
       } else {
         items = await api.browseCollection(id, {
-          ...options, sort: workspace.sort, includeDescendants: workspace.readIncludeDescendants(),
+          ...options, sort: workspace.librarySort, includeDescendants: workspace.readIncludeDescendants(),
         });
       }
     } catch {

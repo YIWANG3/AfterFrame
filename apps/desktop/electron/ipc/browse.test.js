@@ -131,3 +131,36 @@ test("large clipboard bitmaps are bounded before PNG encoding", async () => {
   image.getSize = () => ({ width: 12000, height: 9000 });
   assert.deepEqual(await lookup(), { error: "tooLarge" });
 });
+
+test("of the search box's questions the last one counts; one from elsewhere is always answered", async () => {
+  const handlers = new Map();
+  const asked = [];
+  register({
+    ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
+    commands: {
+      find: (question) => new Promise((resolve, reject) => { asked.push({ question, resolve, reject }); }),
+      warmFind: async () => ({ ready: true }),
+    },
+    catalog: { state: () => ({ currentCatalogPath: "/lib.afcatalog", catalogHasDb: () => true }) },
+    heldOriginals: { isTakingIn: () => false },
+  });
+  const find = (text, box = true) => handlers.get("workspace:find")({}, { text, box });
+  const turn = () => new Promise((resolve) => { setImmediate(resolve); });
+  const first = find("s");
+  await turn();
+  const second = find("su");
+  const third = find("sunset");
+  const reveal = find("sea", false);
+  await turn();
+  assert.deepEqual(asked.map(({ question }) => question), [{ text: "s" }, { text: "sea" }]);
+  asked[1].resolve("sea");
+  assert.equal(await reveal, "sea");
+  asked[0].reject(new Error("failed"));
+  await assert.rejects(first, /failed/);
+  assert.equal(await second, null);
+  await turn();
+  assert.deepEqual(asked.at(-1).question, { text: "sunset" });
+  asked.at(-1).resolve("sunset");
+  assert.equal(await third, "sunset");
+  assert.deepEqual(await handlers.get("workspace:warm-find")({}), { ready: true });
+});

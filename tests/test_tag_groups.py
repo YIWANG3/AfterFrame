@@ -22,6 +22,7 @@ from media_workspace.db import (
     list_collections,
     list_image_assets,
     search_facet_values,
+    search_index,
     tag_shortcuts,
     upsert_image_asset,
     upsert_registry,
@@ -411,6 +412,8 @@ class TagGroupsTest(unittest.TestCase):
         self.assertEqual([t["value"] for t in search_facet_values(self.connection, "tag", "", 10, group="weather")], ["sunny", "cloudy"])
         self.assertEqual([t["value"] for t in search_facet_values(self.connection, "tag", "", 10, group="ungrouped")], ["trip"])
         # The search box finds a photo through the alias too.
+        self.connection.commit()
+        search_index.refresh(self.connection)
         self.assertEqual({r["asset_id"] for r in list_image_assets(self.connection, "all", search="晴天")}, {"image_a", "image_b"})
 
     # ── the CLI ──

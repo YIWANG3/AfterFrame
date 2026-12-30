@@ -388,6 +388,28 @@ test("a lane's process that dies fails only the request it was running", async (
   transport.stopResident();
 });
 
+test("one lane can be stopped, and is gone when that is said; the others stay", async () => {
+  const { transport, children } = laneHarness();
+  await transport.stopLane("search");
+  const find = transport.callAsync(["find", "--text=sea"]);
+  const page = transport.callAsync(["browse-images"]);
+  await tick();
+  const [search, interactive] = children;
+  search.answer(search.requests[0].id, "found");
+  assert.equal(await find, "found");
+  let stopped = false;
+  const stopping = transport.stopLane("search").then(() => { stopped = true; });
+  await tick();
+  assert.equal(search.killed, true);
+  assert.equal(stopped, false, "its files may still be open");
+  search.emit("close", 0);
+  await stopping;
+  assert.equal(interactive.killed, undefined);
+  interactive.answer(interactive.requests[0].id, "rows");
+  assert.equal(await page, "rows");
+  transport.stopResident();
+});
+
 test("the background lane goes away once idle, and comes back when needed", async () => {
   const { transport, children } = laneHarness({
     laneConfig: { interactive: { timeoutMs: 1000 }, background: { timeoutMs: 1000, belowNormal: true, idleExitMs: 20 } },

@@ -567,6 +567,14 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
     noteMediaRead,
     onJobExit,
     stopResident: () => stopResidentSidecar(),
+    // One lane's process, which starts again with its next command.
+    async stopLane(name) {
+      const state = lanes.get(name);
+      const child = state?.child;
+      if (!state) return;
+      stopLane(state, "resident sidecar stopped");
+      await [...processes].find((entry) => entry.child === child)?.closed;
+    },
     withCatalogPaused,
   };
 }

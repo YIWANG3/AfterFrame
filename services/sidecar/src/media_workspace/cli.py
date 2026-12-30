@@ -64,6 +64,7 @@ from .db import (
     request_job_resume,
     resolve_ai_locations,
     row_tags,
+    search_index,
     selection_locations,
     set_asset_description,
     set_asset_flag,
@@ -103,6 +104,8 @@ from .scanner import enrich_raw_assets, scan_raw_directory
 from .source_presence import is_local_path
 from .watched import changed_media, refresh_overwritten, refresh_paths, scan_new_media
 
+# Without a search of their own, they evaluate the ones smart collections keep.
+_LOOKS_WORDS_UP = {"list-collections", "collection-files"}
 # run-import-job, run-preview-job, … : the detached background job runners.
 JOB_RUNNER_COMMAND = re.compile(r"^run-[a-z-]+-job$")
 JOB_BUSY_TIMEOUT_MS = 60_000
@@ -138,6 +141,7 @@ def _serve_loop(args) -> int:
     catalog_arg = str(args.catalog)
     sys.stdout.write(json.dumps({"ready": True, "catalog": catalog_arg}) + "\n")
     sys.stdout.flush()
+    keeper = search_index.Keeper(resolve_catalog(args.catalog).db_path)
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -150,6 +154,7 @@ def _serve_loop(args) -> int:
         errbuf = io.StringIO()
         code = 0
         error = None
+        keeper.busy()
         try:
             with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(errbuf):
                 code = main(["--catalog", catalog_arg, *[str(a) for a in request.get("argv", [])]])
@@ -164,6 +169,7 @@ def _serve_loop(args) -> int:
         response = {"id": request.get("id"), "code": code, "stdout": buf.getvalue(), "error": error}
         sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
         sys.stdout.flush()
+        keeper.idle()
     return 0
 
 
@@ -191,6 +197,11 @@ def _annotation_from_row(row) -> dict | None:
         "updated_at": row["anno_updated_at"],
     }
 
+
+
+def _add_search_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--search", default=None)
+    parser.add_argument("--found", default=None, help="JSON of what a search came to (find): words, ids, filters. Instead of --search")
 
 
 # The grid's refresh while an import runs (useWorkspace.js, live): it needs
@@ -274,7 +285,7 @@ def build_parser() -> argparse.ArgumentParser:
     browse.add_argument("--status", choices=["all", "matched", "unmatched", "rated", "recent", "lookalikes", "missing"], required=True)
     browse.add_argument("--limit", type=int, default=120)
     browse.add_argument("--offset", type=int, default=0)
-    browse.add_argument("--search", default=None)
+    _add_search_arguments(browse)
     browse.add_argument("--sort", default=None)
     # Structured facet filters (all optional, AND-combined). Passed as a single
     # JSON object to keep the surface small and forward-compatible.
@@ -288,7 +299,7 @@ def build_parser() -> argparse.ArgumentParser:
     locate.add_argument("--status", default="all")
     locate.add_argument("--collection-id", default=None)
     locate.add_argument("--include-descendants", action="store_true", help="Read the folders under --collection-id too (each photo once)")
-    locate.add_argument("--search", default=None)
+    _add_search_arguments(locate)
     locate.add_argument("--sort", default=None)
     locate.add_argument("--filters", default=None)
     locate.add_argument("--base", default=None, help="JSON rules of the smart collection being viewed (the base set the filters refine)")
@@ -311,7 +322,7 @@ def build_parser() -> argparse.ArgumentParser:
     map_points.add_argument("--status", choices=["all", "matched", "unmatched", "rated", "recent", "lookalikes", "missing"], default="all")
     map_points.add_argument("--collection-id", default=None)
     map_points.add_argument("--include-descendants", action="store_true", help="Read the folders under --collection-id too (each photo once)")
-    map_points.add_argument("--search", default=None)
+    _add_search_arguments(map_points)
     map_points.add_argument("--filters", default=None, help="JSON object of facet filters (geo key is ignored)")
     map_points.add_argument("--base", default=None, help="JSON rules of the smart collection being viewed (the base set the filters refine)")
     # Coarser AI guesses (admin1/country centroids) look like precise markers
@@ -374,7 +385,7 @@ def build_parser() -> argparse.ArgumentParser:
     # The view the counts are taken inside: a number beside an option is how
     # many photos picking it would show, given everything else that is active.
     facet_values_p.add_argument("--status", default="all")
-    facet_values_p.add_argument("--search", default=None)
+    _add_search_arguments(facet_values_p)
     facet_values_p.add_argument("--filters", default=None, help="JSON object of the active facet filters")
     facet_values_p.add_argument("--base", default=None, help="JSON rules of the smart collection being viewed (the base set the filters refine)")
 
@@ -388,7 +399,7 @@ def build_parser() -> argparse.ArgumentParser:
     search_facet_p.add_argument("--collection-id", default=None)
     search_facet_p.add_argument("--include-descendants", action="store_true", help="Read the folders under --collection-id too (each photo once)")
     search_facet_p.add_argument("--status", default="all")
-    search_facet_p.add_argument("--search", default=None)
+    _add_search_arguments(search_facet_p)
     search_facet_p.add_argument("--filters", default=None)
     search_facet_p.add_argument("--base", default=None, help="JSON rules of the smart collection being viewed (the base set the filters refine)")
 
@@ -495,7 +506,7 @@ def build_parser() -> argparse.ArgumentParser:
     browse_col.add_argument("--include-descendants", action="store_true", help="Read the folders under --collection-id too (each photo once)")
     browse_col.add_argument("--limit", type=int, default=120)
     browse_col.add_argument("--offset", type=int, default=0)
-    browse_col.add_argument("--search", default=None)
+    _add_search_arguments(browse_col)
     browse_col.add_argument("--filters", default=None, help="JSON object of facet filters")
     browse_col.add_argument("--sort", default=None, help="Toolbar sort, or added-desc / added-asc (default: added-desc)")
     _add_live_refresh_arguments(browse_col)
@@ -729,14 +740,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     semantic = subparsers.add_parser("run-semantic-job", parents=[common])
     semantic.add_argument("--job-id", required=True)
-    subparsers.add_parser("semantic-vocabulary", parents=[common])
     semantic_status_parser = subparsers.add_parser("semantic-status", parents=[common])
     semantic_status_parser.add_argument("--counts", action="store_true")
     semantic_status_parser.add_argument("--changes", action="store_true")
     semantic_status_parser.add_argument("--probe", action="store_true", help="Import the packaged CPU runtime")
-    semantic_search = subparsers.add_parser("semantic-search", parents=[common], help="Rank indexed images by the description on stdin")
-    semantic_search.add_argument("--scoped", action="store_true", help="Read a JSON description and the view to search in on stdin")
     subparsers.add_parser("clear-semantic-index", parents=[common])
+    # The search box (find.py). --warm: it was opened, a question will follow.
+    find = subparsers.add_parser("find", parents=[common])
+    find.add_argument("--text", default="")
+    find.add_argument("--place", default=None, help="JSON of the view to search in: status, collectionId, includeDescendants, base, similarTo, filters")
+    find.add_argument("--ignore", default=None, help="JSON array of the kinds of condition to read as plain text")
+    find.add_argument("--warm", action="store_true")
 
     ocr = subparsers.add_parser("run-local-ocr-job", parents=[common])
     ocr.add_argument("--job-id", required=True)
@@ -1129,6 +1143,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = _get_parser()
     args = parser.parse_args(argv)
 
+    if getattr(args, "found", None):
+        from .db.browse import Found
+
+        args.search = Found.read(args.found)
+
     # Secrets come via env, not argv (argv is visible to every local process
     # through `ps`). The Electron transport strips --api-key into this var;
     # an explicitly passed flag still wins for direct CLI use.
@@ -1173,6 +1192,8 @@ def main(argv: list[str] | None = None) -> int:
     if fresh_db:
         set_catalog_path(connection, catalog.root)
     try:
+        if args.command in _LOOKS_WORDS_UP or any(getattr(args, given, None) for given in ("search", "found", "base")):
+            search_index.catch_up(connection)
         return _dispatch(parser, args, catalog, connection)
     finally:
         # Serve mode re-enters main() per request — without an explicit close
@@ -1798,43 +1819,31 @@ def _cmd_color_status(args, connection, catalog, parser):
     return 0
 
 
-# A scoped query may carry a large set of gallery IDs. Bound the one-shot
-# process input even when the CLI is used outside the desktop app.
-_MAX_SEMANTIC_INPUT = 16 * 1024 * 1024
-
-
-def _read_semantic_scope(stream):
-    raw = stream.read(_MAX_SEMANTIC_INPUT + 1)
-    if len(raw) > _MAX_SEMANTIC_INPUT:
-        raise ValueError("Semantic search scope too large")
-    payload = json.loads(raw)
-    if (not isinstance(payload, dict) or not isinstance(payload.get("query"), str)
-            or not isinstance(payload.get("scope"), dict)):
-        raise ValueError("Invalid semantic search scope")
-    return payload["query"], payload["scope"]
-
-
 def _cmd_semantic(args, connection, catalog, parser):
     from . import semantic
 
     if args.command == "semantic-status":
         data = semantic.status(connection, args.counts, args.probe, args.changes)
-    elif args.command == "semantic-vocabulary":
-        data = semantic.vocabulary(connection)
-    elif args.command == "semantic-search":
-        if args.scoped:
-            try:
-                query, scope = _read_semantic_scope(sys.stdin.buffer)
-            except ValueError as error:
-                parser.error(str(error))
-        else:
-            query, scope = sys.stdin.buffer.read(4097).decode("utf-8"), None
-        data = semantic.search_result(connection, query, scope=scope)
     elif args.command == "clear-semantic-index":
         data = semantic.clear(connection)
     else:
         data = semantic.run_job(connection, args.job_id, catalog)
     print(json.dumps(data))
+    return 0
+
+
+def _cmd_find(args, connection, catalog, parser):
+    from . import find
+
+    if args.warm:
+        data = find.warm(connection)
+    else:
+        try:
+            data = find.find(connection, args.text, place=json.loads(args.place) if args.place else None,
+                             ignore=json.loads(args.ignore) if args.ignore else None)
+        except ValueError as error:
+            parser.error(str(error))
+    print(json.dumps(data, ensure_ascii=False))
     return 0
 
 
@@ -2830,9 +2839,8 @@ COMMAND_HANDLERS = {
     "color-status": _cmd_color_status,
     "run-people-index-job": _cmd_run_people_index_job,
     "run-semantic-job": _cmd_semantic,
-    "semantic-vocabulary": _cmd_semantic,
     "semantic-status": _cmd_semantic,
-    "semantic-search": _cmd_semantic,
+    "find": _cmd_find,
     "clear-semantic-index": _cmd_semantic,
     "run-local-ocr-job": _cmd_run_local_ocr_job,
     "clear-local-text": _cmd_clear_local_text,
