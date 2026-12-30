@@ -1,6 +1,7 @@
 // In the lightbox the photos lie side by side: an arrow key, a drag or two
 // fingers sideways slide the next one in, and the bars come in from the
-// window's edges.
+// window's edges. A photo stops at its place: only an arrow with no photo to
+// go to takes it a little past, and it comes back.
 
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, galleryCards } = require("./helpers/app");
@@ -16,14 +17,15 @@ const middle = async () => {
   return { x: x + width / 2, y: y + height / 2, width };
 };
 
-// Every frame from here on: how far the photo shown is from its place, and how
-// many neighbours are drawn beside it.
+// Every frame from here on: which photo is shown, how far it is from its place,
+// and how many neighbours are drawn beside it.
 const watch = () => w().evaluate(() => {
   const stage = document.querySelector("[data-lightbox-viewport='true']");
   window.__slide = [];
   const look = () => {
     const stack = [...stage.querySelectorAll("*")].find((el) => el.style.translate);
     window.__slide.push({
+      at: parseInt(document.querySelector("[data-lightbox-position]")?.textContent, 10),
       away: stack ? parseFloat(stack.style.translate.replace("calc(", "")) : 0,
       beside: [...stage.querySelectorAll("[data-page]")].filter((el) => el.style.visibility === "visible").length,
     });
@@ -33,7 +35,7 @@ const watch = () => w().evaluate(() => {
   look();
 });
 const slid = () => w().evaluate(() => window.__slide.filter((frame) => frame.away && frame.beside).length);
-const atRest = () => expect.poll(() => w().evaluate(() => window.__slide.at(-1))).toEqual({ away: 0, beside: 0 });
+const atRest = () => expect.poll(() => w().evaluate(() => window.__slide.at(-1))).toMatchObject({ away: 0, beside: 0 });
 // Watched from before the page was turned: it slid there, and has stopped. The
 // number changes before the first frame of the slide is drawn, and until then
 // the photos look at rest (CI's Mac, 2026-12-28).
@@ -124,4 +126,45 @@ test("with reduced motion the next photo is simply there", async () => {
   await atRest();
   expect(await slid()).toBe(0);
   await w().emulateMedia({ reducedMotion: null });
+});
+
+test("turned straight back, the first photo and the last stop at their place", async () => {
+  const press = (key) => w().keyboard.press(key);
+  // `beyond`: the side with no photo, where an arrow gives a little.
+  const turnBack = async ({ card, index, away, back, beyond }) => {
+    await card.dblclick();
+    await shows(index);
+    // One turn at a time first: there is a slide here (a video has none).
+    await watch();
+    await press(away);
+    await expect.poll(slid).toBeGreaterThan(2);
+    await atRest();
+    await watch();
+    await press(back);
+    await turnedTo(index);
+
+    // Both keys at once, so that the second comes before the photo has moved far.
+    await watch();
+    await Promise.all([press(away), press(back)]);
+    await shows(index);
+    // The number is there before the first frame of the way back.
+    await w().evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await atRest();
+    const past = await w().evaluate(([at, side]) => Math.max(...window.__slide.filter((frame) => frame.at === at).map((frame) => frame.away * side)), [index, beyond]);
+    expect.soft(past, `photo ${index}, % of the stage past its place`).toBeLessThanOrEqual(0);
+    await press("Escape");
+    await expect(lightbox(w())).toBeHidden();
+  };
+
+  // A machine may have animations turned off (Windows Server).
+  await w().emulateMedia({ reducedMotion: "no-preference" });
+  await press("Escape");
+  await expect(lightbox(w())).toBeHidden();
+  await turnBack({ card: galleryCards(w()).first(), index: 1, away: "ArrowRight", back: "ArrowLeft", beyond: 1 });
+  // By name from the end: the video, which is last otherwise, comes first.
+  const toolbar = w().locator(".app-toolbar");
+  await toolbar.getByRole("button", { name: /^Imported/ }).click();
+  await toolbar.getByRole("button", { name: "Name Z-A", exact: true }).click();
+  await expect(galleryCards(w()).last()).toContainText("001-red");
+  await turnBack({ card: galleryCards(w()).last(), index: 14, away: "ArrowLeft", back: "ArrowRight", beyond: -1 });
 });
