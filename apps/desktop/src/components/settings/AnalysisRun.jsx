@@ -3,9 +3,8 @@ import { useTranslation } from "react-i18next";
 import { Pause, Play, RefreshCw } from "lucide-react";
 import api from "../../api";
 import { ConfirmAction } from "./ModelItem";
-import { ErrorNote } from "./PeopleSettings";
 import { analysisRun } from "./runState";
-import { FieldRow, SecondaryButton } from "./SettingsPrimitives";
+import { ErrorNote, FieldRow, SecondaryButton } from "./SettingsPrimitives";
 
 // One analysis of the photos: how far it is, and starting, pausing and going
 // on with it. `count`: { done, total, job }, null while it isn't known yet;

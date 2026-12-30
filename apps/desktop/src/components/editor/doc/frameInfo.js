@@ -22,7 +22,7 @@ export const TOKEN_SOURCES = Object.freeze({
 });
 
 /** The token a binding is of, the first where it names several; null: none of those. */
-export function tokenOf(bind) {
+function tokenOf(bind) {
   if (bind?.exif) return "exif";
   const named = [...String(bind?.content ?? "").matchAll(/\{(\w+)\}/g)].map(([, name]) => name);
   return named.find((name) => Object.hasOwn(TOKEN_SOURCES, name)) ?? null;

@@ -4,9 +4,9 @@
 // composeArtboard, for the editor's preview, the export, the template
 // thumbnails and the agent's apply_frame.
 
-import { mockupLayout, mockupOutputScale } from "./mockupLayout";
+import { mockupLayout } from "./mockupLayout";
 export { mockupHidesPhoto } from "./mockupLayout";
-import { loadMockupImage, mockupById, mockupOfMaker, resolveMockupSpec } from "../mockups";
+import { mockupOfMaker, resolveMockupSpec } from "../mockups";
 
 /** A template (built-in or the user's) with its camera mockup settled for a
  *  photo pw×ph ("auto" → the photo's own camera); the template itself when it
@@ -21,34 +21,6 @@ export function withMockupFor(template, exif, pw, ph) {
     ready.elements = template.elements.filter((el) => !(el.type === "text" && String(el.content || "").includes("{camera_model}")));
   }
   return ready;
-}
-
-/** withMockupFor, with the camera's picture loaded so a render can draw it. */
-export async function prepareMockup(template, exif, pw, ph) {
-  const ready = withMockupFor(template, exif, pw, ph);
-  const id = ready?.canvas?.mockup?.id;
-  if (id) await loadMockupImage(id);
-  return ready;
-}
-
-/** The photo to compose around a template's camera: brought down so the
- *  camera's picture is not blown up past MOCKUP_MAX_UPSCALE (a big photo
- *  plays back at the camera's resolution). The photo itself otherwise. */
-export function photoForMockup(template, photo) {
-  const spec = template?.canvas?.mockup;
-  const asset = spec ? mockupById(spec.id) : null;
-  if (!asset) return photo;
-  const pw = photo.naturalWidth || photo.width, ph = photo.naturalHeight || photo.height;
-  const s = mockupOutputScale(asset, spec, pw, ph);
-  if (s >= 1) return photo;
-  const small = document.createElement("canvas");
-  small.width = Math.max(1, Math.round(pw * s));
-  small.height = Math.max(1, Math.round(ph * s));
-  const ctx = small.getContext("2d");
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(photo, 0, 0, small.width, small.height);
-  return small;
 }
 
 function roundRectPath(ctx, x, y, w, h, r) {

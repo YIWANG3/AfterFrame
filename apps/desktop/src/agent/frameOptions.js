@@ -12,7 +12,7 @@ import { CANVAS_ASPECTS, aspectRatioOf } from "../components/editor/imageMath";
 import { MOCKUPS, mockupById } from "../components/editor/mockups";
 import { DEFAULT_BG_BLUR } from "../components/editor/render/frameBackdrop";
 
-export const FRAME_OPTION_KEYS = ["background", "backgroundBlur", "ratio", "photoCorner", "photoShadow", "camera"];
+const FRAME_OPTION_KEYS = ["background", "backgroundBlur", "ratio", "photoCorner", "photoShadow", "camera"];
 
 // The ratio values that take a template's own ratio away: the canvas is then
 // the photo and its margins.

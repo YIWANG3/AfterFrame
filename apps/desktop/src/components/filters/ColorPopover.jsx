@@ -7,17 +7,17 @@ import { SliderRow, TextInput } from "../../ui";
 
 // The colour filter takes any colour. This grid is the shortcut: the hue
 // wheel in two lightnesses, plus the neutrals. Anything else goes in the box.
-export const COLOR_PRESETS = [
+const COLOR_PRESETS = [
   "#e53935", "#fb8c00", "#fdd835", "#43a047", "#00acc1", "#1e88e5", "#5e35b1", "#d81b60",
   "#ef9a9a", "#ffcc80", "#fff59d", "#a5d6a7", "#80deea", "#90caf9", "#b39ddb", "#f48fb1",
   "#795548", "#ffffff", "#bdbdbd", "#616161", "#000000", "#f5e6c8", "#3e2723", "#1a237e",
 ];
 
-export const COLOR_TOLERANCES = ["strict", "normal", "loose"];
+const COLOR_TOLERANCES = ["strict", "normal", "loose"];
 
-export const isHex = (value) => /^#?[0-9a-fA-F]{6}$/.test(String(value || "").trim());
+const isHex = (value) => /^#?[0-9a-fA-F]{6}$/.test(String(value || "").trim());
 
-export const normalizeHex = (value) => `#${String(value).trim().replace(/^#/, "").toLowerCase()}`;
+const normalizeHex = (value) => `#${String(value).trim().replace(/^#/, "").toLowerCase()}`;
 
 export default function ColorPopover({ filters, onChange, emptyNote }) {
   const { t } = useTranslation("nav");

@@ -106,4 +106,4 @@ async function processLogo(sharp, buffer, fileName) {
   return { png, width: info.width, height: info.height, tintable, color };
 }
 
-module.exports = { processLogo, kindOf, LogoError, MAX_INPUT_BYTES };
+module.exports = { processLogo, LogoError, MAX_INPUT_BYTES };

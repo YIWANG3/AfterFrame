@@ -8,7 +8,7 @@ import { ancestorsOf, isSynced, isWithin } from "./diskFolderTree";
 
 export const DISK_PAGE_SORTS = ["name", "path", "count", "missing", "captured", "lastImported"];
 export const DEFAULT_DISK_PAGE_SORT = "name";
-export const DISK_PAGE_STATUSES = ["missing", "notFound", "synced", "notSynced"];
+const DISK_PAGE_STATUSES = ["missing", "notFound", "synced", "notSynced"];
 
 const text = (value) => String(value || "");
 

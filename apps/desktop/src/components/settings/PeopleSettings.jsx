@@ -5,7 +5,7 @@ import api from "../../api";
 import { LOCKED_HINT_KEY } from "../DesktopOnly";
 import { RunButton, RunError, RunLine, RunRow, useAnalysisRun, useRedo } from "./AnalysisRun";
 import { ConfirmAction, ModelItem, ModelSource, TransferButton } from "./ModelItem";
-import { FieldRow, Group, SecondaryButton, Toggle } from "./SettingsPrimitives";
+import { ErrorNote, FieldRow, Group, SecondaryButton, Toggle } from "./SettingsPrimitives";
 
 function emptySettings() {
   return { activeModelKey: null, activeModel: null, models: [], autoIndexOnImport: false };
@@ -15,16 +15,6 @@ function formatSize(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return "—";
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(bytes >= 1024 * 1024 * 1024 ? 1 : 0)} MB`;
-}
-
-// Shown inside the group whose action failed, so it's in view next to the
-// button that was clicked.
-export function ErrorNote({ message }) {
-  return (
-    <div role="alert" className="mb-3 flex gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-rose-500">
-      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{message}
-    </div>
-  );
 }
 
 function ModelRow({ model, active, busy, onActivate, onRemove, transfer, t }) {

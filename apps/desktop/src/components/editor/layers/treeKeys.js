@@ -13,7 +13,7 @@ import { shouldIgnoreKey } from "../keys";
 export const opens = (row) => (row.kind === "instance" || row.kind === "group") && row.hasChildren;
 
 /** Whether a row can be named: not the artboard, nor an element of a template. */
-export const renames = (row) => row.kind !== "artboard" && row.kind !== "element";
+const renames = (row) => row.kind !== "artboard" && row.kind !== "element";
 
 /**
  * What `key` does on the row `id` of `rows` (layerTree.layerTreeOf, as they are shown):

@@ -12,7 +12,7 @@ from pathlib import Path
 from media_workspace import formats
 from media_workspace.derived import SUPPORTED_IMAGE_EXTS
 from media_workspace.platform_tools import macos_version
-from media_workspace.reverse_lookup import MEDIA_EXTENSIONS, is_raw
+from media_workspace.reverse_lookup import MEDIA_EXTENSIONS
 from media_workspace.video import is_video
 
 REPO = Path(__file__).resolve().parents[1]
@@ -56,13 +56,13 @@ class RegistryTest(unittest.TestCase):
     def test_kind_by_extension(self) -> None:
         self.assertEqual(formats.kind_of(Path("/p/IMG_0001.JPG")), "image")
         self.assertEqual(formats.kind_of(Path("/p/DSC_0001.NEF")), "raw")
+        self.assertEqual(formats.kind_of(Path("a.cr3")), "raw")
         self.assertEqual(formats.kind_of(Path("/p/clip.MOV")), "video")
         self.assertEqual(formats.kind_of(Path("/p/00001.MTS")), "video")
         self.assertEqual(formats.kind_of(Path("/p/IMG_0001.HIF")), "image")
         self.assertEqual(formats.kind_of(Path("/p/layered.psb")), None)
         self.assertIsNone(formats.kind_of(Path("/p/notes.txt")))
         self.assertIsNone(formats.kind_of(Path("/p/.DS_Store")))
-        self.assertTrue(is_raw(Path("a.cr3")) and not is_raw(Path("a.jpg")))
         self.assertTrue(is_video(Path("a.mp4")) and not is_video(Path("a.cr3")))
 
     def test_raw_format_by_extension_then_by_content(self) -> None:
@@ -82,9 +82,6 @@ class RegistryTest(unittest.TestCase):
             self.assertEqual(formats.raw_format_of(tiff), "tiff-raw")
 
     def test_export_formats(self) -> None:
-        self.assertEqual(formats.export_format_for(Path("a.JPEG")), "jpeg")
-        self.assertEqual(formats.export_format_for(Path("a.png")), "png")
-        self.assertIsNone(formats.export_format_for(Path("a.heic")))
         self.assertEqual(sorted(formats.EXPORT_FORMATS), ["jpeg", "png", "webp"])
 
 
@@ -98,7 +95,7 @@ class GeneratedJsTest(unittest.TestCase):
 
     def test_the_module_carries_the_sets_the_electron_side_needs(self) -> None:
         text = formats.emit_js()
-        for name in ("FORMATS", "IMPORTABLE_EXTENSIONS", "MEDIA_RE", "BROWSER_IMAGE_RE", "TRANSCODE_RE", "VIDEO_MIME", "EXPORT_FORMATS"):
+        for name in ("FORMATS", "IMPORTABLE_EXTENSIONS", "MEDIA_RE", "BROWSER_IMAGE_RE", "TRANSCODE_RE", "EXPORT_FORMATS"):
             self.assertIn(f"export const {name} =", text)
         self.assertIn("|nef|", text)
         self.assertNotIn("|xmp|", text)

@@ -8,7 +8,7 @@ import { TextInput } from "../ui/fields";
 
 const OPEN_KEY = "sidebar.sectionOpen";
 
-export function readSectionOpen(id) {
+function readSectionOpen(id) {
   try { return localStorage.getItem(`${OPEN_KEY}:${id}`) !== "0"; } catch { return true; }
 }
 

@@ -227,8 +227,7 @@ export function scrimCoverageRect(scrim, rect) {
 // Wash over the photo — keeps on-photo (overlay preset) text legible
 // regardless of how bright the photo is at the edge, or dims the whole image.
 // `rect` is the photo's rect on the target canvas. Shared by the frame engine,
-// the unified save path and preset generation. Must stay pixel-identical to
-// the live preview (scrimToCss + element opacity/geometry in TextCanvas).
+// the unified save path and preset generation.
 export function drawScrim(ctx, scrim, rect) {
   const s = normalizeScrim(scrim);
   if (!s) return;
@@ -241,15 +240,6 @@ export function drawScrim(ctx, scrim, rect) {
     : s.color;
   ctx.fillRect(0, 0, r.width, r.height);
   ctx.restore();
-}
-
-// Scrim → CSS background for the live preview (must match drawScrim's canvas
-// output). Pair with `opacity: (scrim.opacity ?? 100)/100` on the element and
-// size/position it by scrimCoverageRect().
-export function scrimToCss(scrim) {
-  const s = normalizeScrim(scrim);
-  if (!s) return "transparent";
-  return s.mode === "gradient" ? gradientToCss(s.gradient, OVERLAY_GRADIENT_DEFAULTS) : s.color;
 }
 
 export function getSourceDimensions(source) {

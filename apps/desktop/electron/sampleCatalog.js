@@ -153,4 +153,4 @@ function createSampleCatalog({ catalog, source, transport, commands, startImport
   return { prepareCatalogPath, openSampleCatalog };
 }
 
-module.exports = { sampleOriginalNames, copySampleOriginals, repairLegacySamplePreviews, createSampleCatalog };
+module.exports = { copySampleOriginals, repairLegacySamplePreviews, createSampleCatalog };

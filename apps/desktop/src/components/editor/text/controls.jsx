@@ -149,7 +149,7 @@ export function PairedFields({
   );
 }
 
-export function LinkBtn({ linked, onClick, title }) {
+function LinkBtn({ linked, onClick, title }) {
   const Icon = linked ? Link : Unlink;
   return (
     <button

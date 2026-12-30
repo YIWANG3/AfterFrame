@@ -4,7 +4,7 @@
 // title, the others in grey beside it. Each tab keeps its own toolbar.
 import { useTranslation } from "react-i18next";
 
-export const MANAGER_TABS = ["smart", "collections", "folders"];
+const MANAGER_TABS = ["smart", "collections", "folders"];
 
 export default function ManagerTabs({ tab, onTab, counts = {} }) {
   const { t } = useTranslation("nav");
