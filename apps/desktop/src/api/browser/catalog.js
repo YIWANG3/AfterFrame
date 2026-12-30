@@ -10,6 +10,15 @@ import { ensureTagRows } from "./tags";
 
 let sampleLoad = null;
 
+// The names in a list. Numbers of three digits or more, or files' names, and
+// nothing else make one ("2024 2025" is two years).
+function readList(text) {
+  const pieces = text.normalize("NFKC").split(/[\s,、;|"“”]+/).filter(Boolean).map((piece) => piece.replace(/\.[a-z][a-z0-9]{1,4}$/i, ""));
+  const keywords = [...new Set(pieces.filter((piece) => /\d/.test(piece) && piece.length > 2))].slice(0, 500);
+  const isName = (piece) => /^[\w-]*\d{3}[\w-]*$/.test(piece);
+  return { keywords, isList: keywords.length > 1 && pieces.every(isName) && !keywords.every((piece) => /^(?:19|20)\d\d$/.test(piece)) };
+}
+
 // `ids`: only those photos of the view (the grid's refresh during an import
 // asks so for the ones it hasn't got). `fullWindow` is not needed here: every
 // row comes whole, which the grid takes as it is.
@@ -166,33 +175,22 @@ export const catalogMethods = {
     return { index: index < 0 ? null : index };
   },
   browseImages,
-  // Find by list: each keyword against the file names in one place, as the
-  // sidecar's find-by-keywords answers (50 is its FIND_MATCH_LIMIT).
-  findByKeywords: async ({ keywords = [], status = "all", collectionId, includeDescendants, base, filters } = {}) => {
-    let list = assets;
-    if (collectionId) {
-      const member = new Set(folderAssetIds(collectionId, includeDescendants));
-      list = list.filter((a) => member.has(a.asset_id));
-    } else if (base) list = list.filter((a) => matchesRules(a, base));
-    else if (status === "rated") list = list.filter((a) => a.app_rating > 0);
-    else if (status === "matched" || status === "missing") list = [];
-    if (filters) list = list.filter((a) => matchesFacetFilters(a, filters));
+  // The search box. There is no reading a sentence here: a text is looked up as
+  // words, unless it is a list and nothing else, or called one. Each name is
+  // looked up as the sidecar does (50 is its FIND_MATCH_LIMIT).
+  find: async ({ text = "", place = {}, asList = false } = {}) => {
+    const { keywords, isList } = readList(text);
+    const answer = { words: text, filters: [], conditions: [], ids: [], alike: [], weaker: [], pictures: "unused", list: null };
+    if (!keywords.length || !(isList || asList)) return { ...answer, plain: true, names: keywords.length };
+    const photos = await (place.collectionId
+      ? browseCollection(place.collectionId, { ...place, limit: Infinity }) : browseImages({ ...place, limit: Infinity }));
     const limit = 50;
-    const seen = new Set();
-    const found = [];
-    for (const keyword of keywords) {
-      const text = String(keyword || "").trim();
-      const folded = text.toLowerCase();
-      if (!folded || seen.has(folded)) continue;
-      seen.add(folded);
-      const hits = list.filter((a) => String(a.stem || a.file_name || "").toLowerCase().includes(folded));
-      found.push({
-        keyword: text,
-        count: hits.length,
-        matches: hits.slice(0, limit).map((a) => ({ asset_id: a.asset_id, file_name: a.file_name || a.stem })),
-      });
-    }
-    return { limit, keywords: found };
+    const found = keywords.map((keyword) => {
+      const hits = photos.filter((photo) => matchesFacetFilters(photo, { name_contains: keyword }));
+      return { keyword, count: hits.length, matches: hits.slice(0, limit).map(({ asset_id, file_name, stem }) => ({ asset_id, file_name: file_name || stem })) };
+    });
+    const names = found.filter(({ count }) => count && count <= limit).map(({ keyword }) => keyword);
+    return { ...answer, words: "", filters: [{ name_contains: names.length ? names : keywords }], list: { limit, keywords: found, aside: [] }, names: 0 };
   },
   // The web catalog has no gazetteer; the Discover page falls back to
   // month groups when both lists are empty.

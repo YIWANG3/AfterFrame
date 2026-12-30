@@ -192,6 +192,7 @@ test("a search that could not be read is not saved as its text, and saves once i
   };
   await search().fill("京都 5 stars");
   await expect(ctx.window.getByTestId("gallery-empty-search")).toBeVisible();
+  await expect(ctx.window.getByTestId("search-failed")).toBeVisible();
   await save();
   await expect(ctx.window.getByTestId("toast-card").filter({ hasText: "could not be read" })).toBeVisible();
   await expect(search()).toHaveValue("京都 5 stars");

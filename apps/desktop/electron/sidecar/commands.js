@@ -956,11 +956,15 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
 
     // ── The search box (find.py) ─────────────────────────────────────────
     // `place`: the view to search in. `ignore`: the conditions the user
-    // took off, by kind, a person as "person:Mimi". → { words, conditions, filters, ids, alike, weaker, pictures }.
-    find({ text = "", place, ignore } = {}) {
+    // took off, by kind, a person as "person:Mimi". `asList`: the text is a list
+    // of names, whatever it looks like. `asWritten`: it is a list or words.
+    // → { words, conditions, filters, ids, alike, weaker, pictures, list, names }.
+    find({ text = "", place, ignore, asList = false, asWritten = false } = {}) {
       const argv = ["find", `--text=${text}`];
       if (place && Object.keys(place).length) argv.push("--place", JSON.stringify(place));
       if (ignore?.length) argv.push("--ignore", JSON.stringify(ignore));
+      if (asList) argv.push("--as-list");
+      if (asWritten) argv.push("--as-written");
       return callJson(argv);
     },
     // The box was opened: start the process and read the model.

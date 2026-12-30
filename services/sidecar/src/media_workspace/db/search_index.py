@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import string
 import sys
 import threading
 import unicodedata
@@ -147,6 +148,15 @@ _BREAK_WORD = "zxbreakxz"  # what a phrase can't reach across
 ON_DISK = re.compile(r"//?[^/]+/|[A-Za-z]:[\\/]|\\\\")
 # And a whole file's name: IMG_2025-01-02.jpg.
 FILE_NAME = re.compile(rf"[^/\\\s][^/\\]*(?:{'|'.join(map(re.escape, sorted(IMPORTABLE_EXTENSIONS)))})", re.IGNORECASE)
+
+
+# In small letters as SQLite's lower() and LIKE have it: A to Z and no others.
+SMALL = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
+def stem_of(name: str) -> str | None:
+    """A whole file's name without its extension; None for anything else."""
+    return name[:name.rindex(".")] if FILE_NAME.fullmatch(name) else None
 
 
 def on_disk(path: str, *, starts: bool = False, ends: bool = False) -> tuple[str, list[object]]:

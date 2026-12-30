@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from . import picture_model, search_query
 from .db import search_index
-from .db.browse import Found, _search_clause, _view_where, search_terms, words_condition
+from .db.browse import Found, _is_punctuation, _search_clause, _view_where, match_names, search_terms, words_condition
 from .db.facets import _LOCATION_OWNER
 
 if TYPE_CHECKING:
@@ -232,8 +232,10 @@ def _to_see(connection: sqlite3.Connection, scene: str) -> tuple[str, list[str]]
     those: a photo has to have them, whatever it shows."""
     def is_name(name: str) -> bool:
         query = search_index.term_query(name)
-        return bool(query) and (_NOT_SEEN.fullmatch(name) is not None and not _HAN_OR_KANA.search(name)
-            or " " not in name and search_index.FILE_NAME.fullmatch(name) is not None or name.lower() not in ("apple", "苹果")
+        if query is None:  # 🌙 is in a file's name, or nowhere
+            return not _is_punctuation(name)
+        return (_NOT_SEEN.fullmatch(name) is not None and not _HAN_OR_KANA.search(name)
+            or name.lower() not in ("apple", "苹果")
             and connection.execute(
                 "SELECT EXISTS (SELECT 1 FROM search_index WHERE search_index MATCH ?) AND NOT EXISTS (SELECT 1 FROM search_index WHERE search_index MATCH ?)",
                 (f"{{who gear taken}} : ({query})", f"{{tag caption}} : ({query})")).fetchone()[0])
@@ -290,22 +292,33 @@ def _nearness(library: _Vectors, scene: str, english: str | None, sight: bool, l
 
 # ── the answer ──────────────────────────────────────────────────────────────
 
-def find(connection: sqlite3.Connection, text: str, *, place: dict | None = None, ignore: list[str] | None = None) -> dict[str, Any]:
-    if not isinstance(text, str) or len(text) > search_query.MAX_LENGTH:
+def find(connection: sqlite3.Connection, text: str, *, place: dict | None = None, ignore: list[str] | None = None,
+         as_list: bool = False, as_written: bool = False) -> dict[str, Any]:
+    """`as_list`: the user calls the text a list of names. `as_written`: it is
+    a smart collection's own text, which stays the words it is, or a list."""
+    if not isinstance(text, str) or len(text) > search_query.MAX_LIST_LENGTH:
         raise ValueError("Invalid search")
     complete = search_index.catch_up(connection, everything=True)  # also in a catalog just upgraded
     names = search_query.vocabulary(connection)
-    query = search_query.read(text, names, ignore=ignore or ())
+    query = search_query.read(text, names, ignore=ignore or (), as_list=as_list)
+    if as_written and not query.listed:
+        query = search_query.Query(query.text, query.text, "", None, False, (), (), names=query.names)
     filters = [condition.filters for condition in query.conditions]
     answer: dict[str, Any] = {
         "words": query.words, "filters": filters,
         "conditions": [{"kind": condition.kind, "label": condition.label} for condition in query.conditions],
         "ids": [], "alike": [], "weaker": [], "pictures": "unused",
         "partial": not complete,  # some photos' words were not to be had yet
+        "list": None, "names": query.names,
     }
+    place = place or {}
+    if query.listed:
+        answer |= _listed(connection, query, place)
+        return answer
     if not query.words:
         return answer
-    place = place or {}
+    if as_written or len(query.text) > search_query.MAX_LENGTH:
+        return answer
     seen = look(connection, query, names, place.get("filters"))
     answer["pictures"] = seen.pictures
 
@@ -350,6 +363,19 @@ def find(connection: sqlite3.Connection, text: str, *, place: dict | None = None
     answer["alike"] = [asset_id for asset_id in answer["ids"] if asset_id in alike]
     answer["weaker"] = [photo[-1] for photo in maybe[:WEAKER_MAX]]
     return answer
+
+
+def _listed(connection: sqlite3.Connection, query: search_query.Query, place: dict) -> dict[str, Any]:
+    """Each name of a list is looked up on its own, there and inside the other
+    conditions, so that the user reads which of them found nothing. The grid
+    shows what the others found. If none did, it shows nothing, not everything."""
+    conditions = tuple(condition.filters for condition in query.conditions)
+    source, params = _within(connection, place, Found("", (), conditions))
+    found = match_names(connection.execute(f"""
+        SELECT assets.asset_id, assets.stem, registry.image_path, (SELECT stem FROM assets AS raw WHERE raw.asset_id = registry.raw_asset_id) AS raw_stem
+        {source} ORDER BY assets.stem, assets.asset_id""", params), query.listed)
+    names = [entry["keyword"] for entry in found["keywords"] if 0 < entry["count"] <= found["limit"]] or list(query.listed)
+    return {"filters": [*conditions, {"name_contains": names[0] if len(names) == 1 else names}], "list": {**found, "aside": list(query.aside)}}
 
 
 class Seen(NamedTuple):

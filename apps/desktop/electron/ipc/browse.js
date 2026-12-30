@@ -22,7 +22,8 @@ const SIDECAR_QUERIES = [
   ["workspace:browse-map-points", "browseMapPoints", []],
   ["workspace:year-thumbnails", "yearThumbnails", null],
   ["workspace:check-sources", "checkSources", {}, (options) => (options?.assetIds?.length ? [options] : null)],
-  ["workspace:find-by-keywords", "findByKeywords", { limit: 0, keywords: [] }, (options) => (options?.keywords?.length ? [options] : null)],
+  // The search box's text, one question at a time (useWorkspace).
+  ["workspace:find", "find", null],
   ["workspace:discover-collections", "discoverCollections", { places: [], memories: [] }, noArgs],
   ["workspace:catalog-stats", "catalogStats", null],
   ["workspace:get-asset-location", "getAssetLocation", null, idArg],
@@ -58,20 +59,6 @@ function register({ ipcMain, commands, clipboard, catalog: { state: getCatalogSt
 
   sidecarQueries(ipcMain, { commands, getCatalogState }, SIDECAR_QUERIES);
 
-  // The search. Of the box's own questions only the last one counts: one that
-  // comes while another is being answered waits, and is dropped (null) when a
-  // newer one follows.
-  let lastAsked = 0;
-  let answering = Promise.resolve();
-  ipcMain.handle("workspace:find", guarded(null, async (_event, { box, ...question }) => {
-    if (!box) return commands.find(question);
-    const turn = ++lastAsked;
-    await answering;
-    if (turn !== lastAsked) return null;
-    const answer = commands.find(question);
-    answering = answer.catch(() => {});
-    return answer;
-  }));
   ipcMain.handle("workspace:warm-find", guarded(null, () => commands.warmFind()));
 
   // One transient comparison per window. Do not accept a filesystem path

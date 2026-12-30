@@ -19,7 +19,9 @@
     "dismiss": "Dismiss",
     "showClosest_one": "Show the closest one",
     "showClosest_other": "Show the {{count}} closest",
-    "dropCondition": "Don’t filter by “{{label}}”"
+    "dropCondition": "Don’t filter by “{{label}}”",
+    "failed": "This search couldn’t be read just now: only its words were looked up.",
+    "retry": "Try Again"
   },
   "zoom": {
     "back": "Back to gallery",
@@ -1154,7 +1156,9 @@
     "added_one": "Added {{count}} photo to “{{name}}”",
     "added_other": "Added {{count}} photos to “{{name}}”",
     "failed": "Couldn't add to the collection",
-    "addTo": "Add to Collection"
+    "addTo": "Add to Collection",
+    "aside": "Not used: {{what}}",
+    "asideSeparator": ", "
   },
   "diskFolders": {
     "thisMac": "This Mac",

@@ -10,6 +10,7 @@ import re
 import sqlite3
 import unicodedata
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 # The facet filters (what the filter bar sends) live in facets.py: one registry
@@ -403,8 +404,10 @@ def _term_clause(term: str, query: str | None, *, typing: bool) -> tuple[str, li
     if "/" in term or "\\" in term:
         photos, given = search_index.on_disk(term)
         clause, params = f"{clause} OR docs.asset_id IN ({photos})", [*params, *given]
-    if search_index.FILE_NAME.fullmatch(term):
-        return _or_else([search_index.on_disk(f"/{term}", ends=True)], f"({clause})", params)
+    if stem := search_index.stem_of(term):  # that file, or the RAW of the JPEG someone was sent
+        named = "SELECT asset_id FROM assets WHERE stem LIKE ? ESCAPE '!'"
+        same = f"{named} UNION SELECT image_asset_id FROM image_lookup_registry WHERE raw_asset_id IN ({named})"
+        return _or_else([search_index.on_disk(f"/{term}", ends=True), (same, [literal_like(stem)[1:-1]] * 2)], f"({clause})", params)
     return f"({clause})", params
 
 
@@ -635,23 +638,10 @@ def find_by_keywords(
     """Per keyword, the photos whose file name contains it, inside one place:
     a status view, a smart collection (`base`) or a folder, narrowed by the
     filter bar's other conditions (`filters`) when given. A keyword matches the
-    photo's own file name or its RAW's, case-insensitively, as the search box
-    matches a name; nothing else (a caption or a folder on disk holding the
-    same digits is not what the client meant)."""
-    needles: list[tuple[str, str]] = []
-    seen: set[str] = set()
-    for keyword in keywords:
-        text = str(keyword or "").strip()
-        folded = text.casefold()
-        if not folded or folded in seen:
-            continue
-        seen.add(folded)
-        needles.append((text, folded))
-    needles = needles[:FIND_KEYWORD_LIMIT]
-    found: list[dict] = [{"keyword": text, "count": 0, "matches": []} for text, _ in needles]
-    if not needles:
-        return {"limit": FIND_MATCH_LIMIT, "keywords": found}
-
+    photo's own file name or its RAW's, in either case; nothing else (a
+    caption or a folder on disk holding the same digits is not what the client
+    meant). With an extension it is all of the name, whatever type the photo's
+    file is: IMG_1234.jpg is IMG_1234.CR3 too, but not IMG_12345."""
     if collection_id:
         members_sql, params = members_join(scope_collection_ids(connection, collection_id, include_descendants))
         facet_clause, facet_params = _facet_clauses(filters)
@@ -677,16 +667,32 @@ def find_by_keywords(
         """,
         params,
     ).fetchall()
+    return match_names(rows, keywords)
 
+
+def match_names(rows: Iterable[sqlite3.Row], keywords: Iterable[str]) -> dict:
+    """What find_by_keywords says of these photos (asset_id, stem, raw_stem,
+    image_path). The name_contains filter finds the same ones, and as LIKE
+    does it takes only A to Z for the same in either case."""
+    needles: dict[str, tuple[str, str, bool]] = {}
+    for keyword in keywords:
+        text = str(keyword or "").strip()
+        if text:
+            stem = search_index.stem_of(text)
+            needles.setdefault(text.translate(search_index.SMALL), (text, (stem or text).translate(search_index.SMALL), stem is not None))
+    asked = list(needles.values())[:FIND_KEYWORD_LIMIT]
+    found: list[dict] = [{"keyword": text, "count": 0, "matches": []} for text, _, _ in asked]
+    if not asked:
+        return {"limit": FIND_MATCH_LIMIT, "keywords": found}
     # One pass over the place's names. Most hold none of the keywords, and the
     # alternation says so without asking each keyword in turn.
-    any_keyword = re.compile("|".join(re.escape(folded) for _, folded in needles))
+    any_keyword = re.compile("|".join(re.escape(folded) for _, folded, _ in asked))
     for row in rows:
-        names = f"{row['stem'] or ''}\n{row['raw_stem'] or ''}".casefold()
+        names = f"{row['stem'] or ''}\n{row['raw_stem'] or ''}".translate(search_index.SMALL)
         if not any_keyword.search(names):
             continue
-        for entry, (_, folded) in zip(found, needles, strict=True):
-            if folded not in names:
+        for entry, (_, folded, whole) in zip(found, asked, strict=True):
+            if folded not in (names.split("\n") if whole else names):
                 continue
             entry["count"] += 1
             if len(entry["matches"]) < FIND_MATCH_LIMIT:

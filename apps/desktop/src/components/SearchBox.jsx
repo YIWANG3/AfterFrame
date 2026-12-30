@@ -13,7 +13,7 @@ import { useTranslation } from "react-i18next";
 import { ImageUp, ListChecks, ScanSearch, Search, Tag, X } from "lucide-react";
 import api from "../api";
 import { Spinner, Z, cx } from "../ui";
-import { looksLikePickList, onOneLine, parsePickList } from "../utils/pickList";
+import { onOneLine } from "../utils/pickList";
 import { groupLabel, tagLabel, useTagGroups } from "./annotation/tagStore";
 
 const IMAGE_TYPES = ".jpg,.jpeg,.png,.webp,.gif,.bmp,.tif,.tiff,.heif,.heic,.avif,.jxl";
@@ -22,6 +22,8 @@ const ROW = "flex w-full items-center gap-2 px-2.5 text-left hover:bg-hover";
 // collection" begins right beside the box in a small window: it stays as wide
 // as the box, and what doesn't fit in a line goes on in the next.
 const DROP = "absolute left-0 top-full mt-1.5 w-full min-w-40 rounded-md border border-border/60 bg-chrome text-[12px] text-text shadow-overlay";
+// As much as find.py takes.
+const LONGEST = 40_000;
 const LABEL = "flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-2";
 
 // The tags the text matches, for the rows below the box.
@@ -56,8 +58,9 @@ export default function SearchBox({
   // The image searched by, while the grid shows what looks like it.
   reference,
   onClearReference,
-  // The list the grid is showing, and the box's text as one.
-  list,
+  // What the search made of the text, or of the one before it while that is
+  // out; null before there is any. And the text as a list of names.
+  found,
   onFindAsList,
   onPickTag,
   // Opens the settings the visual search is set up in.
@@ -77,10 +80,10 @@ export default function SearchBox({
   const [over, setOver] = useState(false);
   const text = query.trim();
   const image = reference?.thumbnail ? reference : null;
-  const isList = !!list || looksLikePickList(query);
-  const names = isList || reference ? 0 : parsePickList(query).length;
+  const isList = !!found?.list;
+  const names = isList || reference ? 0 : found?.names || 0;
   const tagHits = useTagHits(query, !!onPickTag && !isList);
-  const offersSetUp = !!pictures && !(pictures.installed && pictures.indexed !== 0) && !!text && !isList && !reference;
+  const offersSetUp = !!pictures && !(pictures.installed && pictures.indexed !== 0) && !!text && !!found && !isList && !reference;
   const open = focused && !closed && !byImage.error && !byImage.busy
     && (offersSetUp || names > 1 || tagHits.length > 0);
 
@@ -167,6 +170,7 @@ export default function SearchBox({
         onPaste={onPaste}
         // ⌘F (src/shortcuts) focuses this box.
         data-toolbar-search="true"
+        maxLength={LONGEST}
         aria-label={t("toolbar.search")}
         placeholder={t(over ? "search.dropImage" : image ? "search.narrow" : "toolbar.search")}
         title={text ? undefined : t("toolbar.searchHint")}

@@ -347,9 +347,9 @@ class FindTests(unittest.TestCase):
 
     def test_a_long_list_of_names_is_not_looked_up_one_by_one(self):
         asked = []
-        names = search_query.Vocabulary(is_file=lambda name: asked.append(name) or True)
-        search_query.read(" ".join(f"{number}.jpg" for number in range(500)), names)
-        self.assertLess(len(asked), 20)
+        names = search_query.Vocabulary(stems=lambda wanted: asked.append(list(wanted)) or {})
+        self.assertEqual(len(search_query.read(" ".join(f"{number}.jpg" for number in range(1000, 1500)), names).listed), 500)
+        self.assertEqual(len(asked), 1)
 
     def test_what_is_not_only_punctuation_has_to_be_there(self):
         self.installed.return_value = False
@@ -540,6 +540,111 @@ class FindTests(unittest.TestCase):
         again = self.find("7153 cat")
         self.assertEqual((again["ids"], again["partial"]), (["IMG_07153"], False))
 
+    # ── a list of names ─────────────────────────────────────────────────────
+
+    def counts(self, answer):
+        return {entry["keyword"]: entry["count"] for entry in answer["list"]["keywords"]}
+
+    def listed(self, answer, **view):
+        """What the grid shows of a list, which is what its rules save."""
+        shown = self.shown(answer, sort="name-asc", **view)
+        rules = {"status": "all", "search": answer["words"], "filters": {}, "base": {"status": "all", "search": "", "filters": answer["filters"][-1]}}
+        for condition in answer["filters"][:-1]:
+            rules["filters"] |= condition
+        self.assertEqual([row["asset_id"] for row in list_image_assets(self.db, "all", base=rules, sort="name-asc", **view)], shown)
+        self.assertEqual(count_image_assets(self.db, "all", base=rules, **view), len(shown))
+        return shown
+
+    def test_a_list_finds_the_photos_called_that_whatever_they_show(self):
+        for key in ("B0001723", "IMG_1746", "2025年猫", "猫", "2025", "IMG_1234-编辑", "IMG_1234", "IMG_1235-编辑", "IMG_1234.1", "IMG_1235.1", "e\u0301te\u0301 2024"):
+            self.photo(key, caption="1754", seen={"cat": 0.13})
+        for text, counts, shown in (
+            ("1723 1746 1754", {"1723": 1, "1746": 1, "1754": 0}, ["B0001723", "IMG_1746"]),
+            ("2025年猫.jpg 1723", {"2025年猫.jpg": 1, "1723": 1}, ["2025年猫", "B0001723"]),
+            ("IMG_1234-编辑.jpg IMG_1235-编辑.jpg", {"IMG_1234-编辑.jpg": 1, "IMG_1235-编辑.jpg": 1}, ["IMG_1234-编辑", "IMG_1235-编辑"]),
+            ("IMG_1234.1.jpg IMG_1235.1.jpg", {"IMG_1234.1.jpg": 1, "IMG_1235.1.jpg": 1}, ["IMG_1234.1", "IMG_1235.1"]),
+            ("img_1234.CR3 1723", {"IMG_1234.CR3": 1, "1723": 1}, ["B0001723", "IMG_1234"]),  # all of that name, and no more
+            ("8888 9999", {"8888": 0, "9999": 0}, []),
+            # Written with another capital than the file, or in two pieces.
+            ("img_1746.JPG \"ÉTÉ 2024.jpg\" 1723", {"IMG_1746.JPG": 1, "ÉTÉ 2024": 0, "1723": 1}, ["B0001723", "IMG_1746"]),
+            ("“été 2024.jpg” 1723", {"e\u0301te\u0301 2024.jpg": 1, "1723": 1}, ["B0001723", "e\u0301te\u0301 2024"]),
+        ):
+            with self.subTest(text):
+                answer = self.find(text)
+                self.assertEqual((answer["words"], answer["ids"], answer["pictures"], self.counts(answer)), ("", [], "unused", counts))
+                self.assertCountEqual(self.listed(answer), shown)
+        self.assertEqual(Model.asked, [])
+
+    def test_a_list_is_looked_up_in_the_place_and_by_what_else_it_says(self):
+        for key, stars in (("IMG_1723", 4), ("IMG_1746", 2), ("DSC_1723", 4)):
+            self.photo(key, taken="2025-05-01T10:00:00")
+            self.db.execute("UPDATE assets SET app_rating = ? WHERE asset_id = ?", (stars, key))
+        folder = create_collection(self.db, "trip")["collection_id"]
+        add_collection_items(self.db, folder, ["IMG_1723", "IMG_1746"])
+        self.db.commit()
+        whole = self.find("四星 1723 1746")
+        self.assertEqual((self.counts(whole), [entry["label"] for entry in whole["conditions"]], whole["list"]["aside"]), ({"1723": 2, "1746": 0}, ["4★"], []))
+        self.assertEqual(self.listed(whole), ["DSC_1723", "IMG_1723"])
+        self.assertEqual(self.counts(self.find("四星 1723 1746", ignore=["rating"])), {"1723": 2, "1746": 1})
+        self.assertEqual(self.counts(self.find("1723 1746", place={"collectionId": folder})), {"1723": 1, "1746": 1})
+        self.assertEqual(self.counts(self.find("1723 1746", place={"filters": {"rating_min": 4}})), {"1723": 2, "1746": 0})
+        # A message's own date is no photo's, and it says so.
+        message = self.find("你好，昨天看了，选这几张：1723 1746 谢谢")
+        self.assertEqual((message["conditions"], message["list"]["aside"], self.listed(message)), ([], ["昨天"], ["DSC_1723", "IMG_1723", "IMG_1746"]))
+        many = " ".join(str(number) for number in range(1700, 1900))
+        self.assertEqual((len(self.find(f"四星 {many}")["list"]["keywords"]), self.listed(self.find(f"四星 {many}"))), (200, ["DSC_1723", "IMG_1723"]))
+
+    def test_a_sent_jpeg_finds_the_raw_it_was_made_from(self):
+        self.photo("IMG_1234", seen={"cat": 0.13})
+        self.photo("sent", seen={"cat": 0.13})
+        self.db.execute("INSERT INTO assets (asset_id, asset_type, canonical_path, stem, normalized_stem, stem_key, extension, fingerprint, file_size, modified_time) "
+                        "VALUES ('raw', 'raw', '/raw/2025年 IMG_7777.CR3', '2025年 IMG_7777', '', '', '.cr3', 'f', 1, 'm')")
+        self.db.execute("UPDATE image_lookup_registry SET raw_asset_id = 'raw' WHERE image_asset_id = 'sent'")
+        self.db.commit()
+        for text in ("2025年 IMG_7777.jpg", '"2025年 IMG_7777.CR3"', "2025年 IMG_7777.jpg cat", 'cat "2025年 IMG_7777.jpg"'):
+            self.assertEqual(self.find(text)["ids"], ["sent"], text)
+        answer = self.find("2025年 IMG_7777.jpg, IMG_1234.CR3")
+        self.assertEqual((self.counts(answer), self.listed(answer)), ({"2025年 IMG_7777.jpg": 1, "IMG_1234.CR3": 1}, ["IMG_1234", "sent"]))
+
+    def test_the_user_says_what_the_text_is(self):
+        self.photo("R5M2_0001", taken="2025-05-01T10:00:00", seen={"cat": 0.13})
+        answer = self.find("Canon R5M2 2025")
+        self.assertEqual((answer["list"], answer["names"]), (None, 2))
+        self.assertEqual(self.counts(self.find("Canon R5M2 2025", as_list=True)), {"R5M2": 1, "2025": 0})
+        self.assertIsNone(self.find("cat", as_list=True)["list"])
+        # A smart collection's own text: words as they are, or a list.
+        saved = self.find("2025年 cat", as_written=True)
+        self.assertEqual((saved["words"], saved["filters"], saved["ids"], saved["pictures"]), ("2025年 cat", [], [], "unused"))
+        self.assertEqual(self.counts(self.find("0001 0002", as_written=True)), {"0001": 1, "0002": 0})
+
+    def test_a_page_of_text_is_looked_up_as_words(self):
+        self.photo("one", caption="a cat", seen={"cat": 0.13})
+        page = "a cat and a dog. " * 100
+        answer = self.find(page)
+        self.assertEqual((answer["words"], answer["filters"], answer["ids"], answer["pictures"], answer["list"]), (page.strip(), [], [], "unused", None))
+        self.assertEqual(self.shown(answer, sort="name-asc"), [])
+        with self.assertRaises(ValueError):
+            self.find("a" * (search_query.MAX_LIST_LENGTH + 1))
+
+    # A file or a path among words, wherever it stands and with the model or not.
+    def test_a_name_among_words_has_to_be_there(self):
+        self.photo("IMG_1234", caption="a cat", seen={"cat": 0.13})
+        self.photo("IMG 1234 5678", seen={"cat": 0.02})
+        self.photo("moon🌙", seen={"cat": 0.14})
+        self.photo("cat", tags=["cat"], seen={"cat": 0.15}, taken="2025-05-01T10:00:00")
+        self.db.execute("UPDATE assets SET canonical_path = '/📷/cat.jpg', app_rating = 4 WHERE asset_id = 'cat'")
+        self.db.commit()
+        for there in (True, False):
+            self.installed.return_value = there
+            for pieces, ids in ((("cat", "/没有这个目录/IMG_1234.jpg"), []), (("cat", "/photos/IMG_1234.jpg"), ["IMG_1234"]), (("cat", "/📷/"), ["cat"]), (("四星", "/📷/cat.jpg"), ["cat"]),
+                                (("四星", "/photos/IMG_1234.jpg"), []), (("2025年", "/📷/"), ["cat"]), (("cat", "🌙"), ["moon🌙"] if there else []), (("IMG 1234 5678.jpg",), ["IMG 1234 5678"])):
+                for written in (pieces, pieces[::-1]):
+                    for marks in ("{}", '"{}"'):
+                        text = " ".join(marks.format(piece) if "." in piece or "/" in piece else piece for piece in written)
+                        with self.subTest(text, model=there):
+                            answer = self.find(text)
+                            self.assertEqual((answer["ids"], answer["weaker"], answer["list"]), (ids, [], None))
+
     def test_from_the_command_line(self):
         from contextlib import redirect_stdout
         from io import StringIO
@@ -561,7 +666,9 @@ class FindTests(unittest.TestCase):
         self.assertEqual([row["asset_id"] for row in rows], ["a"])
         with patch("sys.stdin", StringIO(json.dumps(answer))):
             self.assertEqual(run("browse-images", "--status", "all", "--found=-", "--sort", "relevance"), rows)
-        for wrong in (["--place", '{"folder": "/x"}'], ["--text", "a" * 513]):
+        self.assertEqual([entry["keyword"] for entry in run("find", "--text", "a1723", "--as-list")["list"]["keywords"]], ["a1723"])
+        self.assertEqual(run("find", "--text", "2025年 cat", "--as-written")["words"], "2025年 cat")
+        for wrong in (["--place", '{"folder": "/x"}'], ["--text", "a" * 40_001]):
             with self.assertRaises(SystemExit), patch("sys.stderr"):
                 run("find", "--text", "cat", *wrong)
 

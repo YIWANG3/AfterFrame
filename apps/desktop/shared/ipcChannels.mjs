@@ -42,7 +42,6 @@ export const CORE_IPC_METHODS = [
   ["browseImages", "workspace:browse", 1],
   ["checkSources", "workspace:check-sources", 1],
   ["locateImageAsset", "workspace:locate-image-asset", 1],
-  ["findByKeywords", "workspace:find-by-keywords", 1],
   ["browseMapPoints", "workspace:browse-map-points", 1],
   ["yearThumbnails", "workspace:year-thumbnails", 1],
   ["resolveAiLocations", "workspace:resolve-ai-locations", 0],

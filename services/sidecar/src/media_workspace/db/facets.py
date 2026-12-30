@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from .. import formats
 from .collection_scope import subtree_members_subquery
 from .raw_pairs import MERGED_RAW_ID_SQL
+from .search_index import SMALL, stem_of
 
 Clause = tuple[str, list[object]]
 
@@ -624,16 +625,21 @@ def _name_contains(filters: dict) -> list[Clause]:
     """Photos whose file name holds any of these keywords: the photo's own
     name, or its RAW's ("1723" finds B0001723.3FR and the JPEG paired with
     it). The name only — not the folders on disk, as path_contains reads.
-    The same match browse.find_by_keywords counts per keyword."""
+    With an extension, all of the name ("IMG_1234.jpg" is IMG_1234.CR3 too).
+    The same match browse.match_names counts per keyword."""
     seen: dict[str, str] = {}
     for value in _values(filters.get("name_contains")):
         text = str(value).strip()
         if text:
-            seen.setdefault(text.casefold(), text)
+            seen.setdefault(text.translate(SMALL), text)
     keywords = list(seen.values())[:NAME_KEYWORD_LIMIT]
     if not keywords:
         return []
-    patterns = ["%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%" for text in keywords]
+    patterns = []
+    for text in keywords:
+        whole = stem_of(text)
+        written = (whole or text).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        patterns.append(written if whole else f"%{written}%")
     own = " OR ".join("assets.stem LIKE ? ESCAPE '\\'" for _ in patterns)
     raw = " OR ".join("raw.stem LIKE ? ESCAPE '\\'" for _ in patterns)
     return [(

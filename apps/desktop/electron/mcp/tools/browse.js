@@ -177,7 +177,11 @@ module.exports = (ctx) => {
           const notes = [PICTURES_OFF[found.pictures], found.partial && PARTIAL].filter(Boolean);
           read = {
             approximate: true, pictures: found.pictures,
-            understood: { words: found.words, conditions: found.conditions.map(({ kind, label }) => ({ kind, label })) },
+            understood: {
+              words: found.words, conditions: found.conditions.map(({ kind, label }) => ({ kind, label })),
+              // A list of files' names or numbers, each looked up on its own.
+              ...(found.list ? { names: found.list.keywords.map(({ keyword, count }) => ({ name: keyword, photos: count })) } : {}),
+            },
             ...(notes.length ? { note: notes.join(" ") } : {}),
           };
         }

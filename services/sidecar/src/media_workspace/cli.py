@@ -758,6 +758,8 @@ def build_parser() -> argparse.ArgumentParser:
     find.add_argument("--text", default="")
     find.add_argument("--place", default=None, help="JSON of the view to search in: status, collectionId, includeDescendants, base, similarTo, filters")
     find.add_argument("--ignore", default=None, help="JSON array of the conditions taken off: kinds, or person:NAME")
+    find.add_argument("--as-list", action="store_true", help="The text is a list of files' names or numbers, whatever it looks like")
+    find.add_argument("--as-written", action="store_true", help="Read nothing out of the text but a list")
     find.add_argument("--warm", action="store_true")
 
     ocr = subparsers.add_parser("run-local-ocr-job", parents=[common])
@@ -1856,7 +1858,7 @@ def _cmd_find(args, connection, catalog, parser):
     else:
         try:
             data = find.find(connection, args.text, place=json.loads(args.place) if args.place else None,
-                             ignore=json.loads(args.ignore) if args.ignore else None)
+                             ignore=json.loads(args.ignore) if args.ignore else None, as_list=args.as_list, as_written=args.as_written)
         except ValueError as error:
             parser.error(str(error))
     print(json.dumps(data, ensure_ascii=False))

@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { FolderPlus, X } from "lucide-react";
 import { Button, Select, TextInput, cx } from "../ui";
 import { pickStatus, pickedAssetIds } from "../utils/pickList";
+import { Conditions } from "./SearchStrip";
 
 const NEW_COLLECTION = "__new__";
 const LOOK = {
@@ -17,8 +18,14 @@ const LOOK = {
 };
 
 export default function PickListStrip({
-  // { keywords: [{ keyword, count, matches }], limit }, as looked up.
+  // { keywords: [{ keyword, count, matches }], limit, aside }, as looked up;
+  // `aside`: what else the message says, and is not asked for.
   list,
+  // What else is asked of the photos, read out of the same text.
+  conditions = [],
+  onDropCondition,
+  // The text is being looked up again, and this is the last answer.
+  pending = false,
   // The manual collections, depth-first with `depth`.
   folders = [],
   // ({ assetIds, folderId | null, newFolderName }) → adds, and may throw.
@@ -42,7 +49,7 @@ export default function PickListStrip({
   const isNew = folderId === NEW_COLLECTION;
 
   async function apply() {
-    if (busy || !assetIds.length) return;
+    if (busy || pending || !assetIds.length) return;
     setBusy(true);
     try {
       await onApply({ assetIds, folderId: isNew ? null : folderId, newFolderName: folderName.trim() || t("findList.defaultFolder") });
@@ -68,13 +75,19 @@ export default function PickListStrip({
         <span className="flex max-h-[76px] min-w-0 flex-wrap gap-1 overflow-y-auto">
           {unsure.map((entry) => (
             <button key={entry.keyword} type="button" data-find-keyword={entry.keyword} data-status={entry.status} title={title(entry)}
-              aria-label={t("findList.remove", { keyword: entry.keyword })} onClick={() => onRemove(entry.keyword)}
+              aria-label={t("findList.remove", { keyword: entry.keyword })} disabled={pending} onClick={() => onRemove(entry.keyword)}
               className={cx("group inline-flex items-center gap-1 rounded-md border px-1.5 py-px text-[11px] tabular-nums", LOOK[entry.status])}>
               {entry.keyword}
               {entry.count > 1 && <span className="text-[9.5px] opacity-80">{entry.count > list.limit ? `${list.limit}+` : entry.count}</span>}
               <X aria-hidden="true" className="h-3 w-3 opacity-50 group-hover:opacity-100" />
             </button>
           ))}
+        </span>
+      )}
+      <Conditions conditions={conditions} disabled={pending} onDrop={onDropCondition} />
+      {list.aside.length > 0 && (
+        <span data-testid="pick-list-aside" className="min-w-0 truncate text-muted2" title={list.aside.join("\n")}>
+          {t("findList.aside", { what: list.aside.join(t("findList.asideSeparator")) })}
         </span>
       )}
       <span className="ml-auto flex items-center gap-1.5">
@@ -94,7 +107,7 @@ export default function PickListStrip({
                   if (event.key === "Escape") { event.stopPropagation(); setAdding(false); }
                 }} />
             )}
-            <Button size="sm" variant="primary" disabled={busy || !assetIds.length} onClick={() => void apply()} data-testid="find-list-apply">
+            <Button size="sm" variant="primary" disabled={busy || pending || !assetIds.length} onClick={() => void apply()} data-testid="find-list-apply">
               {t("findList.apply", { count: assetIds.length })}
             </Button>
             <Button size="sm" variant="ghost" aria-label={t("findList.cancel")} title={t("findList.cancel")} onClick={() => setAdding(false)}>
@@ -104,7 +117,7 @@ export default function PickListStrip({
         ) : (
           <>
             {onSearchAll && <Button size="sm" onClick={onSearchAll}>{t("gallery.searchAll")}</Button>}
-            <Button size="sm" disabled={!assetIds.length} onClick={() => setAdding(true)} data-testid="find-list-add" className="gap-1.5">
+            <Button size="sm" disabled={pending || !assetIds.length} onClick={() => setAdding(true)} data-testid="find-list-add" className="gap-1.5">
               <FolderPlus className="h-4 w-4" />{t("findList.addTo")}
             </Button>
           </>

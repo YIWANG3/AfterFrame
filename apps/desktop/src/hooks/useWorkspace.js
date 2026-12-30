@@ -17,10 +17,9 @@ import { isEmptyValue,
   rulesFromScope, scopeFromRules, scopeKeyOf, searchScopeOf, rejectedFilters, sortOutsideFolder,
   scopeShowsMissingOnly, shouldResetScopeForReveal, stillInCatalog,
   readGalleryRows, unchangedGalleryRows,
-  filtersBesideList, leaveList, listPlaceOf, searchedText,
-  NO_SEARCH, RELEVANCE, searchFor, foundFor, isSearch, questionKey, questionOf, sortOf,
+  NO_SEARCH, RELEVANCE, searchFor, foundFor, isAnswered, isSearch, questionKey, questionOf, sortOf,
 } from "./workspaceLogic";
-import { listedNames, looksLikePickList, parsePickList } from "../utils/pickList";
+import { listText } from "../utils/pickList";
 
 const PAGE_SIZE = 180;
 // How long the grid waits for a search before it shows the words' photos alone.
@@ -252,7 +251,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     t, pushToast, scopeRef, updateScope,
     goTo: (next) => goTo(next),
     openSmartCollection: (collection) => openSmartCollection(collection),
-    scopeToSave: async () => answered(await scopeAsTyped(), { fully: true }),
+    scopeToSave: () => answered(scopeAsTyped(), { fully: true }),
     bumpCatalogRevision,
     refreshBrowse: (ids) => refreshBrowse(ids),
     dropLoadedItems,
@@ -330,14 +329,13 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     loadedRowsRef.current = { query, rows, offset };
     setLoadedBrowse({ key, query, token: ++loadedBrowseTokenRef.current });
   }
-  const liveQuery = searchedText(scope, typedQuery);
-  const projecting = liveQuery.trim() !== (loadedBrowse?.query ?? "");
+  const projecting = typedQuery.trim() !== (loadedBrowse?.query ?? "");
   // None of the loaded photos has the words: what was there stays until the
   // answer comes. It may know a photo by what it shows.
   const filteredItems = useMemo(() => {
-    const matching = projecting ? filterItemsByQuery(items, liveQuery) : items;
+    const matching = projecting ? filterItemsByQuery(items, typedQuery) : items;
     return matching.length ? matching : items;
-  }, [items, liveQuery, projecting]);
+  }, [items, typedQuery, projecting]);
 
   // Typed search → scope.query after 250ms. Programmatic scope changes set
   // both at once (browseTo, reveals), so this only fires for keystrokes. The
@@ -345,180 +343,95 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // version while the search is still debouncing must not be overridden by
   // that search landing 200 ms later.
   const searchTimerRef = useRef(null);
-  // A text the user called a list, although it doesn't look like one.
-  const calledListRef = useRef(null);
   useEffect(() => {
     if (!isTypedAhead(scopeRef.current)) return undefined;
     searchTimerRef.current = setTimeout(searchTyped, 250);
     return () => clearTimeout(searchTimerRef.current);
   }, [typedQuery]); // eslint-disable-line react-hooks/exhaustive-deps
-  function isTypedAhead({ asked, query }, text = typedQueryRef.current) {
-    return text !== asked && (asked != null || text.trim() !== query.trim());
-  }
-  const isList = (text) => looksLikePickList(text) || calledListRef.current === text;
-  // Enter doesn't wait for the pause in typing.
+  const isTypedAhead = ({ query }) => typedQueryRef.current.trim() !== query.trim();
   function searchTyped() {
     clearTimeout(searchTimerRef.current);
-    const now = scopeRef.current;
-    const text = typedQueryRef.current;
-    if (!isTypedAhead(now, text)) return;
-    if (isList(text)) void findList(text);
-    else updateScope({ ...leaveList(now), ...searchFor(now, text) });
+    if (isTypedAhead(scopeRef.current)) updateScope(searchFor(scopeRef.current, typedQueryRef.current));
   }
-  // What the user has on screen at a click, for what the click does: also what
-  // the box was not searched for yet. Neither waits for the other, and what is
-  // typed after the click is another matter.
-  async function scopeAsTyped() {
+  // What the user means at a click: also what is typed and not asked yet.
+  function scopeAsTyped() {
     const now = scopeRef.current;
-    const text = typedQueryRef.current;
-    const onScreen = text === now.asked ? now.list.key === JSON.stringify(listPlaceOf(now))
-      : !isTypedAhead(now, text) && calledListRef.current !== text;
-    if (onScreen) return now;
-    return { ...now, ...(text === now.asked || isList(text) ? await lookUpList(text, now) : { ...leaveList(now), ...searchFor(now, text) }) };
+    return isTypedAhead(now) ? { ...now, ...searchFor(now, typedQueryRef.current) } : now;
   }
 
   // The text in the scope, asked of the search (find.py) in the place on
   // screen. The grid waits for the answer (browseCurrentScope), so that each
   // question draws it once: the photos that have the words, and with the
-  // picture model the ones that show what they say, the best first. A first
-  // question can take seconds on a cold disk: its words are looked up by
-  // themselves meanwhile.
-  const question = useMemo(() => (api.has("find") ? questionKey(scope) : null), [scope]);
-  const awaitingFind = question != null && scope.found?.key !== question;
-  // `box`: the box's own question, which a newer one of its replaces (null).
-  // `failed`: nobody has read the text, it is looked up as words.
-  async function answerFor(asked, { box = false } = {}) {
-    const answer = await api.find({ ...questionOf(asked), box }).catch((error) => {
+  // picture model the ones that show what they say, the best first; or the
+  // ones a list of names is of.
+  //
+  // One question is out at a time, and what is asked next is read off the
+  // scope when it is back: a text typed over is not asked, and no answer lands
+  // that the scope doesn't ask for. An answer is good until the library
+  // changes (`changes`): then the same is asked again, with it still there.
+  const question = useMemo(() => questionKey(scope), [scope]);
+  const unanswered = question != null && !isAnswered(scope);
+  // How often words of photos were indexed or their pictures compared, and
+  // Enter asked again.
+  const [changes, setChanges] = useState({ words: 0, pictures: 0, again: 0 });
+  const changed = (what) => setChanges((now) => ({ ...now, [what]: now[what] + 1 }));
+  const isOutdated = ({ asOf, pictures }) => asOf?.words !== changes.words || asOf.again !== changes.again
+    || (pictures !== "unused" && asOf.pictures !== changes.pictures);
+  // A first question can take seconds on a cold disk: its words are looked up
+  // by themselves meanwhile. This is the question that takes that long.
+  const [slow, setSlow] = useState(null);
+  const awaitingFind = unanswered && slow !== question;
+  useEffect(() => {
+    if (!unanswered) return undefined;
+    const waited = setTimeout(() => setSlow(question), FIND_PATIENCE_MS);
+    return () => { clearTimeout(waited); setSlow(null); };
+  }, [question, unanswered]);
+
+  async function answerFor(asked) {
+    const answer = await Promise.resolve(api.find(questionOf(asked))).catch((error) => {
       console.warn("[search] looked up as words:", error?.message || error);
-      return undefined;
+      return null;
     });
-    return answer === null && box ? null : { ...foundFor(asked, answer), failed: !answer };
+    return foundFor(asked, answer, changes);
   }
+  const askingRef = useRef(false);
+  const [round, setRound] = useState(0);
+  const askQuestion = useEffectEvent(async () => {
+    if (askingRef.current || question == null || (!unanswered && !isOutdated(scope.found))) return;
+    askingRef.current = true;
+    const opening = latestOpeningRef.current;
+    const found = await answerFor(scope);
+    // What it brings is another scope to browse: a reveal in flight, which
+    // asks for itself, is let finish first. It may leave the search.
+    await revealSettled();
+    askingRef.current = false;
+    setRound((count) => count + 1);
+    if (opening !== latestOpeningRef.current) return;
+    setScopeState((now) => {
+      if (questionKey(now) !== found.key) return now;
+      const held = isAnswered(now) ? now.found : null;
+      // Asked again and not answered: what is there stays.
+      if (held && found.failed) return { ...now, found: { ...held, asOf: found.asOf } };
+      return { ...now, found: { ...found, showWeaker: !!held?.showWeaker } };
+    });
+  });
+  useEffect(() => { void askQuestion(); }, [question, scope.found, changes, round]);
   // A scope that is about to be read by something else than the grid. `fully`:
   // what the text says is about to be kept (a smart collection). The words
-  // alone, which the grid makes do with until the answer comes or when there
-  // is none, would lose its conditions for good: no answer, nothing kept.
+  // alone, which the grid makes do with when there is no answer, would lose
+  // its conditions for good: no answer, nothing kept.
   async function answered(asked, { fully = false } = {}) {
-    const key = api.has("find") ? questionKey(asked) : null;
-    const known = key == null || (asked.found?.key === key && !(fully && (asked.found.waiting || asked.found.failed)));
-    if (known) return asked;
+    if (questionKey(asked) == null || (isAnswered(asked) && !(fully && asked.found.failed))) return asked;
     const found = await answerFor(asked);
     if (fully && found.failed) throw new Error(t("searchNotRead"));
     return { ...asked, found };
   }
-  // What it brings is another scope to browse: a reveal in flight, which asks
-  // for itself, is let finish first. It may leave the search. Gives that scope;
-  // null for the answer to a question that is not there any more.
-  const landAnswer = useEffectEvent(async (found, isCurrent = () => true) => {
-    await revealSettled();
-    const now = scopeRef.current;
-    if (!isCurrent() || questionKey(now) !== found.key) return null;
-    const patch = { found: { ...found, showWeaker: now.found?.key === found.key && now.found.showWeaker } };
-    updateScope(patch);
-    return { ...now, ...patch };
-  });
-  // How often the photos changed for a search: words of theirs were indexed,
-  // or pictures compared.
-  const changesRef = useRef(0);
-  // Counts the questions, the box's and those asked again.
-  const questionRef = useRef(0);
-  const askQuestion = useEffectEvent((isCurrent) => {
-    const asked = scope;
-    questionRef.current += 1;
-    const before = changesRef.current;
-    const waited = setTimeout(() => void landAnswer({ ...foundFor(asked, null), waiting: true }, isCurrent), FIND_PATIENCE_MS);
-    void answerFor(asked, { box: true }).then(async (found) => {
-      clearTimeout(waited);
-      const landed = found && await landAnswer(found, isCurrent);
-      // It may be from before the change, which nobody will tell of again.
-      if (landed && changesRef.current !== before) void readAgain(landed);
-    });
-    return () => clearTimeout(waited);
-  });
-  useEffect(() => {
-    if (question == null || scopeRef.current.found?.key === question) return undefined;
-    let current = true;
-    const stop = askQuestion(() => current);
-    return () => { current = false; stop(); };
-  }, [question]);
-  // The library is not what it was when it answered: the same question again.
-  // Another answer lands, and gives the scope it makes: also one with the same
-  // photos for another reason (`alike`), which decides who of them leaves when
-  // a tag is taken off. One still on its way sees to it itself (askQuestion).
-  // Nothing lands that was asked before another question, be it the same.
-  const askAgain = useEffectEvent(async (asked = scopeRef.current) => {
-    const { found } = asked;
-    if (!found || found.waiting || found.key !== questionKey(asked)) return null;
-    const request = ++questionRef.current;
-    const isCurrent = () => request === questionRef.current;
-    const next = await answerFor(asked);
-    if (next.failed || !isCurrent()) return null;
-    const said = ({ showWeaker: _shown, ...answer }) => JSON.stringify(answer);
-    return said(next) === said(found) ? null : landAnswer(next, isCurrent);
-  });
-  // Words find photos that were not in the text index yet. The number of a
-  // file can also let one in that is then found by its look, so a search is
-  // asked again. What it comes to is browsed for being another scope; the same
-  // one, or a smart collection's rules, for this.
-  const readAgain = useEffectEvent(async (asked = scopeRef.current) => {
-    const now = await askAgain(asked) ?? scopeRef.current;
-    const { search, base } = searchScopeOf(now);
-    if ((search || base) && scopeKeyOf(now) === scopeKeyOf(asked) && !revealRef.current) void refreshBrowse();
-  });
   // There is a model now, or photos it had not seen.
   useEffect(() => {
-    const onCompared = () => {
-      changesRef.current += 1;
-      if (scopeRef.current.found?.pictures !== "unused") void askAgain();
-    };
+    const onCompared = () => changed("pictures");
     window.addEventListener("semantic:changed", onCompared);
     return () => window.removeEventListener("semantic:changed", onCompared);
   }, []);
-
-  // A list of numbers or file names in the box: each one is looked up on its
-  // own, in the place on screen and inside its other conditions, so that the
-  // user reads which of them found nothing. The grid shows the ones that did.
-  // The change it makes to a scope. "IMG 1234 5678.jpg" may be a photo's name,
-  // which only the library can tell. Throws when it could not be looked up:
-  // that is no list of which nothing was found, nor words to search for.
-  async function lookUpList(text, now) {
-    const place = listPlaceOf(now);
-    const found = await Promise.resolve(api.findByKeywords({ keywords: parsePickList(text), ...place })).catch((error) => {
-      console.warn("[search] list not looked up:", error?.message || error);
-      throw new Error(t("listNotRead"));
-    });
-    const names = listedNames(found?.keywords, found?.limit);
-    const isName = ({ file_name }) => file_name?.toLowerCase() === text.trim().toLowerCase();
-    if (!names.length || (calledListRef.current !== text && found.keywords.some(({ matches }) => matches?.some(isName)))) {
-      return { ...leaveList(now), ...searchFor(now, text) };
-    }
-    return {
-      ...NO_SEARCH, asked: text, list: { key: JSON.stringify(place), limit: found.limit, keywords: found.keywords },
-      filters: { ...now.filters, name_contains: names.length === 1 ? names[0] : names },
-    };
-  }
-  const listRequestRef = useRef(0);
-  async function findList(text) {
-    const asked = scopeRef.current;
-    const request = ++listRequestRef.current;
-    const isCurrent = () => request === listRequestRef.current && typedQueryRef.current === text;
-    let patch;
-    try {
-      patch = await lookUpList(text, asked);
-    } catch (error) {
-      // The box and the photos stay as they are. Enter tries again.
-      if (isCurrent()) pushToast({ title: error.message, tone: "error", ttl: 6000 });
-      return;
-    }
-    if (!isCurrent()) return;
-    if (JSON.stringify(listPlaceOf(scopeRef.current)) === JSON.stringify(listPlaceOf(asked))) updateScope(patch);
-    else void findList(text);
-  }
-  // Another condition, or the subfolders shown or hidden: what each number
-  // finds is counted again.
-  useEffect(() => {
-    if (scope.list && scope.asked === typedQueryRef.current && scope.list.key !== JSON.stringify(listPlaceOf(scope))) void findList(scope.asked);
-  }, [scope]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The one place a scope change turns into a browse. Runs after the render
   // that committed the new scope, so it always browses what the user sees in
@@ -553,6 +466,19 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // from (away and back within one batch of updates).
   const [navigation, setNavigation] = useState(0);
   useEffect(() => { browseCurrentScope(); }, [scopeKey, awaitingFind, navigation, dense]);
+  // Words find photos that were not in the text index yet. A search is asked
+  // again first: the number of a file can let one in that is then found by its
+  // look. What it comes to is browsed for being another scope; the same one,
+  // or a smart collection's rules, for this.
+  const wordsKnown = question == null ? changes.words : unanswered ? null : scope.found.asOf.words;
+  const wordsReadRef = useRef(0);
+  const readWordsAgain = useEffectEvent(() => {
+    if (wordsKnown == null || wordsKnown === wordsReadRef.current) return;
+    wordsReadRef.current = wordsKnown;
+    const { search, base } = searchScopeOf(scope);
+    if ((search || base) && scopeKey === loadedScopeRef.current && !revealRef.current) void refreshBrowse();
+  });
+  useEffect(() => { readWordsAgain(); }, [wordsKnown]);
 
   // Refresh facet options when the catalog/library changes, and whenever the
   // view does: every count is "how many photos picking this would show" given
@@ -950,7 +876,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     }
     if (scope_ === "search") {
       // Words find photos that were not in the text index yet: the view if it
-      // is narrowed by any (onIndexed), and smart collections.
+      // is narrowed by any (readWordsAgain), and smart collections.
       void loadCollections();
       return;
     }
@@ -974,12 +900,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     // versions); the gallery alone reloading left "All Assets N" stale.
     void api.getSummary().then(setSummary).catch(() => {});
   };
-  const onIndexed = useEffectEvent(() => {
-    changesRef.current += 1;
-    if (!awaitingFind) void readAgain();
-  });
   useEffect(() => api.onCatalogChanged((payload) => {
-    if (payload?.scope === "search") onIndexed();
+    if (payload?.scope === "search") changed("words");
     catalogChangedRef.current?.(payload);
   }), []);
 
@@ -1009,7 +931,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     loadedScopeRef.current = scopeKeyOf(next);
     if (!keepRows) setIndexedScope(indexed ? next : null);
     noteLoadedBrowse(loadedScopeRef.current, next.query.trim(), () => rows, offset);
-    setTypedQuery(next.asked ?? next.query);
+    setTypedQuery(next.query);
     replaceScope(next);
   }
 
@@ -1039,7 +961,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     clearTimeout(searchTimerRef.current);
     const requestId = ++browserRequestIdRef.current;
     const startText = typedQuery;
-    let startScope = { ...scopeRef.current, query: liveQuery };
+    let startScope = scopeAsTyped();
     const startKey = scopeKeyOf(scopeRef.current);
     // Superseded by a newer reveal, a newer browse, a scope the user changed,
     // or a search typed since: installing would put back the search this
@@ -1087,7 +1009,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       const shown = () => {
         if (inAllAssets) return loadedItems;
         if (drawn) return filteredItems;
-        return liveQuery.trim() === queued.query ? loadedItems : filterItemsByQuery(loadedItems, liveQuery);
+        return typedQuery.trim() === queued.query ? loadedItems : filterItemsByQuery(loadedItems, typedQuery);
       };
       if (sameLoadedScope && shown().some((item) => item.asset_id === assetId)) {
         log("already loaded");
@@ -1224,12 +1146,12 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   }
 
   // Every photo of the view on screen, every page of it (the Missing view's
-  // actions with nothing selected), its filters changed by `filtersOf`.
+  // actions with nothing selected), its filters changed by `filtersOf`. Of what
+  // the grid shows and nothing else: while a search is on its way, or typed and
+  // not asked yet, nobody has seen its photos.
   async function collectView(filtersOf = (filters) => filters) {
-    const typed = await scopeAsTyped();
-    const scope = await answered(typed);
-    // Only the grid may make do with the words: there they are seen.
-    if (scope !== typed && scope.found.failed) throw new Error(t("searchNotRead"));
+    const scope = scopeRef.current;
+    if (isTypedAhead(scope) || unanswered || scopeKeyOf(scope) !== loadedScopeRef.current) throw new Error(t("stillSearching"));
     const filters = filtersOf(scope.filters);
     const { search, base } = searchScopeOf(scope);
     const rows = [];
@@ -1270,7 +1192,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       loadedScopeRef.current = null;
       setNavigation((count) => count + 1);
     }
-    setTypedQuery(full.asked ?? full.query);
+    setTypedQuery(full.query);
     setScopeState(full);
   }
 
@@ -1344,7 +1266,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // the ordered result IDs, never the original bytes. The next one keeps the
   // same way back instead of building a stack.
   function showReference({ ids, thumbnail, vision }, personGroup) {
-    const searchOrigin = scope.reference && canReturn ? origin : { scope: { ...scope, query: liveQuery }, personGroup };
+    const searchOrigin = scope.reference && canReturn ? origin : { scope: scopeAsTyped(), personGroup };
     goTo({ base: { visual_ids: ids }, reference: { thumbnail, vision }, searchOrigin });
   }
 
@@ -1360,9 +1282,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // sidebar selection or a catalog switch drops it along with the search.
   function searchAllAssets(personGroup) {
     const detour = canReturn ? origin : { scope: { ...scope, searchOrigin: null }, personGroup };
-    // A list keeps showing what it found while all of it is looked up again.
-    const list = scope.list && { list: { ...scope.list, key: null }, asked: scope.asked, filters: { name_contains: scope.filters.name_contains } };
-    goTo({ query: liveQuery, ignore: scope.ignore, ...list, searchOrigin: detour });
+    const { query, ignore, asList } = scopeAsTyped();
+    goTo({ query, ignore, asList, searchOrigin: detour });
   }
 
   function setQuery(text) {
@@ -1370,17 +1291,24 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     setTypedQuery(text);
     if (!text.trim()) {
       clearTimeout(searchTimerRef.current);
-      updateScope({ ...leaveList(now), ...NO_SEARCH, searchOrigin: now.reference ? now.searchOrigin : null });
+      updateScope({ ...NO_SEARCH, searchOrigin: now.reference ? now.searchOrigin : null });
     }
   }
 
+  // A text as a list of names although it doesn't look like one. Names that
+  // are a condition in the filter bar move from there into the box.
+  function findAsList(text = typedQueryRef.current, patch = {}) {
+    clearTimeout(searchTimerRef.current);
+    setTypedQuery(text);
+    updateScope({ ...searchFor(scopeRef.current, text), asList: true, ...patch });
+  }
+  function editNames(names) {
+    const { name_contains: _names, ...filters } = scopeRef.current.filters;
+    findAsList(listText(names), { filters });
+  }
+
   function applyFilters(nextFilters) {
-    const filters = nextFilters && typeof nextFilters === "object" ? nextFilters : {};
-    // Filters written anew, without the list: it is not what narrows any more.
-    if (scopeRef.current.list && filters.name_contains === undefined) {
-      setTypedQuery("");
-      updateScope({ ...leaveList(scopeRef.current), filters });
-    } else updateScope({ filters });
+    updateScope({ filters: nextFilters && typeof nextFilters === "object" ? nextFilters : {} });
   }
 
   // The filter bar's Clear: every condition and the search text, in one scope
@@ -1389,7 +1317,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     clearTimeout(searchTimerRef.current);
     const now = scopeRef.current;
     setTypedQuery("");
-    updateScope({ ...leaveList(now), filters: {}, ...NO_SEARCH, searchOrigin: now.reference ? now.searchOrigin : null });
+    updateScope({ filters: {}, ...NO_SEARCH, searchOrigin: now.reference ? now.searchOrigin : null });
   }
 
   // Status/summary/roots/collections, then the gallery. `scope` is
@@ -1626,26 +1554,22 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     // Keep labels in the order of the displayed rows while the next sort loads.
     reference: scope.reference,
     showReference,
-    // What the search came to, and what can be asked of it (SearchStrip.jsx).
-    found: awaitingFind || !isSearch(scope) ? null : scope.found,
-    searchNow: searchTyped,
+    // What the text came to: a search (SearchStrip.jsx) or a list of names
+    // (`found.list`, PickListStrip.jsx). As the grid, it stays until the next
+    // answer; with `searchPending` there is nothing to be done to it.
+    found: question == null || (unanswered && !awaitingFind) ? null : scope.found,
+    // Enter: what is typed is not waited for, what is there is asked again.
+    searchNow: () => {
+      if (isTypedAhead(scopeRef.current)) searchTyped();
+      else if (!unanswered) changed("again");
+    },
     // One person is taken off by name: another may stay.
     dropCondition: ({ kind, label }) => updateScope({
       ignore: [...new Set([...(scopeRef.current.ignore || []), kind === "person" ? `person:${label}` : kind])],
     }),
     showWeaker: () => updateScope({ found: { ...scopeRef.current.found, showWeaker: true } }),
-    // The list of names the box holds: { keywords, limit } as looked up.
-    list: scope.list,
-    // The box as a list although it doesn't look like one, or as the list it
-    // is with one name less.
-    findAsList: (text = typedQuery) => {
-      calledListRef.current = text;
-      setTypedQuery(text);
-      clearTimeout(searchTimerRef.current);
-      typedQueryRef.current = text;
-      void findList(text);
-    },
-    otherFilters: filtersBesideList(scope),
+    findAsList,
+    editNames,
     inPlace: isNarrowedScope({ ...scope, query: "", filters: {} }),
     gallerySort: ((indexedScope ?? scope).similarTo || (indexedScope ?? scope).reference) ? "similar" : sortOf(indexedScope ?? scope).replace(RELEVANCE, "similar"),
     findSimilarTo,
@@ -1663,11 +1587,11 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       if (LIBRARY_SORTS.includes(sort)) writePref(SORT_PREF, sort);
     },
     query: typedQuery,
-    mapSearch: searchScopeOf(scope, liveQuery),
+    mapSearch: searchScopeOf(scope),
     // Never offer to widen a provisional miss. The database may yet return
     // an alias or a match outside the pages in memory.
-    searchPending: awaitingFind || (typedQuery !== scope.asked && typedQuery.trim() !== scope.query.trim()),
-    searchSettled: !projecting && !awaitingFind && loadedBrowse?.key === scopeKey && !!liveQuery.trim(),
+    searchPending: unanswered || typedQuery.trim() !== scope.query.trim(),
+    searchSettled: !projecting && !unanswered && loadedBrowse?.key === scopeKey && !!typedQuery.trim(),
     searchAllAssets: !scope.editingRules && isNarrowedScope({ ...scope, query: "" }) ? searchAllAssets : null,
     returnToSearch: canReturn ? () => {
       goTo(origin.scope);

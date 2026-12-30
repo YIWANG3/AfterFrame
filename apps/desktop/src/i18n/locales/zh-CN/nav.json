@@ -16,7 +16,9 @@
     "removeImage": "移除参考图",
     "dismiss": "关闭",
     "showClosest_other": "显示最接近的 {{count}} 张",
-    "dropCondition": "不按“{{label}}”筛选"
+    "dropCondition": "不按“{{label}}”筛选",
+    "failed": "刚才没有读懂这次搜索，只按字面查了。",
+    "retry": "再试一次"
   },
   "zoom": {
     "back": "返回图库",
@@ -1088,7 +1090,9 @@
     "apply_other": "加入 {{count}} 张",
     "added_other": "已把 {{count}} 张照片加入「{{name}}」",
     "failed": "加入合集失败",
-    "addTo": "加入合集"
+    "addTo": "加入合集",
+    "aside": "没有算进去：{{what}}",
+    "asideSeparator": "、"
   },
   "diskFolders": {
     "thisMac": "本机",

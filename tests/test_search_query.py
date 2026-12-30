@@ -82,12 +82,12 @@ class SearchQueryTests(unittest.TestCase):
             with self.subTest(text):
                 query = asked(text)
                 self.assertEqual((query.words, query.scene, [condition.kind for condition in query.conditions]), (words, scene, kinds))
-        self.assertEqual([asked(text).files for text in ('"IMG 1.jpg" 五星', '“/photos/2025/” 猫 "日落"', '"7153" IMG_1.jpg')], [("IMG 1.jpg",), ("/photos/2025/",), ()])
+        self.assertEqual([asked(text).files for text in ('"IMG 1.jpg" 五星', '“/photos/2025/” 猫 "日落"', '"7153" IMG_1.jpg')], [("IMG 1.jpg",), ("/photos/2025/",), ("IMG_1.jpg",)])
         self.assertEqual(asked('去年 "猫"').english, "cat")
         self.assertEqual(asked("\ue000 猫").words, "猫")
 
     def test_a_file_that_is_there_is_no_sentence(self):
-        names = replace(NAMES, is_file=lambda name: name == "2025年 My cat.jpg")
+        names = replace(NAMES, stems=lambda wanted: {name.lower(): name for name in wanted if name == "2025年 My cat"})
         for text, words, kinds in (("2025年 My cat.jpg", '"2025年 My cat.jpg"', []), ("2025年 My dog.jpg", "dog.jpg", ["date"])):
             with self.subTest(text):
                 query = asked(text, names)

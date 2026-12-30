@@ -12,18 +12,22 @@ text: exclusions, open ranges, a five star hotel. Dates are calendar days.
 """
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
+import unicodedata
 from calendar import monthrange
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from functools import cache
 
+from . import search_names
 from .db import search_index
-from .db.search_index import FILE_NAME, ON_DISK
 
+# As much as one sentence is. More is words, or a client's list.
 MAX_LENGTH = 512
+MAX_LIST_LENGTH = 40_000
 
 # What the box's own search names each of them with.
 KINDS = ("date", "rating", "flag", "raw", "shape", "person", "camera", "lens")
@@ -49,8 +53,9 @@ class Vocabulary:
     is_word: Callable[[str], bool] = lambda _word: False
     # The English name of a sight anywhere in the world.
     sight: Callable[[str], str | None] = lambda _text: None
-    # Whether a photo's file is called that.
-    is_file: Callable[[str], bool] = lambda _text: False
+    # What the photos' files are called, and where they are (search_names.Library).
+    stems: Callable[[Iterable[str]], dict[str, str]] = lambda _names: {}
+    on_disk: Callable[[str], bool] = lambda _path: False
 
 
 @dataclass(frozen=True)
@@ -62,7 +67,10 @@ class Query:
     sight: bool  # one place in the world, not a kind of thing
     places: tuple[str, ...]
     conditions: tuple[Condition, ...]
-    files: tuple[str, ...] = ()  # in quotation marks: a photo has to be that one, whatever it shows
+    files: tuple[str, ...] = ()  # and paths: a photo has to be that one, whatever it shows
+    listed: tuple[str, ...] = ()  # the files or numbers of a list, which is all the text is then
+    aside: tuple[str, ...] = ()  # what else a list says, and is not asked for
+    names: int = 0  # how many names there would be, were it a list
 
 
 # ── dates ───────────────────────────────────────────────────────────────────
@@ -173,13 +181,7 @@ _NEGATIVE = re.compile(
     r"|\b(?:no|not|non|never|neither|nor|except|without|exclud(?:e[ds]?|ing))\b|n['’]t\b", re.IGNORECASE)
 _OPEN_DATE = re.compile(
     r"(?:年|月|日|号|\d)\s*(?:之前|之后|以前|以后|以来|[至到~–—]\s*\d)|(?:年|月|日|号|(?<!\d)(?:19|20)\d\d)\s*-\s*\d{4}"
-    r"|\b(?:before|after|since|until|between)\s+(?:last|this|\d)|\b\d{4}\b.*\b(?:to|through|until|and)\s+\d{4}\b", re.IGNORECASE)
-# Quotation marks ask for what is between them as it is written: a private
-# character stands for it while the rest is read.
-_QUOTED = re.compile(r'"([^"]+)"|“([^”]+)”')
-_FILES_LOOKED_FOR = 12  # each is a look at every photo's path
-_BARE = re.compile(r'[^\s"\ue000-\uf8ff]+')
-_HELD = re.compile("[\ue000-\uf8ff]")
+    r"|\b(?:before|after|since|until|between)\s+(?:last|this|\d)|\b\d{4}\b.{0,60}\b(?:to|through|until|and)\s+\d{4}\b", re.IGNORECASE)
 _RAW = re.compile(r"(?<![a-z0-9])raw(?![a-z0-9])(?:\s*(?:格式|原片|照片|图片|(?:photos?|images?|files?)\b))?", re.IGNORECASE)
 _SHAPES = (
     ("portrait", re.compile(r"竖(?:图|拍|幅|版|构图|屏)的?|\b(?:in\s+)?(?:portrait|vertical)\s+(?:orientation|format|mode)\b|\bvertical\s+(?:photos?|shots?|images?)\b", re.IGNORECASE)),
@@ -251,40 +253,30 @@ def _longest(text: str, names: Iterable[str], accept: Callable[[int, int], bool]
     return best
 
 
-def read(text: str, names: Vocabulary | None = None, *, ignore: Iterable[str] = (), today: date | None = None) -> Query:
+def read(text: str, names: Vocabulary | None = None, *, ignore: Iterable[str] = (), as_list: bool = False, today: date | None = None) -> Query:
     """`ignore`: the conditions the user has taken off, by their kind, a person
     as "person:Mimi". What was written for one is left out with it; a text of
-    nothing else is looked up as it is written."""
+    nothing else is looked up as it is written. `as_list`: the user says that
+    it is one, whatever it looks like."""
+    names = names or Vocabulary()
+    typed = text.strip()
+    named = search_names.read(typed, names)
     off = frozenset(ignore)
-    query = _read(text, names, off, frozenset(), today)
-    if off and not query.words and not query.conditions:
-        return _read(text, names, frozenset(), off, today)
+    if len(typed) > MAX_LENGTH:
+        found = search_names.listed(named, named.left, called=as_list)
+        if found.is_list and (query := _read(typed, named, names, off, frozenset(), today, as_list)).listed:
+            return query
+        return Query(typed, typed, "", None, False, (), (), names=len(found.names))
+    query = _read(typed, named, names, off, frozenset(), today, as_list)
+    if off and not query.words and not query.conditions and not query.listed:
+        return _read(typed, named, names, frozenset(), off, today, as_list)
     return query
 
 
-def _read(text: str, names: Vocabulary | None, ignore: frozenset[str], skip: frozenset[str], today: date | None) -> Query:
+def _read(typed: str, named: search_names.Names, names: Vocabulary, ignore: frozenset[str], skip: frozenset[str], today: date | None, as_list: bool) -> Query:
     """`skip`: conditions that are not looked for."""
-    names = names or Vocabulary()
     today = today or date.today()
-    typed = text.strip()
-
-    looks = iter(range(_FILES_LOOKED_FOR))
-
-    def is_file(name: str) -> bool:
-        return FILE_NAME.fullmatch(name) is not None and next(looks, None) is not None and names.is_file(name)
-
-    path = _QUOTED.fullmatch(typed)
-    if ON_DISK.match(path[1] or path[2] if path else typed) or (" " in typed and is_file(typed)):  # one, spaces and all: nothing in it is a date or to be seen
-        return Query(typed, typed if path or '"' in typed or " " not in typed else f'"{typed}"', "", None, False, (), ())
-    quoted: list[str] = []
-
-    def hold(text: str) -> str:
-        quoted.append(text)
-        return f" {chr(0xE000 + len(quoted) - 1)} "
-
-    left = _QUOTED.sub(lambda match: hold(match[0]), _HELD.sub(" ", typed))
-    # Nor in the name of a file there is: 2025年猫.jpg.
-    left = _BARE.sub(lambda match: hold(f'"{match[0]}"') if is_file(match[0]) else match[0], left)
+    left = named.left
     conditions: list[Condition] = []
     taken: set[str] = set()
 
@@ -298,6 +290,11 @@ def _read(text: str, names: Vocabulary | None, ignore: frozenset[str], skip: fro
     literal = bool(_NEGATIVE.search(left))
     if not literal:
         _read_conditions(left, lambda: left, names, skip, today, take)
+    listed = search_names.listed(named, left, called=as_list)
+    if listed.is_list:
+        # Among other words, last week is when the client wrote.
+        aside = () if listed.is_all else (*(condition.label for condition in conditions), *listed.folders)
+        return Query(typed, "", "", None, False, (), tuple(conditions) if listed.is_all else (), (), tuple(listed.names), aside)
     remaining = left
     if taken == {"person"} and len(conditions) == 1 and not ignore and not _subject(left):
         # A name and nothing else is looked up: it may be a collection's too.
@@ -331,11 +328,10 @@ def _read(text: str, names: Vocabulary | None, ignore: frozenset[str], skip: fro
         if places:
             scene, words = _strip_edges(_tidy(scene)), _strip_edges(_PLACE_WORDS.sub(" ", words))
         words = _terms(words, names)
-    words = _HELD.sub(lambda match: quoted[ord(match[0]) - 0xE000], _collapse(words))
-    files = tuple(text for part in quoted if ON_DISK.match(text := part[1:-1]) or FILE_NAME.fullmatch(text))
-    scene = _collapse(_HELD.sub(lambda match: " " if (text := quoted[ord(match[0]) - 0xE000][1:-1]) in files else f" {text} ", scene))
+    words, scene = named.written(_collapse(words)), _collapse(named.seen(scene))
     english, sight = (None, False) if literal else in_english(scene, names)
-    return Query(typed, words, scene, english, sight, tuple(places), tuple(conditions), files)
+    files = tuple(part.text for part in named.parts if part.kind != "phrase")
+    return Query(typed, words, scene, english, sight, tuple(places), tuple(conditions), files, names=len(listed.names))
 
 
 def _term_around(text: str, at: int, end: int) -> str:
@@ -586,9 +582,15 @@ def vocabulary(connection: sqlite3.Connection) -> Vocabulary:
         return connection.execute("SELECT 1 FROM search_index WHERE search_index MATCH ? LIMIT 1",
                                   (f'{{tag caption}} : "{word.replace(chr(34), " ")}"',)).fetchone() is not None
 
-    def is_file(name: str) -> bool:
-        photos, given = search_index.on_disk(f"/{name}", ends=True)
+    def stems(wanted: Iterable[str]) -> dict[str, str]:
+        small = [search_names.folded(name) for name in wanted]  # with its accents in one piece, or not
+        ways = {*small, *(unicodedata.normalize("NFD", name) for name in small)}
+        return {search_names.folded(stem): stem for stem, in connection.execute(
+            "SELECT DISTINCT stem FROM assets WHERE lower(stem) IN (SELECT value FROM json_each(?))", (json.dumps(sorted(ways)),))}
+
+    def on_disk(path: str) -> bool:
+        photos, given = search_index.on_disk(path)
         return connection.execute(f"SELECT EXISTS ({photos})", given).fetchone()[0] == 1
 
     return Vocabulary([(row[0].strip(), row[1]) for row in people], [(row[0], row[1] or "") for row in cameras],
-                      [row[0] for row in lenses], places, tags, is_word, search_index.sight, is_file)
+                      [row[0] for row in lenses], places, tags, is_word, search_index.sight, stems, on_disk)

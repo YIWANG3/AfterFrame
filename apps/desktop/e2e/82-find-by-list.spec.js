@@ -69,7 +69,7 @@ test("a pasted list shows its photos, says what each other number found, and goe
   await chip("001").click();
   await expect(cards()).toHaveCount(3);
   await expect(chip("001")).toHaveCount(0);
-  await expect(box()).toHaveValue("B0016108, 6707, 0695, 9999");
+  await expect(box()).toHaveValue("B0016108.JPG, 6707, 0695, 9999");
 
   await w().getByTestId("find-list-add").click();
   await expect(w().getByTestId("find-list-apply")).toHaveText("Add 3 Photos");
@@ -162,9 +162,32 @@ test("a list and the filter bar narrow together, and leaving either leaves the o
   await expect(box()).toHaveValue("");
 });
 
-test("a list that cannot be looked up changes and saves nothing, and one still looked up is saved as it was at the click", async () => {
+test("what else a list asks for holds for its photos, and what is the message's own is named", async () => {
+  await box().fill("5 stars 003 6707 9999");
+  await expect(cards()).toHaveCount(1); // 003 has no star
+  await expect(chip("003")).toHaveAttribute("data-status", "none");
+  const star = strip().locator("[data-search-condition='rating']");
+  await expect(star).toHaveText("5★");
+  await star.click();
+  await expect(cards()).toHaveCount(2);
+  await expect(star).toHaveCount(0);
+  await expect(chip("003")).toHaveCount(0);
+
+  await box().fill("Hi Ann, I looked at them yesterday: 003 and 6707 please");
+  await expect(cards()).toHaveCount(2);
+  await expect(w().getByTestId("pick-list-aside")).toHaveText("Not used: yesterday");
+
+  // One file among words is no list, whatever numbers are in it.
+  await box().fill("002-orange.jpg 5 stars");
+  await expect(strip()).toHaveCount(0);
+  await expect(cards()).toHaveCount(0);
+  await box().fill("");
+  await expect(cards()).toHaveCount(14);
+});
+
+test("a list that cannot be looked up says so and is saved as nothing, and one still looked up is saved as it was at the click", async () => {
   await ctx.app.evaluate(({ ipcMain }) => {
-    const channel = "workspace:find-by-keywords";
+    const channel = "workspace:find";
     const find = ipcMain._invokeHandlers.get(channel);
     ipcMain.removeHandler(channel);
     globalThis.lists = { fail: true, held: null };
@@ -182,25 +205,45 @@ test("a list that cannot be looked up changes and saves nothing, and one still l
     await w().keyboard.press("Enter");
   };
   const rulesOf = async (name) => (await collections()).find((c) => c.name === name)?.rules;
-  const refused = w().getByTestId("toast-card").filter({ hasText: "could not be looked up" });
+  const refused = w().getByTestId("toast-card").filter({ hasText: "could not be read" });
+  const failed = w().getByTestId("search-failed");
+  const setLists = (patch) => ctx.app.evaluate((_electron, next) => Object.assign(globalThis.lists, next), patch);
 
-  await box().fill("001 red");
-  await expect(saveButton).toBeVisible(); // it is searched for, not only typed
-  await expect(cards()).toHaveCount(1);
+  // Its words are looked up, and no photo has both.
   await box().fill("003 6707");
-  await expect(refused).toBeVisible();
+  await expect(failed).toBeVisible();
+  await expect(cards()).toHaveCount(0);
   await expect(box()).toHaveValue("003 6707");
-  await expect.poll(cardStems).toEqual(["001-red"]);
   await saveAs("Refused");
-  await expect(refused).toHaveCount(2);
+  await expect(refused).toHaveCount(1);
   expect(await rulesOf("Refused")).toBeUndefined();
+  await w().keyboard.press("Escape");
 
-  // Enter tries again. It takes its time, and the user goes on typing.
-  await ctx.app.evaluate(() => {
-    globalThis.lists.fail = false;
-    globalThis.lists.held = new Promise((resolve) => { globalThis.lists.release = resolve; });
-  });
+  // The button beside it asks again, as Enter does.
+  await setLists({ fail: false });
+  await failed.getByRole("button", { name: "Try Again" }).click();
+  await expect(failed).toHaveCount(0);
+  await expect(cards()).toHaveCount(2);
+  await expect(strip()).toBeVisible();
+
+  // One condition more, and the photos inside it cannot be asked for: the list
+  // that was there is not taken for the answer.
+  await setLists({ fail: true });
+  await w().getByTitle("Rating ≥ 4").click();
+  await expect(failed).toBeVisible();
+  await expect(strip()).toHaveCount(0);
+  await expect(cards()).toHaveCount(0);
+  await setLists({ fail: false });
   await box().press("Enter");
+  await expect(failed).toHaveCount(0);
+  await expect(cards()).toHaveCount(1);
+  expect(await cardStems()).toEqual(["0Y1A6707-9"]);
+  await w().getByRole("button", { name: /^Clear/ }).last().click();
+  await expect(cards()).toHaveCount(14);
+
+  // It takes its time, and the user goes on typing.
+  await ctx.app.evaluate(() => { globalThis.lists.held = new Promise((resolve) => { globalThis.lists.release = resolve; }); });
+  await box().fill("003 6707");
   await saveAs("Two of them");
   await expect(saveButton).toBeDisabled();
   await box().fill("003 6707 010");

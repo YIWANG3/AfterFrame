@@ -89,6 +89,7 @@ import TagBatchDialog from "./components/TagBatchDialog";
 import CollectionExportDialog from "./components/CollectionExportDialog";
 import ExportPhotosDialog from "./components/ExportPhotosDialog";
 import PickListStrip from "./components/PickListStrip";
+import { listText } from "./utils/pickList";
 import SearchStrip from "./components/SearchStrip";
 import useSemanticStatus from "./hooks/useSemanticStatus";
 import useImageSearch from "./hooks/useImageSearch";
@@ -2287,7 +2288,7 @@ export default function App() {
                   canSearchImages,
                   reference: workspace.reference,
                   onClearReference: returnToSearch,
-                  list: workspace.list,
+                  found: workspace.found,
                   onFindAsList: () => workspace.findAsList(),
                   onPickTag: (tag) => {
                     workspace.setQuery("");
@@ -2327,7 +2328,7 @@ export default function App() {
                 onToggleMap={mapDrawer.toggleMap}
                 showFilters={filterBarVisible}
                 onToggleFilters={() => setShowFilters((v) => !v)}
-                filterCount={refinementCount({ filters: workspace.otherFilters, query: workspace.query })}
+                filterCount={refinementCount({ filters: workspace.filters, query: workspace.query })}
                 activityJobs={workspace.jobs}
                 lastFinishedJob={workspace.lastFinishedJob}
                 onCancelJob={workspace.cancelJob}
@@ -2347,10 +2348,9 @@ export default function App() {
                   facetScope={workspace.facetScope}
                   folders={manualFolders}
                   onEditGroups={() => setFilterGroupsOpen(true)}
-                  // A list of names is in the search box, or goes back there.
-                  hideNames={!!workspace.list}
+                  // A list of names goes back to the search box.
                   onEditNames={(names) => {
-                    workspace.setQuery(names.join(", "));
+                    workspace.editNames(names);
                     focusSearch();
                   }}
                   smart={{
@@ -2436,28 +2436,31 @@ export default function App() {
                 )}
                 <div className="min-h-0 overflow-hidden">
                 <Gallery
-                  emptySearch={!currentItems.length && workspace.searchSettled ? {
+                  emptySearch={!currentItems.length && workspace.searchSettled && !workspace.found?.list ? {
                     query: workspace.query.trim(), place: galleryTitle, filtered: activeFilterCount(workspace.filters) > 0,
                     weaker: workspace.found?.showWeaker ? 0 : workspace.found?.weaker.length || 0,
                     onWeaker: workspace.showWeaker,
                     onClear: () => workspace.setQuery(""),
                     onWiden: workspace.searchAllAssets ? () => workspace.searchAllAssets(peopleGroup) : null,
                   } : null}
-                  header={workspace.list ? (
-                    <PickListStrip key={workspace.query} list={workspace.list} folders={manualFolders} onApply={addPickList}
+                  header={workspace.found?.list ? (
+                    <PickListStrip key={workspace.query} list={workspace.found.list} folders={manualFolders} onApply={addPickList}
+                      conditions={workspace.found.conditions} onDropCondition={workspace.dropCondition} pending={workspace.searchPending}
                       onRemove={(keyword) => {
-                        const left = workspace.list.keywords.map((entry) => entry.keyword).filter((name) => name !== keyword);
-                        if (left.length) workspace.findAsList(left.join(", "));
+                        const left = workspace.found.list.keywords.map((entry) => entry.keyword).filter((name) => name !== keyword);
+                        if (left.length) workspace.findAsList(listText(left));
                         else workspace.setQuery("");
                       }}
                       onSearchAll={workspace.inPlace && workspace.searchAllAssets ? () => workspace.searchAllAssets(peopleGroup) : null} />
-                  ) : workspace.found && !workspace.reference ? (
+                  ) : workspace.found && (workspace.searching || workspace.found.failed) && !workspace.reference ? (
                     <SearchStrip
                       found={currentItems.length ? workspace.found : { ...workspace.found, weaker: [] }}
+                      pending={workspace.searchPending}
                       prepared={workspace.found.pictures === "used" && semantic?.indexed < semantic?.total
                         ? { indexed: semantic.indexed, total: semantic.total } : null}
                       onDrop={workspace.dropCondition}
                       onShowWeaker={workspace.showWeaker}
+                      onRetry={workspace.searchNow}
                       onSearchAll={currentItems.length && workspace.inPlace && workspace.searchAllAssets
                         ? () => workspace.searchAllAssets(peopleGroup) : null} />
                   ) : workspace.activeCollectionId && descendantIds(workspace.collections, workspace.activeCollectionId).length ? (

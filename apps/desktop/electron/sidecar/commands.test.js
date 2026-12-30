@@ -41,9 +41,10 @@ test("what a search came to goes to every view in one argument, and its question
   assert.deepEqual(asked.map((argv) => argv.includes("--complete")), [false, true]);
   asked.length = 0;
   await commands.find({ text: "--sea", place: { status: "rated" }, ignore: ["date"] });
-  await commands.find({ text: "sea", place: {}, ignore: [] });
+  await commands.find({ text: "sea", place: {}, ignore: [], asList: false, asWritten: false });
+  await commands.find({ text: "1723", asList: true, asWritten: true });
   await commands.warmFind();
-  assert.deepEqual(asked, [["find", "--text=--sea", "--place", '{"status":"rated"}', "--ignore", '["date"]'], ["find", "--text=sea"], ["find", "--warm"]]);
+  assert.deepEqual(asked, [["find", "--text=--sea", "--place", '{"status":"rated"}', "--ignore", '["date"]'], ["find", "--text=sea"], ["find", "--text=1723", "--as-list", "--as-written"], ["find", "--warm"]]);
 });
 
 test("MCP carries displayed dimension, ratio and byte filters into saved groups", () => {

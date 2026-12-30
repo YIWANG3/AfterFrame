@@ -41,6 +41,9 @@ export function matchesRules(asset, rules, depth = 0) {
 // Sidecar _search_clause fields, minus paths: stem, camera/lens, annotation
 // caption/detected_text/tags.
 export function matchesSearch(asset, search) {
+  if (typeof search === "object") {  // what find came to: a list's names
+    return matchesSearch(asset, search.words) && search.filters.every((filters) => matchesFacetFilters(asset, filters));
+  }
   const meta = asset.image_metadata || {};
   const ann = asset.annotation;
   const tags = (asset.tags || []).flatMap((tag) => [tag, ...aliasesOf(tag)]);

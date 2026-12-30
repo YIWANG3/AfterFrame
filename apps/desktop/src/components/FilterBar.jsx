@@ -55,7 +55,7 @@ const capable = (id) => {
 // preferences, and has no actions, map chip or groups of its own.
 // `searching`: the toolbar's search box narrows the view too, so Clear counts
 // it as one more condition and `onClear` empties it along with the filters.
-export default function FilterBar({ facetValues, facetsReady = true, filters, onChange, searching = false, onClear, personGroup, onPersonGroup, facetScope, smart, folders = [], onEditGroups, hideNames = false, onEditNames, embedded = false }) {
+export default function FilterBar({ facetValues, facetsReady = true, filters, onChange, searching = false, onClear, personGroup, onPersonGroup, facetScope, smart, folders = [], onEditGroups, onEditNames, embedded = false }) {
   const { t, i18n } = useTranslation("nav");
   const f = filters || {};
   const cameras = facetValues?.cameras || [];
@@ -103,7 +103,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
   };
   const activeCount = activeFilterCount(f);
   // A list in the search box is what is being searched for: counted once.
-  const clearCount = activeCount + (searching && !embedded ? 1 : 0) - (hideNames && f.name_contains !== undefined ? 1 : 0);
+  const clearCount = activeCount + (searching && !embedded ? 1 : 0);
   // A client's list of picks, found by the search box (PickListStrip).
   const names = toList(f.name_contains);
 
@@ -432,7 +432,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
           of sight. It is made in the search box, and shown here only when the
           box doesn't hold it (a smart collection saved with it): the chip puts
           it there again, the cross takes it off. */}
-      {names.length > 0 && !hideNames && (
+      {names.length > 0 && (
         <span
           className="flex h-6 shrink-0 items-center rounded-md border border-accent/50 bg-accent/10 text-[11px] text-text"
           data-testid="name-filter-chip"
@@ -442,7 +442,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
           <button
             type="button"
             onClick={() => onEditNames(names)}
-            disabled={!onEditNames}
+            disabled={!onEditNames || excludedFacets.includes("name_contains")}
             title={names.join(", ")}
             className="flex h-full items-center gap-1 pl-2 pr-1 disabled:cursor-default"
           >

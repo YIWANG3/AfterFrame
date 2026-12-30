@@ -622,12 +622,13 @@ describe("a search's question and answer", () => {
 
   it("asks the text in the place on screen, with what the user took off it", () => {
     expect(questionOf(scope({ status: "rated", filters: { camera: "X" }, ignore: ["date"] })))
-      .toEqual({ text: "sea last year", place: { status: "rated", filters: { camera: "X" } }, ignore: ["date"] });
+      .toEqual({ text: "sea last year", place: { status: "rated", filters: { camera: "X" } }, ignore: ["date"], asList: false, asWritten: false });
     expect(questionOf(scope({ collectionId: "trip", similarTo: "a" })).place)
       .toEqual({ collectionId: "trip", includeDescendants: true, similarTo: "a" });
     expect(questionOf(scope({ query: " " }))).toBeNull();
-    // A smart collection's own text is words, as it is saved.
-    expect(questionOf(scope({ editingRules: true }))).toBeNull();
+    // A smart collection's own text is words, as it is saved; another may be a list.
+    expect(questionOf(scope({ editingRules: true, savedText: "sea last year" }))).toBeNull();
+    expect(questionOf(scope({ editingRules: true, savedText: "sea" }))).toMatchObject({ asWritten: true });
     // The order is no part of it, the filters are.
     expect(questionKey(scope({ sort: "name-asc", searchSort: "name-asc" }))).toBe(questionKey(scope()));
     expect(questionKey(scope({ filters: { camera: "X" } }))).not.toBe(questionKey(scope()));
@@ -640,8 +641,9 @@ describe("a search's question and answer", () => {
     expect(facetScopeOf(answered).search).toEqual(search);
     expect(searchScopeOf({ ...answered, found: { ...answered.found, showWeaker: true } }).search).toEqual({ ...search, ids: ["b", "a", "c"], alike: ["a", "c"] });
     // Another text, not yet answered: its words.
-    expect(searchScopeOf(answered, "sun").search).toBe("sun");
     expect(searchScopeOf({ ...answered, query: "sun" }).search).toBe("sun");
+    // Nor is it the same text's in another place.
+    expect(searchScopeOf({ ...answered, filters: { camera: "X" } }).search).toBe("sea last year");
     // Words and nothing else are a text like any other.
     expect(searchScopeOf(found({ words: "sea" })).search).toBe("sea");
     expect(searchScopeOf({ ...scope(), found: foundFor(scope(), undefined) }).search).toBe("sea last year");
@@ -653,6 +655,9 @@ describe("a search's question and answer", () => {
     expect(sortOf({ ...answered, searchSort: "captured-asc" })).toBe("captured-asc");
     expect(sortOf({ ...answered, query: "" })).toBe(DEFAULT_SCOPE.sort);
     expect(sortOf(scope())).toBe(DEFAULT_SCOPE.sort);
+    // A list of names has no best, nor has what is only looked up as words.
+    for (const patch of [{ list: { limit: 9, keywords: [] } }, { plain: true }]) expect(sortOf(found(patch))).toBe(DEFAULT_SCOPE.sort);
+    expect(sortOf(found({}, { editingRules: true }))).toBe(DEFAULT_SCOPE.sort);
     expect(scopeKeyOf(answered)).not.toBe(scopeKeyOf({ ...answered, searchSort: "name-asc" }));
   });
 
@@ -662,6 +667,8 @@ describe("a search's question and answer", () => {
     expect(searchFor(searched, "sea").ignore).toBeUndefined();
     expect({ ...searched, ...searchFor(searched, "sky 2025") }).toMatchObject({ ignore: [], searchSort: "name-asc" });
     expect({ ...searched, ...searchFor(searched, " ") }).toMatchObject({ query: "", ignore: [], searchSort: null, found: null });
+    const listed = scope({ query: "R5M2 2025", asList: true });
+    expect([searchFor(listed, "R5M2 2025 1723").asList, searchFor(listed, "cat").asList, searchFor(listed, "").asList]).toEqual([undefined, false, false]);
   });
 
   it("saves the words and the conditions, never the pictures", () => {
@@ -684,6 +691,20 @@ describe("a search's question and answer", () => {
   it("loses a photo whose rating no longer meets what the text asked", () => {
     expect(scopeSelectsByRating(found({ filters: [{ rating_min: 4 }] }))).toBe(true);
     expect(scopeSelectsByRating(found({}))).toBe(false);
+    expect(scopeSelectsByFlag(found({ filters: [{ flag: "pick" }] }))).toBe(true);
+  });
+
+  it("saves a list as its names, under what the collection has of the same kind", () => {
+    const list = { words: "", filters: [{ name_contains: ["1723"] }], list: { limit: 9, keywords: [] } };
+    expect(rulesFromScope(found(list))).toEqual({ status: "all", search: "", filters: { name_contains: ["1723"] } });
+    expect(rulesFromScope(found(list, { editingRules: true, savedText: "x", filters: { name_contains: ["17"] } })))
+      .toEqual({ status: "all", search: "", filters: { name_contains: ["17"] }, base: { status: "all", search: "", filters: { name_contains: ["1723"] } } });
+  });
+
+  it("looks through the photos on screen for a page of pasted text as for a word", () => {
+    const pasted = `${"a ".repeat(150_000)}IMG_1234.jpg`;
+    expect(filterItemsByQuery([{ stem: "b" }], pasted)).toEqual([]);
+    expect(scopeKeyOf(scope({ query: pasted }))).toContain("IMG_1234.jpg");
   });
 });
 
