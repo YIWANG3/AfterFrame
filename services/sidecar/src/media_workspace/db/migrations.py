@@ -17,6 +17,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Callable
+from pathlib import PurePosixPath, PureWindowsPath
 
 MIN_SUPPORTED_SCHEMA_VERSION = 2
 
@@ -618,8 +619,13 @@ def _migrate_to_19(connection: sqlite3.Connection) -> None:
     matching text, so its rules don't say which. Several words that had to
     stand side by side, as before search_mode, are in quotation marks now.
     Which photos that finds can change a little (tests/test_search_index.py):
-    it was any run of letters, and is words. The backup has the old rules."""
+    it was any run of letters, and is words. The backup has the old rules.
+
+    A photo relinked by hand to a file of another name kept the old one, and
+    was found by that: it is called what its file is."""
     connection.execute("DROP TABLE IF EXISTS asset_semantic")
+    if _table_exists(connection, "assets"):
+        _name_after_files(connection)
     if not _table_exists(connection, "collections"):
         return
     for collection_id, stored in connection.execute(
@@ -632,6 +638,24 @@ def _migrate_to_19(connection: sqlite3.Connection) -> None:
             layer["version"] = 1
             layer = layer.get("base")
         connection.execute("UPDATE collections SET rules_json = ? WHERE collection_id = ?", (json.dumps(rules, ensure_ascii=False), collection_id))
+
+
+def _name_after_files(connection: sqlite3.Connection) -> None:
+    from ..metadata import normalize_stem, stem_key
+
+    for asset_id, path, stem, extension in connection.execute("SELECT asset_id, canonical_path, stem, extension FROM assets").fetchall():
+        file = (PureWindowsPath if re.match(r"[A-Za-z]:[\\/]|\\\\", path) else PurePosixPath)(path)
+        if not file.name or (stem, extension) == (file.stem, file.suffix.lower()):
+            continue
+        names = (file.stem, normalize_stem(file.stem), stem_key(file.stem))
+        connection.execute(
+            "UPDATE assets SET stem = ?, normalized_stem = ?, stem_key = ?, extension = ? WHERE asset_id = ?",
+            (*names, file.suffix.lower(), asset_id),
+        )
+        connection.execute(
+            "UPDATE raw_metadata_cache SET stem = ?, normalized_stem = ?, stem_key = ? WHERE raw_asset_id = ? AND path = ?",
+            (*names, asset_id, path),
+        )
 
 
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {

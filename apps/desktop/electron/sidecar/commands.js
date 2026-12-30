@@ -365,11 +365,13 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       return callJson(["notice-raw-pairs"]);
     },
 
-    // The RAWs merged into these photos, as files ({asset_id, raw_asset_id, raw_path}).
-    rawPairFiles(assetIds) {
+    // The files of these photos as the user sees them, a merged RAW among
+    // them, and whether each is rejected:
+    // { assetId: { files: [{ asset_id, path, raw }], rejected } }.
+    photoFiles(assetIds) {
       const ids = [...new Set((assetIds || []).filter(Boolean))];
-      if (!ids.length) return Promise.resolve([]);
-      return callJson(["raw-pair-files", ...ids.flatMap((id) => ["--asset-id", String(id)])]);
+      if (!ids.length) return Promise.resolve({});
+      return callJson(["photo-files", ...ids.flatMap((id) => ["--asset-id", String(id)])]);
     },
 
     // Copy Files To… / Move Files To… (../fileTransfer.js, db/transfer.py):
@@ -809,10 +811,22 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       return callJson(["get-annotation", "--asset-id", String(assetId)]);
     },
 
-    deleteImageAssets(assetIds) {
+    // Photos out of the catalog, a merged RAW with its JPG. With
+    // `onlyRejected`, and with `files` ({ assetId: [path, …] }), one that
+    // isn't rejected any more, or has other files, is kept; that is looked at
+    // as it is removed. → { removed: [a record each], kept: [assetId, …] }.
+    deleteImageAssets(assetIds, { onlyRejected = false, files = null } = {}) {
       const argv = ["delete-image-assets"];
       for (const id of assetIds) argv.push("--asset-id", String(id));
-      return callJson(argv).then((rows) => rows || []);
+      if (onlyRejected) argv.push("--only-rejected");
+      if (files) argv.push("--files", JSON.stringify(files));
+      return callJson(argv);
+    },
+
+    // Of these photos, the ones that have no file any more, looked for now.
+    // → the same, and `unsure`: the ones of `kept` there is no telling of.
+    removeMissing(assetIds) {
+      return callJson(["remove-missing-assets", ...assetIds.flatMap((id) => ["--asset-id", String(id)])]);
     },
 
     // `editRecipe`: the recipe the file was made of (shared/editRecipe.mjs createRecipe), in

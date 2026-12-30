@@ -455,8 +455,13 @@ class VersionedUpgradeTest(unittest.TestCase):
     def _prepare_v18_vectors(self, connection: sqlite3.Connection) -> None:
         connection.execute(
             "INSERT INTO assets (asset_id, asset_type, canonical_path, stem, normalized_stem, stem_key, extension, "
-            "fingerprint, file_size, modified_time) VALUES ('image_d', 'image', '/p/d.jpg', 'd', 'd', 'd', '.jpg', 'fp', 1, '2026-01-01')"
+            "fingerprint, file_size, modified_time) VALUES ('image_d', 'image', '/p/d.jpg', 'd', 'd', 'd', '.jpg', 'fp', 1, '2026-01-01'),"
+            # Relinked by hand to a file of another name, and kept the old one.
+            " ('raw_e', 'raw', '/p/DSC 9988.ARW', 'IMG_1723', 'img-1723', 'img-1723', '.dng', 'fe', 1, '2026-01-01'),"
+            " ('image_f', 'image', 'D:\\p\\É.x.JPG', 'É.x', 'as it was', '', '.jpg', 'ff', 1, '2026-01-01')"
         )
+        connection.execute("INSERT INTO raw_metadata_cache (raw_asset_id, path, stem, normalized_stem, stem_key, file_size, modified_time, fingerprint) "
+                           "VALUES ('raw_e', '/p/DSC 9988.ARW', 'IMG_1723', 'img-1723', 'img-1723', 1, '2026-01-01', 'fe')")
         connection.execute("DROP TABLE asset_semantic")
         connection.execute("""CREATE TABLE asset_semantic (asset_id TEXT PRIMARY KEY REFERENCES assets(asset_id) ON DELETE CASCADE,
             model TEXT NOT NULL, vector BLOB NOT NULL, fingerprint TEXT NOT NULL, file_size INTEGER NOT NULL, modified_time TEXT NOT NULL)""")
@@ -472,7 +477,10 @@ class VersionedUpgradeTest(unittest.TestCase):
     def _check_vectors(self, connection: sqlite3.Connection) -> None:
         # Another model's vectors go. They are made again, and get ids.
         self.assertEqual(connection.execute("SELECT count(*) FROM asset_semantic").fetchone()[0], 0)
-        self.assertEqual(connection.execute("SELECT count(*) FROM assets").fetchone()[0], 1)
+        # A photo is called what its file is.
+        names = {row[0]: row[1:] for row in map(tuple, connection.execute("SELECT asset_id, stem, normalized_stem, stem_key, extension FROM assets"))}
+        self.assertEqual(names, {"image_d": ("d", "d", "d", ".jpg"), "raw_e": ("DSC 9988", "dsc-9988", "dsc-9988", ".arw"), "image_f": ("É.x", "as it was", "", ".jpg")})
+        self.assertEqual(connection.execute("SELECT stem, stem_key FROM raw_metadata_cache").fetchone()[:], ("DSC 9988", "dsc-9988"))
         for _ in range(2):
             connection.execute("INSERT OR REPLACE INTO asset_semantic (asset_id, model, vector, fingerprint, file_size, modified_time) "
                                "VALUES ('image_d', 'new', zeroblob(1536), 'fp', 1, '2026-01-01')")

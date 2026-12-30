@@ -10,9 +10,11 @@ from pathlib import Path
 from typing import Any
 
 from ..source_presence import gone, probe, probe_all, verify_all
+from .assets import name_after_path
 from .browse import count_summary_views
 from .edit_recipes import keep_recipes_of
 from .locations import delete_asset_location
+from .raw_pairs import files_of
 from .resource_sets import get_resource_set_for_asset
 
 
@@ -48,15 +50,21 @@ def verify_assets(
     scope: 'all' | 'image' | 'raw'. `under`: only the files in that folder on
     disk and below (a folder's Sync, db/folders.py). `paths`: only the assets
     whose original is one of these (a synced folder's watcher saw them go).
-    `asset_ids`: only these assets (the Missing view's Remove, which checks
-    the photos it is about to remove first, patiently).
+    `asset_ids`: only these photos, with the RAWs merged with them (the
+    Missing view's Remove, which checks the photos it is about to remove
+    first, patiently).
+
+    A slow share takes its time, and a photo may be found again meanwhile, by
+    an import or a relink. What was said of its old path says nothing of it:
+    such a photo is left out.
 
     A missing record whose file was copied elsewhere and imported first (a
     move between disks) takes its copy's place (fold_copies): it is then
     present, not missing, and counted in `folded`.
     Returns {checked, present, missing, offline, unchecked, newly_missing, recovered, folded};
-    of `asset_ids`, also `missing_ids`: the ones that were looked for now and
-    are not there.
+    of `asset_ids`, also `missing_ids`: the photos none of whose files is
+    there any more, each looked for now; and `unsure_ids`: the ones of which
+    none was found, but not all could be looked for.
     """
     conditions: list[str] = []
     params: list[object] = []
@@ -87,7 +95,8 @@ def verify_assets(
     else:
         # A whole lost drive's worth of ids: a few hundred to a statement,
         # below SQLite's limit on bound values.
-        ids = list(dict.fromkeys(str(asset_id) for asset_id in asset_ids if asset_id))
+        photos = files_of(connection, [str(asset_id) for asset_id in asset_ids if asset_id])
+        ids = list(dict.fromkeys(file["asset_id"] for files in photos.values() for file in files))
         rows = []
         for start in range(0, len(ids), 500):
             chunk = ids[start:start + 500]
@@ -101,10 +110,17 @@ def verify_assets(
     was_missing: set[str] = set()
     files = [str(row["canonical_path"]) for row in rows if row["canonical_path"]]
     states = verify_all(files, progress=progress) if patient else probe_all(files)
+    if not connection.in_transaction:
+        connection.execute("BEGIN IMMEDIATE")
+    now = dict(connection.execute("SELECT asset_id, canonical_path FROM assets")) if rows else {}
+    said: dict[str, str] = {}
     for row in rows:
+        if now.get(row["asset_id"]) != row["canonical_path"]:
+            continue
         metrics["checked"] += 1
         path = str(row["canonical_path"] or "")
         state = states.get(path, ("unknown", None))[0] if path else "missing"
+        said[str(row["asset_id"])] = state
         if state not in ("present", "missing"):
             # Not connected, or no answer in time: nothing is known of it.
             metrics["offline" if state == "offline" else "unchecked"] += 1
@@ -128,6 +144,7 @@ def verify_assets(
         folded = fold_copies(connection, catalog_root or _catalog_root(connection), missing)
         metrics["folded"] = len(folded)
         checked_missing = set(missing)
+        said.update(dict.fromkeys(folded, "present"))
         for asset_id in folded:
             # A pair's other half may be folded along without having been checked here.
             if asset_id not in checked_missing:
@@ -143,7 +160,10 @@ def verify_assets(
         connection.commit()
     if asset_ids is None:
         return metrics
-    return {**metrics, "missing_ids": [asset_id for asset_id in missing if asset_id not in set(folded)]}
+    # One that was found again meanwhile is there.
+    of_photo = {asset_id: {said.get(file["asset_id"], "present") for file in files} for asset_id, files in photos.items()}
+    return {**metrics, "missing_ids": [asset_id for asset_id, found in of_photo.items() if found == {"missing"}],
+            "unsure_ids": [asset_id for asset_id, found in of_photo.items() if found != {"missing"} and "present" not in found]}
 
 
 def relink_asset(
@@ -238,6 +258,7 @@ def relink_asset(
             "AND NOT EXISTS (SELECT 1 FROM raw_metadata_cache WHERE path = ?)",
             (new_str, asset_id, old_path, new_str),
         )
+    name_after_path(connection, asset_id, new_str)
 
     if commit:
         connection.commit()
@@ -668,6 +689,67 @@ def _record_tombstone(
             """,
             (path, size, mtime),
         )
+
+
+def remove_photos(
+    connection: sqlite3.Connection,
+    catalog_root: Path,
+    asset_ids: list[str],
+    *,
+    only: str | None = None,
+    files: dict[str, list[str]] | None = None,
+) -> dict[str, list]:
+    """Take these photos out of the catalog, each with the RAW merged with it,
+    if they still are what was to be taken out: `only` "rejected" ones, or
+    "missing" ones, none of whose files is there; and of `files`, those and no
+    others. Somebody was asked, and until they answered a photo may have been
+    kept after all, found again, or paired with its RAW. So it is looked at
+    here, in the transaction that removes it.
+
+    Returns `removed`, a record each (delete_image_asset_from_catalog), and
+    `kept`, the photos that stay. One that left meanwhile is in neither."""
+    if not connection.in_transaction:
+        connection.execute("BEGIN IMMEDIATE")
+    photos = files_of(connection, asset_ids)
+    states = probe([file["path"] for own in photos.values() for file in own]) if only == "missing" else {}
+
+    def is_meant(asset_id: str) -> bool:
+        paths = [file["path"] for file in photos[asset_id]]
+        if files is not None and sorted(files.get(asset_id, ())) != sorted(paths):
+            return False
+        if only == "rejected":
+            return connection.execute("SELECT app_flag FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()[0] == -1
+        return all(states[path][0] != "present" for path in paths) if only else True
+
+    meant = [asset_id for asset_id in photos if is_meant(asset_id)]
+    # The RAW of one of them may be among them too.
+    records = dict.fromkeys(file["asset_id"] for asset_id in meant for file in photos[asset_id])
+    removed = [delete_image_asset_from_catalog(connection, catalog_root, record, commit=False) for record in records]
+    connection.commit()
+    return {"removed": removed, "kept": [asset_id for asset_id in photos if asset_id not in records]}
+
+
+# Photos at a time: how long a file that comes back can go unnoticed.
+_REMOVED_AT_A_TIME = 200
+
+
+def remove_missing(connection: sqlite3.Connection, catalog_root: Path, asset_ids: list[str]) -> dict[str, list]:
+    """Take those of these photos out of the catalog that have no file any
+    more, each looked for just before, waiting for a slow share. Returns what
+    remove_photos does, with `unsure`: the ones among `kept` that there is no
+    telling of (verify_assets)."""
+    done: dict[str, list] = {"removed": [], "kept": [], "unsure": []}
+    ids = list(dict.fromkeys(asset_ids))
+    for start in range(0, len(ids), _REMOVED_AT_A_TIME):
+        photos = files_of(connection, ids[start:start + _REMOVED_AT_A_TIME])
+        paths = {asset_id: [file["path"] for file in files] for asset_id, files in photos.items()}
+        checked = verify_assets(connection, asset_ids=list(photos), catalog_root=catalog_root, patient=True)
+        answer = remove_photos(connection, catalog_root, checked["missing_ids"], only="missing", files=paths)
+        removed = {str(record["asset_id"]) for record in answer["removed"]}
+        done["removed"] += answer["removed"]
+        done["kept"] += [asset_id for asset_id in photos if asset_id not in removed]
+        done["unsure"] += checked["unsure_ids"]
+    return done
 
 
 def delete_image_asset_from_catalog(

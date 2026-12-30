@@ -26,7 +26,6 @@ from .db import (
     create_job,
     dedupe_preview_entries,
     delete_collection,
-    delete_image_asset_from_catalog,
     description_fields,
     find_by_keywords,
     forget_image_roots,
@@ -57,6 +56,8 @@ from .db import (
     relink_assets_from_folder,
     remove_collection_items,
     remove_faces_from_group,
+    remove_missing,
+    remove_photos,
     remove_raw_from_resource_sets,
     reorder_collections,
     repair_resource_sets,
@@ -548,15 +549,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     delete_image = subparsers.add_parser("delete-image-assets", parents=[common])
     delete_image.add_argument("--asset-id", action="append", required=True)
-
+    delete_image.add_argument("--only-rejected", action="store_true", help="Not one that isn't rejected any more")
+    delete_image.add_argument("--files", default=None, help="JSON object: the files of each photo, which must still be all it has")
+    remove_missing_p = subparsers.add_parser("remove-missing-assets", parents=[common], help="Of these photos, the ones whose files are all gone")
+    remove_missing_p.add_argument("--asset-id", action="append", required=True)
 
     # Same-shot RAW+JPG pairs (db/raw_pairs.py).
     subparsers.add_parser("raw-pairs-status", parents=[common])
     raw_pairs_mode_p = subparsers.add_parser("set-raw-pairs-mode", parents=[common])
     raw_pairs_mode_p.add_argument("--mode", choices=["merge", "separate"], required=True)
     subparsers.add_parser("notice-raw-pairs", parents=[common])
-    pair_files_p = subparsers.add_parser("raw-pair-files", parents=[common])
-    pair_files_p.add_argument("--asset-id", action="append", required=True)
+    photo_files_p = subparsers.add_parser("photo-files", parents=[common], help="The files of these photos, a merged RAW among them")
+    photo_files_p.add_argument("--asset-id", action="append", required=True)
 
     verify_assets_p = subparsers.add_parser("verify-assets", parents=[common])
     verify_assets_p.add_argument("--scope", choices=["all", "image", "raw"], default="all")
@@ -1435,8 +1439,14 @@ def _cmd_notice_raw_pairs(args, connection, catalog, parser):
     return 0
 
 
-def _cmd_raw_pair_files(args, connection, catalog, parser):
-    print(json.dumps(raw_pairs.companion_files(connection, args.asset_id)))
+def _cmd_photo_files(args, connection, catalog, parser):
+    """What Delete from Disk goes by (electron/deleteFromDisk.js), asked again
+    right before a photo's files go."""
+    files = raw_pairs.files_of(connection, args.asset_id)
+    print(json.dumps({asset_id: {
+        "files": own,
+        "rejected": connection.execute("SELECT app_flag FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()[0] == -1,
+    } for asset_id, own in files.items()}))
     return 0
 
 
@@ -2570,12 +2580,16 @@ def _cmd_relink_from_folder(args, connection, catalog, parser):
 
 
 def _cmd_delete_image_assets(args, connection, catalog, parser):
-    payload = [
-        delete_image_asset_from_catalog(connection, catalog.root, asset_id, commit=False)
-        for asset_id in args.asset_id
-    ]
-    connection.commit()
+    payload = remove_photos(
+        connection, catalog.root, args.asset_id,
+        only="rejected" if args.only_rejected else None, files=json.loads(args.files) if args.files else None,
+    )
     print(json.dumps(payload, indent=2))
+    return 0
+
+
+def _cmd_remove_missing_assets(args, connection, catalog, parser):
+    print(json.dumps(remove_missing(connection, catalog.root, args.asset_id), indent=2))
     return 0
 
 
@@ -2925,10 +2939,11 @@ COMMAND_HANDLERS = {
     "list-folders": _cmd_list_folders,
     "locate-folder": _cmd_locate_folder,
     "delete-image-assets": _cmd_delete_image_assets,
+    "remove-missing-assets": _cmd_remove_missing_assets,
     "raw-pairs-status": _cmd_raw_pairs_status,
     "set-raw-pairs-mode": _cmd_set_raw_pairs_mode,
     "notice-raw-pairs": _cmd_notice_raw_pairs,
-    "raw-pair-files": _cmd_raw_pair_files,
+    "photo-files": _cmd_photo_files,
     "catalog-source": _cmd_catalog_source,
     "catalog-roots": _cmd_catalog_roots,
     "register-roots": _cmd_register_roots,
@@ -2961,7 +2976,7 @@ COMMAND_HANDLERS = {
 PAIR_WRITE_COMMANDS = frozenset({
     "set-asset-rating", "set-asset-flag", "set-asset-description",
     "add-asset-tags", "remove-asset-tags",
-    "collection-remove-items", "collection-move-items", "delete-image-assets",
+    "collection-remove-items", "collection-move-items",
 })
 
 

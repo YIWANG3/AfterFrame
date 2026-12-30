@@ -190,9 +190,7 @@ class RawPairsTest(unittest.TestCase):
 
     def test_removing_the_photo_removes_both(self) -> None:
         image_id, raw_id = self.pair()
-        self.assertEqual(
-            self.run_cli("raw-pair-files", "--asset-id", image_id)[0]["raw_asset_id"], raw_id,
-        )
+        self.assertEqual([file["asset_id"] for file in raw_pairs.files_of(self.connection, [image_id])[image_id]], [image_id, raw_id])
         self.run_cli("delete-image-assets", "--asset-id", image_id)
         self.assertIsNone(self.connection.execute("SELECT 1 FROM assets WHERE asset_id IN (?, ?)", (image_id, raw_id)).fetchone())
         self.assertIsNone(self.connection.execute("SELECT 1 FROM raw_pairs").fetchone())

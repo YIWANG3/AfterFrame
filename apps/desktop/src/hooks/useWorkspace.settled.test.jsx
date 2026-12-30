@@ -6,8 +6,12 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import api from "../api";
+import { ConfirmHost, confirm } from "../components/confirm";
+import { pickedAssetIds } from "../utils/pickList";
 import useWorkspace from "./useWorkspace";
 
+// (The dialog itself needs a page.)
+vi.mock("../components/ConfirmDialog", () => ({ default: () => null }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 vi.mock("../api", () => {
   const nothing = async () => null;
@@ -75,7 +79,7 @@ function answers(method, compute) {
   });
 }
 
-const Host = () => { workspace = useWorkspace({ pushToast }); return null; };
+const Host = () => { workspace = useWorkspace({ pushToast }); return <ConfirmHost />; };
 const settle = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
 const land = async (index = 0, how = "land") => { const [one] = waiting.splice(index, 1); await act(async () => one[how]()); await settle(); return one.method; };
 const landAll = async () => { for (let turn = 0; waiting.length; turn += 1) { expect(turn).toBeLessThan(60); await land(); } };
@@ -85,6 +89,7 @@ const reject = async (promise) => { let error; await act(async () => { await pro
 const photo = (stem, app_rating = 0, app_flag = 0) => ({ asset_id: stem, stem, app_rating, app_flag });
 const tell = (payload) => act(async () => { catalogChanged(payload); });
 const INDEXED = { scope: "search", reason: "indexed" };
+const remove = (id) => workspace.deleteImageAssets([{ asset_id: id }]);
 
 beforeEach(async () => {
   vi.useFakeTimers();
@@ -107,7 +112,7 @@ beforeEach(async () => {
   const write = (change) => (ids, value) => { library = library.map((one) => (ids.includes(one.asset_id) ? { ...one, ...change(value) } : one)); };
   answers("setAssetRating", write((app_rating) => ({ app_rating })));
   answers("setAssetFlag", write((flag) => ({ app_flag: { reject: -1, pick: 1, none: 0 }[flag] })));
-  answers("deleteImageAssets", (ids) => { library = library.filter((one) => !ids.includes(one.asset_id)); });
+  answers("deleteImageAssets", ({ assetIds }) => { library = library.filter((one) => !assetIds.includes(one.asset_id)); return { removed: assetIds, kept: [] }; });
   vi.spyOn(api, "createCollection").mockImplementation(async (name, kind, rules) => { made.push({ collection_id: `made${made.length}`, name, kind, rules: structuredClone(rules) }); return made.at(-1); });
   root = createRoot({ ...events, nodeType: 1, nodeName: "DIV", tagName: "DIV", ownerDocument: document });
 });
@@ -152,7 +157,7 @@ describe("a list over a library that changes", () => {
     await settle();
     expect([grid(), await workspace.collectListed()]).toEqual([["IMG_1723", "IMG_1754"], ["IMG_1723", "IMG_1754"]]);
     expect(workspace.found.list.keywords.map(({ count }) => count)).toEqual([1, 0, 1]);
-    await act(() => workspace.deleteImageAssets(["IMG_1754"]));
+    await act(() => remove("IMG_1754"));
     await settle();
     expect(await workspace.collectListed()).toEqual(["IMG_1723"]);
   });
@@ -363,7 +368,7 @@ describe("what is written while something is asked", () => {
       await begin();
       await settle();
       expect(waiting.map(({ method }) => method)).toEqual(["browseImages"]);
-      act(() => { void workspace.deleteImageAssets([id]); });
+      act(() => { void remove(id); });
       await settle();
       await land(first);
       await landAll();
@@ -384,7 +389,7 @@ describe("what is written while something is asked", () => {
     await start(...many);
     held = true;
     if (shown) act(() => { void workspace.revealAssets(["IMG_001"]); });
-    act(() => { void workspace.deleteImageAssets(["IMG_100"]); });
+    act(() => { void remove("IMG_100"); });
     await settle();
     await read();
     expect(waiting.map(({ method }) => method)).toEqual(["deleteImageAssets"]);
@@ -488,6 +493,54 @@ describe("what is written while something is asked", () => {
     expect(await rejected()).toEqual(["IMG_1", "IMG_2"]);
   });
 
+  // The write is one's own; what another did meanwhile had been read already.
+  it.each([["its flag", () => workspace.setAssetFlag(["IMG_1"], "pick")], ["its stars", () => workspace.setAssetRating(["IMG_1"], 1)]])("shows what another did to a photo when a write of %s fails after it", async (_name, write) => {
+    await start(photo("IMG_1", 4));
+    held = true;
+    library = [photo("IMG_1", 5, -1)];
+    await tell({ scope: "assets", reason: "agent", ids: ["IMG_1"] });
+    refused = 1;
+    act(() => { void write(); });
+    await settle();
+    expect(waiting.map(({ method }) => method).slice(0, 1)).toEqual(["browseImages"]);
+    await landAll();
+    held = false;
+    await settle(3200);
+    expect(workspace.filteredItems.map(({ app_rating, app_flag }) => [app_rating, app_flag])).toEqual([[5, -1]]);
+  });
+
+  it("adds the photos a list named when it was asked, and none that came to it while it waited", async () => {
+    await start(photo("A1723", 4), photo("B1746", 4));
+    await type("1723 1746");
+    held = true;
+    act(() => { void workspace.setAssetRating(["A1723"], 5); });
+    let collecting;
+    act(() => { collecting = workspace.collectListed(); collecting.catch(() => {}); });
+    library.push(photo("C1746"));
+    await tell({ scope: "assets", reason: "agent", ids: ["C1746"] });
+    act(() => { void workspace.setAssetRating(["B1746"], 3); });
+    await settle(300);
+    for (const method of ["setAssetRating", "browseImages", "find"]) { await landNext(method); await settle(300); }
+    await landAll();
+    held = false;
+    expect(await reject(collecting)).toBe("stillSearching");
+    await settle();
+    expect((await workspace.collectListed()).sort()).toEqual(["A1723", "B1746", "C1746"]);
+  });
+
+  it("goes on with a list whose photos are the same once a write is in", async () => {
+    await start(photo("A1723", 4), photo("B1746", 4));
+    await type("1723 1746");
+    held = true;
+    act(() => { void workspace.setAssetRating(["A1723"], 5); });
+    let collecting;
+    act(() => { collecting = workspace.collectListed(); });
+    await settle();
+    await landAll();
+    held = false;
+    expect((await collecting).sort()).toEqual(["A1723", "B1746"]);
+  });
+
   it.each([["to a photo that is there", "1723, 1746", "A1723", ["A1723", "B1746"]], ["to one that is gone", "1723 9999", "gone", ["A1723", "C9999"]]])("goes on with a text just typed after a jump %s", async (_name, text, to, photos) => {
     await start(photo("A1723"), photo("B1746"), photo("C9999"));
     await type("1723 1746");
@@ -553,21 +606,32 @@ describe("what is written while something is asked", () => {
     expect(api.browseImages.mock.calls.length).toBeGreaterThan(before);
   });
 
-  it("says which of the photos are rejected still, where they were", async () => {
-    await start(photo("A", 0, -1), photo("B", 0, -1), photo("C", 0, -1));
-    held = true;
-    act(() => { void workspace.setAssetFlag(["B"], "none"); });
-    let asked;
-    act(() => { asked = workspace.stillRejected(["A", "B", "C"]); });
+  it("puts a question away with the library it was about", async () => {
+    await start(photo("A"));
+    let opened;
+    const opening = new Promise((resolve) => { opened = resolve; });
+    api.switchCatalog = vi.fn(() => opening);
+    const said = [];
+    const ask = () => act(async () => { void confirm({}).then((answer) => said.push(answer)); });
+    await ask();
+    expect(said).toEqual([]);
+    let switching;
+    act(() => { switching = workspace.switchCatalog("/other.afcatalog"); });
     await settle();
-    await landAll();
-    held = false;
-    expect((await asked).map((row) => row.asset_id).sort()).toEqual(["A", "C"]);
+    expect(said).toEqual([false]);
+    // One that is asked while it opens is about the other one too.
+    await ask();
+    opened(null);
+    await act(() => switching);
+    expect(said).toEqual([false, false]);
+    await ask();
+    expect(said).toHaveLength(2);
+    delete api.switchCatalog;
   });
 
   it("says a photo is missing only if it was looked for", async () => {
     vi.spyOn(api, "has").mockImplementation((name) => ["find", "verifyAssets"].includes(name));
-    api.verifyAssets = vi.fn(async () => ({ checked: 4, missing: 1, present: 1, offline: 1, unchecked: 1, missing_ids: ["B"] }));
+    api.verifyAssets = vi.fn(async () => ({ checked: 4, missing: 1, present: 1, offline: 1, unchecked: 1, missing_ids: ["B"], unsure_ids: ["C", "D"] }));
     await start(...["A", "B", "C", "D"].map((stem) => photo(stem)));
     expect(await workspace.stillMissing(["A", "B", "C", "D"])).toEqual({ missing: ["B"], unsure: 2 });
     expect(api.verifyAssets).toHaveBeenLastCalledWith({ assetIds: ["A", "B", "C", "D"], patient: true });
@@ -612,7 +676,8 @@ it.each(Array.from({ length: 300 }, (_, seed) => seed))("does nothing to a photo
   // Read, compared with the grid the moment the answer is there: they are in
   // it, for what they are, or further down than it has been scrolled.
   const collect = async (what) => {
-    const { filters } = workspace;
+    const { filters, found } = workspace;
+    const named = what === "collectListed" ? pickedAssetIds(found.list.keywords, found.list.limit) : null;
     const promise = workspace[what]();
     promise.then((rows) => {
       const ids = rows.map((row) => row.asset_id ?? row);
@@ -621,6 +686,7 @@ it.each(Array.from({ length: 300 }, (_, seed) => seed))("does nothing to a photo
       const end = workspace.browserHasMore ? Math.min(...[...shown.keys()].map((id) => at.get(id) ?? Infinity)) : -1;
       const isWrong = (id) => (shown.has(id) ? what === "collectRejected" && shown.get(id).app_flag !== -1 : at.get(id) > end);
       if (what !== "collectRejected" || filters.flag !== "pick") wrong.push(...ids.filter(isWrong).map((id) => `${what} ${id}`));
+      if (named && ids.join() !== named.join()) wrong.push(`not what the list was: ${named}, ${ids}`);
       done.push(ids.length > 0);
     }, () => {});
     await settle();
@@ -656,7 +722,7 @@ it.each(Array.from({ length: 300 }, (_, seed) => seed))("does nothing to a photo
     typeAndGo: async () => { const text = one(["1723 1746", "cat", "IMG"]); if (text !== workspace.query) { left[workspace.query] = [...(left[workspace.query] || []), ...dropped]; dropped = []; } act(() => workspace.setQuery(text)); await settle(20); await things.reveal(); },
     rate: () => act(async () => { void workspace.setAssetRating([one(library).asset_id], one([0, 4])); }),
     flag: () => act(async () => { void workspace.setAssetFlag([one(library).asset_id], one(["reject", "none"])); }),
-    remove: () => (library.length > 2 ? act(async () => { void workspace.deleteImageAssets([one(library).asset_id]); }) : settle()),
+    remove: () => (library.length > 2 ? act(async () => { void remove(one(library).asset_id); }) : settle()),
     came: async () => { const next = fresh(); library.push(next); await tell({ scope: "assets", reason: "agent", ids: [next.asset_id] }); },
     changedByAgent: async () => {
       const { asset_id: id } = one(library);

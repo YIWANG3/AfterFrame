@@ -24,7 +24,7 @@ from itertools import islice, pairwise
 from typing import NamedTuple, Protocol
 from urllib.parse import unquote
 
-from .db.file_names import ON_DISK, folded, is_path, meaning, stem_of
+from .db.file_names import NARROW, ON_DISK, folded, is_path, meaning, stem_of
 from .formats import IMPORTABLE_EXTENSIONS
 
 NAMES_MOST = 500  # more than a client picks (db/browse.FIND_KEYWORD_LIMIT)
@@ -59,12 +59,15 @@ _BETWEEN = rf"\s,，、;；:：|/\\\"“”{_FIRST}-{_LAST}"
 _TOKEN = re.compile(rf"[^{_BETWEEN}]+")
 # Its end is an end: not in a.jpg.bak.jpg, but in B0001723.3FR和B0001724.3FR.
 _EXTENSION = re.compile(rf"(?:{'|'.join(map(re.escape, sorted(IMPORTABLE_EXTENSIONS, key=len, reverse=True)))})(?![A-Za-z0-9_]|\.[A-Za-z0-9])", re.IGNORECASE)
+# A name goes on after what would be its end: IMG_1723.jpg-export.jpg is one
+# file, and so is IMG_1723.jpg(1).jpg. Not over a word or a mark between two.
+_JOINED = r"还有|[和与及跟或]"
+_FURTHER = re.compile(rf"(?:\(\d{{1,2}}\))?(?:(?!{_JOINED})[^{_BETWEEN}(（\[【《〈「『‘'+&])*{_EXTENSION.pattern}", re.IGNORECASE)
+_FURTHER_ON_DISK = re.compile(rf"(?:(?!{_JOINED})(?:[^{_BETWEEN}]|[/\\]))*{_EXTENSION.pattern}", re.IGNORECASE)
 _PATH = re.compile(rf"(?<![^\s,，、;；|：(（{_FIRST}-{_LAST}])(?://?[^/\s][^/]*/|[A-Za-z]:[\\/]|\\\\(?=\S))")
 # …/B0001723.3FR和/Volumes/…: a file ends, and the next path begins.
 _NEXT_PATH = re.compile(rf"({_EXTENSION.pattern})(和|与|及|跟|以及)(?=//?[^/\s]|[A-Za-z]:[\\/]|\\\\\S)", re.IGNORECASE)
 _FILE_URL = re.compile(r"(?<![A-Za-z0-9_])file://(?P<server>[^/\s]*)(?P<path>/(?:(?!file://)\S)*)", re.IGNORECASE)
-# ＤＳＣ０１４４２, as an input method for Chinese may write it.
-_NARROW = {ord(wide): unicodedata.normalize("NFKC", wide) for wide in map(chr, range(0xFF10, 0xFF5B)) if wide.isalnum()}
 _NAME_LENGTH = 255
 _FOLDER_LENGTH = 1000
 # How much is asked of the library, however long the text: names, and paths
@@ -109,9 +112,9 @@ def read(text: str, library: Library) -> Names:
             return hold(_part(_rooted(said), "path"))
         return hold(Part(match[0], said, "path" if ON_DISK.match(said) else "file" if stem_of(said) else "phrase"))
 
-    left = _QUOTED.sub(quoted, HELD.sub(" ", _FILE_URL.sub(_of_url, text))).translate(_NARROW)
-    left = _hold_paths(_NEXT_PATH.sub(r"\1 \2 ", left), library, hold)
-    ends = [match for match in _EXTENSION.finditer(left) if match.start()]
+    left = _QUOTED.sub(quoted, HELD.sub(" ", _FILE_URL.sub(_of_url, text)))
+    left = _hold_paths(_narrowed(_NEXT_PATH.sub(r"\1 \2 ", left), library), library, hold)
+    ends = list(_ends(left, _FURTHER))
     wanted: dict[tuple[int, int], str] = {
         (start, end.end()): left[start:end.start()] for end in ends[:_ENDS_TRIED] for start in _starts(left, end.start())}
     others = [match[0] for match in _TOKEN.finditer(left) if len(re.findall(r"\d+", match[0])) > 1]
@@ -140,6 +143,33 @@ def read(text: str, library: Library) -> Names:
         at = end
     parts = [_as_there(part, stems) if part.kind == "file" else part for part in parts]
     return Names("".join([*pieces, left[at:]]), parts, stems)
+
+
+def _ends(text: str, further: re.Pattern[str]) -> Iterator[re.Match[str]]:
+    """Where a file's name may end."""
+    return (match for match in _EXTENSION.finditer(text) if match.start() and not further.match(text, match.end()))
+
+
+def _narrowed(text: str, library: Library) -> str:
+    """ＤＳＣ０１４４２ is DSC01442, as an input method for Chinese may write
+    it. But a file that is there as it is written is that one."""
+    narrow = text.translate(NARROW)
+    if narrow == text:
+        return text
+    names, paths = {}, {}
+    for end in islice(_ends(narrow, _FURTHER), _ENDS_TRIED):
+        for start in _starts(narrow, end.start()):
+            names[start, end.start()] = text[start:end.start()]
+            if folder := _folder_before(narrow, start):
+                paths[start - len(folder), end.end()] = text[start - len(folder):end.end()]
+    for start, _, ends in _regions(narrow):
+        paths.update({(start, start + end): text[start:start + end] for end in ends})
+    stems = library.stems(names.values()) if names else {}
+    files = library.files(paths.values()) if paths else set()
+    left = list(narrow)
+    for first, last in [*(span for span, name in names.items() if folded(name) in stems), *(span for span, path in paths.items() if path in files)]:
+        left[first:last] = text[first:last]
+    return "".join(left)
 
 
 def _folder_before(text: str, end: int) -> str:
@@ -217,6 +247,15 @@ def _like_files(text: str, ends: list[re.Match[str]]) -> Iterator[tuple[int, int
         yield start, end.end()
 
 
+def _regions(text: str) -> Iterator[tuple[int, str, list[int]]]:
+    """From where each path begins to the next one, and where in it a file's
+    name may end."""
+    for start, following in pairwise([*(match.start() for match in _PATH.finditer(text)), len(text)]):
+        held = HELD.search(text, start, following)
+        region = text[start:held.start() if held else following]
+        yield start, region, [match.end() for match in islice(_ends(region, _FURTHER_ON_DISK), _STARTS_TRIED)]
+
+
 def _hold_paths(text: str, library: Library, hold: Callable[[Part], str]) -> str:
     """A path goes on over spaces: to the name of a file, or the last word
     with a slash; and further, as far as the library has it. A file may also
@@ -229,14 +268,11 @@ def _hold_paths(text: str, library: Library, hold: Callable[[Part], str]) -> str
         tried += 1
         return tried <= _PATHS_TRIED and library.on_disk(path)
 
-    regions = []
-    for start, following in pairwise([*(match.start() for match in _PATH.finditer(text)), len(text)]):
-        held = HELD.search(text, start, following)
-        regions.append((start, text[start:held.start() if held else following]))
-    # Where it may end, a file that is there first: …/IMG_1.jpg (2).jpg.
-    ends = [[match.end() for match in islice(_EXTENSION.finditer(region), _STARTS_TRIED)] for _, region in regions]
-    files = library.files(region[:end] for (_, region), some in zip(regions, ends, strict=True) for end in some) if any(ends) else set()
-    for (start, region), some in zip(regions, ends, strict=True):
+    regions = list(_regions(text))
+    # A file that is there first: …/IMG_1.jpg (2).jpg.
+    asked = [region[:end] for _, region, some in regions for end in some]
+    files = library.files(asked) if asked else set()
+    for start, region, some in regions:
         end = max((end for end in some if region[:end] in files), default=some[0] if some else 0)
         if not end:
             slash = max(region.rfind("/"), region.rfind("\\"))

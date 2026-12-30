@@ -104,7 +104,15 @@ from .locations import (
     upsert_ai_asset_location,
     upsert_asset_location_from_metadata,
 )
-from .maintenance import delete_image_asset_from_catalog, relink_asset, relink_assets_from_folder, summary, verify_assets
+from .maintenance import (
+    delete_image_asset_from_catalog,
+    relink_asset,
+    relink_assets_from_folder,
+    remove_missing,
+    remove_photos,
+    summary,
+    verify_assets,
+)
 from .people import (
     PET_CLUSTER_THRESHOLD,
     PET_SUBJECTS,

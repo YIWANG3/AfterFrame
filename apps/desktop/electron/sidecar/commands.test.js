@@ -162,6 +162,22 @@ test("the files of a selection are asked for once per photo, and not at all for 
   assert.deepEqual(asked, [["asset-files", "--asset-id", "a", "--asset-id", "b"]]);
 });
 
+test("a delete says which photos, with which files, and that they are to be rejected still", async () => {
+  const asked = [];
+  const commands = createSidecarCommands(async (argv) => { asked.push(argv); return {}; });
+  await commands.photoFiles(["a", "a", null, "b"]);
+  assert.deepEqual(await commands.photoFiles([]), {});
+  await commands.deleteImageAssets(["a", "b"]);
+  await commands.deleteImageAssets(["a"], { onlyRejected: true, files: { a: ["/a.jpg", "/a.dng"] } });
+  await commands.removeMissing(["a", "b"]);
+  assert.deepEqual(asked, [
+    ["photo-files", "--asset-id", "a", "--asset-id", "b"],
+    ["delete-image-assets", "--asset-id", "a", "--asset-id", "b"],
+    ["delete-image-assets", "--asset-id", "a", "--only-rejected", "--files", '{"a":["/a.jpg","/a.dng"]}'],
+    ["remove-missing-assets", "--asset-id", "a", "--asset-id", "b"],
+  ]);
+});
+
 test("the originals of the cards in view are asked about once each, at most 500, and not at all for none", async () => {
   const asked = [];
   const commands = createSidecarCommands(async (argv) => { asked.push(argv); return { a: { state: "present" } }; });

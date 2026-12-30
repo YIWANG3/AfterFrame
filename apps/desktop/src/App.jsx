@@ -1449,6 +1449,7 @@ export default function App() {
     const contents = (await Promise.resolve(api.collectionContents(rootIds)).catch(() => null)) || { total: 0, shared: 0, photos: [] };
     const own = contents.photos || [];
     const many = roots.length > 1;
+    const catalogPath = workspace.info?.catalogPath;
     const title = many ? tNav("folders.deleteConfirmTitleMany", { count: roots.length }) : tNav("folders.deleteConfirmTitleOne", { name: roots[0].name });
     const cancelLabel = tNav("folders.deleteCancel");
     let choice = "folder";
@@ -1480,26 +1481,30 @@ export default function App() {
       if (!approved) return false;
     }
     try {
-      const assetIds = own.map((photo) => photo.asset_id);
       let failed = 0;
       let permanentFailed = 0;
       let summary = null;
-      if (choice === "library") await workspaceRef.current.deleteImageAssets(assetIds);
+      if (choice === "library") {
+        // Photos that changed while the question was open stay, and the folder with them.
+        const { kept } = await workspaceRef.current.deleteImageAssets(own, { catalogPath });
+        if (kept) return false;
+      }
       if (choice === "trash") {
-        const result = await workspaceRef.current.deleteImageAssetsFromDisk(assetIds, own.map((photo) => photo.path).filter(Boolean));
+        const result = await workspaceRef.current.deleteImageAssetsFromDisk(own, { catalogPath });
         failed = result?.failed?.length || 0;
         permanentFailed = result?.permanentFailed || 0;
-        summary = diskDeleteSummary(result, assetIds.length);
-        // Photos on an offline drive or a cancelled permanent-delete stayed:
-        // keep the folder that holds them too.
-        if (result?.offline?.length || result?.cancelled) {
+        summary = diskDeleteSummary(result, own.length);
+        // Photos on an offline drive, a cancelled permanent-delete, or ones
+        // that changed while the question was open stayed: keep the folder
+        // that holds them too.
+        if (result?.offline?.length || result?.cancelled || result?.changed?.length) {
           if (failed) pushToast({ title: t(permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: failed }), tone: "error", ttl: 5000 });
           return false;
         }
       }
       for (const id of rootIds) await workspaceRef.current.deleteCollection(id);
       if (failed) pushToast({ title: t(permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: failed }), tone: "error", ttl: 5000 });
-      else if (choice === "library") pushToast({ title: tNav("folders.deletedFromLibrary", { count: assetIds.length }), ttl: 4000 });
+      else if (choice === "library") pushToast({ title: tNav("folders.deletedFromLibrary", { count: own.length }), ttl: 4000 });
       else if (choice === "trash") pushToast({ title: tNav(DELETED_FOLDER_TOAST[summary.kind], { count: summary.count, permanent: summary.permanent }), ttl: 4000 });
       return true;
     } catch (error) {

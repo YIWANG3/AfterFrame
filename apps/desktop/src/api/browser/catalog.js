@@ -2,7 +2,7 @@
 // locating, facet options, and the writes to one photo (rating, flag,
 // description, delete).
 
-import { nameMeaning, stemOf } from "../../../shared/fileNames.mjs";
+import { isNameOf, narrow, nameMeaning, stemOf } from "../../../shared/fileNames.mjs";
 import { familyOf, formatLabel } from "../../../shared/formats.mjs";
 import { loadSampleLibrary } from "./samples";
 import { assets, collections, folderAssetIds, newAssetId, showDescription } from "./state";
@@ -24,10 +24,15 @@ function withMarks(text) {
     (name) => (/^["“]/.test(name) || stemOf(name) === null ? name : `"${name}"`));
 }
 
+// ＤＳＣ０１４４２ is DSC01442, as an input method for Chinese may write it. But
+// a file that is there as it is written is that one.
+const narrowed = (text) => text.replace(PIECE, (piece, straight, curly) => (
+  straight || curly || (stemOf(piece) !== null && assets.some(({ stem }) => isNameOf(piece, stem))) ? piece : narrow(piece)));
+
 // The names in a list. Numbers of three digits or more, or files' names, and
 // nothing else make one ("2024 2025" is two years).
 function readList(text) {
-  const pieces = [...text.matchAll(PIECE)].map(([piece, straight, curly]) => (straight ?? curly ?? piece.normalize("NFKC")).trim()).filter(Boolean);
+  const pieces = [...text.matchAll(PIECE)].map(([piece, straight, curly]) => (straight ?? curly ?? (stemOf(piece) === null ? piece.normalize("NFKC") : piece)).trim()).filter(Boolean);
   const names = pieces.filter((piece) => stemOf(piece) !== null || (/\d/.test(piece) && piece.length > 2));
   const keywords = [...new Map(names.map((name) => [nameMeaning(name), name])).values()].slice(0, 500);
   const isName = (piece) => stemOf(piece) !== null || /^[\w-]*\d{3}[\w-]*$/.test(piece);
@@ -194,7 +199,7 @@ export const catalogMethods = {
   // words, unless it is a list and nothing else, or called one. Each name is
   // looked up as the sidecar does (50 is its FIND_MATCH_LIMIT).
   find: async ({ text = "", place = {}, asList = false, ignore = [] } = {}) => {
-    const words = withMarks(text);
+    const words = withMarks(narrowed(withMarks(text)));
     const { keywords: written, isList } = readList(words);
     // Taken off the list by the user; what is left is one still.
     const keywords = written.filter((name) => !ignore.includes(`name:${name}`));
@@ -278,8 +283,11 @@ export const catalogMethods = {
     for (const a of assets) if (ids.has(a.asset_id)) { a.app_flag = value; updated += 1; }
     return { ok: true, flag, updated };
   },
-  deleteImageAssets: async (assetIds) => {
-    const ids = idSet(assetIds);
+  deleteImageAssets: async ({ assetIds, only }) => {
+    const there = assets.filter((asset) => assetIds.includes(asset.asset_id));
+    const removed = there.filter((asset) => only !== "rejected" || asset.app_flag === -1);
+    const ids = idSet(removed.map((asset) => asset.asset_id));
+    const kept = there.map((asset) => asset.asset_id).filter((id) => !ids.has(id));
     for (let i = assets.length - 1; i >= 0; i--) {
       if (ids.has(assets[i].asset_id)) {
         for (const u of assets[i]._objectUrls || []) URL.revokeObjectURL(u);
@@ -290,7 +298,7 @@ export const catalogMethods = {
     for (const row of collections) {
       row.asset_ids = row.asset_ids.filter((id) => !ids.has(id));
     }
-    return { removed: ids.size };
+    return { removed: removed.map(({ asset_id }) => ({ asset_id })), kept };
   },
   copyText: (text) => navigator.clipboard?.writeText?.(String(text ?? "")),
 };

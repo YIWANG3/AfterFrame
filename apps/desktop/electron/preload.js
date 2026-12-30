@@ -125,12 +125,6 @@ contextBridge.exposeInMainWorld("mediaWorkspace", {
   // Two fingers on a Mac's trackpad (electron/trackpad.js): (phase, natural).
   onTrackpad: (cb) => { const h = (_e, phase, natural) => cb(phase, natural); ipcRenderer.on("app:trackpad", h); return () => ipcRenderer.removeListener("app:trackpad", h); },
   onFullscreen: (cb) => { const h = (_e, flag) => cb(!!flag); ipcRenderer.on("window:fullscreen", h); return () => ipcRenderer.removeListener("window:fullscreen", h); },
-  deleteImageAssetsFromDisk: (assetIds, paths, options) => ipcRenderer.invoke("workspace:delete-image-assets-from-disk", {
-    assetIds,
-    paths,
-    permanent: Boolean(options?.permanent),
-    files: options?.files || null,
-  }),
   onMenuAction: (callback) => {
     const listener = (_event, action) => callback(action);
     ipcRenderer.on("workspace:menu-action", listener);

@@ -634,6 +634,7 @@ class LibraryTests(unittest.TestCase):
                            None, {}, 1, "", {"photos": [tower]}, {"photos": None, "strong": 1}, {"photos": [tower] * 20, "strong": 20}, {"photos": [tower], "strong": 4},
                            {"photos": [tower], "strong": True}, {"photos": [tower], "strong": -1}, {"photos": [None], "strong": 1}, {"photos": [9999999], "strong": 1}, {"photos": [-2], "strong": 1})),
                        {"text": {"fog": [cat, cat], "sea": []}}, {"text": {"fog": [True], "sea": []}},
+                       *({"words": {"night": nothing}} for nothing in (None, 1, {}, answer, [9999999], [-2], [None], [True], [tower, tower])),
                        {"text": {"fog": None, "sea": []}}):
             for versions in ([run["versions"][0], {**run["versions"][1], **broken}], [{**version, **broken} for version in run["versions"]]):
                 with self.subTest(broken, both=versions[0] != run["versions"][0]), self.assertRaisesRegex(Incomplete, "请重跑"):

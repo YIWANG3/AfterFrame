@@ -49,6 +49,7 @@ const BACKGROUND_COMMANDS = new Set([
   "refresh-overwritten",
   // Every original statted: Verify Files, folder Sync, the Missing view's check.
   "verify-assets",
+  "remove-missing-assets",
   // Searching folders on disk for moved originals.
   "locate-folder",
   "relink-from-folder",

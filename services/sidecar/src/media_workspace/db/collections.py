@@ -18,7 +18,7 @@ from uuid import uuid4
 
 from .browse import count_image_assets
 from .collection_scope import scope_collection_ids, subtree_ids
-from .raw_pairs import hidden_raw_ids
+from .raw_pairs import MERGED_RAW_ID_SQL, hidden_raw_ids
 from .smart_rules import normalize_rules, parse_rules
 
 
@@ -528,7 +528,8 @@ def collection_contents(connection: sqlite3.Connection, collection_ids: list[str
     """What deleting these folders would leave without a folder: the photos
     in them and in the folders under them, apart from those some other folder
     also holds. Deleting a folder can take its photos out of the library, or
-    off the disk; a photo filed elsewhere too is not this folder's to take."""
+    off the disk; a photo filed elsewhere too is not this folder's to take.
+    A merged RAW+JPG pair is one photo, with both its files."""
     doomed: list[str] = []
     for collection_id in collection_ids:
         for folder_id in subtree_ids(connection, collection_id):
@@ -540,6 +541,7 @@ def collection_contents(connection: sqlite3.Connection, collection_ids: list[str
     rows = connection.execute(
         f"""
         SELECT assets.asset_id, registry.image_path,
+               (SELECT pair.canonical_path FROM assets AS pair WHERE pair.asset_id = {MERGED_RAW_ID_SQL}) AS pair_raw_path,
                EXISTS (
                    SELECT 1 FROM collection_items other
                    JOIN collections c ON c.collection_id = other.collection_id
@@ -553,7 +555,7 @@ def collection_contents(connection: sqlite3.Connection, collection_ids: list[str
         """,
         [*doomed, *doomed],
     ).fetchall()
-    photos = [{"asset_id": row["asset_id"], "path": row["image_path"]} for row in rows if not row["elsewhere"]]
+    photos = [{key: row[key] for key in ("asset_id", "image_path", "pair_raw_path")} for row in rows if not row["elsewhere"]]
     return {"folders": len(doomed), "total": len(rows), "shared": len(rows) - len(photos), "photos": photos}
 
 

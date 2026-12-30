@@ -81,16 +81,17 @@ def _kind(category: str) -> str:
     return "visual" if category in VISUAL_KEYS else "box" if category in BOX_KEYS else "hand" if category == "hand" else "text"
 
 
-def _is_answer(answer: object, photos: int) -> bool:
+def _is_answer(answer: object, photos: int, words: bool = False) -> bool:
     """One that _score() can tell what to make of: of so many photos, each of
     them once. -1 is one that nobody knows (worker.py), as often as it comes.
-    A question that failed has an answer too: it says so."""
+    A question that failed has an answer too: it says so. By words alone
+    (`words`) it is the photos and nothing else."""
     found = answer
     if isinstance(answer, dict):
         if "error" in answer:
             return True
         found, strong = answer.get("photos"), answer.get("strong")
-        if not isinstance(found, list) or type(strong) is not int or not 0 <= strong <= len(found):
+        if words or not isinstance(found, list) or type(strong) is not int or not 0 <= strong <= len(found):
             return False
     if not isinstance(found, list) or not all(type(photo) is int and -1 <= photo < photos for photo in found):
         return False
@@ -101,14 +102,16 @@ def _is_answer(answer: object, photos: int) -> bool:
 def _check(run: dict) -> None:
     """Every version answered every question. (Where the pictures were not
     searched there are no questions of them.) By words alone (`words`) one may
-    have failed to answer; only_seen() knows what to make of that."""
+    not have been asked, or have failed to answer: only_seen() knows what to
+    make of that. But what it did answer are photos."""
     versions = run["versions"]
     asked: dict[str, set[str]] = defaultdict(set)
     for question in run["questions"]:
         asked[_kind(question["category"])].add(question["text"])
     kinds = ("text", "hand", "visual", "box")
     if not versions or not all(isinstance(version.get(kind), dict) for version in versions for kind in (*kinds, "words")) or any(
-            version[kind].keys() != asked[kind] or not all(_is_answer(answer, len(run["photos"])) for answer in version[kind].values()) for kind in kinds for version in versions):
+            version[kind].keys() != asked[kind] or not all(_is_answer(answer, len(run["photos"])) for answer in version[kind].values()) for kind in kinds for version in versions) or not all(
+            _is_answer(answer, len(run["photos"]), words=True) for version in versions for answer in version["words"].values()):
         raise Incomplete(f"{run['made']} 的记录不完整，算不了分。请重跑 npm run eval:search。")
 
 

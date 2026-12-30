@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from media_workspace import find as finder
-from media_workspace.db import connect, init_db, list_image_assets
+from media_workspace.db import connect, init_db, list_image_assets, raw_pairs
 from media_workspace.db.browse import FIND_MATCH_LIMIT, Found, count_image_assets, find_by_keywords
 from media_workspace.db.collections import add_collection_items, create_collection, list_collections
 from media_workspace.db.file_names import photos_named
@@ -344,6 +344,60 @@ class OneRule(Library):
         for text, photos in (("/card/A.jpg和file:///card/B.jpg", {a, b}), ("file:///card/A.jpg和file:///card/B.jpg", {a, b}), ("/card/A.jpg以及//nas/card/C.jpg", {a, shared}),
                              ("/card/A.jpg和\\\\nas\\card\\C.jpg", {a, shared}), ("/card/A.jpg和D:\\card\\D.jpg", {a, drive}), ("/card/A.jpg和file:///D:/card/D.jpg", {a, drive})):
             self.assertEqual(self.shown(self.find(text)), photos, text)
+
+    def test_a_raw_that_is_merged_into_its_photo_is_found_by_its_path(self) -> None:
+        """Nobody chose it as the RAW an export was made from: the camera wrote both."""
+        photo = self.photo("/card/A/DSC_0001.JPG")
+        self.file("pair", "/card/A/DSC_0001.CR3", "raw")
+        self.db.execute("INSERT INTO image_lookup_registry (image_path, image_asset_id, match_status, resolver_version) VALUES ('/card/A/DSC_0001.CR3', 'pair', 'unmatched', 't')")
+        self.db.execute("INSERT INTO raw_pairs (image_asset_id, raw_asset_id) VALUES (?, 'pair')", (photo,))
+        backup = self.photo("/backup/card/A/DSC_0001.CR3")
+        path = "/card/A/DSC_0001.CR3"
+        for text in (path, f'"{path}"'):
+            self.assertEqual(self.shown(self.find(text)), {photo}, text)
+        two = self.find(f"{path} /card/A/DSC_0001.JPG")
+        self.assertEqual((self.shown(two), set(self.counts(two).values())), ({photo}, {1}))
+        self.assertEqual([entry["count"] for entry in find_by_keywords(self.db, [path, "/backup" + path])["keywords"]], [1, 1])
+        raw_pairs.set_mode(self.db, "separate")
+        self.assertEqual(self.shown(self.find(path)), {"pair"})
+        self.assertEqual(self.shown(self.find("DSC_0001.CR3")), {photo, "pair", backup})
+
+    def test_a_name_goes_on_to_its_end(self) -> None:
+        """IMG_1723.jpg-export.jpg isn't there, and is not IMG_1723.jpg and another."""
+        photo, tail = self.photo("/card/IMG_1723.jpg"), self.photo("/else/-export.jpg")
+        other = self.photo("/card/IMG_1746.jpg")
+        for name in ("IMG_1723.jpg-export.jpg", "IMG_1723.jpg副本.jpg", "IMG_1723.jpg(1)-a.jpg", "IMG_1723.jpg_2.jpg"):
+            for text in (f"/card/{name}", f'"/card/{name}"', f"file:///card/{name}", name):
+                with self.subTest(text):
+                    self.assertEqual(self.shown(self.find(text)), set())
+            self.assertEqual(self.shown(self.find(f"/card/{name} /card/IMG_1746.jpg")), {other}, name)
+        for text in ("/card/IMG_1723.jpg和/card/IMG_1746.jpg", "/card/IMG_1723.jpg、IMG_1746.jpg", "IMG_1723.jpg和IMG_1746.jpg", "IMG_1723.jpg+IMG_1746.jpg",
+                     "/card/IMG_1723.jpg这张和IMG_1746.jpg", "IMG_1723.jpg/IMG_1746.jpg"):
+            self.assertEqual(self.shown(self.find(text)), {photo, other}, text)
+        there = self.photo("/card/IMG_1723.jpg-export.jpg")
+        self.assertEqual(self.shown(self.find("/card/IMG_1723.jpg-export.jpg")), {there})
+        self.assertNotIn(tail, self.shown(self.find("IMG_1723.jpg-export.jpg IMG_1746.jpg")))
+
+    def test_a_name_in_wide_letters_is_the_file_that_is_called_so(self) -> None:
+        """An input method for Chinese writes １７２３ for 1723. But where there
+        is a file called that, it is the one that is meant."""
+        wide, narrow, other = self.photo("/card/DSC_１７２３.jpg"), self.photo("/card/DSC_1723.jpg"), self.photo("/card/IMG_1746.jpg")
+        for name in ("/card/DSC_１７２３.jpg", "DSC_１７２３.jpg", "card/DSC_１７２３.jpg"):
+            for text in (name, f'"{name}"'):
+                with self.subTest(text):
+                    self.assertEqual(self.shown(self.find(text)), {wide})
+                    self.assertEqual(self.shown(self.find(f"{text} IMG_1746.jpg")), {wide, other})
+        self.assertEqual(self.shown(self.find("/card/DSC_1723.jpg")), {narrow})
+        for text in ("/card/ＤＳＣ_1723.jpg", "ＤＳＣ_1723.jpg"):
+            self.assertEqual(self.shown(self.find(text)), {narrow}, text)
+        self.assertEqual(self.shown(self.find("IMG_1746.jpg还有ＤＳＣ_1723.jpg")), {narrow, other})
+        # A number is the same number however it is written.
+        for text in ("1723 1746", "１７２３ １７４６"):
+            found = self.find(text)
+            self.assertEqual((self.shown(found), sorted(self.counts(found).values())), ({wide, narrow, other}, [1, 2]), text)
+        folder = self.photo("/Volumes/ＣＡＲＤ/100/IMG_9.jpg")
+        for text in ("/Volumes/ＣＡＲＤ/100/IMG_9.jpg", "/Volumes/ＣＡＲＤ/100/", "/Volumes/CARD/100/", "ＣＡＲＤ/100/IMG_9.jpg"):
+            self.assertEqual(self.shown(self.find(text)), {folder}, text)
 
 
 if __name__ == "__main__":

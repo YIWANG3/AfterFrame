@@ -13,7 +13,7 @@ const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { launchApp, closeApp, byImagePath, importThroughToolbar, galleryCards, showFacet } = require("./helpers/app");
+const { launchApp, closeApp, byImagePath, importAndWait, importThroughToolbar, galleryCards, showFacet } = require("./helpers/app");
 const { writeUniqueJpeg } = require("./helpers/images");
 
 test.describe("the Missing view's Remove", () => {
@@ -92,7 +92,7 @@ test.describe("the Missing view's Remove", () => {
 
   test("Remove All: when every file is back there is nothing to confirm and nothing goes", async () => {
     await bar().getByRole("button", { name: "Remove All from Library…" }).click();
-    await expect(w().getByText("Its file is back on disk: nothing to remove")).toBeVisible({ timeout: 15_000 });
+    await expect(w().getByText("Its file is on disk: nothing to remove")).toBeVisible({ timeout: 15_000 });
     await expect(w().getByRole("button", { name: "Remove", exact: true })).toHaveCount(0);
     await expect(galleryCards(w())).toHaveCount(0, { timeout: 15_000 });
     const b = await rowById(ids.b);
@@ -107,13 +107,37 @@ test.describe("the Missing view's Remove", () => {
     await missingChip().click();
     await expectShowing(["b"]);
     await expect(checking()).toHaveCount(0, { timeout: 15_000 });
-    await expect(w().getByText("Its file is back on disk: nothing to remove")).toHaveCount(0, { timeout: 15_000 });
+    await expect(w().getByText("Its file is on disk: nothing to remove")).toHaveCount(0, { timeout: 15_000 });
 
     await bar().getByRole("button", { name: "Remove All from Library…" }).click();
     await expect(w().getByText("Remove this missing photo from the library?")).toBeVisible({ timeout: 15_000 });
     fs.renameSync(`${files.b}.away`, files.b);
     await w().getByRole("button", { name: "Remove", exact: true }).click();
-    await expect(w().getByText("Its file is back on disk: nothing to remove")).toBeVisible({ timeout: 15_000 });
+    await expect(w().getByText("Its file is on disk: nothing to remove")).toBeVisible({ timeout: 15_000 });
     expect(await rowById(ids.b)).toMatchObject({ exists_on_disk: true });
+  });
+
+  // One photo, two files: with its JPG gone it is in the view, and it is not
+  // gone while its RAW is there.
+  test("a pair whose RAW is on disk is kept", async () => {
+    const [jpg, raw] = ["JPG", "dng"].map((type) => path.join(shoot, `DSC_0001.${type}`));
+    for (const file of [jpg, raw]) fs.copyFileSync(path.join(__dirname, "fixtures", "raw", `luna-morning${path.extname(file).toLowerCase()}`), file);
+    expect((await importAndWait(ctx.mcpPort, { image_dirs: [shoot] })).status).toBe("succeeded");
+    const pair = await w().evaluate((file) => window.mediaWorkspace.browseImages({ status: "all", limit: 1000 })
+      .then((rows) => rows.find((row) => row.image_path === file)), jpg);
+    expect(pair.pair_raw_path).toBe(raw);
+    ids.pair = pair.asset_id;
+    fs.rmSync(jpg);
+    for (const pressed of ["false", "true"]) {
+      await missingChip().click();
+      await expect(missingChip()).toHaveAttribute("aria-pressed", pressed);
+    }
+    await expectShowing(["pair"]);
+    await expect(checking()).toHaveCount(0, { timeout: 15_000 });
+    await expect(w().getByText("Its file is on disk: nothing to remove")).toHaveCount(0, { timeout: 15_000 });
+
+    await bar().getByRole("button", { name: "Remove All from Library…" }).click();
+    await expect(w().getByText("Its file is on disk: nothing to remove")).toBeVisible({ timeout: 15_000 });
+    expect(await rowById(ids.pair)).toMatchObject({ pair_raw_path: raw });
   });
 });

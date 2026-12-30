@@ -655,15 +655,17 @@ def match_names(connection: sqlite3.Connection, source: str, params: Sequence[ob
     names = list(once.values())[:FIND_KEYWORD_LIMIT]
     named, given = file_names.photos_named(names)
     rows = connection.execute(f"""
-        SELECT assets.asset_id, assets.stem, assets.canonical_path, registry.image_path,
-               raw_file.stem AS raw_stem, raw_file.canonical_path AS raw_path
+        SELECT assets.asset_id, assets.stem, assets.canonical_path AS path, registry.image_path,
+               raw_file.stem AS raw_stem, raw_file.canonical_path AS raw_path,
+               pair_file.stem AS pair_stem, pair_file.canonical_path AS pair_path
         FROM (SELECT assets.asset_id, registry.image_path, registry.raw_asset_id {source} AND assets.asset_id IN ({named})) AS registry
         JOIN assets ON assets.asset_id = registry.asset_id
         LEFT JOIN assets AS raw_file ON raw_file.asset_id = registry.raw_asset_id
+        LEFT JOIN assets AS pair_file ON pair_file.asset_id = {MERGED_RAW_ID_SQL}
         ORDER BY assets.stem, assets.asset_id""", [*params, *given])
     found = file_names.by_name(connection, names, (
         ({"asset_id": row["asset_id"], "file_name": os.path.basename(row["image_path"] or "") or row["stem"]},
-         [(row["stem"] or "", row["canonical_path"] or ""), (row["raw_stem"] or "", row["raw_path"] or "")]) for row in rows))
+         [(row[f"{of}stem"], row[f"{of}path"]) for of in ("", "raw_", "pair_") if row[f"{of}stem"]]) for row in rows))
     return {"limit": FIND_MATCH_LIMIT, "keywords": [
         {"keyword": name, "count": len(photos), "matches": photos[:FIND_MATCH_LIMIT]} for name, photos in zip(names, found, strict=True)]}
 

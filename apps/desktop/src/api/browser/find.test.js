@@ -59,6 +59,15 @@ describe("the search box in the browser", () => {
     expect(await shown("CAFÉ")).toEqual(["CAFÉ 1723", "café 1723"]);
   });
 
+  it("takes wide letters for narrow ones, but not in the name of a file that is there", async () => {
+    assets.splice(0, assets.length, ...["DSC_1723", "ＤＳＣ_1723", "IMG_1746", "ＩＭＧ １７５４"].map((stem) => photo(stem)));
+    for (const [text, stems] of [
+      ["１７２３ １７４６", ["DSC_1723", "IMG_1746", "ＤＳＣ_1723"]], ["1723 1754", ["DSC_1723", "ＤＳＣ_1723", "ＩＭＧ １７５４"]], ["ＩＭＧ_1746.jpg", ["IMG_1746"]],
+      ["DSC_1723.jpg", ["DSC_1723"]], ["ＤＳＣ_1723.jpg", ["ＤＳＣ_1723"]], ["ＤＳＣ_1723.jpg ＩＭＧ_1746.ＪＰＧ", ["IMG_1746", "ＤＳＣ_1723"]], ["DSC_1723.jpg IMG_1746.jpg", ["DSC_1723", "IMG_1746"]],
+      ["ＩＭＧ １７５４.jpg", ["ＩＭＧ １７５４"]], ["ＩＭＧ １７５４.jpg，ＤＳＣ_1723.jpg", ["ＤＳＣ_1723", "ＩＭＧ １７５４"]],
+    ]) expect(await shown(text), text).toEqual([...stems].sort());
+  });
+
   it("finds a photo's place among the ones a folder shows", async () => {
     const folder = await collectionMethods.createCollection("trip");
     await collectionMethods.collectionAddItems(folder.collection_id, assets.map((one) => one.asset_id));

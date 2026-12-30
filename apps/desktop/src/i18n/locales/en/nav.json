@@ -85,8 +85,8 @@
     "inUse_other": "{{count}} are already in the library as other items",
     "failed": "Couldn't relink",
     "removeFailed": "Couldn't remove",
-    "allBack_one": "Its file is back on disk: nothing to remove",
-    "allBack_other": "Their files are back on disk: nothing to remove",
+    "allBack_one": "Its file is on disk: nothing to remove",
+    "allBack_other": "Their files are on disk: nothing to remove",
     "unsure_one": "{{count}} photo left alone: its drive isn’t connected or didn’t answer",
     "unsure_other": "{{count}} photos left alone: their drive isn’t connected or didn’t answer"
   },

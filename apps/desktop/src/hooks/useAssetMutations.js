@@ -16,7 +16,8 @@
 //   refreshSummarySoon()            the sidebar counts (Rated)
 //   bumpCatalogRevision()           the map's point cache
 //   readsBegun(), photosWritten(ids, since)   a write that a read may have missed
-//   selectedAssetIdRef, setSelectedAssetId, setBrowserOffset, takeOut(call), photosDropped(since)   the deletes
+//   selectedAssetIdRef, setSelectedAssetId, setBrowserOffset, takeOut(call), photosDropped(since),
+//   missingChecked()                the deletes, and what follows a check of the disk
 
 import { useRef } from "react";
 import api from "../api";
@@ -47,7 +48,6 @@ export default function useAssetMutations(bridgeRef) {
     if (!targetIds.length) return false;
     const previous = snapshotFields([...bridge.itemsRef.current, bridge.detailRef.current], new Set(targetIds), read);
     const writes = writesRef.current;
-    const alone = writes.out === 0;
     const turn = ++writes.begun;
     writes.out += 1;
     for (const id of targetIds) writes.last.set(`${kind} ${id}`, turn);
@@ -66,12 +66,11 @@ export default function useAssetMutations(bridgeRef) {
     } catch (error) {
       apply(rollbackPatch(previous));
       written(false);
-      // With another beside it, what was there before may be that one's, which
-      // may have failed too: only the library knows.
-      if (!alone || turn !== writes.begun) {
-        void bridge.refreshBrowse(targetIds);
-        bridge.refreshShownDetail();
-      }
+      // What was there before is of when it was written: another write may have
+      // failed beside it, and one from elsewhere, or a read of it, come in
+      // since. Only the library knows.
+      void bridge.refreshBrowse(targetIds);
+      bridge.refreshShownDetail();
       bridge.pushToast?.({ title: bridge.t(failedTitle), message: String(error?.message || error), tone: "error", ttl: 6000 });
       // Handled in full here (rolled back + surfaced); the callers invoke
       // these as `void setAssetRating(...)`, so rethrowing would just produce
@@ -221,16 +220,43 @@ export default function useAssetMutations(bridgeRef) {
     }
   }
 
-  async function deleteImageAssets(assetIds) {
-    const targetIds = uniqueIds(assetIds);
-    if (!targetIds.length) return;
-    const [, since] = await bridgeRef.current.takeOut(() => api.deleteImageAssets(targetIds));
-    forgetDeleted(targetIds, since);
+  // Both deletes take what somebody was asked about: the photos as they were
+  // then ({ asset_id, image_path, pair_raw_path }, a row of the grid, say), and
+  // the library it was asked in (`catalogPath`). `only`: "rejected", or
+  // "missing", if that is why they go. A question can stay open for long; main
+  // looks again as it removes them, and a photo that is another now is kept.
+  const agreedOn = (photos, { catalogPath, only }) => ({
+    assetIds: uniqueIds(photos.map((photo) => photo.asset_id)),
+    files: Object.fromEntries(photos.map((photo) => [photo.asset_id, [photo.image_path, photo.pair_raw_path].filter(Boolean)])),
+    catalogPath, only,
+  });
+
+  // The grid follows, whatever they are now, and it is said that they stay.
+  function keptAsChanged(ids) {
+    if (!ids.length) return;
+    const { t, pushToast, refreshBrowse } = bridgeRef.current;
+    void refreshBrowse(ids);
+    pushToast?.({ title: t("deleteChanged", { count: ids.length }), message: t("deleteChangedMsg"), tone: "error", ttl: 7000 });
+  }
+
+  // → `removed` and `kept`, how many. Of missing ones, `unsure` too: how many
+  // of the kept there is no telling of. (The others have a file again: the
+  // Missing view says so.)
+  async function deleteImageAssets(photos, { catalogPath, only } = {}) {
+    const agreed = agreedOn(photos, { catalogPath, only });
+    if (!agreed.assetIds.length) return { removed: 0, kept: 0, unsure: 0 };
+    const [{ kept, unsure = [] }, since] = await bridgeRef.current.takeOut(() => api.deleteImageAssets(agreed));
+    const staying = new Set(kept);
+    const going = agreed.assetIds.filter((id) => !staying.has(id));
+    forgetDeleted(going, since);
+    if (only !== "missing") keptAsChanged(kept);
+    else if (kept.length) void bridgeRef.current.missingChecked();
+    return { removed: going.length, kept: kept.length, unsure: unsure.length };
   }
 
   // Delete from disk: trash the originals AND drop the catalog records. Main
   // trashes the files first, so no tombstone is written (a trashed file can't
-  // reappear in a watched dir). Paths are resolved by the caller (it has them).
+  // reappear in a watched dir).
   // A photo whose drive isn't connected is left alone, file and record, and
   // so is one whose file the Trash refused (electron/deleteFromDisk.js): when
   // its volume has no Trash (an SMB/NAS share, say), a second confirmation
@@ -239,11 +265,11 @@ export default function useAssetMutations(bridgeRef) {
   //
   // → main's answer, with `permanentPhotos` (how many photos left the catalog
   // deleted for good, for diskDeleteSummary), `permanentFailed` (how many of
-  // `failed` the permanent delete couldn't remove), `cancelled` (the second
-  // confirmation was declined) and `changed` (it wasn't, but `stillMeant`,
-  // asked of those photos after it, says they aren't what was meant any more).
-  async function deleteImageAssetsFromDisk(assetIds, paths, { stillMeant } = {}) {
-    const targetIds = uniqueIds(assetIds);
+  // `failed` the permanent delete couldn't remove) and `cancelled` (the second
+  // confirmation was declined).
+  async function deleteImageAssetsFromDisk(photos, { catalogPath, only } = {}) {
+    const agreed = agreedOn(photos, { catalogPath, only });
+    const targetIds = agreed.assetIds;
     if (!targetIds.length) return null;
     const notifyOffline = (offlineIds) => {
       if (!offlineIds?.length) return;
@@ -257,9 +283,10 @@ export default function useAssetMutations(bridgeRef) {
     };
 
     const { takeOut } = bridgeRef.current;
-    const [first, since] = await takeOut(() => api.deleteImageAssetsFromDisk(targetIds, paths || []));
+    const [first, since] = await takeOut(() => api.deleteImageAssetsFromDisk(agreed));
     forgetDeleted(deletedFromDisk(first, targetIds), since);
     notifyOffline(first?.offline);
+    keptAsChanged(first?.changed || []);
     const counted = { permanentPhotos: 0, permanentFailed: 0, cancelled: false };
 
     const plan = permanentDeletePlan(first?.trashUnsupported);
@@ -277,14 +304,13 @@ export default function useAssetMutations(bridgeRef) {
       cancelLabel: t("cancel"),
       danger: true,
     });
-    const rest = { ...first, ...counted, failed: otherFailed, cancelled: true };
-    if (!approved) return rest;
-    if (stillMeant && !(await stillMeant(plan.assetIds).catch(() => false))) return { ...rest, changed: true };
+    if (!approved) return { ...first, ...counted, failed: otherFailed, cancelled: true };
 
-    const [second, sinceThen] = await takeOut(() => api.deleteImageAssetsFromDisk(plan.assetIds, [], { permanent: true, files: plan.filesByAsset }));
+    const [second, sinceThen] = await takeOut(() => api.deleteImageAssetsFromDisk({ ...agreed, assetIds: plan.assetIds, files: plan.filesByAsset, permanent: true }));
     const permanentIds = deletedFromDisk(second, plan.assetIds);
     forgetDeleted(permanentIds, sinceThen);
     notifyOffline(second?.offline);
+    keptAsChanged(second?.changed || []);
     const secondFailed = second?.failed || [];
     return {
       deleted: [...(first?.deleted || []), ...(second?.deleted || [])],
@@ -292,6 +318,7 @@ export default function useAssetMutations(bridgeRef) {
       permanentlyDeleted: Number(second?.permanentlyDeleted || 0),
       failed: [...otherFailed, ...secondFailed],
       offline: [...(first?.offline || []), ...(second?.offline || [])],
+      changed: [...(first?.changed || []), ...(second?.changed || [])],
       trashUnsupported: [],
       ...counted,
       permanentPhotos: permanentIds.length,

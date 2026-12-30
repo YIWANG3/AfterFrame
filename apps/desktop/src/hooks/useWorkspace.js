@@ -20,6 +20,7 @@ import { isEmptyValue,
   GOES_BY, NO_SEARCH, RELEVANCE, searchFor, foundFor, isAnswered, isSearch, questionKey, questionOf, sortOf,
 } from "./workspaceLogic";
 import { listText, pickedAssetIds } from "../utils/pickList";
+import { closeQuestion } from "../components/confirm";
 
 const PAGE_SIZE = 180;
 // How long the grid waits for a search before it shows the words' photos alone.
@@ -309,6 +310,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     loadCollections, hasSmartCollections,
     loadFacetValues: () => loadFacetValues(),
     refreshSummarySoon,
+    missingChecked: () => missingChanged(),
     bumpCatalogRevision, selectedAssetIdRef, setSelectedAssetId, setBrowserOffset,
   };
 
@@ -909,14 +911,14 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   const missingChecking = missingChecks > 0;
   // A check of the disk found originals gone or back: the counts, the
   // filter's options and a view of missing originals follow.
-  const followMissingCheck = async (result) => {
-    const changed = (result?.newly_missing || 0) + (result?.recovered || 0) + (result?.folded || 0) > 0;
-    if (!changed) return false;
+  const missingChanged = async () => {
     bumpCatalogRevision();
     void api.getSummary().then((next) => next && setSummary(next)).catch(() => {});
     loadFacetValues();
     if (scopeShowsMissingOnly(scopeRef.current)) await refreshBrowse();
-    return true;
+  };
+  const followMissingCheck = async (result) => {
+    if ((result?.newly_missing || 0) + (result?.recovered || 0) + (result?.folded || 0) > 0) await missingChanged();
   };
   const sweepMissingRef = useRef(null);
   sweepMissingRef.current = async () => {
@@ -937,9 +939,10 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // the Missing view's Remove asks before it confirms. The view shows what
   // the last check found, and a file put back since is still in it, so each
   // original is looked for again now, waiting for a slow share; one that is
-  // back leaves the view and is left out. So are the ones there is no telling
-  // of (`unsure`, how many), on a drive that isn't connected or that never
-  // answered: what an earlier check said of them is no reason to remove them.
+  // back leaves the view and is left out. So is one whose RAW is there, a pair
+  // being one photo, and the ones there is no telling of (`unsure`, how many),
+  // on a drive that isn't connected or that never answered: what an earlier
+  // check said of them is no reason to remove them.
   async function stillMissing(assetIds) {
     const ids = [...new Set((assetIds || []).filter(Boolean))];
     if (!ids.length || !api.has("verifyAssets")) return { missing: ids, unsure: 0 };
@@ -948,7 +951,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       const checked = await api.verifyAssets({ assetIds: ids, patient: true });
       await followMissingCheck(checked);
       const missing = new Set(checked.missing_ids);
-      return { missing: ids.filter((id) => missing.has(id)), unsure: checked.offline + checked.unchecked };
+      return { missing: ids.filter((id) => missing.has(id)), unsure: checked.unsure_ids.length };
     } finally {
       setMissingChecks((count) => count - 1);
     }
@@ -1318,7 +1321,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     const rows = [];
     for (let offset = 0; ; offset += 500) {
       const page = await read(rejected ? rejectedFilters(scope.filters) : scope.filters, 500, offset);
-      for (const row of page || []) rows.push({ asset_id: row.asset_id, image_path: row.image_path });
+      for (const row of page || []) rows.push({ asset_id: row.asset_id, image_path: row.image_path, pair_raw_path: row.pair_raw_path });
       if (!page || page.length < 500) break;
     }
     // The ones in the grid are the first of them, all there are once it has
@@ -1337,24 +1340,12 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     return rows;
   }
   const collectRejected = () => collectView({ rejected: true });
-  // Which of these photos are rejected in the library now, wherever they are
-  // shown, and where their files are.
-  async function stillRejected(assetIds) {
-    await writesIn();
-    const rows = [];
-    for (let at = 0; at < assetIds.length; at += 500) {
-      const ids = assetIds.slice(at, at + 500);
-      rows.push(...await api.browseImages({ status: "all", ids, limit: ids.length, offset: 0, filters: { flag: "reject" } }));
-    }
-    return rows.map(({ asset_id, image_path }) => ({ asset_id, image_path }));
-  }
 
-  // The photos a list names, in its order: those it said it found, and the
-  // grid shows.
+  // The photos a list names, in its order: those it says it found when it is
+  // asked, and the grid shows; none if they aren't the same once what is on
+  // its way has landed.
   async function collectListed() {
-    const { view } = settledView();
-    await writesIn();
-    const { list } = settledView(view).scope.found;
+    const { view, scope: { found: { list } } } = settledView();
     const listed = pickedAssetIds(list.keywords, list.limit);
     const shown = new Set((await collectView({ view })).map((row) => row.asset_id));
     if (listed.length !== shown.size || listed.some((id) => !shown.has(id))) throw notWhatIsShown();
@@ -1569,7 +1560,11 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // (the sample library does, to import into it). Switching main again would
   // restart the resident sidecar it has just started: seconds on a slow PC.
   async function switchCatalog(nextCatalogPath, { switched = null } = {}) {
+    // A question that is open is about this one. (So is one that is asked
+    // while main switches.)
+    closeQuestion();
     const importJobId = (switched || await api.switchCatalog(nextCatalogPath ?? null))?.importJobId;
+    closeQuestion();
     const opening = ++latestOpeningRef.current;
     // Facet filters reference catalog-local entities (person groups, tags) —
     // carrying them across catalogs yields empty or nonsense views. The sort
@@ -1896,7 +1891,6 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     removeTagsFromAssets: assetMutations.removeTagsFromAssets,
     locationsChanged: assetMutations.locationsChanged,
     collectRejected,
-    stillRejected,
     collectView,
     collectListed,
   };

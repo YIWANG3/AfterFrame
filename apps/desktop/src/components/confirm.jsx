@@ -13,6 +13,13 @@ import ConfirmDialog from "./ConfirmDialog";
 */
 
 let request = null;
+let dismiss = null;
+
+// The question that is open is put away, as if it was cancelled: what it is
+// about isn't there any more (another library is opened).
+export function closeQuestion() {
+  dismiss?.();
+}
 
 export function confirm(options) {
   if (!request) return Promise.resolve(false);
@@ -45,7 +52,8 @@ export function ConfirmHost() {
         resolveRef.current = resolve;
         setState(options || {});
       });
-    return () => { request = null; };
+    dismiss = () => { if (resolveRef.current) settle(false); };
+    return () => { request = null; dismiss = null; };
   }, []);
 
   return (

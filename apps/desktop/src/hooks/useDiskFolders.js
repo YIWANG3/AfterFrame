@@ -73,7 +73,7 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, bu
     const rows = [];
     for (let offset = 0; ; offset += 500) {
       const page = await api.browseImages({ status: "all", base: folderBase(path, true), limit: 500, offset });
-      for (const row of page || []) rows.push({ asset_id: row.asset_id, image_path: row.image_path });
+      for (const row of page || []) rows.push({ asset_id: row.asset_id, image_path: row.image_path, pair_raw_path: row.pair_raw_path });
       if (!page || page.length < 500) break;
     }
     return rows;
@@ -205,6 +205,7 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, bu
     const chosen = topmost(list || []);
     if (!chosen.length) return;
     const photos = [];
+    const catalogPath = workspaceRef.current.info?.catalogPath;
     try {
       const seen = new Set();
       for (const folder of chosen) {
@@ -233,19 +234,25 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, bu
       danger: true,
     });
     if (!choice) return;
-    const ids = photos.map((photo) => photo.asset_id);
     try {
+      let kept = 0; // they changed while the question was open: the delete said so
       if (choice === "library") {
-        await workspaceRef.current.deleteImageAssets(ids);
-        pushToast?.({ title: t("diskFolders.removed", { count: ids.length }), ttl: 4000 });
+        const result = await workspaceRef.current.deleteImageAssets(photos, { catalogPath });
+        kept = result.kept;
+        if (result.removed) pushToast?.({ title: t("diskFolders.removed", { count: result.removed }), ttl: 4000 });
       } else {
-        const result = await workspaceRef.current.deleteImageAssetsFromDisk(ids, photos.map((photo) => photo.image_path).filter(Boolean));
+        const result = await workspaceRef.current.deleteImageAssetsFromDisk(photos, { catalogPath });
+        kept = result?.changed?.length || 0;
         if (result?.failed?.length) pushToast?.({ title: tApp(result.permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: result.failed.length }), tone: "error", ttl: 5000 });
         // (Photos whose drive isn't connected stayed; the delete said so, #518.)
-        else if (!result?.offline?.length && !result?.cancelled) {
-          const summary = diskDeleteSummary(result, ids.length);
+        else if (!result?.offline?.length && !result?.cancelled && !kept) {
+          const summary = diskDeleteSummary(result, photos.length);
           pushToast?.({ title: t(DELETED_TOAST[summary.kind], { count: summary.count, permanent: summary.permanent }), ttl: 4000 });
         }
+      }
+      if (kept) {
+        await refresh();
+        return;
       }
       // The photos are out either way: only a later import would notice.
       await workspaceRef.current.forgetFolders(chosen.map((folder) => folder.path))

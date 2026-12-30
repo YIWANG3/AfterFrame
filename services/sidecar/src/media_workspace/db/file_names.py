@@ -8,8 +8,10 @@ saved as, and by an agent.
     /CARD/A/IMG_1723.jpg      that file. Where there is none, the ones whose
                               path ends so
 
-A name is of a photo by the photo's own file or its RAW's, with A to Z the
-same in either case (as LIKE has it), and é the same in one piece or two.
+A name is of a photo by the photo's own file or its RAW's, one it was made
+from or is merged with, with A to Z the same in either case (as LIKE has it),
+and é the same in one piece or two. A part, or a folder, is the same in wide
+letters and digits too, １７２３; all of a name is as it is written.
 """
 from __future__ import annotations
 
@@ -24,6 +26,7 @@ from functools import lru_cache
 from typing import NamedTuple, TypeVar
 
 from ..formats import IMPORTABLE_EXTENSIONS
+from .raw_pairs import MERGED_INTO_SQL
 
 # A place on disk: /Volumes/Photos/2025-11-03, C:\Photos, \\nas\photos.
 ON_DISK = re.compile(r"//?[^/]+/|[A-Za-z]:[\\/]|\\\\")
@@ -34,6 +37,18 @@ _SMALL = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 def folded(name: str) -> str:
     """As SQLite's lower() has it, and with its accents in one piece."""
     return name.lower() if name.isascii() else unicodedata.normalize("NFC", name).translate(_SMALL)
+
+
+# ＤＳＣ０１４４２, as an input method for Chinese may write it.
+NARROW = {ord(wide): unicodedata.normalize("NFKC", wide) for wide in map(chr, range(0xFF10, 0xFF5B)) if wide.isalnum()}
+
+
+def _narrow(name: str) -> str:
+    return name.lower() if name.isascii() else folded(name.translate(NARROW))
+
+
+def _place(path: str) -> str:
+    return _narrow(path).replace("\\", "/")
 
 
 def stem_of(name: str) -> str | None:
@@ -59,7 +74,7 @@ def _read(name: str) -> _Name:
     name = folded(name.strip())
     whole = _WHOLE.fullmatch(name)
     if whole is None:
-        return _Name(name)
+        return _Name(_narrow(name))
     if whole["folder"] is None:
         return _Name(whole["stem"], whole=True)
     path = name.replace("\\", "/")
@@ -82,7 +97,8 @@ def register(connection: sqlite3.Connection) -> None:
     and an accent is no "e"), and what isn't be the same."""
     connection.create_function("folded_name", 1, lambda name: name and folded(name), deterministic=True)
     connection.create_function("folded_path", 1, lambda path: path and folded(path).replace("\\", "/"), deterministic=True)
-    connection.create_function("has_part", 2, lambda name, parts: name and _any_of(parts).search(folded(name)) is not None, deterministic=True)
+    connection.create_function("folder_path", 1, lambda path: path and _place(path), deterministic=True)
+    connection.create_function("has_part", 2, lambda name, parts: name and _any_of(parts).search(_narrow(name)) is not None, deterministic=True)
 
 
 _ONE_OF = "IN (SELECT value FROM json_each(?))"
@@ -90,7 +106,7 @@ _ONE_OF = "IN (SELECT value FROM json_each(?))"
 
 def in_stem(part: str) -> tuple[str, list[object]]:
     """A SELECT of the photos with this in their file's name."""
-    return "SELECT asset_id FROM assets WHERE has_part(stem, ?)", [json.dumps([folded(part)])]
+    return "SELECT asset_id FROM assets WHERE has_part(stem, ?)", [json.dumps([_narrow(part)])]
 
 
 def photos_named(names: Iterable[str]) -> tuple[str, list[object]]:
@@ -114,7 +130,8 @@ def photos_named(names: Iterable[str]) -> tuple[str, list[object]]:
     if not ways:
         return "SELECT asset_id FROM assets WHERE 0", []
     return f"""WITH named AS MATERIALIZED (SELECT asset_id FROM assets AS file WHERE {' OR '.join(ways)})
-        SELECT asset_id FROM named UNION SELECT image_asset_id FROM image_lookup_registry WHERE raw_asset_id IN (SELECT asset_id FROM named)""", params
+        SELECT asset_id FROM named UNION SELECT image_asset_id FROM image_lookup_registry WHERE raw_asset_id IN (SELECT asset_id FROM named)
+        UNION {MERGED_INTO_SQL} (SELECT asset_id FROM named)""", params
 
 
 _Photo = TypeVar("_Photo")
@@ -122,7 +139,7 @@ _Photo = TypeVar("_Photo")
 
 def by_name(connection: sqlite3.Connection, names: Sequence[str], photos: Iterable[tuple[_Photo, Iterable[tuple[str, str]]]]) -> list[list[_Photo]]:
     """Which of these photos (photos_named) each of the names is of. A photo
-    comes with the stem and the path of its file, and of its RAW's."""
+    comes with the stem and the path of its file, and of its RAWs'."""
     found: list[list[_Photo]] = [[] for _ in names]
     whole: dict[str, list[int]] = defaultdict(list)
     paths: dict[str, list[tuple[str, int]]] = defaultdict(list)
@@ -141,13 +158,13 @@ def by_name(connection: sqlite3.Connection, names: Sequence[str], photos: Iterab
     for photo, files in photos:
         hits: set[int] = set()
         for stem, path in files:
-            stem = folded(stem)
+            part, stem = _narrow(stem), folded(stem)
             hits.update(whole.get(stem, ()))
             if stem in paths:
                 path = folded(path).replace("\\", "/")
                 hits.update(number for text, number in paths[stem] if (path == text if text in known else path.endswith(text)))
-            if any_part and any_part.search(stem):
-                hits.update(number for text, number in parts if text in stem)
+            if any_part and any_part.search(part):
+                hits.update(number for text, number in parts if text in part)
         for number in hits:
             found[number].append(photo)
     return found
@@ -179,4 +196,4 @@ def files_there(connection: sqlite3.Connection, paths: Iterable[str]) -> set[str
 def in_folder(path: str, *, starts: bool = False) -> tuple[str, list[object]]:
     """A SELECT of the photos with this in their path, written with either
     slash: `starts`, at its start."""
-    return f"SELECT asset_id FROM assets WHERE instr(folded_path(canonical_path), ?) {'= 1' if starts else '> 0'}", [folded(path).replace("\\", "/")]
+    return f"SELECT asset_id FROM assets WHERE instr(folder_path(canonical_path), ?) {'= 1' if starts else '> 0'}", [_place(path)]

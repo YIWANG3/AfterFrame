@@ -336,7 +336,7 @@ module.exports = (ctx) => {
         requireCatalog();
         const ids = (args.asset_ids || []).map(String).filter(Boolean);
         if (!ids.length) throw new Error("asset_ids is empty.");
-        const results = await removeFromLibrary({ commands, assetIds: ids, catalogPath: requireCatalog(), trashItem: deps.trashItem });
+        const { removed: results } = await removeFromLibrary({ commands, assetIds: ids, catalogPath: requireCatalog(), trashItem: deps.trashItem });
         for (const id of ids) forgetPreview(id);
         deps.broadcastCatalogChanged?.("assets", { ids });
         return { deleted: results.length, results };

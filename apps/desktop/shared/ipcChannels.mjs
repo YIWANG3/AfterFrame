@@ -14,9 +14,8 @@
 // generates its entries from it, and two tests hold the rest in line:
 //   src/api/apiSurface.test.js     facade / preload / web bridge parity
 //   electron/ipcChannels.test.js   every channel here has exactly one handler
-// Methods that are not a plain invoke (event subscriptions, sendSync values,
-// the one that reshapes its arguments) stay hand-written in preload.js and
-// src/api/index.js.
+// Methods that are not a plain invoke (event subscriptions, sendSync values)
+// stay hand-written in preload.js and src/api/index.js.
 //
 // Web build: src/api/browser/bridge.js implements a subset of these names in
 // the browser; the parity test only asks that it names nothing else.
@@ -147,6 +146,7 @@ export const CORE_IPC_METHODS = [
   ["setCameraName", "app:set-camera-name", 2],
   ["listCameraMakes", "workspace:camera-makes", 0],
   ["deleteImageAssets", "workspace:delete-image-assets", 1],
+  ["deleteImageAssetsFromDisk", "workspace:delete-image-assets-from-disk", 1],
   ["setAssetRating", "workspace:set-asset-rating", 2],
   ["setAssetFlag", "workspace:set-asset-flag", 2],
   ["setAssetDescription", "workspace:set-asset-description", 2],

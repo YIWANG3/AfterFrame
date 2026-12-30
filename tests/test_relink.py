@@ -7,7 +7,7 @@ from pathlib import Path
 
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import connect, init_db, set_catalog_path
-from media_workspace.db.browse import count_image_assets, list_image_assets
+from media_workspace.db.browse import count_image_assets, find_by_keywords, list_image_assets
 from media_workspace.db.maintenance import relink_asset, relink_assets_from_folder, verify_assets
 from media_workspace.reverse_lookup import resolve_image_batch
 
@@ -34,6 +34,27 @@ def _asset_id_for(connection, path: Path) -> str:
 
 
 class RelinkAssetTests(unittest.TestCase):
+    def test_a_photo_is_called_what_its_new_file_is(self) -> None:
+        """Looked for by its new path it was not found, or only a backup of it was."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir).resolve()
+            original, renamed = root / "IMG_1723.jpg", root / "DSC_9988.JPEG"
+            original.write_bytes(TINY_JPEG)
+            backup = root / "backup" / str(renamed.relative_to("/"))
+            backup.parent.mkdir(parents=True)
+            backup.write_bytes(TINY_JPEG + b"another")
+            connection = _catalog(root)
+            self.addCleanup(connection.close)
+            resolve_image_batch(connection, [original, backup], refresh=True)
+            asset_id = _asset_id_for(connection, original)
+            original.rename(renamed)
+            self.assertEqual(relink_asset(connection, asset_id, renamed)["status"], "relinked")
+            row = connection.execute("SELECT stem, normalized_stem, stem_key, extension FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()
+            self.assertEqual(tuple(row), ("DSC_9988", "dsc-9988", "dsc-9988", ".jpeg"))
+            answer = find_by_keywords(connection, [str(renamed), "DSC_9988.jpg", "IMG_1723.jpg"])["keywords"]
+            found = [{match["asset_id"] for match in entry["matches"]} for entry in answer]
+            self.assertEqual(found, [{asset_id}, {asset_id, _asset_id_for(connection, backup)}, set()])
+
     def test_relink_moves_every_path_column_and_keeps_the_id(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
