@@ -259,7 +259,7 @@ describe("opening a catalog the user picks", () => {
 describe("searching", () => {
   let questions; // [{ text, place, ignore, answer, fail }]
   let browses;
-  const EMPTY = { filters: [], conditions: [], ids: [], alike: [], weaker: [], pictures: "used" };
+  const EMPTY = { also: [], filters: [], conditions: [], ids: [], alike: [], weaker: [], pictures: "used" };
   const asked = () => questions.map(({ text }) => text);
   const type = async (text, wait = 250) => { act(() => workspace.setQuery(text)); await settle(wait); };
   const answer = async (index, patch) => { await act(async () => questions.at(index).answer({ words: questions.at(index).text, ...EMPTY, ...patch })); await settle(); };
@@ -339,15 +339,21 @@ describe("searching", () => {
     await compared();
     await answer(2, { ids: ["a", "b"], alike: ["a", "b"], weaker: ["c"] });
     expect(browses.at(-1).search.ids).toEqual(["a", "b", "c"]);
+    // The same photos in the same order, one of them for its words alone now.
+    await compared();
+    await answer(3, { ids: ["a", "b"], alike: ["a"], weaker: ["c"] });
+    expect(browses.at(-1).search).toMatchObject({ ids: ["a", "b", "c"], alike: ["a", "c"] });
+    expect(browses).toHaveLength(before + 2);
     // Failed, it leaves what is there; and words alone have nothing to do with it.
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     await compared();
-    await act(async () => questions[3].fail(new Error("busy")));
+    await act(async () => questions[4].fail(new Error("busy")));
     await settle();
-    expect(browses).toHaveLength(before + 1);
+    expect(browses).toHaveLength(before + 2);
     await type("DSC_1");
-    await answer(4, { pictures: "unused" });
+    await answer(5, { pictures: "unused" });
     await compared();
-    expect(questions).toHaveLength(5);
+    expect(questions).toHaveLength(6);
   });
 
   it("trusts the photos of a question put in other words", async () => {
@@ -388,11 +394,59 @@ describe("searching", () => {
     await type("sea");
     await answer(0, { words: "sea", ids: ["b"], alike: [] });
     browses.length = 0;
+    // The question itself again: which photos are found by their look can
+    // depend on a word (the number of a file) that was not in yet.
     await act(async () => catalogChanged({ scope: "search", reason: "indexed" }));
     await settle();
+    expect(asked()).toEqual(["sea", "sea"]);
+    expect(browses).toEqual([]);
+    await answer(1, { words: "sea", ids: ["b", "a"], alike: ["a"] });
     expect(browses).toHaveLength(1);
-    expect(browses[0].search).toMatchObject({ words: "sea", ids: ["b"], alike: [] });
-    expect(questions).toHaveLength(1);
+    expect(browses[0].search).toMatchObject({ words: "sea", ids: ["b", "a"], alike: ["a"] });
+    // The same answer: the photos that have the words are read again all the same.
+    await act(async () => catalogChanged({ scope: "search", reason: "indexed" }));
+    await settle();
+    await answer(2, { words: "sea", ids: ["b", "a"], alike: ["a"] });
+    expect(browses).toHaveLength(2);
+    expect(browses[1].search).toEqual(browses[0].search);
+  });
+
+  it("keeps no search it could not read: not as a new collection, nor over an old one", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    api.createCollection = vi.fn(async () => ({ collection_id: "s" }));
+    api.updateCollection = vi.fn(async () => ({}));
+    const listed = vi.spyOn(api, "listCollections").mockResolvedValue([{ collection_id: "s", kind: "smart", rules: { status: "all", search: "sea" } }]);
+    const saves = [() => workspace.saveSmartCollection("Sea"), () => workspace.updateSmartCollectionRules("s")];
+    const fail = async (index) => { await act(async () => questions.at(index).fail(new Error("unavailable"))); await settle(); };
+    // The first question failed, and so does the one that saving asks.
+    await type("sea 2025");
+    await fail(0);
+    for (const save of saves) {
+      const before = questions.length;
+      const refused = expect(save()).rejects.toThrow(/searchNotRead/);
+      await settle();
+      expect(questions).toHaveLength(before + 1);
+      await fail(-1);
+      await refused;
+    }
+    // Still waiting for the first one when saving asks, and fails.
+    await type("sea 2024");
+    await settle(1500);
+    const refused = expect(saves[0]()).rejects.toThrow(/searchNotRead/);
+    await settle();
+    await fail(-1);
+    await refused;
+    expect(api.createCollection).not.toHaveBeenCalled();
+    expect(api.updateCollection).not.toHaveBeenCalled();
+    // Tried again when it can be read.
+    let saving;
+    act(() => { saving = workspace.saveSmartCollection("Sea"); });
+    await settle();
+    await answer(-1, { words: "sea", filters: [{ date_from: "2024-01-01" }] });
+    await act(() => saving);
+    expect(api.createCollection).toHaveBeenCalledWith("Sea", "smart", { status: "all", search: "sea", filters: { date_from: "2024-01-01" } });
+    listed.mockRestore();
+    delete api.updateCollection;
   });
 
   it("saves a slow search as what it is read as, not as its text", async () => {

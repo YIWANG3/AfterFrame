@@ -19,6 +19,9 @@ const PICTURES_OFF = {
   empty: "Words only: no photo is indexed for picture search yet. The user can start it in Settings > Photo Analysis.",
 };
 
+// Something else was writing to the catalog all along (find.py `partial`).
+const PARTIAL = "Some photos that were just added or changed could not be looked up yet and may be missing. Search again in a moment.";
+
 module.exports = (ctx) => {
   const { deps, commands, port, requireCatalog, rememberPreview, resolvePreviewPaths, sharp } = ctx;
   return [
@@ -52,7 +55,7 @@ module.exports = (ctx) => {
       inputSchema: {
         type: "object",
         properties: {
-          semantic: { type: "string", maxLength: 512, description: "What a person would type in the app's search box, in Chinese or English: 'sunset over the sea last summer', '东京 雨夜 四星以上'. Dates, stars, RAW, orientation, people, cameras and lenses in it become conditions; the rest is looked up as words and compared with what the photos show (the optional local picture model; `pictures` in the answer says whether it took part). Best first, within your filters and keyword query. Approximate. Ignores sort. Cannot combine with similar_to." },
+          semantic: { type: "string", maxLength: 512, description: "What a person would type in the app's search box, in Chinese or English: 'sunset over the sea last summer', '东京 雨夜 四星以上'. Dates, stars, RAW, orientation, people, cameras and lenses in it become conditions; the rest is looked up as words and compared with what the photos show (the optional local picture model; `pictures` in the answer says whether it took part). Best first, within your filters and keyword query; every match can be paged through. Approximate. Ignores sort. Cannot combine with similar_to." },
           similar_to: { type: "string", description: "An asset id: that photo first, then the ones that look like it, nearest first (the look-alike index; see find_similar). Sort is ignored." },
           query: { type: "string", description: "Whole words, all of which have to match, each in any field; the last may be the start of a word. Double-quote a phrase. A number also matches inside a filename." },
           status: { type: "string", enum: ["all", "matched", "unmatched", "rated", "recent", "missing"], description: "Asset subset; 'recent' = imported in the last 7 days; 'missing' = originals moved or deleted on disk (checks the whole library first). Default all" },
@@ -134,7 +137,6 @@ module.exports = (ctx) => {
         const checkCatalog = () => {
           if (args.semantic !== undefined && requireCatalog() !== catalog) throw new Error("Catalog changed");
         };
-        let base;
         if (args.semantic !== undefined) {
           if (args.similar_to) throw new Error("Choose semantic or similar_to");
           if (typeof args.semantic !== "string" || !args.semantic.trim() || args.semantic.length > 512) {
@@ -161,20 +163,22 @@ module.exports = (ctx) => {
         checkCatalog();
         let read;
         let search = args.query ? String(args.query) : undefined;
+        let base;
+        let sort = args.sort ? String(args.sort) : undefined;
         if (args.semantic !== undefined) {
           // Among the photos the query finds, or the best ones may all be others.
-          const place = { status: args.status || "all", filters };
-          const { ids, words, conditions, filters: understood, pictures } = await commands.find({
-            text: args.semantic, place: search ? { base: { ...place, search } } : place,
-          });
+          if (search) base = { status: "all", search };
+          const found = await commands.find({ text: args.semantic, place: { status: args.status || "all", filters, ...(base ? { base } : {}) } });
           checkCatalog();
-          // Nothing but conditions ("four stars, last year"): what meets them.
-          if (words) base = { visual_ids: ids };
-          else search = { words: search || "", ids: [], filters: understood };
+          // As the app's grid shows it: all of them, the best first. Nothing
+          // but conditions ("four stars, last year") has no best.
+          search = found;
+          if (found.words) sort = "relevance";
+          const notes = [PICTURES_OFF[found.pictures], found.partial && PARTIAL].filter(Boolean);
           read = {
-            approximate: true, pictures,
-            understood: { words, conditions: conditions.map(({ kind, label }) => ({ kind, label })) },
-            ...(PICTURES_OFF[pictures] ? { note: PICTURES_OFF[pictures] } : {}),
+            approximate: true, pictures: found.pictures,
+            understood: { words: found.words, conditions: found.conditions.map(({ kind, label }) => ({ kind, label })) },
+            ...(notes.length ? { note: notes.join(" ") } : {}),
           };
         }
         const matches = await commands.browseImages({
@@ -182,7 +186,7 @@ module.exports = (ctx) => {
           limit: args.limit || 24,
           offset: args.offset || 0,
           search,
-          sort: args.sort ? String(args.sort) : undefined,
+          sort,
           filters,
           ...(base ? { base } : {}),
           similarTo: args.similar_to ? String(args.similar_to) : undefined,

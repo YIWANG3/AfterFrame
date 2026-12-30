@@ -70,6 +70,20 @@ class SearchQueryTests(unittest.TestCase):
                 self.assertEqual((query.words, query.scene, query.places, query.conditions), (f'"{text}"', "", (), ()))
         self.assertEqual(asked("/夜景 2025年").words, "/夜景")
 
+    def test_quotation_marks_keep_only_what_is_between_them(self):
+        for text, words, scene, kinds in (
+            ('"去年夏天"', '"去年夏天"', "去年夏天", []), ("“2025年” 日落", "“2025年” 日落", "2025年 日落", []), ('2025年 四星 "猫"', '"猫"', "猫", ["date", "rating"]),
+            ("去年“红色 灯笼”的照片", "“红色 灯笼”", "红色 灯笼", ["date"]), ('帮我找"old town"和"去年"的照片', '"old town" "去年"', "old town 和 去年", []),
+            ('Mimi "Mimi and me"', '"Mimi and me"', "Mimi and me", ["person"]), ('"东京" 猫', '"东京" 猫', "东京 猫", []),
+            ('五星 "/Volumes/My Disk/2025/"', '"/Volumes/My Disk/2025/"', "", ["rating"]), ('"IMG 1.jpg" 五星', '"IMG 1.jpg"', "", ["rating"]),
+            ('"2025年 四星', '"', '"', ["date", "rating"]),  # one mark is none
+        ):
+            with self.subTest(text):
+                query = asked(text)
+                self.assertEqual((query.words, query.scene, [condition.kind for condition in query.conditions]), (words, scene, kinds))
+        self.assertEqual(asked('去年 "猫"').english, "cat")
+        self.assertEqual(asked("\ue000 猫").words, "猫")
+
     def test_dates_are_calendar_days(self):
         for text, first, last in (
             ("2024年2月的照片", "2024-02-01", "2024-02-29"), ("last month", "2025-12-01", "2025-12-31"), ("昨天", "2025-12-31", "2025-12-31"),
@@ -93,11 +107,12 @@ class SearchQueryTests(unittest.TestCase):
 
     def test_picked_and_rejected(self):
         for text, flag, scene in (("留用的照片", "pick", ""), ("去年留用的猫", "pick", "猫"), ("picked photos of cats", "pick", "cats"), ("my picks", "pick", ""),
-                                  ("排除的照片", "reject", ""), ("rejected photos", "reject", ""), ("无旗标的照片", "none", ""), ("无旗标的猫", "none", "猫"),
+                                  ("排除的照片", "reject", ""), ("已排除的照片", "reject", ""),
+                                  ("已经排除的照片", "reject", ""), ("已经留用的猫", "pick", "猫"), ("rejected photos", "reject", ""), ("无旗标的照片", "none", ""), ("无旗标的猫", "none", "猫"),
                                   ("unflagged photos of cats", "none", "cats"), ("unflagged", "none", "")):
             with self.subTest(text):
                 self.assertEqual((filters(text).get("flag"), asked(text).scene), (flag, scene))
-        for text in ("排除猫的照片", "排除的猫", "留用率", "a handpicked flower", "man picking apples", "rejected"):
+        for text in ("排除猫的照片", "排除的猫", "留用率", "已经排除猫", "a handpicked flower", "man picking apples", "rejected"):
             self.assertNotIn("flag", filters(text), text)
 
     def test_ratings_keep_their_bounds(self):
@@ -115,7 +130,7 @@ class SearchQueryTests(unittest.TestCase):
 
     def test_what_is_ruled_out_stays_text(self):
         for text in ("非RAW照片", "non-RAW photos", "no RAW photos", "photos in 2025 excluding RAW", "photos that weren't taken in 2025",
-                     "没用哈苏拍的雪山", "不到4星的照片", "without a Canon", "不要人的海边", '"去年夏天"', "“2025年” 日落"):
+                     "没用哈苏拍的雪山", "不到4星的照片", "without a Canon", "不要人的海边"):
             with self.subTest(text):
                 self.assertEqual(asked(text).conditions, ())
                 self.assertEqual(asked(text).scene, text)

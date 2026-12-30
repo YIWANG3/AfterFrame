@@ -18,6 +18,7 @@ const { LANES, laneOf } = require("./lanes");
 // and no console window on Windows.
 const UTF8_ENV = { PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" };
 const HIDDEN = { windowsHide: true };
+const FOUND = "--found=";
 
 // The dev sidecar's interpreter. Windows has no python3 of its own: the name
 // resolves to the Microsoft Store stub, so use python there.
@@ -330,7 +331,11 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
     return new Promise((resolve, reject) => {
       const chunks = [];
       const errChunks = [];
-      const { sanitized, secretEnv } = extractSecretEnv(command);
+      // What a search came to has an ID for every photo in it: longer than a
+      // command line may be (32,767 characters on Windows, 1 MB on a Mac).
+      const found = command.find((arg) => String(arg).startsWith(FOUND));
+      const { sanitized, secretEnv } = extractSecretEnv(command.map((arg) => (arg === found ? `${FOUND}-` : arg)));
+      const written = input ?? found?.slice(FOUND.length);
       const { cmd, args, env } = sidecarCommand(sanitized);
       console.log("[sidecar:async]", cmd, args.join(" "));
       const t0 = Date.now();
@@ -356,7 +361,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
         console.error("[sidecar:async] TIMEOUT after", timeoutMs, "ms — killing child");
         killGroup();
         child.kill("SIGKILL");
-        reject(new Error(`sidecar timed out after ${timeoutMs}ms: ${command.join(" ")}`));
+        reject(new Error(`sidecar timed out after ${timeoutMs}ms: ${sanitized.join(" ")}`));
       }, timeoutMs);
 
       child.stdout.on("data", (data) => chunks.push(data));
@@ -379,11 +384,11 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
       });
       // Image bytes never enter argv, logs or a temporary file. A cancelled
       // worker can close its pipe while the parent's write is still pending.
-      if (input != null) {
+      if (written != null) {
         child.stdin.on("error", (err) => {
           if (!signal?.aborted) reject(err);
         });
-        child.stdin.end(input);
+        child.stdin.end(written);
       }
     });
   }

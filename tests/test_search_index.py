@@ -119,6 +119,18 @@ class SearchWordsTest(SearchTestCase):
     def test_a_file_is_found_by_its_whole_name(self) -> None:
         name = Path(self.db.execute("SELECT canonical_path FROM assets WHERE asset_id = 'cat'").fetchone()[0]).name
         self.assertFinds({name: {"cat"}, name.upper(): {"cat"}, f"{name}x": set()})
+        # Not one that has the same letters between other marks, unless there is no such file.
+        self.add_photo("under", "/photos/a/IMG_2025-01-02.jpg", {})
+        self.add_photo("dash", "/photos/a/IMG-2025-01-02.jpg", {})
+        self.add_photo("raw", "/photos/raw/DSC 1.CR3", {})
+        self.db.execute("UPDATE image_lookup_registry SET raw_asset_id = 'raw' WHERE image_asset_id = 'dash'")
+        self.db.commit()
+        search_index.refresh(self.db)
+        self.assertFinds({
+            "IMG_2025-01-02.jpg": {"under"}, "IMG-2025-01-02.JPG": {"dash"}, "IMG 2025.jpg": set(), "IMG.2025-01-02.jpg": {"under", "dash"},
+            "IMG_2025-01-02": {"under", "dash"}, "2025-01-02.jpg": {"under", "dash"}, "IMG%2025-01-02.jpg": {"under", "dash"},
+        })
+        self.assertIn("dash", self.found('"DSC 1.cr3"'))  # its RAW's name
 
     def test_what_is_in_a_folder_is_found_by_its_path(self) -> None:
         self.add_photo("windows", r"D:\Photos\2025_11\snow.jpg", {})
@@ -129,6 +141,37 @@ class SearchWordsTest(SearchTestCase):
             "photos/trips": {"church"}, "/PHOTOS/tri": {"church"}, "/photos/2025 Japan/cat": set(),
             '"/photos/2025 Japan/DSC07153.jpg"': {"tower"}, '"/photos/home Japan/DSC07153.jpg"': set(),
             r"D:\Photos\2025_11": {"windows"}, r"d:\photos\2025_11\snow.jpg": {"windows"}, r"Photos\2025x11": set(),
+            "D:/Photos/2025_11/snow.jpg": {"windows"}, "photos/2025_11": {"windows"}, r"D:\Photos\2025%11": set(), r"D:\Photos\2025-11": set(),
+        })
+
+    def test_what_a_phrase_saved_before_there_was_an_index_finds_now(self):
+        """It was looked up as '%red fox%'. db/migrations.py puts it in
+        quotation marks, which is the nearest there is, and not the same."""
+        captions = {"as it is": "red fox", "part of a word": "infrared fox", "a hyphen": "red-fox", "a plural": "red foxes", "two fields": "red", "far apart": "a fox that is red"}
+        for number, (name, caption) in enumerate(captions.items()):
+            self.add_photo(name, f"/x/{number}.jpg", {})
+            self.db.execute("UPDATE assets SET user_description = ? WHERE asset_id = ?", (caption, name))
+        self.tags("two fields", "fox")
+        self.db.commit()
+        search_index.refresh(self.db)
+        before = {name for name, caption in captions.items() if "red fox" in caption}
+        now = self.found('"red fox"')
+        self.assertEqual((before - now, now - before), ({"part of a word"}, {"a hyphen"}))
+        self.assertEqual(self.found("red fox"), {*now, "two fields", "far apart"})
+
+    def test_a_place_on_disk_is_nothing_but_that(self):
+        """Not the words of a path in a caption, a tag or a sign, and not the
+        same folder further down when it is there from the top."""
+        for asset_id, path in (("one", r"D:\My Photos\Tokyo\img.jpg"), ("two", r"D:\My Other Photos\Tokyo\img.jpg"), ("three", r"D:\My\folder\Photos\Tokyo\img.jpg"),
+                               ("said", "/elsewhere/a.jpg"), ("nas", r"\\nas\portrait\5星\b.jpg"), ("copy", "/Volumes/Old/photos/home/c.jpg"),
+                               ("accent", "/photos/Cafe\u0301/d.jpg")):
+            self.add_photo(asset_id, path, {})
+        self.db.execute("UPDATE assets SET user_description = 'D My Photos Tokyo img jpg nas portrait photos home' WHERE asset_id = 'said'")
+        self.db.commit()
+        search_index.refresh(self.db)
+        self.assertFinds({
+            '"D:\\My Photos\\Tokyo\\img.jpg"': {"one"}, '"D:/My Photos/Tokyo/img.jpg"': {"one"}, '"d:/my photos/"': {"one"},
+            r"\\nas\portrait\5星": {"nas"}, "//nas/portrait/": {"nas"}, "/photos/home/": {"cat"}, "/Old/photos/home/": {"copy"}, "/photos/Café/": {"accent"},
         })
 
     def test_a_word_is_a_word(self) -> None:

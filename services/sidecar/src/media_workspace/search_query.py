@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from functools import cache
 
+from .db.search_index import FILE_NAME, ON_DISK
+
 MAX_LENGTH = 512
 
 # What the box's own search names each of them with.
@@ -168,9 +170,10 @@ _NEGATIVE = re.compile(
 _OPEN_DATE = re.compile(
     r"(?:年|月|日|号|\d)\s*(?:之前|之后|以前|以后|以来|[至到~–—]\s*\d)|(?:年|月|日|号|\d{4})\s*-\s*\d{4}"
     r"|\b(?:before|after|since|until|between)\s+(?:last|this|\d)|\b\d{4}\b.*\b(?:to|through|until|and)\s+\d{4}\b", re.IGNORECASE)
-_QUOTED = re.compile(r'"[^"]+"|“[^”]+”')
-# A place on disk: /Volumes/Photos/2025-11-03, C:\Photos, \\nas\photos.
-_ON_DISK = re.compile(r"/[^/]+/|[A-Za-z]:[\\/]|\\\\")
+# Quotation marks ask for what is between them as it is written: a private
+# character stands for it while the rest is read.
+_QUOTED = re.compile(r'"([^"]+)"|“([^”]+)”')
+_HELD = re.compile("[\ue000-\uf8ff]")
 _RAW = re.compile(r"(?<![a-z0-9])raw(?![a-z0-9])(?:\s*(?:格式|原片|照片|图片|(?:photos?|images?|files?)\b))?", re.IGNORECASE)
 _SHAPES = (
     ("portrait", re.compile(r"竖(?:图|拍|幅|版|构图|屏)的?|\b(?:in\s+)?(?:portrait|vertical)\s+(?:orientation|format|mode)\b|\bvertical\s+(?:photos?|shots?|images?)\b", re.IGNORECASE)),
@@ -178,8 +181,8 @@ _SHAPES = (
 )
 _OF_PHOTOS = r"(?=\s+(?:photos?|images?|pictures?|shots?)\b)"
 _FLAGS = (  # as the filter bar calls them
-    ("pick", re.compile(rf"已?留用(?!率)的?|(?<![\w-])picked{_OF_PHOTOS}|^\s*(?:my\s+)?picks\s*$", re.IGNORECASE)),
-    ("reject", re.compile(rf"已?排除的|(?<![\w-])rejected{_OF_PHOTOS}|^\s*(?:my\s+)?rejects\s*$", re.IGNORECASE)),
+    ("pick", re.compile(rf"(?:已经?)?留用(?!率)的?|(?<![\w-])picked{_OF_PHOTOS}|^\s*(?:my\s+)?picks\s*$", re.IGNORECASE)),
+    ("reject", re.compile(rf"(?:已经?)?排除的|(?<![\w-])rejected{_OF_PHOTOS}|^\s*(?:my\s+)?rejects\s*$", re.IGNORECASE)),
     ("none", re.compile(rf"无旗标的?|(?<![\w-])unflagged(?:{_OF_PHOTOS}|\s*$)", re.IGNORECASE)),
 )
 MAKES = {
@@ -197,8 +200,9 @@ _ASCII_WORD = re.compile(r"[A-Za-z0-9]")
 # Words around what is asked for.
 _REQUEST_EN = re.compile(r"^\s*(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:show\s+me|find|search\s+for|i(?:['’]d\s+like|\s+want)\s+to\s+see)\s+", re.IGNORECASE)
 _REQUEST_ZH = re.compile(
-    r"^\s*(?:能不能|能否|可以)?(?:请|帮我|给我|为我|我想)*(?:"
-    r"(?:查找|搜索|搜一下|找一找|找一下|找出(?=\s|一张|几张|所有|全部|去年|今年|\d)|找)\s*(?:在?(?:我的)?(?:图库|相册)[里中]的?)?|(?<=[请我]))\s*"
+    r"^\s*(?:能不能|能否|可以)?(?:请|帮我|给我|为我|我想要?|我要)*(?:"
+    r"(?:查找|搜索|搜一下|找一找|找一下|找出(?=\s|一张|几张|所有|全部|去年|今年|\d)|找|看一下|看看)\s*(?:在?(?:我的)?(?:图库|相册)[里中]的?)?"
+    r"|(?<=[请我])|(?<=我想要)|(?<=我要))\s*"
     r"(?:(?:所有|全部)(?:的|(?!\s*[人物权制者]))|一张(?!张)|几张)?\s*")
 _PHOTOS_EN = re.compile(r"\b(?:me\s+)?(?:(?:all|some|a|the)\s+)?(?:(?:of\s+)?my\s+)?(?:photos?|images?|pictures?)\b(?:\s+(?:of|from|that|with|in)\b)?|\btaken\b", re.IGNORECASE)
 _PHOTOS_ZH = re.compile(r"拍摄的?|拍的|的?(?:照片|相片|图片)")
@@ -257,7 +261,12 @@ def _read(text: str, names: Vocabulary | None, ignore: frozenset[str], skip: fro
     names = names or Vocabulary()
     today = today or date.today()
     typed = text.strip()
-    left = typed
+    path = _QUOTED.fullmatch(typed)
+    if ON_DISK.match(path[1] or path[2] if path else typed):  # one, spaces and all: nothing in it is a date or to be seen
+        return Query(typed, typed if path or '"' in typed or " " not in typed else f'"{typed}"', "", None, False, (), ())
+    quoted = [match[0] for match in _QUOTED.finditer(typed)]
+    held = iter(range(len(quoted)))
+    left = _QUOTED.sub(lambda _match: f" {chr(0xE000 + next(held))} ", _HELD.sub(" ", typed))
     conditions: list[Condition] = []
     taken: set[str] = set()
 
@@ -268,10 +277,7 @@ def _read(text: str, names: Vocabulary | None, ignore: frozenset[str], skip: fro
             conditions.append(Condition(kind, label, filters))
         left = f"{left[:start]} {left[end:]}"
 
-    # Quotation marks ask for what is between them, letter by letter.
-    # A path is that too, and nothing in it is a date or to be seen.
-    on_disk = bool(_ON_DISK.match(left))
-    literal = bool(on_disk or _QUOTED.search(left) or _NEGATIVE.search(left))
+    literal = bool(_NEGATIVE.search(left))
     if not literal:
         _read_conditions(left, lambda: left, names, skip, today, take)
     remaining = left
@@ -284,10 +290,7 @@ def _read(text: str, names: Vocabulary | None, ignore: frozenset[str], skip: fro
         remaining = _tidy(re.sub(r"的(?:照片|相片|图片)$", "", remaining)) or remaining
     if not literal:
         remaining = _collapse(_TAKEN_AT.sub(r"\1 ", remaining)) or remaining
-    if on_disk and " " in remaining and '"' not in remaining:
-        remaining = f'"{remaining}"'  # one path, spaces and all
-    words = remaining
-    scene = "" if on_disk else remaining
+    words = scene = remaining
     places: list[str] = []
     if not literal:
         # 东京塔 is a sight, not a tower in 东京.
@@ -309,9 +312,14 @@ def _read(text: str, names: Vocabulary | None, ignore: frozenset[str], skip: fro
         if places:
             scene, words = _strip_edges(_tidy(scene)), _strip_edges(_PLACE_WORDS.sub(" ", words))
         words = _terms(words, names)
-    scene = _collapse(scene)
+    words = _HELD.sub(lambda match: quoted[ord(match[0]) - 0xE000], _collapse(words))
+    scene = _collapse(_HELD.sub(lambda match: _seen_in(quoted[ord(match[0]) - 0xE000][1:-1]), scene))
     english, sight = (None, False) if literal else in_english(scene, names)
-    return Query(typed, _collapse(words), scene, english, sight, tuple(places), tuple(conditions))
+    return Query(typed, words, scene, english, sight, tuple(places), tuple(conditions))
+
+
+def _seen_in(quoted: str) -> str:
+    return " " if ON_DISK.match(quoted) or FILE_NAME.fullmatch(quoted) else f" {quoted} "
 
 
 def _term_around(text: str, at: int, end: int) -> str:
@@ -324,7 +332,7 @@ def _term_around(text: str, at: int, end: int) -> str:
 _HAN = re.compile("[\u3400-\u4dbf\u4e00-\u9fff]+")
 _BETWEEN = "的在和与跟及里上下中有是着了"  # between two things in a Chinese phrase
 _SMALL_WORDS = frozenset(
-    "a an the of in on at to by for from with without and or is are was were be being it its his her their my our some any into onto over near as that this there".split())
+    "a an the of in on at to by for from with without and or is are was were be being it its his her their my our some any into onto over near as that this there 的 在 和 与 跟 及".split())
 
 
 def _parts(term: str, tags: dict[str, str]) -> list[str] | None:

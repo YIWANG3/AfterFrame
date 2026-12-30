@@ -66,12 +66,16 @@ class Library:
         self.fields = {name: Field() for name in FIELDS}
         self.stems = [plain(row[1]) for row in rows]
         # Whose notes say what is to be seen; one the picture search has no
-        # vector of (its file was not there) is no fault of the search.
+        # vector of, or only one of the file as it was, is no fault of it.
         try:
-            pictured = {row[0] for row in db.execute("SELECT asset_id FROM asset_semantic")}
+            pictured = {row[0] for row in db.execute("""
+                SELECT asset_id FROM asset_semantic s JOIN assets a USING (asset_id)
+                WHERE s.fingerprint = a.fingerprint AND s.file_size = a.file_size AND s.modified_time = a.modified_time""")}
         except sqlite3.OperationalError:  # an older catalog
             pictured = set()
-        self.annotated = {number for number, row in enumerate(rows) if row[11] and (not pictured or row[0] in pictured)}
+        noted = {number for number, row in enumerate(rows) if row[11]}
+        self.annotated = {number for number in noted if rows[number][0] in pictured}
+        self.unpictured = len(noted) - len(self.annotated)
         self.models: dict[str, set[int]] = defaultdict(set)
         self.lenses: dict[str, set[int]] = defaultdict(set)
         self.makes: dict[str, set[int]] = defaultdict(set)

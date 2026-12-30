@@ -7,18 +7,24 @@ from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, replace
 
 FIRST = 20
-MEASURES = ("recall", "precision", "first", "total", "blank", "hidden", "known")
+MEASURES = ("recall", "precision", "first", "rank", "total", "blank", "hidden", "unnoted", "known")
 SAME = 0.02  # a smaller difference between two scores is none
 
 
 @dataclass
 class Score:
-    """`recall`: of the photos that must be found, the share that was.
-    `precision`: of the photos found, the share that is right. `first`: how
-    good the first 20 are (1: nothing better could stand there). None: there
-    is nothing to say. `total` sums it up. Of the pictures also `hidden`: the
-    share of the right photos that is only among the weaker matches, and
-    `known`: the share of the first 20 that anything is known about."""
+    """`recall`: of the photos that must be found, the share that is shown.
+    `precision`: of the photos shown that anything is known about, the share
+    that is right. `first`: how good the first 20 are (1: nothing better could
+    stand there). `rank`: 1 over the place of the first right photo. None:
+    there is nothing to say. `total` sums it up.
+
+    With the pictures also `hidden`: the share of the right photos that is
+    only among the weaker matches; `unnoted`: of the ones whose notes the
+    search did not have, the share that is shown; `known`: the share of the
+    first 20 that anything is known about. A photo nothing is known about
+    keeps its place and counts for nothing, so `first`, `rank` and `total` are
+    the least the answer is worth, and `known` says how much may be missing."""
 
     recall: float | None
     precision: float | None
@@ -27,6 +33,8 @@ class Score:
     count: int
     hidden: float | None = None
     known: float | None = None
+    rank: float | None = None
+    unnoted: float | None = None
 
     @property
     def blank(self) -> float | None:
@@ -46,49 +54,56 @@ def first_page(found: Sequence[int], must: set[int], right: set[int], size: int 
     return gain(1.0 if photo in must else 0.5 if photo in right else 0.0 for photo in found[:size]) / best
 
 
+def rank(found: Sequence[int], right: set[int]) -> float:
+    return next((1 / place for place, photo in enumerate(found, 1) if photo in right), 0.0)
+
+
 def balance(recall: float | None, precision: float | None) -> float:
     """Their harmonic mean: finding everything with everything else is no use."""
     return 2 * recall * precision / (recall + precision) if recall and precision else 0.0
 
 
 def score_text(found: Sequence[int], must: set[int], right: set[int], *, nothing: bool = False, judged: set[int] | None = None) -> Score:
-    """`judged`: the photos with a known answer, when that isn't all of them.
-    The others are passed over, as if they had not been found."""
+    """`judged`: the photos with a known answer, when that isn't all of them."""
     count = len(found)
     if nothing:
         return Score(None, None, None, 0.0 if found else 1.0, count)
-    if judged is not None:
-        found = [photo for photo in found if photo in judged]
-        if not judged:
-            return Score(None, None, None, None, count)
-        if not must:  # marked, and every one of them wrong
-            return Score(None, 0.0 if found else None, None, 0.0 if found else 1.0, count)
+    if judged is not None and not judged:
+        return Score(None, None, None, None, count)
+    told = found if judged is None else [photo for photo in found if photo in judged]
+    if judged is not None and not must:  # marked, and every one of them wrong
+        return Score(None, 0.0 if told else None, None, 0.0 if told else 1.0, count)
     recall = len(must.intersection(found)) / len(must) if must else None
-    precision = sum(photo in right for photo in found) / len(found) if found else None
+    precision = sum(photo in right for photo in told) / len(told) if told else None
     first = first_page(found, must, right)
-    return Score(recall, precision, first, (balance(recall, precision) + (first or 0.0)) / 2, count)
+    return Score(recall, precision, first, (balance(recall, precision) + (first or 0.0)) / 2, count, rank=rank(found, right))
 
 
-def score_visual(found: Sequence[int], strong: int, must: set[int], right: set[int], judged: set[int]) -> Score:
+def score_visual(found: Sequence[int], strong: int, must: set[int], right: set[int], judged: set[int], unnoted: set[int] = frozenset()) -> Score:
     """The first `strong` of them are shown, the others are "weaker matches",
     a click away. What is shown is scored, the way words are: a right photo
     that is not is a miss."""
     # What the notes say outright and what they mention is told apart for
     # words, not for a picture: either shows it.
-    score = score_text(found[:strong], right, right, judged=judged)
+    shown = found[:strong]
+    score = score_text(shown, right, right, judged=judged)
     if not right:
-        return replace(score, count=strong)
-    page = found[:min(strong, FIRST)]
-    return replace(score, count=strong, hidden=len(right.intersection(found[strong:])) / len(right),
+        return score
+    page = shown[:FIRST]
+    return replace(score, hidden=_share(right, found[strong:]), unnoted=_share(right & unnoted, shown),
                    known=sum(photo in judged for photo in page) / len(page) if page else None)
 
 
-def score_original(found: Sequence[int], must: set[int]) -> Score:
+def _share(photos: set[int], found: Sequence[int]) -> float | None:
+    return len(photos.intersection(found)) / len(photos) if photos else None
+
+
+def score_original(found: Sequence[int], strong: int, must: set[int], unnoted: set[int] = frozenset()) -> Score:
     """A sentence about one photo: how far down that photo is. The others
     may fit the sentence as well, so nothing is said of them."""
-    place = next((place for place, photo in enumerate(found) if photo in must), None)
-    first = 1 / math.log2(place + 2) if place is not None and place < FIRST else 0.0
-    return Score(float(place is not None), None, first, first, len(found))
+    shown = found[:strong]
+    first = first_page(shown, must, must) or 0.0
+    return Score(_share(must, shown), None, first, first, strong, rank=rank(shown, must), hidden=_share(must, found[strong:]), unnoted=_share(must & unnoted, shown))
 
 
 def score_absent(strong: int) -> Score:
@@ -115,6 +130,16 @@ def change(old: Score, new: Score) -> str:
     return "same" if abs(difference) < SAME else "better" if difference > 0 else "worse"
 
 
+def gained(old: Sequence[Score], new: Sequence[Score]) -> tuple[float, float] | None:
+    """How much better the same questions were answered, on average, and how
+    far that is to be trusted: 1.96 standard errors to either side."""
+    by = [after.total - before.total for before, after in zip(old, new, strict=True) if before.total is not None and after.total is not None]
+    if len(by) < 2:
+        return None
+    middle = sum(by) / len(by)
+    return middle, 1.96 * math.sqrt(sum((value - middle) ** 2 for value in by) / (len(by) - 1) / len(by))
+
+
 def summary(scores: Sequence[Score]) -> dict:
     return {
         "questions": len(scores), "scored": sum(score.total is not None for score in scores),
@@ -124,4 +149,4 @@ def summary(scores: Sequence[Score]) -> dict:
 
 
 def as_dict(score: Score) -> dict:
-    return asdict(score)
+    return asdict(score) | {"blank": score.blank}

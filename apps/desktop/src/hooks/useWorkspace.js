@@ -373,19 +373,25 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   const question = useMemo(() => (api.has("find") ? questionKey(scope) : null), [scope]);
   const awaitingFind = question != null && scope.found?.key !== question;
   // `box`: the box's own question, which a newer one of its replaces (null).
+  // `failed`: nobody has read the text, it is looked up as words.
   async function answerFor(asked, { box = false } = {}) {
     const answer = await api.find({ ...questionOf(asked), box }).catch((error) => {
       console.warn("[search] looked up as words:", error?.message || error);
       return undefined;
     });
-    return answer === null && box ? null : foundFor(asked, answer);
+    return answer === null && box ? null : { ...foundFor(asked, answer), failed: !answer };
   }
   // A scope that is about to be read by something else than the grid. `fully`:
-  // also when the grid has the words alone so far.
+  // what the text says is about to be kept (a smart collection). The words
+  // alone, which the grid makes do with until the answer comes or when there
+  // is none, would lose its conditions for good: no answer, nothing kept.
   async function answered(asked, { fully = false } = {}) {
     const key = api.has("find") ? questionKey(asked) : null;
-    const known = key == null || (asked.found?.key === key && !(fully && asked.found.waiting));
-    return known ? asked : { ...asked, found: await answerFor(asked) };
+    const known = key == null || (asked.found?.key === key && !(fully && (asked.found.waiting || asked.found.failed)));
+    if (known) return asked;
+    const found = await answerFor(asked);
+    if (fully && found.failed) throw new Error(t("searchNotRead"));
+    return { ...asked, found };
   }
   // What it brings is another scope to browse: a reveal in flight, which asks
   // for itself, is let finish first. It may leave the search.
@@ -409,19 +415,24 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     const stop = askQuestion(() => current);
     return () => { current = false; stop(); };
   }, [question]);
-  // There is a model now, or photos it had not seen: a search that looks at
-  // the pictures is asked again, and lands if that makes a difference.
+  // The library is not what it was when it answered: the same question again.
+  // Says whether the answer was another one, and landed. Also one with the same
+  // photos for another reason (`alike`): what they are found by decides which
+  // of them leave when a tag is taken off.
+  const askAgain = useEffectEvent(async () => {
+    const { found } = scopeRef.current;
+    if (!found || !isSearch(scopeRef.current)) return false;
+    const next = await answerFor(scopeRef.current);
+    const said = ({ words, also, filters, conditions, pictures, ids, alike, weaker }) => JSON.stringify([words, also, filters, conditions, pictures, ids, alike, weaker]);
+    if (next.failed || said(next) === said(found) || questionKey(scopeRef.current) !== next.key) return false;
+    await landAnswer({ ...next, showWeaker: found.showWeaker });
+    return true;
+  });
+  // There is a model now, or photos it had not seen.
   useEffect(() => {
-    const askAgain = () => {
-      const { found } = scopeRef.current;
-      if (!found || found.pictures === "unused") return;
-      const said = ({ pictures, ids, weaker }) => JSON.stringify([pictures, ids, weaker]);
-      void answerFor(scopeRef.current).then((next) => {
-        if (next.pictures !== "unused" && said(next) !== said(found)) return landAnswer({ ...next, showWeaker: found.showWeaker });
-      });
-    };
-    window.addEventListener("semantic:changed", askAgain);
-    return () => window.removeEventListener("semantic:changed", askAgain);
+    const onCompared = () => { if (scopeRef.current.found?.pictures !== "unused") void askAgain(); };
+    window.addEventListener("semantic:changed", onCompared);
+    return () => window.removeEventListener("semantic:changed", onCompared);
   }, []);
 
   // A list of numbers or file names in the box: each one is looked up on its
@@ -878,11 +889,9 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       return;
     }
     if (scope_ === "search") {
-      // Words find photos that were not in the text index yet: smart
-      // collections, and the view if it is narrowed by any.
+      // Words find photos that were not in the text index yet: the view if it
+      // is narrowed by any (onIndexed), and smart collections.
       void loadCollections();
-      const { search, base } = searchScopeOf(scopeRef.current);
-      if ((search || base) && !revealRef.current) void refreshBrowse();
       return;
     }
     if (scope_ === "tags") {
@@ -905,8 +914,18 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     // versions); the gallery alone reloading left "All Assets N" stale.
     void api.getSummary().then(setSummary).catch(() => {});
   };
+  // A search is asked again: the number of a file can let a photo in that is
+  // then found by its look.
+  const onIndexed = useEffectEvent(async () => {
+    const landed = await askAgain();
+    const { search, base } = searchScopeOf(scopeRef.current);
+    if (!landed && (search || base) && !revealRef.current) void refreshBrowse();
+  });
   useEffect(() => {
-    return api.onCatalogChanged((payload) => catalogChangedRef.current?.(payload));
+    return api.onCatalogChanged((payload) => {
+      if (payload?.scope === "search") void onIndexed();
+      catalogChangedRef.current?.(payload);
+    });
   }, []);
 
   // A watched folder reported photos the catalog holds as they are on disk, so

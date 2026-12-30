@@ -127,17 +127,17 @@ export const questionKey = (scope) => (isAsked(scope) ? JSON.stringify(questionO
 // here, or it failed) the text is looked up as words.
 export const foundFor = (scope, answer) => ({
   text: scope.query.trim(), key: questionKey(scope),
-  words: scope.query.trim(), filters: [], conditions: [], ids: [], alike: [], weaker: [], pictures: "unused",
+  words: scope.query.trim(), also: [], filters: [], conditions: [], ids: [], alike: [], weaker: [], pictures: "unused",
   ...answer, showWeaker: false,
 });
 
 // What narrows the view for it: words alone are a text like any other. `alike`
 // are found for what they show; the rest of `ids`, which is an order, only for
-// as long as they have the words.
-function foundSearch({ words, filters, ids, alike, weaker, showWeaker }) {
+// as long as they have the words, or what those name in English (`also`).
+function foundSearch({ words, also, filters, ids, alike, weaker, showWeaker }) {
   const more = showWeaker ? weaker : [];
   const ranked = [...ids, ...more];
-  return filters.length || ranked.length ? { words, filters, ids: ranked, alike: [...alike, ...more] } : words;
+  return filters.length || ranked.length || also.length ? { words, also, filters, ids: ranked, alike: [...alike, ...more] } : words;
 }
 
 // The order the grid is in: a search puts the best first, unless told otherwise.

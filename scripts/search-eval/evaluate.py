@@ -7,13 +7,14 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
-from questions import BOX, BOX_KEYS, NAMES, SENTENCES, TEXT, VISUAL, VISUAL_KEYS, Question, apply_labels
+from questions import BOX, BOX_KEYS, HAND, NAMES, NOTHING, SENTENCES, TEXT, VISUAL, VISUAL_KEYS, Question, apply_labels
 from score import (
     FIRST,
     MEASURES,
     Score,
     as_dict,
     change,
+    gained,
     mean,
     percentile,
     score_absent,
@@ -24,7 +25,12 @@ from score import (
 )
 
 MISSED = 12  # of the photos a version missed, or found wrongly further down
-WORDS, PICTURES, BOXES = ([key for key, *_ in group] for group in (TEXT, VISUAL, BOX))
+# What there are photos of. How often it says so when there are none is its own
+# line: a mean of both hides one behind the other.
+WORDS, PICTURES, BOXES = ([key for key, *_ in group if key not in NOTHING] for group in (TEXT, VISUAL, BOX))
+
+
+OWN = {key for key, *_ in HAND}
 
 
 class Index:
@@ -57,19 +63,23 @@ def unpack(item: dict, notes: set[int]) -> Question:
     return Question(item["category"], item["text"], set(item["must"]), set(item["right"]), item["nothing"], judged)
 
 
-def _score(question: Question, answer: dict) -> tuple[Score, list[int]]:
+def _score(question: Question, answer: dict | list, bare: set[int] = frozenset()) -> tuple[Score, list[int], list[int]]:
     """An answer: {"photos": [...], "strong": n} where only the first n are
-    shown, a list where all are, {"error": ...} where there is none."""
+    shown, a list where all are, {"error": ...} where there is none. With its
+    score the photos shown, and those behind "show more"."""
     if isinstance(answer, dict):
-        if "error" in answer:
-            return Score(0.0, None, 0.0, None if question.judged == set() else 0.0, 0), []
-        found = answer["photos"]
+        if "error" in answer:  # nor is it the right answer that there is nothing
+            missed = None if question.nothing else 0.0
+            return Score(missed, None, missed, None if question.judged == set() else 0.0, 0), [], []
+        found, strong = answer["photos"], answer["strong"]
         if question.nothing:
-            return score_absent(answer["strong"]), found[:answer["strong"]]
-        if question.category in SENTENCES:
-            return score_original(found[:answer["strong"]], question.must), found
-        return score_visual(found, answer["strong"], question.must, question.right, question.judged or set()), found
-    return score_text(answer, question.must, question.right, nothing=question.nothing, judged=question.judged), answer
+            score = score_absent(strong)
+        elif question.category in SENTENCES:
+            score = score_original(found, strong, question.must, bare)
+        else:
+            score = score_visual(found, strong, question.must, question.right, question.judged or set(), bare)
+        return score, found[:strong], found[strong:]
+    return score_text(answer, question.must, question.right, nothing=question.nothing, judged=question.judged), answer, []
 
 
 def _mark(question: Question, photo: int) -> int:
@@ -84,11 +94,14 @@ def _mark(question: Question, photo: int) -> int:
 
 
 def _times(run: dict, version: int) -> dict:
+    """Of the queries that were answered: how long half of them took, and all
+    but one in twenty."""
     by_category = defaultdict(list)
     for (category, _), took in zip(run["timed"], run["versions"][version]["times"], strict=True):
-        by_category[category].append(took)
+        if took is not None:
+            by_category[category].append(took)
     every = [took for times in by_category.values() for took in times]
-    visual = run["versions"][version].get("pictureTimes", [])
+    visual = [took for took in run["versions"][version]["pictureTimes"] if took is not None]
     return {
         "all": [percentile(every, 0.5), percentile(every, 0.95), len(every)],
         "visual": [percentile(visual, 0.5), percentile(visual, 0.95), len(visual)] if visual else None,
@@ -97,36 +110,38 @@ def _times(run: dict, version: int) -> dict:
 
 
 def evaluate(run: dict, labels: dict[str, dict[str, bool]]) -> dict:
+    """What the report shows. Photos are numbers, their place in run["photos"]."""
     notes = set(run["notes"])
     questions = [unpack(item, notes) for item in run["questions"]]
+    marked = sum(question.category not in OWN and question.marked_as in labels for question in questions)
     apply_labels(questions, labels, Index(run["photos"]))
     versions = run["versions"]
+    bare = set(run["bare"])
     shown: set[int] = set()
     scores: dict[str, list[list[Score]]] = defaultdict(lambda: [[] for _ in versions])
     changes: dict[str, dict[str, int]] = defaultdict(lambda: dict.fromkeys(("better", "worse", "same", "unknown"), 0))
     rows = []
     for question in questions:
-        picture = question.category in VISUAL_KEYS
         row: dict = {"c": question.category, "t": question.text, "must": len(question.must), "right": len(question.right),
-                     "nothing": question.nothing, "versions": []}
+                     "nothing": question.nothing, "versions": [], "marks": question.marked_as}
         own = []
         for number, version in enumerate(versions):
             # A question of the user's own may be one that was made, too.
-            kind = "visual" if picture else "box" if question.category in BOX_KEYS else "hand" if question.category == "hand" else "text"
+            kind = "visual" if question.category in VISUAL_KEYS else "box" if question.category in BOX_KEYS else "hand" if question.category == "hand" else "text"
             answer = version[kind].get(question.text)
             if answer is None:  # the pictures were not searched
                 break
-            score, found = _score(question, answer)
+            score, found, weaker = _score(question, answer, bare if kind == "box" else frozenset())
             own.append(score)
             scores[question.category][number].append(score)
-            first = [[photo, _mark(question, photo)] for photo in found[:FIRST] if photo >= 0]
-            listed = set(found)
-            missed = [photo for photo in sorted(question.must) if photo not in listed]
+            first, more = ([[photo, _mark(question, photo)] for photo in photos[:FIRST] if photo >= 0] for photos in (found, weaker))
+            listed, offered = set(found), set(weaker)
+            missed = sorted(question.must - listed - offered)
             wrong = [photo for photo in found[FIRST:] if photo >= 0 and _mark(question, photo) == 0]
             row["versions"].append({
-                **as_dict(score), "found": first, "missed": [len(missed), missed[:MISSED]], "wrong": [len(wrong), wrong[:MISSED]],
+                **as_dict(score), "found": first, "weaker": [len(weaker), more], "missed": [len(missed), missed[:MISSED]], "wrong": [len(wrong), wrong[:MISSED]],
                 **({"error": answer["error"]} if isinstance(answer, dict) and "error" in answer else {})})
-            shown.update(photo for photo, _ in first)
+            shown.update(photo for photo, _ in (*first, *more))
             shown.update(missed[:MISSED])
             shown.update(wrong[:MISSED])
         if not own:
@@ -136,22 +151,25 @@ def evaluate(run: dict, labels: dict[str, dict[str, bool]]) -> dict:
             changes[question.category][row["change"]] += 1
         rows.append(row)
     categories = [
-        {"key": key, "name": NAMES[key], "versions": [summary(found) for found in scores[key]], "changes": changes[key]}
+        {"key": key, "name": NAMES[key], "versions": [summary(found) for found in scores[key]], "changes": changes[key],
+         "gained": gained(*scores[key]) if len(versions) == 2 else None}
         for key in NAMES if key in scores
     ]
+
     # Every category counts the same: the one with the most questions is only
     # the one that was easiest to ask.
     def average(keys: list[str]) -> list[dict]:
         return [{name: mean(category["versions"][number][name] for category in categories if category["key"] in keys)
                  for name in MEASURES} for number in range(len(versions))]
 
+    remarks = [*run["remarks"], *([f"有 {marked} 道自动出的题按你的标注改了答案，和没有标注时的分数不能直接比。"] if marked else [])]
     return {
-        "made": run["made"], "catalog": run["catalog"], "photoCount": len(run["photos"]), "sameVisual": run["sameVisual"], "notes": run["remarks"],
-        "versions": [{key: version[key] for key in ("name", "path", "branch", "commit", "dirty", "prepared")} | {"times": _times(run, number)}
+        "made": run["made"], "catalog": run["catalog"], "photoCount": len(run["photos"]), "notes": remarks,
+        "versions": [{key: version[key] for key in ("name", "path", "branch", "commit", "dirty", "digest", "prepared", "loading")} | {"times": _times(run, number)}
                      for number, version in enumerate(versions)],
         "overall": average(WORDS), "pictures": average(PICTURES), "box": average(BOXES), "categories": categories, "questions": rows,
-        "labels": {text: {str(number): ok for asset_id, ok in marks.items() if (number := _number(run, asset_id)) is not None}
-                   for text, marks in labels.items()},
+        "labels": {key: {str(number): ok for asset_id, ok in marks.items() if (number := _number(run, asset_id)) is not None}
+                   for key, marks in labels.items()},
         "photos": {photo: run["photos"][photo][1:] for photo in sorted(shown)},
     }
 
@@ -162,6 +180,9 @@ def _number(run: dict, asset_id: str) -> int | None:
     return run["_numbers"].get(asset_id)
 
 
+COLUMNS = ("查全", "查准", "前 20 名", "第一个", "得分", "落空", "被挡住", "无说明", "有答案")  # of MEASURES
+
+
 def table(result: dict) -> str:
     """The summary for the terminal."""
     two = len(result["versions"]) == 2
@@ -170,15 +191,20 @@ def table(result: dict) -> str:
         values = [version[name] for version in category["versions"]]
         return " → ".join("  ·" if value is None else f"{100 * value:3.0f}" for value in values)
 
-    lines = [["类别", "题数", "查全", "查准", "前 20 名", "得分", "落空", "被挡住", "有答案", *(["变好", "变差"] if two else [])]]
+    lines = [["类别", "题数", *COLUMNS, *(["变好", "变差", "得分差"] if two else [])]]
     for category in result["categories"]:
         first = category["versions"][0]
         count = str(first["questions"]) + ("" if first["scored"] == first["questions"] else f"（已标 {first['scored']}）")
+        by = category["gained"]
         lines.append([category["name"], count, *(cell(category, name) for name in MEASURES),
-                      *([str(category["changes"]["better"]), str(category["changes"]["worse"])] if two else [])])
+                      *([str(category["changes"]["better"]), str(category["changes"]["worse"]), f"{100 * by[0]:+.1f} ± {100 * by[1]:.1f}" if by else ""] if two else [])])
     for title, key in (("文字题平均", "overall"), ("画面题平均", "pictures"), ("搜索框平均", "box")):
         everything = {"versions": result[key]}
-        lines.append([title, "", *(cell(everything, name) for name in MEASURES), *(["", ""] if two else [])])
+        lines.append([title, "", *(cell(everything, name) for name in MEASURES), *(["", "", ""] if two else [])])
+    return in_columns(lines)
+
+
+def in_columns(lines: list[list[str]]) -> str:
     widths = [max(_width(line[column]) for line in lines) for column in range(len(lines[0]))]
     return "\n".join("  ".join(value + " " * (width - _width(value)) for value, width in zip(line, widths, strict=True)).rstrip() for line in lines)
 

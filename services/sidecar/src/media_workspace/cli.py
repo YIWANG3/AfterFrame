@@ -208,7 +208,7 @@ def _annotation_from_row(row) -> dict | None:
 
 def _add_search_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--search", default=None)
-    parser.add_argument("--found", default=None, help="JSON of what a search came to (find): words, ids, filters, alike. Instead of --search")
+    parser.add_argument("--found", default=None, help="JSON of what a search came to (find): words, also, ids, filters, alike; - reads it from stdin. Instead of --search")
     parser.add_argument("--complete", action="store_true", help="Wait until the text index has every photo: the answer is copied or written down")
 
 
@@ -1160,7 +1160,7 @@ def main(argv: list[str] | None = None) -> int:
     if getattr(args, "found", None):
         from .db.browse import Found
 
-        args.search = Found.read(args.found)
+        args.search = Found.read(sys.stdin.read() if args.found == "-" else args.found)
 
     # Secrets come via env, not argv (argv is visible to every local process
     # through `ps`). The Electron transport strips --api-key into this var;

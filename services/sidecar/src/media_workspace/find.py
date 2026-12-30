@@ -3,9 +3,9 @@ what its photos show.
 
 search_query.py reads the text. The facts in it are conditions. Its words are
 looked up in the text index (db/search_index.py), and what it describes is
-compared with every photo's vector (semantic.py), if the picture model is
-installed. Both make one list, the best first; the gallery adds whatever else
-has the words (browse.Found).
+compared with every photo's vector (which semantic.py makes), if the picture
+model is installed. Both make one list, the best first; the gallery adds
+whatever else has the words (browse.Found).
 
 How alike a text and a photo are has no scale of its own: "sunset" is nearer to
 its photos than "stone road" to its ones. So a photo is measured by the ones
@@ -31,7 +31,6 @@ from .db.facets import _LOCATION_OWNER
 if TYPE_CHECKING:
     import numpy as np
 
-RANKED_MAX = 5000  # these travel with every page of the gallery; a common thing is in one photo of seven
 WEAKER_MAX = 100
 
 _COMMON_SHARE = 0.75
@@ -43,16 +42,21 @@ _MAYBE = 0.4  # these are at hand
 # from a cliff than the library's nearest: the nearest of them count, down to
 # this share of the library's.
 _AMONG = 0.8
+# How near a text about nothing in the library gets to the nearest of some
+# photos: more photos, more chances. Measured with a hundred to some thousands
+# of them, and not taken to go on far beyond.
+_CHANCE = 0.0218
+_CHANCE_MORE = 0.0059  # for each e times as many
+_CHANCE_MOST = 10_000
 
-# How much a word says about the photo, by where it was found.
+# A photo's place in the list is the sum of these. How much a word says about
+# it, by where it was found (several words: their mean), the place, and how
+# near its look is, as a share of the nearest.
 _STRONG = "{who tag place album gear taken}"
 _WEIGHTS = ((_STRONG, 1.0), ("{caption}", 0.7))
 _ELSEWHERE = 0.5
 _PLACE_BONUS = 0.5
-# And how much the nearest photo's look does: less than a tag or a caption
-# with the word, more than a file or a sign in the photo that has it.
 _LOOK = 0.5
-_LOOK_MOST = 1.2  # one far nearer than the others is no more than this
 
 _FAR = (0.0, False)
 _PLACE_KEYS = {"status", "collectionId", "includeDescendants", "base", "similarTo", "filters"}
@@ -204,17 +208,15 @@ def _terms(words: str) -> list[str]:
     return list(dict.fromkeys(match[1] or match[2] or match[0] for match in _SEARCH_TERM.finditer(words)))[:12]
 
 
-def _term_queries(terms: list[str]) -> list[str]:
-    return [query for term in terms if (query := search_index.term_query(term))]
-
-
-def _word_weights(connection: sqlite3.Connection, words: str) -> list[dict[int, float]]:
+def _word_weights(connection: sqlite3.Connection, words: str, english: str | None = None) -> list[dict[int, float]]:
     """For each word, how much it says about the photos it was found in."""
     weights, terms = [], _terms(words)
-    queries = _term_queries(terms)
+    queries = [query for term in terms if (query := search_index.term_query(term))]
     # The last may be the start of a word, if it is none itself (browse._words_clause).
     if queries and (starts := search_index.starts_query(terms[-1])) and not _docs(connection, queries[-1]):
         queries[-1] = starts
+    if english:
+        queries.append(search_index.english_query(english))
     for query in queries:
         by_doc: dict[int, float] = {}
         for columns, weight in reversed(_WEIGHTS):
@@ -234,7 +236,8 @@ def _to_see(connection: sqlite3.Connection, scene: str) -> tuple[str, list[str]]
     those: a photo has to have them, whatever it shows."""
     def is_name(name: str) -> bool:
         query = search_index.term_query(name)
-        return bool(query) and (_NOT_SEEN.fullmatch(name) is not None and not _HAN_OR_KANA.search(name) or name.lower() not in ("apple", "苹果")
+        return bool(query) and (_NOT_SEEN.fullmatch(name) is not None and not _HAN_OR_KANA.search(name)
+            or " " not in name and search_index.FILE_NAME.fullmatch(name) is not None or name.lower() not in ("apple", "苹果")
             and connection.execute(
                 "SELECT EXISTS (SELECT 1 FROM search_index WHERE search_index MATCH ?) AND NOT EXISTS (SELECT 1 FROM search_index WHERE search_index MATCH ?)",
                 (f"{{who gear taken}} : ({query})", f"{{tag caption}} : ({query})")).fetchone()[0])
@@ -255,10 +258,7 @@ _HAN_OR_KANA = re.compile(f"[{search_index._CJK}]")
 
 
 def _by_chance(count: int) -> float:
-    """How near a text about nothing in the library gets to the nearest of
-    `count` photos. More photos, more chances: measured with a hundred to some
-    thousands of them, and not taken to go on far beyond."""
-    return 0.0218 + 0.0059 * math.log(min(count, 10_000))
+    return _CHANCE + _CHANCE_MORE * math.log(min(count, _CHANCE_MOST))
 
 
 def _reach(near: np.ndarray, count: int) -> float:
@@ -270,25 +270,26 @@ def _reach(near: np.ndarray, count: int) -> float:
     return max(float(nearest.mean()), 0.85 * float(nearest.max()))
 
 
-def _nearness(library: _Vectors, scene: str, english: str | None, sight: bool) -> tuple[np.ndarray, float]:
-    """How near every photo is to the scene, and how near one gets at all.
+def _nearness(library: _Vectors, scene: str, english: str | None, sight: bool, line: float) -> tuple[np.ndarray, bool]:
+    """How near every photo is to the scene, and whether one gets nearer than
+    the line.
 
     The model was shown both languages, more of it in English: a Chinese word
-    and its English one together find more than either. Not so for a sight,
-    which it knows by its English name. Whether there is such a photo is said
-    by whichever gets nearest; which photos they are, by both."""
+    and its English one together find more than either. Where only the English
+    gets past the line, it alone says which photos they are. A sight it knows
+    by its English name."""
     own = _reader(scene)
     if not english or english.lower() == scene.lower():
-        near = library.near(own)
-        return near, _reach(near, 3)
-    other = _reader(english)
-    in_english = library.near(other)
-    if sight:
-        return in_english, _reach(in_english, 3)
-    # Both vectors are of length 1, and so is what is between them.
-    in_chinese, share = library.near(own), 1 / float(((own + other) ** 2).sum() ** 0.5)
-    both = (in_chinese + in_english + 2 * _COMMON_SHARE * library.common) * share - _COMMON_SHARE * library.common
-    return both, max(_reach(both, 3), _reach(in_english, 3))
+        readings = [library.near(own)]
+    else:
+        other = _reader(english)
+        readings = [library.near(other)]
+        if not sight:
+            # Both vectors are of length 1, and so is what is between them.
+            share = 1 / float(((own + other) ** 2).sum() ** 0.5)
+            both = (library.near(own) + readings[0] + 2 * _COMMON_SHARE * library.common) * share - _COMMON_SHARE * library.common
+            readings.insert(0, both)
+    return next(((near, True) for near in readings if _reach(near, 3) >= line), (readings[0], False))
 
 
 # ── the answer ──────────────────────────────────────────────────────────────
@@ -296,18 +297,21 @@ def _nearness(library: _Vectors, scene: str, english: str | None, sight: bool) -
 def find(connection: sqlite3.Connection, text: str, *, place: dict | None = None, ignore: list[str] | None = None) -> dict[str, Any]:
     if not isinstance(text, str) or len(text) > search_query.MAX_LENGTH:
         raise ValueError("Invalid search")
-    search_index.catch_up(connection, everything=True)  # also in a catalog just upgraded
+    complete = search_index.catch_up(connection, everything=True)  # also in a catalog just upgraded
     names = search_query.vocabulary(connection)
     query = search_query.read(text, names, ignore=ignore or ())
     filters = [condition.filters for condition in query.conditions]
     answer: dict[str, Any] = {
         "words": query.words, "filters": filters,
         "conditions": [{"kind": condition.kind, "label": condition.label} for condition in query.conditions],
-        "ids": [], "alike": [], "weaker": [], "pictures": "unused",
+        "also": (), "ids": [], "alike": [], "weaker": [], "pictures": "unused",
+        "partial": not complete,  # some photos' words were not to be had yet
     }
     if not query.words:
         return answer
     place = place or {}
+    seen = look(connection, query, names, place.get("filters"))
+    answer |= {"pictures": seen.pictures, "also": seen.also}
 
     # Everything there that meets the conditions; then which of it has the words.
     source, params = _within(connection, place, Found("", (), tuple(filters)))
@@ -315,26 +319,18 @@ def find(connection: sqlite3.Connection, text: str, *, place: dict | None = None
         SELECT assets.asset_id, docs.doc_id, assets.meta_capture_time, assets.stem,
                EXISTS (SELECT 1 FROM asset_locations AS loc WHERE loc.asset_id = {_LOCATION_OWNER}) AS located
         {source}""", params).fetchall()
-    source, params = _within(connection, place, Found(query.words, (), tuple(filters)))
+    source, params = _within(connection, place, Found(query.words, (), tuple(filters), also=seen.also))
     has_words = {row[0] for row in connection.execute(f"SELECT assets.asset_id {source}", params)}
-    weights = _word_weights(connection, query.words) if has_words else []
-    seen = look(connection, query, names)
-    answer["pictures"] = seen.pictures
-    # 东京塔 is written on its photos as Tokyo Tower. (One word's English the
-    # text index knows itself.)
-    called = _docs(connection, f"{{tag place caption}} : ({name})") if (
-        seen.english and ", " not in seen.english and (name := search_index.term_query(seen.english))) else set()
+    wordings = [weights for words in ((query.words,), seen.also[::-1]) if words and (weights := _word_weights(connection, *words))] if has_words else []
 
     sure: list[tuple[float, str, str, str]] = []
     maybe: list[tuple[float, str, str, str]] = []
     alike: set[str] = set()
     for asset_id, doc_id, taken, stem, located in photos:
         likeness, is_like = seen.near.get(asset_id, _FAR)
-        if doc_id in called:
-            likeness, is_like = max(likeness, 1.0), True
         if seen.named is not None and doc_id not in seen.named:
             likeness, is_like = _FAR
-        rank = _LOOK * min(likeness, _LOOK_MOST)
+        rank = _LOOK * likeness
         elsewhere = False
         if query.places:
             here = doc_id in seen.there
@@ -343,7 +339,7 @@ def find(connection: sqlite3.Connection, text: str, *, place: dict | None = None
         if is_like and not elsewhere:
             alike.add(asset_id)
         if asset_id in has_words:
-            rank += sum(by_doc.get(doc_id, _ELSEWHERE) for by_doc in weights) / len(weights) if weights else _ELSEWHERE
+            rank += max((sum(by_doc.get(doc_id, _ELSEWHERE) for by_doc in weights) / len(weights) for weights in wordings), default=_ELSEWHERE)
             sure.append((rank, taken or "", stem, asset_id))
         elif asset_id in alike:
             sure.append((rank, taken or "", stem, asset_id))
@@ -352,7 +348,7 @@ def find(connection: sqlite3.Connection, text: str, *, place: dict | None = None
     for found in (sure, maybe):  # the nearest, then the newest, then by name
         found.sort(key=lambda photo: photo[2:])
         found.sort(key=lambda photo: photo[:2], reverse=True)
-    answer["ids"] = [photo[-1] for photo in sure[:RANKED_MAX]]
+    answer["ids"] = [photo[-1] for photo in sure]
     # These are there for what they show, the others for as long as they have
     # the words: a tag taken off takes the photo out of the grid.
     answer["alike"] = [asset_id for asset_id in answer["ids"] if asset_id in alike]
@@ -363,21 +359,20 @@ def find(connection: sqlite3.Connection, text: str, *, place: dict | None = None
 class Seen(NamedTuple):
     near: dict[str, tuple[float, bool]]  # by asset: how near, and whether that is near enough to be meant
     pictures: str  # whether they were asked: unused, missing (no model), empty (no vectors), used
-    english: str | None  # what the pictures were asked for, in English
+    also: tuple[str, ...]  # (what the words name in English, the words that are no part of that name)
     named: set[int] | None  # the photos (doc_id) with the names in the text, which no picture shows
     there: set[int]  # and those at the places in it
 
 
-def look(connection: sqlite3.Connection, query: search_query.Query, names: search_query.Vocabulary) -> Seen:
-    """What the pictures alone say to a text."""
+def look(connection: sqlite3.Connection, query: search_query.Query, names: search_query.Vocabulary, filters: dict | None = None) -> Seen:
+    """What the pictures alone say to a text, asked with the filter bar set."""
     scene, named = _to_see(connection, query.scene)
     english, sight = (query.english, query.sight) if scene == query.scene else search_query.in_english(scene, names)
-    # The library uses the words for what is in a photo, so there is such a
-    # photo, however faint. Whole words: a cathedral is no "cat".
-    apart = {word for name in (*named, *query.places) for word in name.split()}
-    asked = " AND ".join(_term_queries([term for term in _terms(query.words) if term not in apart]))
-    known = bool(asked) and connection.execute("SELECT 1 FROM search_index WHERE search_index MATCH ? LIMIT 1", (
-        f"{{tag caption{' place' if sight else ''}}} : ({asked})",)).fetchone() is not None
+    # 东京塔 is written on its photos as Tokyo Tower. (What a tag is in English
+    # the text index knows itself.)
+    also: tuple[str, ...] = ()
+    if english and ", " not in english and scene not in names.tags:
+        also = (english, " ".join(f'"{term}"' for term in _terms(query.words) if term not in scene))
     has_names = None
     if named:  # each as a whole, as the words are looked up: 7153 is in IMG_07153 too
         clause, params = _words_clause(" ".join(f'"{name}"' for name in named))
@@ -386,16 +381,17 @@ def look(connection: sqlite3.Connection, query: search_query.Query, names: searc
     for name in query.places:
         if name_query := search_index.term_query(name):
             there |= _docs(connection, f"{{place}} : ({name_query})")
-    among = None  # the photos all else in the text allows
-    if query.conditions or has_names is not None or there:
-        source, params = _within(connection, {}, Found("", (), tuple(condition.filters for condition in query.conditions)))
+    among = None  # the photos all else that was asked for allows, whether it was typed or set in the filter bar
+    conditions = tuple(found for found in (*(condition.filters for condition in query.conditions), filters) if found)
+    if conditions or has_names is not None or there:
+        source, params = _within(connection, {}, Found("", (), conditions))
         among = {row[0] for row in connection.execute(f"SELECT assets.asset_id, docs.doc_id {source}", params)
                  if (has_names is None or row[1] in has_names) and (not there or row[1] in there)}
-    near, pictures = _pictures(connection, scene, english, sight=sight, known=known, among=among)
-    return Seen(near, pictures, english, has_names, there)
+    near, pictures = _pictures(connection, scene, english, sight=sight, among=among)
+    return Seen(near, pictures, also, has_names, there)
 
 
-def _pictures(connection: sqlite3.Connection, scene: str, english: str | None, *, sight: bool, known: bool,
+def _pictures(connection: sqlite3.Connection, scene: str, english: str | None, *, sight: bool,
               among: set[str] | None = None) -> tuple[dict[str, tuple[float, bool]], str]:
     """How near the photos are to what the text describes, 1 being as near as
     the nearest ones, and whether that is near enough to be meant. Where even
@@ -410,14 +406,14 @@ def _pictures(connection: sqlite3.Connection, scene: str, english: str | None, *
     library = _library(connection)
     if not len(library.keys):
         return {}, "empty"
-    near, reached = _nearness(library, scene, english, sight)
+    chance = _by_chance(len(library.keys))
+    near, there = _nearness(library, scene, english, sight, chance)
     level = _reach(near, _NEAREST)
     if level <= 0:
         return {}, "used"
-    chance = _by_chance(len(library.keys))
     nearest = level
     if among and (rows := [library.row[asset_id] for asset_id in among if asset_id in library.row]):
         nearest = max(min(_reach(near[rows], _NEAREST), level), _AMONG * level)
-    enough = (_SURE_SIGHT if sight else _SURE) * nearest if known or reached >= chance else np.inf
+    enough = (_SURE_SIGHT if sight else _SURE) * nearest if there else np.inf
     return {library.assets[index]: (float(near[index]) / max(level, chance), bool(near[index] >= enough))
             for index in np.flatnonzero(near >= _MAYBE * level)}, "used"

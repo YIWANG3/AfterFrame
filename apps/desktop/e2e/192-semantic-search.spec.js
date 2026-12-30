@@ -288,6 +288,7 @@ test("automatic indexing is opt-in per library and picks up a new RAW without a 
     await expect(galleryCards(w).first()).toBeVisible();
     await settings(w);
     await pick(app, w, weights);
+    await expect(w.getByTestId("semantic-model")).toContainText("Installed", { timeout: 60_000 });
     const toggle = w.getByTestId("semantic-auto").getByRole("switch");
     const index = w.getByTestId("semantic-index");
     await expect(toggle).toHaveAttribute("aria-checked", "false");

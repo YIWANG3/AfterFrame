@@ -13,7 +13,7 @@ from pathlib import Path
 
 
 class Labels:
-    """labels.json: {query: {asset_id: true | false}}"""
+    """labels.json: {question: {asset_id: true | false}} (Question.marked_as)"""
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -25,15 +25,15 @@ class Labels:
         except FileNotFoundError:
             return {}
 
-    def mark(self, query: str, marks: dict[str, bool | None]) -> None:
+    def mark(self, question: str, marks: dict[str, bool | None]) -> None:
         """None takes a mark back."""
         with self._lock:
             labels = self.load()
-            kept = {asset_id: ok for asset_id, ok in {**labels.get(query, {}), **marks}.items() if ok is not None}
+            kept = {asset_id: ok for asset_id, ok in {**labels.get(question, {}), **marks}.items() if ok is not None}
             if kept:
-                labels[query] = kept
+                labels[question] = kept
             else:
-                labels.pop(query, None)
+                labels.pop(question, None)
             # Whole or not at all: hours of marking are in this file.
             partial = self.path.with_name(self.path.name + ".partial")
             partial.write_text(json.dumps(labels, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8")
@@ -87,13 +87,13 @@ def make_server(photos: list, catalog: Path, labels: Labels, page: Callable[[], 
                 return self._refuse(HTTPStatus.BAD_REQUEST)
             try:
                 given = json.loads(self.rfile.read(size))
-                query, marks = given["query"], {int(number): ok for number, ok in given["marks"].items()}
-                if not (isinstance(query, str) and query and marks and all(
+                question, marks = given["question"], {int(number): ok for number, ok in given["marks"].items()}
+                if not (isinstance(question, str) and question and marks and all(
                         0 <= number < len(photos) and (ok is None or isinstance(ok, bool)) for number, ok in marks.items())):
                     raise ValueError
             except (AttributeError, KeyError, TypeError, ValueError):
                 return self._refuse(HTTPStatus.BAD_REQUEST)
-            labels.mark(query, {photos[number][0]: ok for number, ok in marks.items()})
+            labels.mark(question, {photos[number][0]: ok for number, ok in marks.items()})
             self._send(b"{}", "application/json")
 
     try:

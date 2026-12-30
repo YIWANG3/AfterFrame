@@ -616,7 +616,9 @@ def _migrate_to_19(connection: sqlite3.Connection) -> None:
     and are made again from the photos once it is installed. A smart
     collection's search is words like the box's, no longer one of three ways of
     matching text, so its rules don't say which. Several words that had to
-    stand side by side, as before search_mode, are in quotation marks now."""
+    stand side by side, as before search_mode, are in quotation marks now.
+    Which photos that finds can change a little (tests/test_search_index.py):
+    it was any run of letters, and is words. The backup has the old rules."""
     connection.execute("DROP TABLE IF EXISTS asset_semantic")
     if not _table_exists(connection, "collections"):
         return

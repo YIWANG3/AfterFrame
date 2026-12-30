@@ -149,13 +149,15 @@ function pair(values, format = percent, higherIsBetter = true) {
 // ── overview ────────────────────────────────────────────────────────────
 const LOW = new Set(["blank", "hidden"]);  // the lower the better
 const MEASURES = [
-  ["recall", "查全", "该出现的照片里，找到了多少。按画面找：只算直接显示的"],
-  ["precision", "查准", "找到的照片里，多少是对的。按画面找：只算直接显示的"],
-  ["first", "前 20 名", "前 20 张有多好，对的越靠前越高，100 是不可能更好"],
+  ["recall", "查全", "该出现的照片里，直接显示了多少"],
+  ["precision", "查准", "直接显示的、有答案的照片里，多少是对的"],
+  ["first", "前 20 名", "NDCG@20：前 20 张有多好，对的越靠前越高，100 是不可能更好。没有答案的照片占着位置，不给分"],
+  ["rank", "第一个", "MRR：第一张对的照片排第几的倒数。第 1 张是 100，第 2 张是 50"],
   ["total", "得分", "查全和查准的调和平均，再和前 20 名平均。应该没有结果：一张都没有得 100"],
   ["blank", "落空", "有对的照片，却一张都没显示的题占多少。越低越好"],
-  ["hidden", "被挡住", "按画面找：对的照片里，多少只在“再显示”后面。越低越好"],
-  ["known", "有答案", "按画面找：前 20 张里，多少张有说明、能判断对错。越低，这一行的分越不可靠"],
+  ["hidden", "被挡住", "对的照片里，多少只在“再显示”后面。越低越好"],
+  ["unnoted", "无说明", "搜索框：说明和标签被拿掉的那一半照片里，对的显示了多少。它们多半只能靠画面找到"],
+  ["known", "有答案", "前 20 张里，多少张有说明、能判断对错。越低，前 20 名和得分可能低估得越多"],
 ];
 function overview() {
   const page = $("overview");
@@ -164,29 +166,30 @@ function overview() {
     el("td", {}, el("button", { onclick: () => open(c.key, "") }, c.name)),
     el("td", {}, c.versions[0].scored === c.versions[0].questions ? String(c.versions[0].questions) : `${c.versions[0].scored} / ${c.versions[0].questions}`),
     MEASURES.map(([key]) => el("td", {}, pair(c.versions.map((v) => v[key]), percent, !LOW.has(key)))),
-    two && [el("td", {}, jump(c.key, "better", c.changes.better, "up")), el("td", {}, jump(c.key, "worse", c.changes.worse, "down"))]);
+    two && [el("td", {}, jump(c.key, "better", c.changes.better, "up")), el("td", {}, jump(c.key, "worse", c.changes.worse, "down")),
+      el("td", {}, c.gained ? `${c.gained[0] < 0 ? "" : "+"}${(100 * c.gained[0]).toFixed(1)} ± ${(100 * c.gained[1]).toFixed(1)}` : "")]);
   const time = (name, cells) => el("tr", {}, el("td", {}, name), cells.map((cell) => el("td", {}, cell)));
   const timed = R.categories.filter((c) => R.versions.every((v) => v.times.categories[c.key]));
   page.replaceChildren(
     el("h2", {}, "得分"),
     el("table", {},
       el("thead", {}, el("tr", {}, ["类别", "题数"].map((name) => el("th", {}, name)), MEASURES.map(([, name, title]) => el("th", { title }, name)),
-        two && [el("th", {}, "变好"), el("th", {}, "变差")])),
+        two && [el("th", {}, "变好"), el("th", {}, "变差"), el("th", { title: "同一道题两版得分的差，平均值 ± 1.96 个标准误。范围里有 0 就说不准" }, "得分差")])),
       el("tbody", {}, R.categories.map(row),
         [["文字题平均", R.overall], ["画面题平均", R.pictures], ["搜索框平均", R.box]].map(([name, values]) =>
-          el("tr", { class: "sum" }, el("td", { title: "每一类同样算数，不看题数。手写查询不算在内" }, name), el("td", {}), MEASURES.map(([key]) => el("td", {}, pair(values.map((o) => o[key]), percent, !LOW.has(key)))),
-            two && [el("td", {}), el("td", {})])))),
+          el("tr", { class: "sum" }, el("td", { title: "每一类同样算数，不看题数。应该没有结果的题和手写查询不算在内" }, name), el("td", {}), MEASURES.map(([key]) => el("td", {}, pair(values.map((o) => o[key]), percent, !LOW.has(key)))),
+            two && [el("td", {}), el("td", {}), el("td", {})])))),
     el("h2", {}, "耗时（毫秒）"),
     el("table", {},
       el("thead", {}, el("tr", {}, el("th", {}, "第一页 180 张"), el("th", {}, "一半在这以内"), el("th", {}, "95% 在这以内"))),
       el("tbody", {},
-        time("文字搜索", [0, 1].map((at) => pair(R.versions.map((v) => v.times.all[at]), ms, false))),
-        R.versions[0].times.visual && time("按画面找（模型已载入）", [0, 1].map((at) => pair((R.sameVisual ? R.versions.slice(0, 1) : R.versions).map((v) => v.times.visual?.[at]), ms, false))),
+        time("只查词", [0, 1].map((at) => pair(R.versions.map((v) => v.times.all[at]), ms, false))),
+        R.versions[0].times.visual && time("词和画面一起（模型已载入）", [0, 1].map((at) => pair(R.versions.map((v) => v.times.visual?.[at]), ms, false))),
         timed.map((c) => time("　" + c.name, [0, 1].map((at) => pair(R.versions.map((v) => v.times.categories[c.key][at]), ms, false)))))),
     el("h2", {}, "这次跑的"),
     el("div", { class: "versions" }, R.versions.map((v) => [
       el("b", {}, v.name), el("span", {}, `${v.branch || "没有分支"} ${v.commit}${v.dirty ? " + 未提交的改动" : ""}`),
-      el("span", {}, `schema ${v.prepared.schema}` + (v.prepared.index ? `，建文字索引 ${ms(v.prepared.ms)} 毫秒（${v.prepared.photos} 张）` : "，没有文字索引") + (v.loading ? `，载入画面模型 ${ms(v.loading)} 毫秒` : ""))])),
+      el("span", {}, `代码 ${v.digest}，schema ${v.prepared.schema}` + (v.prepared.photos ? `，建文字索引 ${ms(v.prepared.ms)} 毫秒（${v.prepared.photos} 张）` : "") + (v.loading ? `，载入画面模型 ${ms(v.loading)} 毫秒` : ""))])),
     ...R.notes.map((note) => el("p", { class: "remark" }, note)));
 }
 
@@ -207,7 +210,7 @@ async function save(text, wanted) {
   };
   put(wanted);
   try {
-    const answer = await fetch("/label", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query: text, marks: wanted }) });
+    const answer = await fetch("/label", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: text, marks: wanted }) });
     if (!answer.ok) throw new Error(answer.statusText);
     $("again").hidden = false;
     $("unsaved").textContent = "";
@@ -253,9 +256,10 @@ function questionView(q) {
     el("div", { class: "columns" + (q.versions.length === 2 ? " two" : "") }, q.versions.map((v, at) => el("div", {},
       el("h3", {}, R.versions[at].name, [`${v.count} 张`, ...MEASURES.map(([key, name]) => `${name} ${percent(v[key])}`)].map((text) => el("span", {}, text))),
       v.error && el("p", { class: "remark" }, v.error),
-      grid(q.t, v.found),
-      v.missed[0] > 0 && [el("h3", {}, "漏掉的", el("span", {}, `${v.missed[0]} 张`)), grid(q.t, v.missed[1], 2)],
-      v.wrong[0] > 0 && [el("h3", {}, "20 名以后不对的", el("span", {}, `${v.wrong[0]} 张`)), grid(q.t, v.wrong[1], 0)]))),
+      grid(q.marks, v.found),
+      v.weaker[0] > 0 && [el("h3", {}, "在“再显示”后面", el("span", {}, `${v.weaker[0]} 张`)), grid(q.marks, v.weaker[1])],
+      v.missed[0] > 0 && [el("h3", {}, "漏掉的", el("span", {}, `${v.missed[0]} 张`)), grid(q.marks, v.missed[1], 2)],
+      v.wrong[0] > 0 && [el("h3", {}, "20 名以后不对的", el("span", {}, `${v.wrong[0]} 张`)), grid(q.marks, v.wrong[1], 0)]))),
   ];
 }
 
@@ -294,13 +298,14 @@ function open(category, change) {
 
 // ── marking the hand-written queries ────────────────────────────────────
 const byHand = new Map();
-for (const q of R.questions.filter((item) => item.c.startsWith("hand"))) byHand.set(q.t, [...(byHand.get(q.t) || []), q]);
-const candidates = (text) => [...new Set(byHand.get(text).flatMap((q) => q.versions.flatMap((v) => v.found.map(([photo]) => photo))))];
+for (const q of R.questions.filter((item) => item.c.startsWith("hand"))) byHand.set(q.marks, [...(byHand.get(q.marks) || []), q]);
+const handed = (key) => byHand.get(key)[0].t;
+const candidates = (text) => [...new Set(byHand.get(text).flatMap((q) => q.versions.flatMap((v) => [...v.found, ...v.weaker[1]].map(([photo]) => photo))))];
 let handText = [...byHand.keys()].find((text) => !Object.keys(labels[text] || {}).length) || [...byHand.keys()][0];
 function listHand() {
   $("hand-list").replaceChildren(...[...byHand.keys()].map((text) => {
     const all = candidates(text), done = all.filter((photo) => labels[text]?.[photo] != null).length;
-    return el("button", { onclick: () => showHand(text), "aria-current": text === handText }, el("span", { class: "q" }, text),
+    return el("button", { onclick: () => showHand(text), "aria-current": text === handText }, el("span", { class: "q" }, handed(text)),
       el("small", { class: done && done === all.length ? "up" : "" }, `${done} / ${all.length}`));
   }), byHand.size ? "" : el("div", { class: "empty" }, "还没有手写的查询"));
 }
@@ -313,7 +318,7 @@ function showHand(text) {
   handText = text;
   listHand();
   if (!text) return;
-  $("hand").replaceChildren(el("p", { class: "title" }, text),
+  $("hand").replaceChildren(el("p", { class: "title" }, handed(text)),
     el("div", { class: "facts" }, byHand.get(text).map((q) => q.versions.map((v, at) => `${q.c === "hand" ? "文字" : "画面"} ${R.versions[at].name} ${v.count} 张`).join("，")).join("　")),
     el("h3", {}, "各种查法的前 20 名"), grid(text, candidates(text), -1),
     live && el("div", { class: "rest" },

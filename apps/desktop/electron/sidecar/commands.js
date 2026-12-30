@@ -22,8 +22,8 @@ const UPGRADE_TIMEOUT_MS = 10 * 60_000;
 function searchArgv(search) {
   if (!search) return [];
   if (typeof search === "string") return [`--search=${search}`];
-  const { words = "", ids = [], filters = [], alike = [] } = search;
-  return [`--found=${JSON.stringify({ words, ids, filters, alike })}`];
+  const { words = "", also = [], ids = [], filters = [], alike = [] } = search;
+  return [`--found=${JSON.stringify({ words, also, ids, filters, alike })}`];
 }
 
 // argv for the view a facet query is counted inside; shared by facet-values

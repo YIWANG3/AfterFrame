@@ -39,9 +39,12 @@ HAND = (("hand", "手写查询（文字）", 0), ("hand-visual", "手写查询�
 NAMES = {key: name for key, name, _ in (*TEXT, *VISUAL, *BOX, *HAND)}
 VISUAL_KEYS = {*(key for key, *_ in VISUAL), "hand-visual"}
 BOX_KEYS = {key for key, *_ in BOX}
+NOTHING = {"none", "absent", "box-absent"}  # there is no photo of it
 SENTENCES = {"sentence", "sentence-zh", "box-sentence"}  # one photo is looked for: the one the sentence was written about
 
-# Things few libraries have. What the notes mention is not asked.
+# Things few libraries have. What the notes mention is not asked. Each pick
+# (others) has its own, written before it was first asked: random letters alone
+# are too easy to turn down.
 THINGS = ("submarine", "潜水艇", "penguin", "企鹅", "volcano", "火山", "giraffe", "长颈鹿", "koala", "考拉", "trombone", "长号", "igloo", "冰屋",
           "parachute", "降落伞", "pyramids of giza", "吉萨金字塔", "chess", "围棋", "saxophone", "萨克斯")
 MORE_THINGS = ("kangaroo", "袋鼠", "zebra", "斑马", "dinosaur skeleton", "恐龙骨架", "astronaut in space", "太空里的宇航员", "army tank", "坦克",
@@ -49,7 +52,15 @@ MORE_THINGS = ("kangaroo", "袋鼠", "zebra", "斑马", "dinosaur skeleton", "�
 OTHER_THINGS = ("hovercraft", "气垫船", "accordion", "手风琴", "walrus", "海象", "rhinoceros", "犀牛", "sumo wrestlers", "相扑", "microscope", "显微镜",
                 "typewriter", "打字机", "oil rig", "石油钻井平台", "ice hockey game", "冰球比赛", "camel caravan", "骆驼队", "harp", "竖琴", "sushi conveyor belt",
                 "回转寿司", "space shuttle launch", "航天飞机发射", "coal mine", "煤矿", "beehive", "蜂箱", "bagpipes", "风笛", "ski jump", "跳台滑雪")
+THIRD_THINGS = ("hot air balloon", "热气球", "steam locomotive", "蒸汽火车", "scuba diver", "潜水员", "ballet dancers", "芭蕾舞演员", "bullfight", "斗牛", "coral reef",
+                "珊瑚礁", "rice terraces", "梯田", "sand dunes", "沙丘", "wedding cake", "婚礼蛋糕", "ski lift", "滑雪缆车", "tornado", "龙卷风", "aurora", "极光",
+                "elephant", "大象", "trampoline", "蹦床")
+FOURTH_THINGS = ("windsurfing", "风帆冲浪", "peacock", "孔雀", "crocodile", "鳄鱼", "scarecrow", "稻草人", "violin", "小提琴", "operating room", "手术室", "horse racing",
+                 "赛马", "totem pole", "图腾柱", "lava flow", "熔岩", "barber shop", "理发店", "vineyard", "葡萄园", "tennis match", "网球比赛", "snake", "蛇",
+                 "sewing machine", "缝纫机", "telescope", "望远镜", "mushroom", "蘑菇", "hedgehog", "刺猬", "drum kit", "架子鼓", "parrot", "鹦鹉", "roller coaster", "过山车")
 GIBBERISH = ("呃嗒噗咕", "囧槑靐龘", "嘟噜啵唧咔", "哒咩呜哩叭", "乜嘢嘅咁啲", "噼咔嗡啾")
+
+NOT_THERE = ((*GIBBERISH, *THINGS, *MORE_THINGS), OTHER_THINGS, THIRD_THINGS, FOURTH_THINGS)
 
 # Always asked: what each did before is known, so a run can be checked by them.
 ALWAYS = {"cat", "70-200", "旧金山"}
@@ -68,17 +79,25 @@ class Question:
     right: set[int] = field(default_factory=set)
     nothing: bool = False  # the right answer is no photo at all
     judged: set[int] | None = None  # None: every photo has an answer
+    about: frozenset = frozenset()  # what else makes it the same question as another (_marks)
 
     @property
     def key(self) -> str:
         return f"{self.category}:{self.text}"
 
+    @property
+    def marked_as(self) -> str:
+        """Whose marks count for it. One of the user's own is one question,
+        asked in two ways; any other is not asked what another was."""
+        return f"hand:{self.text}" if self.category in ("hand", "hand-visual") else self.key
 
-_batch, _usual = "", frozenset[tuple]()
+
+_batch, _usual = 0, frozenset[tuple]()
 
 
 def _order(category: str, key: str) -> str:
-    return hashlib.sha1(f"{_batch}{category}|{key}".encode()).hexdigest()
+    pick = f"others{_batch if _batch > 1 else ''}|" if _batch else ""
+    return hashlib.sha1(f"{pick}{category}|{key}".encode()).hexdigest()
 
 
 def others(make: Callable[[], list[Question]], number: int = 1) -> list[Question]:
@@ -90,18 +109,19 @@ def others(make: Callable[[], list[Question]], number: int = 1) -> list[Question
         questions = make()
         for at in range(1, number + 1):
             _usual = _usual.union(*map(_marks, questions))
-            _batch = f"others{at if at > 1 else ''}|"
+            _batch = at
             questions = make()
         return questions
     finally:
-        _batch, _usual = "", frozenset()
+        _batch, _usual = 0, frozenset()
 
 
 def _marks(question: Question) -> set[tuple]:
-    """What makes it the same question as another: its text, or for a thing to
-    be seen the photos of it, which it has in the other language too."""
+    """What makes it the same question as another: its text; for a thing to be
+    seen the photos of it, which it has in the other language too; for a
+    sentence the day of its photo, as the next one of a burst is as good."""
     pictures = question.category in VISUAL_KEYS | BOX_KEYS
-    return {(pictures, question.text.lower())} | ({(pictures, frozenset(question.must))} if question.category in ("scene", "sight", "pair") else set())
+    return {(pictures, question.text.lower()), *question.about}
 
 
 def _new(questions: Iterable[Question]) -> list[Question]:
@@ -386,13 +406,16 @@ def _nonsense(count: int) -> list[str]:
 def _sentences(library: Library, translated: Iterable[dict]) -> tuple[list[Question], list[Question]]:
     """A photo's own caption, as somebody would describe the photo they have
     in mind. `translated`: the same in the user's language, by asset."""
+    def days(photos: set[int]) -> frozenset:
+        return frozenset(("day", library.photos[photo].taken or photo) for photo in photos)
+
     written: dict[str, set[int]] = {}
     for number, photo in enumerate(library.photos):
-        if len(photo.caption.split()) >= 6 and len(photo.caption) < CAPTION:  # not one cut short
+        if number in library.annotated and len(photo.caption.split()) >= 6 and len(photo.caption) < CAPTION:  # not one cut short
             written.setdefault(photo.caption, set()).add(number)
-    english = [Question("sentence", text, photos, set(photos)) for text, photos in written.items()]
-    chinese = [Question("sentence-zh", entry["text"], {number}, {number}) for entry in translated
-               if (number := library.index.get(entry["asset"])) is not None]
+    english = [Question("sentence", text, photos, set(photos), about=days(photos)) for text, photos in written.items()]
+    chinese = [Question("sentence-zh", entry["text"], {number}, {number}, about=days({number})) for entry in translated
+               if (number := library.index.get(entry["asset"])) in library.annotated]
     return english, chinese
 
 
@@ -407,15 +430,15 @@ def visual_questions(library: Library, translated: Iterable[dict] = ()) -> list[
         if not 5 <= len(must) <= 1500:
             continue
         right = (_words(library, tags) | must) & library.annotated
-        scenes += [Question("scene", text, must, right, judged=library.annotated) for text in (chinese, tags[0])]
+        scenes += [Question("scene", text, must, right, judged=library.annotated, about=_photos(must)) for text in (chinese, tags[0])]
     for landmark, photos in library.landmarks.items():
         must = photos & library.annotated
         if len(must) < 5:
             continue
         right = (_words(library, [landmark]) | must) & library.annotated
         names = [landmark, *(name for name in library.landmark_names.get(plain(landmark), ())[:1] if re.search(f"[{CJK}]", name))]
-        sights += [Question("sight", text, must, right, judged=library.annotated) for text in names]
-    absent = [Question("absent", text, nothing=True) for text in (*_nonsense(12), *(OTHER_THINGS if _batch else (*GIBBERISH, *THINGS, *MORE_THINGS)))
+        sights += [Question("sight", text, must, right, judged=library.annotated, about=_photos(must)) for text in names]
+    absent = [Question("absent", text, nothing=True) for text in (*_nonsense(12), *(NOT_THERE[_batch] if _batch < len(NOT_THERE) else ()))
               if not library.may_find(text)] if library.annotated else []
     found: dict[str, list[Question]] = {}
     for (key, _, limit), questions in zip(VISUAL, (scenes, _pairs(library, concepts), sights, *_sentences(library, translated), absent), strict=True):
@@ -431,6 +454,10 @@ def _text(question: Question) -> str:
     return question.text
 
 
+def _photos(photos: set[int]) -> frozenset:
+    return frozenset({("photos", frozenset(photos))})
+
+
 def _pairs(library: Library, concepts: list) -> list[Question]:
     """Two things in one photo, neither of which goes without saying."""
     photos = {chinese: set().union(*(library.tags.get(tag, set()) for tag in tags)) & library.annotated for chinese, tags in concepts}
@@ -440,7 +467,7 @@ def _pairs(library: Library, concepts: list) -> list[Question]:
         must = photos[one] & photos[other]
         if 5 <= len(must) <= 0.6 * min(len(photos[one]), len(photos[other])):
             text = _pick(f"{one}|{other}", (f"{one}{other}", f"{one}的{other}", f"{one} {other}", f"{english[one]} {english[other]}"), 1)[0]
-            found.append(Question("pair", text, must, set(must), judged=library.annotated))
+            found.append(Question("pair", text, must, set(must), judged=library.annotated, about=_photos(must)))
     return found
 
 
@@ -470,7 +497,7 @@ def hand_questions(entries: list) -> list[Question]:
 def apply_labels(questions: list[Question], labels: dict[str, dict[str, bool]], library: Library) -> None:
     """What somebody marked in the report overrules any answer worked out."""
     for question in questions:
-        marks = {library.index[asset_id]: ok for asset_id, ok in labels.get(question.text, {}).items() if asset_id in library.index}
+        marks = {library.index[asset_id]: ok for asset_id, ok in labels.get(question.marked_as, {}).items() if asset_id in library.index}
         if not marks:
             continue
         yes, no = ({photo for photo, ok in marks.items() if ok is wanted} for wanted in (True, False))

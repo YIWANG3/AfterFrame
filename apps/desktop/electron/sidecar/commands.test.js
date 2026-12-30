@@ -27,14 +27,14 @@ test("a filename fragment beginning with a dash stays a search value in every vi
 test("what a search came to goes to every view in one argument, and its question in others", async () => {
   const asked = [];
   const commands = createSidecarCommands(async (argv) => { asked.push(argv); return []; });
-  const search = { words: "sea", ids: ["b", "a"], filters: [{ rating_min: 4 }], alike: ["a"] };
+  const search = { words: "sea", also: ["ocean", ""], ids: ["b", "a"], filters: [{ rating_min: 4 }], alike: ["a"], weaker: ["c"] };
   await commands.browseImages({ search, sort: "relevance" });
   await commands.browseCollection("c", { search });
   await commands.locateImageAsset({ assetId: "a", search });
   await commands.browseMapPoints({ search });
   await commands.facetValues({ search });
   await commands.searchFacet({ field: "camera", search });
-  for (const argv of asked) assert.ok(argv.includes(`--found=${JSON.stringify({ words: "sea", ids: ["b", "a"], filters: [{ rating_min: 4 }], alike: ["a"] })}`), argv[0]);
+  for (const argv of asked) assert.ok(argv.includes(`--found=${JSON.stringify({ words: "sea", also: ["ocean", ""], ids: ["b", "a"], filters: [{ rating_min: 4 }], alike: ["a"] })}`), argv[0]);
   asked.length = 0;
   await commands.browseImages({ base: { search: "sea" } });
   await commands.browseImages({ base: { search: "sea" }, complete: true });

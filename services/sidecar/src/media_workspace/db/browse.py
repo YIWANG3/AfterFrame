@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sqlite3
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 
@@ -285,25 +286,33 @@ _WORDS_AT_ONCE = 32
 class Found:
     """What a search came to (find.py): the words still to be looked up, the
     photos to put first, in that order, the conditions it read out of the
-    text, and the photos that are found for what they show, whatever words
-    they have. Takes the place of a search's text wherever a view is narrowed."""
+    text, the photos that are found for what they show, whatever words they
+    have, and what the words are called in English, with the rest of the words
+    that go with it, which is as good. Takes the place of a search's text
+    wherever a view is narrowed."""
 
     words: str = ""
     ids: tuple[str, ...] = ()
     filters: tuple[dict, ...] = ()
     alike: tuple[str, ...] = ()
+    also: tuple[str, ...] = ()
 
     @classmethod
     def read(cls, text: str) -> Found:
         given = json.loads(text)
         return cls(str(given.get("words") or ""), tuple(map(str, given.get("ids") or ())), tuple(given.get("filters") or ()),
-                   tuple(map(str, given.get("alike") or ())))
+                   tuple(map(str, given.get("alike") or ())), tuple(map(str, given.get("also") or ())))
 
 
 def _search_clause(search: str | Found | None) -> tuple[str, list[object]]:
     if not isinstance(search, Found):
         return _words_clause(search)
     clause, params = _words_clause(search.words)
+    if clause and search.also:
+        english, rest = search.also
+        other, more = _words_clause(rest)
+        named = f"assets.asset_id IN (SELECT docs.asset_id FROM search_docs AS docs WHERE {_IN_INDEX}) {other}"
+        clause, params = f"AND ({clause[4:]} OR ({named}))", [*params, search_index.english_query(english), *more]
     if search.alike:
         shown = "assets.asset_id IN (SELECT value FROM json_each(?))"
         clause = f"AND ({clause[4:]} OR {shown})" if clause else f"AND {shown}"
@@ -330,49 +339,77 @@ def _words_clause(search: str | None) -> tuple[str, list[object]]:
     """The photos the search box finds: every term is a word (or the start of
     one, for the last) in the text index, in any of its columns. A number is
     also found inside a file name, and punctuation, which is no word, only
-    there. What is written with a slash is also a part of the file's path."""
+    there. What is written with a slash is also a part of the file's path; a
+    place on disk is nothing else. A whole file's name is that file's, and only
+    if there is none anything's that has its letters."""
     if not search:
         return "", []
     terms = [match[1] or match[2] or match[0] for match in _SEARCH_TERM.finditer(search)]
     if not terms:
         return "", []
-    queries = [(term, search_index.term_query(term)) for term in dict.fromkeys(terms)]
     last = terms[-1] if not re.search(r'[\s"”]$', search) else ""
-    starts, stem_starts = search_index.starts_query(last), search_index.stem_starts_query(last)
-    found = "docs.doc_id IN (SELECT rowid FROM search_index WHERE search_index MATCH {})"
-    named = "docs.asset_id IN (SELECT asset_id FROM assets WHERE stem LIKE ? ESCAPE '!')"
+    queries = [(term, search_index.term_query(term)) for term in dict.fromkeys(terms)]
     clauses: list[str] = []
     params: list[object] = []
     for term, query in queries[:_WORDS_APART]:
-        match = found.format("?")
-        if query is None:
-            clauses.append(named)
-            params.append(literal_like(term))
-            continue
-        params.append(query)
-        if term == last:
-            # The start of a word only if it is none, or "cat" would be Cathedral.
-            unknown = "NOT EXISTS (SELECT 1 FROM search_index WHERE search_index MATCH ?)"
-            if starts:
-                match += f" OR ({unknown} AND {found.format('?')})"
-                params += [query, starts]
-            if stem_starts:
-                text = " || ' ' || ".join(search_index.COLUMNS)
-                match += f" OR ({unknown} AND {found.format('?')[:-1]} AND {text} LIKE ?))"
-                params += [query, stem_starts, f"%{last}%"]
-            match = f"({match})"
-        if any(char.isdigit() for char in term):
-            match = f"({match} OR {named})"
-            params.append(literal_like(term))
-        if "/" in term or "\\" in term:
-            match = f"({match} OR docs.asset_id IN (SELECT asset_id FROM assets WHERE canonical_path LIKE ? ESCAPE '!'))"
-            params.append(literal_like(term))
-        clauses.append(match)
+        clause, given = _term_clause(term, query, typing=term == last)
+        clauses.append(clause)
+        params += given
     rest = [query for _, query in queries[_WORDS_APART:] if query]
     for start in range(0, len(rest), _WORDS_AT_ONCE):
-        clauses.append(found.format("?"))
+        clauses.append(_IN_INDEX)
         params.append(" AND ".join(rest[start:start + _WORDS_AT_ONCE]))
     return f"AND assets.asset_id IN (SELECT docs.asset_id FROM search_docs AS docs WHERE {' AND '.join(clauses)})", params
+
+
+_IN_INDEX = "docs.doc_id IN (SELECT rowid FROM search_index WHERE search_index MATCH ?)"
+_IN_STEM = "docs.asset_id IN (SELECT asset_id FROM assets WHERE stem LIKE ? ESCAPE '!')"
+
+
+def _term_clause(term: str, query: str | None, *, typing: bool) -> tuple[str, list[object]]:
+    if search_index.ON_DISK.match(term):
+        return _or_else(_on_disk(term, starts=True), _on_disk(term))
+    if query is None:
+        return _IN_STEM, [literal_like(term)]
+    clause = _IN_INDEX
+    params: list[object] = [query]
+    if typing:
+        # The start of a word only if it is none, or "cat" would be Cathedral.
+        unknown = "NOT EXISTS (SELECT 1 FROM search_index WHERE search_index MATCH ?)"
+        if starts := search_index.starts_query(term):
+            clause += f" OR ({unknown} AND {_IN_INDEX})"
+            params += [query, starts]
+        if stem_starts := search_index.stem_starts_query(term):
+            text = " || ' ' || ".join(search_index.COLUMNS)
+            clause += f" OR ({unknown} AND {_IN_INDEX[:-1]} AND {text} LIKE ?))"
+            params += [query, stem_starts, f"%{term}%"]
+    if any(char.isdigit() for char in term):
+        clause, params = f"{clause} OR {_IN_STEM}", [*params, literal_like(term)]
+    if "/" in term or "\\" in term:
+        photos, given = _on_disk(term)
+        clause, params = f"{clause} OR docs.asset_id IN ({photos})", [*params, *given]
+    if search_index.FILE_NAME.fullmatch(term):
+        return _or_else(_on_disk(f"/{term}", ends=True), (f"SELECT docs.asset_id FROM search_docs AS docs WHERE {clause}", params))
+    return f"({clause})", params
+
+
+def _or_else(first: tuple[str, list[object]], other: tuple[str, list[object]]) -> tuple[str, list[object]]:
+    """The photos of the one SELECT, or if it has none of the other."""
+    (photos, params), (others, more) = first, other
+    return (f"(docs.asset_id IN ({photos}) OR (NOT EXISTS ({photos}) AND docs.asset_id IN ({others})))", [*params, *params, *more])
+
+
+def _on_disk(path: str, *, starts: bool = False, ends: bool = False) -> tuple[str, list[object]]:
+    """The photos with this in their path, written with either slash, in one
+    letter or a letter and its accent. A file's is also its JPEG's, which is
+    the photo in the grid where the RAW has one."""
+    path = path.replace("\\", "/")
+    ways = [literal_like(way)[starts:-1 if ends else None] for way in dict.fromkeys((unicodedata.normalize("NFC", path), unicodedata.normalize("NFD", path)))]
+    like = " OR ".join(["REPLACE(canonical_path, '\\', '/') LIKE ? ESCAPE '!'"] * len(ways))
+    photos = f"SELECT asset_id FROM assets WHERE {like}"
+    if not search_index.FILE_NAME.fullmatch(path.rpartition("/")[2]):
+        return photos, [*ways]
+    return f"{photos} UNION SELECT image_asset_id FROM image_lookup_registry WHERE raw_asset_id IN ({photos})", [*ways, *ways]
 
 
 def _view_where(

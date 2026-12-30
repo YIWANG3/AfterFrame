@@ -26,6 +26,8 @@ from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
 
+from ..formats import IMPORTABLE_EXTENSIONS
+
 # Raise it when documents or tokenizing change: every row is then rebuilt.
 INDEX_VERSION = 2
 _VERSION_KEY = "search_index_version"
@@ -139,6 +141,12 @@ _BREAK = " \x1f "  # between two values of one column
 _BREAK_WORD = "zxbreakxz"  # what a phrase can't reach across
 
 
+# A place on disk: /Volumes/Photos/2025-11-03, C:\Photos, \\nas\photos.
+ON_DISK = re.compile(r"//?[^/]+/|[A-Za-z]:[\\/]|\\\\")
+# And a whole file's name: IMG_2025-01-02.jpg.
+FILE_NAME = re.compile(rf"[^/\\\s][^/\\]*(?:{'|'.join(map(re.escape, sorted(IMPORTABLE_EXTENSIONS)))})", re.IGNORECASE)
+
+
 def spaced(text: object) -> str:
     """Text as both the index and a query spell it."""
     from ..geo_resolver import simplified
@@ -214,6 +222,12 @@ def term_query(term: str) -> str | None:
             ways.append(f"gear : {_as_named(_phrase(apart) or '')}")
     ways = list(dict.fromkeys(ways))
     return f"({' OR '.join(ways)})" if len(ways) > 1 else whole
+
+
+def english_query(name: str) -> str:
+    """What is written about a photo in English, whatever it is asked in. A
+    folder or a collection called that may hold anything."""
+    return f"{{tag place caption}} : {_phrase(name)}"
 
 
 @lru_cache(maxsize=256)
@@ -452,16 +466,19 @@ def refresh(connection: sqlite3.Connection, *, limit: int | None = None, wait_ms
 _fell_short = threading.Event()
 
 
-def catch_up(connection: sqlite3.Connection, *, everything: bool = False) -> None:
+def catch_up(connection: sqlite3.Connection, *, everything: bool = False) -> bool:
     """Before the grid is read: take in what somebody just changed by hand, so
     that a name given a moment ago is found. More than that (an import, a
     catalog just upgraded) is find()'s (`everything`) and the Keeper's: the
     grid doesn't wait, and is read again when they are done. So it is when
-    something else wrote to the catalog all along."""
+    something else wrote to the catalog all along. Says whether every photo
+    is in."""
     if everything or not connection.execute("SELECT 1 FROM search_dirty LIMIT 1 OFFSET ?", (AT_ONCE,)).fetchone():
         refresh(connection, wait_ms=1000 if everything else 0)
     if connection.execute("SELECT 1 FROM search_dirty LIMIT 1").fetchone():
         _fell_short.set()
+        return False
+    return True
 
 
 def complete(connection: sqlite3.Connection) -> None:

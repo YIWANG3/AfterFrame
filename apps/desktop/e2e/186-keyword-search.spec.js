@@ -118,6 +118,50 @@ test("a search saves as words, and a saved one finds what the box finds, also wh
   await shown("001-red");
 });
 
+test("quotation marks keep what is between them, and what is next to them still says when and how good", async () => {
+  await ctx.window.getByRole("button", { name: /^All Assets/ }).click();
+  const conditions = ctx.window.locator("[data-search-condition]");
+  await search().fill('"blue moon" 5 stars');
+  await shown("001-red");
+  await expect(conditions).toHaveText(["5★"]);
+  await search().fill("五星 “full moon”");
+  await expect(galleryCards(ctx.window)).toHaveCount(0);
+  await search().fill('"5 stars"');
+  await expect(ctx.window.getByTestId("gallery-empty-search")).toBeVisible();
+  await expect(conditions).toHaveCount(0);
+  await search().fill("");
+});
+
+test("a search that could not be read is not saved as its text, and saves once it can be", async () => {
+  const db = path.join(ctx.catalogDir, "catalog.sqlite3");
+  const saved = () => sqlite(db, "SELECT rules_json FROM collections WHERE name = 'Kyoto, five stars'");
+  await ctx.window.getByRole("button", { name: /^All Assets/ }).click();
+  await ctx.app.evaluate(({ ipcMain }) => {
+    const channel = "workspace:find";
+    const find = ipcMain._invokeHandlers.get(channel);
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, () => { throw new Error("Injected search failure"); });
+    globalThis.mendFind = () => { ipcMain.removeHandler(channel); ipcMain.handle(channel, find); };
+  });
+  const save = async () => {
+    await ctx.window.getByRole("button", { name: "Save as smart collection" }).click();
+    const name = ctx.window.locator("[data-smart-name-input] input");
+    await name.fill("Kyoto, five stars");
+    await name.press("Enter");
+  };
+  await search().fill("京都 5 stars");
+  await expect(ctx.window.getByTestId("gallery-empty-search")).toBeVisible();
+  await save();
+  await expect(ctx.window.getByTestId("toast-card").filter({ hasText: "could not be read" })).toBeVisible();
+  await expect(search()).toHaveValue("京都 5 stars");
+  expect(saved()).toBe("");
+  await ctx.app.evaluate(() => globalThis.mendFind());
+  await save();
+  await expect(smart("Kyoto, five stars")).toHaveClass(/bg-selected/);
+  await shown("001-red");
+  expect(JSON.parse(saved())).toMatchObject({ search: "京都", filters: { rating_min: 5 } });
+});
+
 test("a photo whose tag is taken off leaves the search that found it by that", async () => {
   const [id] = sqlite(path.join(ctx.catalogDir, "catalog.sqlite3"), "SELECT asset_id FROM assets WHERE stem = '002-orange'").split("\n");
   await callToolOk(ctx.mcpPort, "update_assets", { asset_ids: [id], add_tags: ["夜景"] });
