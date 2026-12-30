@@ -59,6 +59,24 @@ test("General tab — theme selector flips the applied theme live", async () => 
     .toBe("dark");
 });
 
+// The tab list started 8 px under the header and the pane 24, and Photo
+// Analysis had a line of small print above its first card.
+test("a tab's first card starts level with the first tab in the list", async () => {
+  if (!await ctx.window.getByRole("button", { name: "General" }).isVisible()) {
+    await ctx.window.keyboard.press("ControlOrMeta+,");
+  }
+  const tabs = ctx.window.getByRole("navigation", { name: "Settings" });
+  const topOf = async (locator) => (await locator.boundingBox()).y;
+  for (const [name, title] of [["General", "Appearance"], ["Photo Analysis", "People & Pets"], ["Export", "Export presets"]]) {
+    await tabs.getByRole("button", { name, exact: true }).click();
+    const card = ctx.window.locator("[data-settings-overlay] section").first();
+    await expect(card, name).toContainText(title);
+    // Polled: the panel may still be opening.
+    await expect.poll(async () => Math.abs(await topOf(card) - await topOf(tabs.getByRole("button").first())), { message: name })
+      .toBeLessThan(1);
+  }
+});
+
 test("AI Repaint tab renders the provider list", async () => {
   await ctx.window.getByRole("button", { name: "AI Repaint" }).click();
   // Fresh test profile has no providers configured — the empty-state callout
