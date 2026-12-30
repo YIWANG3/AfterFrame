@@ -5,6 +5,8 @@ import sqlite3
 from collections.abc import Callable
 from typing import Any
 
+# Loading it lets Pillow open the photos over 179 megapixels, also here.
+from . import preview_service  # noqa: F401
 from .analysis_pacing import AnalysisPacer
 from .db.jobs import get_job, is_cancel_requested, is_pause_requested, update_job
 from .disk_space import JobSpace

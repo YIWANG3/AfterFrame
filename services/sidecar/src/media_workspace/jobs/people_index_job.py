@@ -83,7 +83,15 @@ class _PeopleScan:
         self.pets = pets
         self.pet_threshold = pet_threshold
         self.cluster_every = cluster_every
-        self.space = JobSpace(connection, self.job_id, self.checkpoint)
+        job_id = self.job_id
+
+        # Not a method: JobSpace keeps it, and would keep this scan alive.
+        def checkpoint() -> None:
+            _check_cancel(connection, job_id)
+            _check_pause(connection, job_id)
+
+        self.checkpoint = checkpoint
+        self.space = JobSpace(connection, job_id, checkpoint)
         prior_payload = _as_dict(job.get("payload"))
         self.force = bool(prior_payload.get("force"))
         self.candidates = self._candidates(prior_payload.get("resolved_asset_ids"), asset_ids, limit)
@@ -163,10 +171,6 @@ class _PeopleScan:
             pet_model_id=pets.id if pets else None,
             pet_model_version=pets.version if pets else None,
         )
-
-    def checkpoint(self) -> None:
-        _check_cancel(self.connection, self.job_id)
-        _check_pause(self.connection, self.job_id)
 
     def begin(self) -> None:
         offset, total = self.cursor["offset"], len(self.candidates)
