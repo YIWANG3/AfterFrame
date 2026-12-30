@@ -345,6 +345,32 @@ describe("searching", () => {
     expect(browses.at(-1).search).toBe("sky");
   });
 
+  // A version clicked before the search in the box was answered (e2e/06 on
+  // CI): the answer landing meanwhile took the grid from the reveal, and the
+  // search stayed with the version selected outside it.
+  it("shows a photo outside the search although the search is answered meanwhile", async () => {
+    await type("sea");
+    api.browseImages.mockImplementation(async (options) => { browses.push(options); return [{ asset_id: "version" }]; });
+    vi.spyOn(api, "locateImageAsset").mockImplementation(async ({ search }) => ({ index: search ? null : 0 }));
+    act(() => { void workspace.revealAsset("version"); });
+    await settle();
+    await answer(0, { ids: ["b"] }); // the box's own question
+    await answer(1, { ids: ["b"] }); // the reveal's
+    expect(browses.map(({ search }) => search)).toEqual([undefined]);
+    expect(workspace).toMatchObject({ query: "", found: null, revealAssetRequest: { assetId: "version" } });
+  });
+
+  it("keeps a search and its answer when the photo to show is in it", async () => {
+    await type("sea");
+    vi.spyOn(api, "locateImageAsset").mockImplementation(async () => ({ index: 1 }));
+    act(() => { void workspace.revealAsset("a"); });
+    await settle();
+    await answer(0, { ids: ["b", "a"] });
+    await answer(1, { ids: ["b", "a"] });
+    expect(browses.map(({ search }) => search.ids)).toEqual([["b", "a"]]);
+    expect(workspace).toMatchObject({ query: "sea", found: { ids: ["b", "a"] }, searchPending: false, revealAssetRequest: { assetId: "a" } });
+  });
+
   it("reads every photo of the view by its answer, also when that is still out", async () => {
     await type("sea");
     let rows;

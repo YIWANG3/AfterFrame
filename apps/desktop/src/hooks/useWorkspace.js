@@ -380,9 +380,15 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     const key = api.has("find") ? questionKey(asked) : null;
     return key == null || asked.found?.key === key ? asked : { ...asked, found: await answerFor(asked) };
   }
+  // What it brings is another scope to browse: a reveal in flight, which asks
+  // for itself, is let finish first. It may leave the search.
+  const landAnswer = useEffectEvent(async (found, isCurrent = () => true) => {
+    await revealSettled();
+    if (isCurrent() && questionKey(scopeRef.current) === found.key) updateScope({ found });
+  });
   const askQuestion = useEffectEvent((isCurrent) => {
     const asked = scope;
-    const land = (found) => { if (found && isCurrent() && questionKey(scopeRef.current) === question) updateScope({ found }); };
+    const land = (found) => { if (found) void landAnswer(found, isCurrent); };
     const waited = setTimeout(() => land(foundFor(asked, null)), FIND_PATIENCE_MS);
     void answerFor(asked, { box: true }).then((found) => {
       clearTimeout(waited);
@@ -402,12 +408,12 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     const askAgain = () => {
       const { found } = scopeRef.current;
       if (["missing", "empty"].includes(found?.pictures)) void answerFor(scopeRef.current).then((next) => {
-        if (next.pictures !== found.pictures && questionKey(scopeRef.current) === next.key) updateScope({ found: next });
+        if (next.pictures !== found.pictures) return landAnswer(next);
       });
     };
     window.addEventListener("semantic:changed", askAgain);
     return () => window.removeEventListener("semantic:changed", askAgain);
-  }, [updateScope]);
+  }, []);
 
   // A list of numbers or file names in the box: each one is looked up on its
   // own, in the place on screen and inside its other conditions, so that the
