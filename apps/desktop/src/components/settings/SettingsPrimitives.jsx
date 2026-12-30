@@ -1,5 +1,7 @@
 // Small shared building blocks for Settings tabs. Mirrors the mockup
 
+import { AlertCircle } from "lucide-react";
+
 // Field primitives now live in src/ui — re-exported here so existing
 // settings-tab imports keep working unchanged.
 export { Toggle, TextInput, NumberInput, Select, Chip } from "../../ui";
@@ -154,6 +156,16 @@ export function Callout({ children, tone = "info" }) {
       toneClass,
     ].join(" ")}>
       {children}
+    </div>
+  );
+}
+
+// Shown inside the group whose action failed, so it's in view next to the
+// button that was clicked.
+export function ErrorNote({ message }) {
+  return (
+    <div role="alert" className="mb-3 flex gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-rose-500">
+      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{message}
     </div>
   );
 }

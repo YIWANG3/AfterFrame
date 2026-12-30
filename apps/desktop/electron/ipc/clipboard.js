@@ -166,4 +166,4 @@ function register({
   return { cancelSmallImage };
 }
 
-module.exports = { register, macCommand, windowsCommand, JXA_COPY_FILES };
+module.exports = { register, JXA_COPY_FILES };

@@ -3,7 +3,7 @@
 // in module state as well as dataTransfer because browsers hide drag data
 // during dragover while we still need to judge compatibility per hovered tile.
 
-export const PEOPLE_DRAG_TYPE = "application/x-afterframe-person-group";
+const PEOPLE_DRAG_TYPE = "application/x-afterframe-person-group";
 
 let draggingIds = [];
 let originId = null;

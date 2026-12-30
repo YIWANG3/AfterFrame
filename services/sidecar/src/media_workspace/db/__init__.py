@@ -6,7 +6,6 @@ from ..schema import SCHEMA_VERSION
 from .assets import (
     STALE_PREVIEW,
     confirm_match,
-    count_assets_for_annotation,
     count_assets_missing_display_shape,
     dedupe_preview_entries,
     get_duplicate_assets,

@@ -155,18 +155,6 @@ export const BROWSER_IMAGE_RE = /\.(avif|bmp|gif|heic|heif|hif|insp|jfif|jpe|jpe
 // Originals media:// renders to a JPEG before Chromium sees them.
 export const TRANSCODE_RE = /\.(heic|heif|hif|jxl|psd|tif|tiff)$/i;
 
-export const VIDEO_MIME = Object.freeze({
-  ".3gp": "video/3gpp",
-  ".avi": "video/x-msvideo",
-  ".m2ts": "video/mp2t",
-  ".m4v": "video/mp4",
-  ".mkv": "video/x-matroska",
-  ".mov": "video/quicktime",
-  ".mp4": "video/mp4",
-  ".mts": "video/mp2t",
-  ".webm": "video/webm",
-});
-
 // What the editor, Split, the collage and MCP exports write; keys are the
 // names tools and `export_assets.format` accept.
 export const EXPORT_FORMATS = Object.freeze({

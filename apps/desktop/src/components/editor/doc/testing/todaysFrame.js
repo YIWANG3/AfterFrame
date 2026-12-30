@@ -136,7 +136,7 @@ function builtinCanvas(tpl, g, short) {
  * What buildFrameLayers made of a built-in template → the layers the editor had.
  * @param {object} args
  * @param {Array}  args.built    buildFrameLayers' layers
- * @param {object} args.tpl      the template they were built from (after prepareMockup)
+ * @param {object} args.tpl      the template they were built from (after withMockupFor)
  * @param {object} args.g        its geometry() on the photo
  * @param {Function} args.measure  as in frameUserTemplates.templateFromLayers
  * @param {Map}    args.images   logo key → its image

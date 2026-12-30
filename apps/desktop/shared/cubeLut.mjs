@@ -11,7 +11,7 @@
 // 1D LUTs and 1D+3D shaper files are refused for now.
 
 const LUT_MIN_SIZE = 2;
-export const LUT_MAX_SIZE = 65;
+const LUT_MAX_SIZE = 65;
 
 // `code` is what callers branch on and the UI translates; `detail` carries
 // the numbers for the message.

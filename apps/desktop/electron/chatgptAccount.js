@@ -474,4 +474,4 @@ function createChatgptAccount({
   };
 }
 
-module.exports = { createChatgptAccount, ChatgptError, PLAN_SCOPE, SCOPES, RESOURCE, AGENT_NAME };
+module.exports = { createChatgptAccount, SCOPES, RESOURCE };

@@ -43,4 +43,4 @@ function createUiScale({ ipcMain, readAppSettings, updateAppSettings, getWindows
   return { current: () => current, applyTo, setUiScale, step };
 }
 
-module.exports = { createUiScale, UI_SCALES, DEFAULT_UI_SCALE };
+module.exports = { createUiScale, UI_SCALES };

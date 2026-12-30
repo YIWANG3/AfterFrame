@@ -15,7 +15,8 @@ from ..formats import IMPORTABLE_HERE
 from ..job_runner import run_import_job
 from .managed import copy_original, digest
 from .projection import Record, folders, project
-from .snapshot import Snapshot, SourceError, read
+from .reader import read
+from .snapshot import Snapshot, SourceError
 
 
 def _asset(db: sqlite3.Connection, path: Path) -> str | None:

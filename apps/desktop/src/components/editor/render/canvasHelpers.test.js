@@ -3,7 +3,7 @@ import {
   buildTransformedCanvas, cutRotatedCrop,
   decodeWithin, DECODE_DEADLINE_MS,
   gradientColorAt, gradientStops, gradientToCss, gradientWithStops,
-  hexToRgba, normalizeScrim, paintedAlpha, parseCssColor, scrimCoverageRect, scrimToCss,
+  hexToRgba, normalizeScrim, paintedAlpha, parseCssColor, scrimCoverageRect,
 } from "./canvasHelpers";
 import { getNormalizedCrop } from "../imageMath";
 import { panCrop, straighten, zoomCrop } from "../state/cropGestures";
@@ -116,14 +116,14 @@ describe("overlay / scrim model", () => {
     expect(scrimCoverageRect({ edge: "right", coverage: 0.5 }, rect)).toEqual({ x: 110, y: 20, width: 100, height: 100 });
     expect(scrimCoverageRect({ coverage: 1 }, rect)).toEqual(rect);
   });
-  it("renders the same CSS for a template scrim and its layer form", () => {
+  it("reads a template scrim and its layer form as the same wash", () => {
     const tpl = { edge: "bottom", from: "rgba(0,0,0,0)", to: "rgba(0,0,0,0.5)", height: 0.32 };
     const layer = createOverlayLayer(tpl);
     expect(layer.type).toBe("overlay");
     expect(layer.kind).toBeUndefined();
     expect(layer.coverage).toBe(0.32);
-    expect(scrimToCss(layer)).toBe(scrimToCss(tpl));
-    expect(scrimToCss(layer)).toBe("linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.5) 100%)");
+    expect(normalizeScrim(layer)).toEqual(normalizeScrim(tpl));
+    expect(gradientToCss(normalizeScrim(layer).gradient)).toBe("linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.5) 100%)");
   });
   it("createOverlayLayer keeps explicit multi-stop gradients and coverage", () => {
     const layer = createOverlayLayer({
