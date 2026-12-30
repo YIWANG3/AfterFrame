@@ -7,17 +7,19 @@
 //   itemsRef, detailRef             the loaded records, for the snapshot
 //   setItems, setDetail             the optimistic patch and its rollback
 //   scopeRef                        whether the view selects by the field
+//   writing(kind)                   a write (GOES_BY) is on its way; what it
+//                                   returns is told once it is in, or isn't
 //   refreshBrowse(ids)                 re-browse the view, keeping the scroll
 //   loadCollections(), hasSmartCollections()  live smart-collection counts
 //   loadFacetValues()               the tag filter's options
 //   refreshSummarySoon()            the sidebar counts (Rated)
 //   bumpCatalogRevision()           the map's point cache
-//   selectedAssetIdRef, setSelectedAssetId, setBrowserOffset, photosDropped()   the deletes
+//   selectedAssetIdRef, setSelectedAssetId, setBrowserOffset, takeOut(call), photosDropped(since)   the deletes
 
 import api from "../api";
 import { confirm } from "../components/confirm";
 import { invalidateTags } from "../components/annotation/tagStore";
-import { scopeSearchesText, scopeSelectsByFlag, scopeSelectsByLocation, scopeSelectsByRating, scopeSelectsByTag, sortOf } from "./workspaceLogic";
+import { GOES_BY } from "./workspaceLogic";
 import {
   FLAG_VALUES, descriptionFields, descriptionPatch, flagFields, flagPatch, normalizeDescription,
   deletedFromDisk, patchList, patchRecord, permanentDeletePlan, ratingFields, ratingPatch, rollbackPatch, snapshotFields, uniqueIds,
@@ -29,10 +31,11 @@ export default function useAssetMutations(bridgeRef) {
   // snapshot back and say so. After a successful write the change is shown
   // again: a detail asked for just before (click, then a key at once) answers
   // after the change was shown, with the old value — the sidecar takes
-  // requests in order. Then the views that select by the field follow: the
-  // smart-collection counts, and the grid when the view is one of them, as
-  // a photo that no longer qualifies has already left the sidebar count.
-  async function optimisticAssetPatch({ assetIds, read, patch, call, refreshWhen, failedTitle }) {
+  // requests in order. Then the views that select by the field (`kind`)
+  // follow: the smart-collection counts, and the grid when the view is one of
+  // them, as a photo that no longer qualifies has already left the sidebar
+  // count.
+  async function optimisticAssetPatch({ kind, assetIds, read, patch, call, failedTitle }) {
     const bridge = bridgeRef.current;
     const targetIds = uniqueIds(assetIds);
     if (!targetIds.length) return false;
@@ -42,12 +45,14 @@ export default function useAssetMutations(bridgeRef) {
       bridge.setItems((current) => patchList(current, targetSet, next));
       bridge.setDetail((current) => patchRecord(current, targetSet, next));
     };
+    const written = bridge.writing(kind);
     apply(patch);
     try {
       await call(targetIds);
       apply(patch);
     } catch (error) {
       apply(rollbackPatch(previous));
+      written(false);
       bridge.pushToast?.({ title: bridge.t(failedTitle), message: String(error?.message || error), tone: "error", ttl: 6000 });
       // Handled in full here (rolled back + surfaced); the callers invoke
       // these as `void setAssetRating(...)`, so rethrowing would just produce
@@ -55,23 +60,30 @@ export default function useAssetMutations(bridgeRef) {
       return false;
     }
     if (bridge.hasSmartCollections()) void bridge.loadCollections();
-    if (refreshWhen(bridge.scopeRef.current)) void bridge.refreshBrowse(targetIds);
-    bridge.bumpCatalogRevision();
+    follow(kind, targetIds);
+    written(true);
     return true;
+  }
+
+  // The grid, and the map's points.
+  function follow(kind, targetIds) {
+    const bridge = bridgeRef.current;
+    // A view that selects by it loses a photo that no longer qualifies now —
+    // and the selection with it, like a delete, so nothing else gets rated by
+    // the next key press.
+    if (GOES_BY[kind](bridge.scopeRef.current)) void bridge.refreshBrowse(targetIds);
+    bridge.bumpCatalogRevision();
   }
 
   async function setAssetRating(assetIds, rating) {
     // 0 is a rating of its own (cleared), as the catalog stores it.
     const nextRating = Number(rating) || 0;
     const written = await optimisticAssetPatch({
+      kind: "rating",
       assetIds,
       read: ratingFields,
       patch: ratingPatch(nextRating),
       call: (ids) => api.setAssetRating(ids, nextRating),
-      // A view that selects by rating loses a photo that no longer qualifies
-      // now — and the selection with it, like a delete, so nothing else gets
-      // rated by the next key press.
-      refreshWhen: (scope) => sortOf(scope) === "rating-desc" || scopeSelectsByRating(scope),
       failedTitle: "ratingFailed",
     });
     // The sidebar's Rated count, and its entry (shown once something is
@@ -85,11 +97,11 @@ export default function useAssetMutations(bridgeRef) {
     const value = FLAG_VALUES[flag];
     if (value === undefined) return Promise.resolve(false);
     return optimisticAssetPatch({
+      kind: "flag",
       assetIds,
       read: flagFields,
       patch: flagPatch(value),
       call: (ids) => api.setAssetFlag(ids, flag),
-      refreshWhen: scopeSelectsByFlag,
       failedTitle: "flagFailed",
     });
   }
@@ -99,11 +111,11 @@ export default function useAssetMutations(bridgeRef) {
   function setAssetDescription(assetIds, text) {
     const value = normalizeDescription(text);
     return optimisticAssetPatch({
+      kind: "description",
       assetIds,
       read: descriptionFields,
       patch: descriptionPatch(value),
       call: (ids) => api.setAssetDescription(ids, value),
-      refreshWhen: (scope) => scopeSearchesText(scope) || !!scope.filters?.caption_contains,
       failedTitle: "descriptionFailed",
     });
   }
@@ -111,55 +123,57 @@ export default function useAssetMutations(bridgeRef) {
   // The gallery's "Add Tags…": every tag onto every photo, in one write. The
   // Inspector's tags, the tag filter's options and a view that selects by
   // tag all follow.
-  async function addTagsToAssets(assetIds, tags) {
-    const bridge = bridgeRef.current;
-    const targetIds = uniqueIds(assetIds);
-    const clean = [...new Set((tags || []).map((tag) => String(tag || "").trim()).filter(Boolean))];
-    if (!targetIds.length || !clean.length) return null;
-    const result = await api.addAssetTags(targetIds, clean);
-    afterTagWrite(bridge, targetIds);
-    return result;
-  }
+  const addTagsToAssets = (assetIds, tags) => writeTags(assetIds, tags, (...write) => api.addAssetTags(...write));
 
   // The gallery's "Remove Tags…": every tag off every photo, in one write.
-  async function removeTagsFromAssets(assetIds, tags) {
-    const bridge = bridgeRef.current;
+  const removeTagsFromAssets = (assetIds, tags) => writeTags(assetIds, tags, (...write) => api.removeAssetTags(...write));
+
+  async function writeTags(assetIds, tags, call) {
     const targetIds = uniqueIds(assetIds);
     const clean = [...new Set((tags || []).map((tag) => String(tag || "").trim()).filter(Boolean))];
     if (!targetIds.length || !clean.length) return null;
-    const result = await api.removeAssetTags(targetIds, clean);
-    afterTagWrite(bridge, targetIds);
-    return result;
+    return tagWrite(() => call(targetIds, clean), () => targetIds);
   }
 
-  async function applyTagShortcut(options) {
-    const result = await api.applyTagShortcut(options);
-    if (result?.asset_ids?.length) afterTagWrite(bridgeRef.current, result.asset_ids);
-    return result;
-  }
+  const applyTagShortcut = (options) => tagWrite(() => api.applyTagShortcut(options), (result) => result?.asset_ids || []);
 
-  function afterTagWrite(bridge, targetIds) {
-    invalidateTags(targetIds);
-    bridge.loadFacetValues();
-    if (bridge.hasSmartCollections()) void bridge.loadCollections();
-    if (scopeSelectsByTag(bridge.scopeRef.current)) void bridge.refreshBrowse(targetIds);
-    bridge.bumpCatalogRevision();
+  // `changed`: which photos have other tags now, of the write's answer.
+  async function tagWrite(call, changed) {
+    const written = bridgeRef.current.writing("tags");
+    let targetIds = [];
+    try {
+      const result = await call();
+      targetIds = changed(result);
+      if (targetIds.length) {
+        invalidateTags(targetIds);
+        followFacet("tags", targetIds);
+      }
+      return result;
+    } finally {
+      written(targetIds.length > 0);
+    }
   }
 
   // Photos were put somewhere, or their location cleared (usePhotoLocation).
   function locationsChanged(targetIds) {
+    const written = bridgeRef.current.writing("location");
+    followFacet("location", targetIds);
+    written(true);
+  }
+
+  function followFacet(kind, targetIds) {
     const bridge = bridgeRef.current;
     bridge.loadFacetValues();
     if (bridge.hasSmartCollections()) void bridge.loadCollections();
-    if (scopeSelectsByLocation(bridge.scopeRef.current)) void bridge.refreshBrowse(targetIds);
-    bridge.bumpCatalogRevision();
+    follow(kind, targetIds);
   }
 
   // The rows just left the list the server pages through (deleted, or taken
   // out of the folder on screen). Paging is by offset, so the offset falls by
   // every one of them that was loaded; otherwise the next page starts that
   // many rows late and skips them. Ids past the loaded range never counted.
-  function dropLoadedItems(assetIds) {
+  // `since` is takeOut's.
+  function dropLoadedItems(assetIds, since) {
     const bridge = bridgeRef.current;
     const loadedIds = new Set(bridge.itemsRef.current.map((item) => item.asset_id));
     const loaded = assetIds.filter((id) => loadedIds.has(id)).length;
@@ -167,15 +181,15 @@ export default function useAssetMutations(bridgeRef) {
     bridge.setItems((current) => current.filter((item) => !dropped.has(item.asset_id)));
     // Not inside the setItems updater: StrictMode runs updaters twice.
     if (loaded) bridge.setBrowserOffset((offset) => Math.max(0, offset - loaded));
-    bridge.photosDropped();
+    bridge.photosDropped(since);
   }
 
   // The records are gone: out of the grid, and out of the Inspector when the
   // photo shown was one of them.
-  function forgetDeleted(targetIds) {
+  function forgetDeleted(targetIds, since) {
     const bridge = bridgeRef.current;
     bridge.bumpCatalogRevision();
-    dropLoadedItems(targetIds);
+    dropLoadedItems(targetIds, since);
     const selectedId = bridge.selectedAssetIdRef.current;
     if (selectedId && targetIds.includes(selectedId)) {
       bridge.setSelectedAssetId(null);
@@ -186,8 +200,8 @@ export default function useAssetMutations(bridgeRef) {
   async function deleteImageAssets(assetIds) {
     const targetIds = uniqueIds(assetIds);
     if (!targetIds.length) return;
-    await api.deleteImageAssets(targetIds);
-    forgetDeleted(targetIds);
+    const [, since] = await bridgeRef.current.takeOut(() => api.deleteImageAssets(targetIds));
+    forgetDeleted(targetIds, since);
   }
 
   // Delete from disk: trash the originals AND drop the catalog records. Main
@@ -217,8 +231,9 @@ export default function useAssetMutations(bridgeRef) {
       });
     };
 
-    const first = await api.deleteImageAssetsFromDisk(targetIds, paths || []);
-    forgetDeleted(deletedFromDisk(first, targetIds));
+    const { takeOut } = bridgeRef.current;
+    const [first, since] = await takeOut(() => api.deleteImageAssetsFromDisk(targetIds, paths || []));
+    forgetDeleted(deletedFromDisk(first, targetIds), since);
     notifyOffline(first?.offline);
     const counted = { permanentPhotos: 0, permanentFailed: 0, cancelled: false };
 
@@ -239,9 +254,9 @@ export default function useAssetMutations(bridgeRef) {
     });
     if (!approved) return { ...first, ...counted, failed: otherFailed, cancelled: true };
 
-    const second = await api.deleteImageAssetsFromDisk(plan.assetIds, [], { permanent: true, files: plan.filesByAsset });
+    const [second, sinceThen] = await takeOut(() => api.deleteImageAssetsFromDisk(plan.assetIds, [], { permanent: true, files: plan.filesByAsset }));
     const permanentIds = deletedFromDisk(second, plan.assetIds);
-    forgetDeleted(permanentIds);
+    forgetDeleted(permanentIds, sinceThen);
     notifyOffline(second?.offline);
     const secondFailed = second?.failed || [];
     return {

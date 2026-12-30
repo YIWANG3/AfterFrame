@@ -60,6 +60,8 @@ _TOKEN = re.compile(rf"[^{_BETWEEN}]+")
 # Its end is an end: not in a.jpg.bak.jpg, but in B0001723.3FR和B0001724.3FR.
 _EXTENSION = re.compile(rf"(?:{'|'.join(map(re.escape, sorted(IMPORTABLE_EXTENSIONS, key=len, reverse=True)))})(?![A-Za-z0-9_]|\.[A-Za-z0-9])", re.IGNORECASE)
 _PATH = re.compile(rf"(?<![^\s,，、;；|：(（{_FIRST}-{_LAST}])(?://?[^/\s][^/]*/|[A-Za-z]:[\\/]|\\\\(?=\S))")
+# …/B0001723.3FR和/Volumes/…: a file ends, and the next path begins.
+_NEXT_PATH = re.compile(rf"({_EXTENSION.pattern})(和|与|及|跟|以及)(?=/[^/\s]|[A-Za-z]:[\\/])", re.IGNORECASE)
 _FILE_URL = re.compile(r"\bfile://(?P<server>[^/\s]*)(?P<path>/\S*)", re.IGNORECASE)
 # ＤＳＣ０１４４２, as an input method for Chinese may write it.
 _NARROW = {ord(wide): unicodedata.normalize("NFKC", wide) for wide in map(chr, range(0xFF10, 0xFF5B)) if wide.isalnum()}
@@ -104,11 +106,11 @@ def read(text: str, library: Library) -> Names:
     def quoted(match: re.Match[str]) -> str:
         said = match[1] or match[2]
         if is_path(said) and not ON_DISK.match(said):
-            return hold(_part(f"/{said}", "path"))
+            return hold(_part(_rooted(said), "path"))
         return hold(Part(match[0], said, "path" if ON_DISK.match(said) else "file" if stem_of(said) else "phrase"))
 
     left = _QUOTED.sub(quoted, HELD.sub(" ", _FILE_URL.sub(_of_url, text))).translate(_NARROW)
-    left = _hold_paths(left, library, hold)
+    left = _hold_paths(_NEXT_PATH.sub(r"\1 \2 ", left), library, hold)
     ends = [match for match in _EXTENSION.finditer(left) if match.start()]
     wanted: dict[tuple[int, int], str] = {
         (start, end.end()): left[start:end.start()] for end in ends[:_ENDS_TRIED] for start in _starts(left, end.start())}
@@ -133,7 +135,7 @@ def read(text: str, library: Library) -> Names:
     for start, end in sorted(taken):
         kind, name = "file", left[start:end]
         if (path := inside.get((start, end), "") + name) in there and len(path) <= end - at:
-            kind, name, start = "path", f"/{path}", end - len(path)
+            kind, name, start = "path", _rooted(path), end - len(path)
         pieces += [left[at:start], hold(_part(name, kind))]
         at = end
     parts = [_as_there(part, stems) if part.kind == "file" else part for part in parts]
@@ -163,6 +165,10 @@ def _as_there(part: Part, stems: dict[str, str]) -> Part:
     if folded(stem) in stems or not alone:
         return part
     return _part(alone + part.text[len(stem):], "file")
+
+
+def _rooted(path: str) -> str:
+    return path if path[0] in "/\\" else f"/{path}"
 
 
 def _part(name: str, kind: str) -> Part:

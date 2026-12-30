@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import random
 import tempfile
+import unicodedata
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -247,6 +248,53 @@ class OneRule(Library):
         self.assertEqual((self.counts(answer), [entry["kind"] for entry in answer["conditions"]], self.shown(answer)), ({"1723": 1}, ["rating"], {four}))
         self.assertEqual(self.counts(self.find("四星 1723 1746", ignore=["rating", "name:1723"], place={"collectionId": folder})), {"1746": 1})
         self.assertEqual(self.counts(self.find("1723 1746 9999", ignore=["name:9999"], as_written=True)), {"1723": 3, "1746": 1})
+
+    # ── the seventh ─────────────────────────────────────────────────────────
+
+    def test_an_accent_in_one_piece_or_two_is_the_same(self) -> None:
+        def apart(text: str) -> str:
+            return unicodedata.normalize("NFD", text)
+
+        original, copy, other = (self.photo(path) for path in ("/café/A.jpg", apart("/backup/café/A.jpg"), "/tmp/B.jpg"))
+        mixed = self.photo("/café/" + apart("été") + ".jpg")
+        for text, photos in (("/café/A.jpg", {original}), ("/café/A.jpg /tmp/B.jpg", {original, other}), (apart("/café/A.jpg") + " /tmp/B.jpg", {original, other}),
+                             ("backup/café/A.jpg /tmp/B.jpg", {copy, other}), ("/café/été.jpg /tmp/B.jpg", {mixed, other}), (apart("/café/été.jpg"), {mixed})):
+            answer = self.find(text)
+            self.assertEqual(self.shown(answer), photos, text)
+            if answer["list"]:
+                self.assertEqual({match["asset_id"] for entry in answer["list"]["keywords"] for match in entry["matches"]}, photos, text)
+
+    def test_the_grid_has_what_was_counted_whatever_the_letters(self) -> None:
+        dice = random.Random(7)
+        stems = ("Café 1723", "Cafe 1723", "1723é", "1723e", "été", "1723が", "1723か", "1723각", "1723가", "ÉTÉ 1746", "a%b_1", "a!b")
+        folders = ("/café", "/x/café", "/CAFÉ", "/が/かき", "", "/cafe")
+
+        def written(text: str) -> str:
+            pieces = [text] if dice.random() < 0.8 else text
+            return "".join(unicodedata.normalize(dice.choice(("NFC", "NFD")), piece) for piece in pieces)
+
+        for _ in range(40):
+            self.db.execute("DELETE FROM image_lookup_registry")
+            self.db.execute("DELETE FROM assets")
+            self.files = {}
+            for path in {f"{written(dice.choice(folders))}/{written(dice.choice(stems))}{dice.choice(('.jpg', '.CR3'))}": None for _ in range(12)}:
+                self.photo(path, f"/raw/{written(dice.choice(stems))}.{len(self.files)}.3FR" if dice.random() < 0.2 else None)
+            for _ in range(10):
+                names = [written(dice.choice((lambda stem: stem[dice.randint(0, 2):dice.randint(3, 9)], lambda stem: f"{stem}.jpg", lambda stem: f"{dice.choice(folders)}/{stem}.jpg"))(dice.choice(stems)))
+                         for _ in range(dice.randint(1, 4))]
+                photos, params = photos_named(names)
+                counted = {match["asset_id"] for entry in find_by_keywords(self.db, names)["keywords"] for match in entry["matches"]}
+                self.assertEqual({row[0] for row in self.db.execute(photos, params)} & set(self.files), counted, names)
+
+    def test_a_file_in_no_folder_and_a_path_after_another(self) -> None:
+        top, below = self.photo("/IMG_1723.jpg"), self.photo("/backup/IMG_1723.jpg")
+        self.photo("/backup/IMG_1746.jpg")
+        other = self.photo("/card/IMG_1746.jpg")
+        for text, photos in (("/IMG_1723.jpg", {top}), ('"/IMG_1723.jpg"', {top}), ("/IMG_1723.jpg /card/IMG_1746.jpg", {top, other}), ("/IMG_1723.CR3", {top, below}),
+                             ("/backup/IMG_1723.jpg和/card/IMG_1746.jpg", {below, other}), ("/backup/IMG_1723.jpg以及/card/IMG_1746.jpg", {below, other})):
+            answer = self.find(text)
+            self.assertEqual(self.shown(answer), photos, text)
+        self.assertEqual(self.counts(self.find("/IMG_1723.jpg /card/IMG_1746.jpg")), {"/IMG_1723.jpg": 1, "/card/IMG_1746.jpg": 1})
 
 
 if __name__ == "__main__":

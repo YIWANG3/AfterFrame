@@ -58,6 +58,7 @@ import SampleCatalogBanner from "./components/SampleCatalogBanner";
 import SampleTourSpotlight from "./components/SampleTourSpotlight";
 import MissingFilesBar from "./components/MissingFilesBar";
 import useMissingFiles from "./hooks/useMissingFiles";
+import useRejectedPhotos from "./hooks/useRejectedPhotos";
 import GalleryCompare from "./components/GalleryCompare";
 import CollageOverlay from "./components/CollageOverlay";
 import DiscoverView, { prefetchDiscover } from "./components/DiscoverView";
@@ -120,10 +121,9 @@ const COMPACT_THUMB_SIZE = 132;
 // Reveal in Finder on photos from more folders than this asks first: Finder
 // opens a window for each.
 const REVEAL_CONFIRM_FOLDERS = 10;
-// What a Delete from Disk of a collection's photos, or of the rejected ones,
-// says it did (diskDeleteSummary): to the Trash, deleted for good, or both.
+// What a Delete from Disk of a collection's photos says it did
+// (diskDeleteSummary): to the Trash, deleted for good, or both.
 const DELETED_FOLDER_TOAST = { trash: "folders.deletedToTrash", permanent: "folders.deletedPermanently", mixed: "folders.deletedMixed" };
-const DELETED_REJECTED_TOAST = { trash: "rejected.trashed", permanent: "rejected.deletedPermanently", mixed: "rejected.deletedMixed" };
 
 function hasSelfDragMarkers() {
   return window.__mediaWorkspaceDraggingAssetIds != null
@@ -798,7 +798,7 @@ export default function App() {
       void deleteFromDisk(trashTargetIds());
     } else if (action === "edit:delete-rejected") {
       if (editorItem) return;
-      void deleteRejected();
+      deleteRejected();
     } else if (action === "edit:copy") {
       // Edit › Copy (the menu item, or ⌘C the renderer left to it).
       // Text first, as role:"copy" would: a text field's selection — also
@@ -1508,48 +1508,8 @@ export default function App() {
     }
   }
 
-  // Lightroom's "Delete Rejected Photos…": the rejected photos of the view on
-  // screen, out of the library or into the Trash, the user's choice.
-  async function deleteRejected() {
-    if (viewMode !== "assets" || noCatalog) return;
-    let rejected;
-    try {
-      rejected = await workspaceRef.current.collectRejected();
-    } catch (error) {
-      pushToast({ title: t("rejected.failed"), message: String(error?.message || error), tone: "error", ttl: 6000 });
-      return;
-    }
-    if (!rejected.length) {
-      pushToast({ title: t("rejected.none"), message: t("rejected.noneHint", { key: shortcutLabel("flag.reject") || "X" }), ttl: 4000 });
-      return;
-    }
-    const ids = rejected.map((row) => row.asset_id);
-    const canTrash = api.can("fileSystem");
-    const choice = await choose({
-      title: t("rejected.title"),
-      message: t("rejected.msg", { count: ids.length }),
-      detail: t(canTrash ? "rejected.detail" : "rejected.detailLibraryOnly"),
-      choices: [
-        { id: "library", label: t("rejected.removeFromLibrary") },
-        ...(canTrash ? [{ id: "trash", label: t("rejected.moveToTrash"), danger: true }] : []),
-      ],
-      cancelLabel: t("cancel"),
-      danger: true,
-    });
-    if (choice === "library") {
-      await workspaceRef.current.deleteImageAssets(ids);
-      pushToast({ title: t("rejected.removed", { count: ids.length }), ttl: 4000 });
-    } else if (choice === "trash") {
-      const paths = rejected.map((row) => row.image_path).filter(Boolean);
-      const result = await workspaceRef.current.deleteImageAssetsFromDisk(ids, paths);
-      if (result?.failed?.length) {
-        pushToast({ title: t(result.permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: result.failed.length }), tone: "error", ttl: 5000 });
-      } else if (!result?.offline?.length && !result?.cancelled) {
-        // (Photos whose drive isn't connected stayed; the delete said so.)
-        const summary = diskDeleteSummary(result, ids.length);
-        pushToast({ title: t(DELETED_REJECTED_TOAST[summary.kind], { count: summary.count, permanent: summary.permanent }), ttl: 4000 });
-      }
-    }
+  function deleteRejected() {
+    if (viewMode === "assets" && !noCatalog) void deleteRejectedPhotos();
   }
 
   // Reveal in Finder (⌘↩, the right-click menu): the photos' files, every one
@@ -1702,6 +1662,7 @@ export default function App() {
   // them in bulk.
   const missingView = viewMode === "assets" && workspace.showsMissingOnly;
   const missingFiles = useMissingFiles({ workspaceRef, pushToast });
+  const deleteRejectedPhotos = useRejectedPhotos({ workspaceRef, pushToast });
   // What its bar acts on: a multi-selection of photos still in the view (a
   // relinked one has just left it), else the whole view. One photo is always
   // selected (the Inspector's); it has the Inspector's Relink and the context
@@ -1821,7 +1782,7 @@ export default function App() {
         return true;
       }
       case "photo.deleteRejected":
-        void deleteRejected();
+        deleteRejected();
         return true;
       case "folder.up": {
         const parent = workspace.activeCollectionId ? parentIdOf(workspace.collections, workspace.activeCollectionId) : null;

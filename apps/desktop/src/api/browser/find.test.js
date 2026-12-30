@@ -37,6 +37,23 @@ describe("the search box in the browser", () => {
     ]) expect(await shown(text), text).toEqual(stems);
   });
 
+  it("takes a name for one with its spaces, in marks or as the library has it", async () => {
+    assets.splice(0, assets.length, ...["B0016108", "B0016108 (2)", "B0016108 (20)", "IMG 1723 1746", "IMG_1746"].map((stem) => photo(stem)));
+    for (const [text, stems] of [
+      ['"B0016108 (2).jpg"', ["B0016108 (2)"]], ["B0016108 (2).jpg", ["B0016108 (2)"]], ["“B0016108 (2).CR3”", ["B0016108 (2)"]], ["B0016108.jpg", ["B0016108"]], ['"B0016108 (3).jpg"', []],
+      ['"IMG 1723 1746.jpg" IMG_1746.jpg', ["IMG 1723 1746", "IMG_1746"]], ["IMG 1723 1746.jpg，IMG_1746.jpg", ["IMG 1723 1746", "IMG_1746"]], ["img 1723 1746.JPG", ["IMG 1723 1746"]],
+      ['"IMG 1723 1746.jpg" "B0016108 (2).jpg"', ["B0016108 (2)", "IMG 1723 1746"]], ["IMG 1723 1746.jpg cat", []],
+    ]) expect(await shown(text), text).toEqual(stems);
+    expect((await catalogMethods.find({ text: '"IMG 1723 1746.jpg" IMG_1746.jpg' })).list.keywords.map(({ keyword, count }) => [keyword, count])).toEqual([["IMG 1723 1746.jpg", 1], ["IMG_1746.jpg", 1]]);
+  });
+
+  it("leaves out the names taken off a list, and what is left is one still", async () => {
+    assets.splice(0, assets.length, ...["IMG_1723", "DSC_1723", "IMG_1746"].map((stem) => photo(stem)));
+    const found = await catalogMethods.find({ text: "1723 1746", ignore: ["name:1723"] });
+    expect(found).toMatchObject({ filters: [{ name_contains: ["1746"] }], list: { keywords: [{ keyword: "1746", count: 1 }] } });
+    expect((await catalogMethods.browseImages({ search: found })).map((row) => row.stem)).toEqual(["IMG_1746"]);
+  });
+
   it("shows nothing of a list with nothing but names that are of too many", async () => {
     assets.splice(0, assets.length, ...Array.from({ length: 51 }, (_, number) => photo(`IMG_1234_${number + 10}`)));
     expect(await shown("1234 9988")).toEqual([]);

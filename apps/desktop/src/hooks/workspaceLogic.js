@@ -287,6 +287,15 @@ const rulesSearch = (rules) => !!rules && (!!rules.search || rulesSearch(rules.b
 export const scopeSearchesText = (scope) => !!scope && (!!scope.query?.trim() || rulesSearch(scope.base));
 export const scopeSelectsByTag = (scope) => hasTagFilter(scope) || scopeSearchesText(scope);
 
+// What is written to photos, and whether it can move them in or out of a view.
+export const GOES_BY = {
+  rating: (scope) => sortOf(scope) === "rating-desc" || scopeSelectsByRating(scope),
+  flag: scopeSelectsByFlag,
+  description: (scope) => scopeSearchesText(scope) || !!scope.filters?.caption_contains,
+  tags: scopeSelectsByTag,
+  location: scopeSelectsByLocation,
+};
+
 // Whether a view holds only photos whose original is missing on disk, which
 // is when the relink / remove bar (MissingFilesBar) may act on all of it: the
 // missing facet asking for missing ones (or, excluded, for "not on disk") in

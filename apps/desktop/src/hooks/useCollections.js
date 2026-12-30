@@ -8,7 +8,7 @@
 //   scopeToSave()
 //   bumpCatalogRevision()         membership changes move the map's points
 //   refreshBrowse(ids)               re-browse the folder on screen
-//   dropLoadedItems(ids)          rows taken out of the folder on screen
+//   takeOut(call), dropLoadedItems(ids, since)   photos taken out of the folder on screen
 
 import { useEffect, useRef, useState } from "react";
 import api from "../api";
@@ -161,10 +161,12 @@ export default function useCollections(bridgeRef, catalogKey = null) {
   // its rules.
   // Inside a folder with folders under it (and them showing), the saved rule
   // follows the whole subtree. A search is saved as what it was read as, so
-  // its answer is waited for.
+  // its answer is waited for, and may be nothing there is to save.
   const rulesOnScreen = async () => {
     const scope = await bridgeRef.current.scopeToSave();
-    return rulesFromScope(scope, { hasSubfolders: !!scope.collectionId && descendantIds(collections, scope.collectionId).length > 0 });
+    const rules = rulesFromScope(scope, { hasSubfolders: !!scope.collectionId && descendantIds(collections, scope.collectionId).length > 0 });
+    if (!rules) throw new Error(bridgeRef.current.t("smartCollectionNothing"));
+    return rules;
   };
 
   // One at a time: what is saved may be waited for, and a second click means
@@ -185,7 +187,6 @@ export default function useCollections(bridgeRef, catalogKey = null) {
   async function saveSmartCollection(name) {
     const bridge = bridgeRef.current;
     const rules = await rulesOnScreen();
-    if (!rules) return null;
     const col = await api.createCollection(name, "smart", rules);
     const saved = (await loadCollections()).find((c) => c.collection_id === col.collection_id);
     // Never leave a smart collection that lost its conditions on the way in:
@@ -208,7 +209,6 @@ export default function useCollections(bridgeRef, catalogKey = null) {
   async function updateSmartCollectionRules(collectionId) {
     const bridge = bridgeRef.current;
     const rules = await rulesOnScreen();
-    if (!rules) return;
     await api.updateCollection(collectionId, { rules });
     const saved = (await loadCollections()).find((c) => c.collection_id === collectionId);
     if (saved) bridge.openSmartCollection(saved);
@@ -326,10 +326,10 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     const bridge = bridgeRef.current;
     const targetIds = [...new Set((assetIds || []).filter(Boolean))];
     if (!targetIds.length) return;
-    await api.collectionRemoveItems(collectionId, targetIds, { includeDescendants: removesFromSubtree(collectionId) });
+    const [, since] = await bridge.takeOut(() => api.collectionRemoveItems(collectionId, targetIds, { includeDescendants: removesFromSubtree(collectionId) }));
     bridge.bumpCatalogRevision();
     await loadCollections();
-    if (bridge.scopeRef.current.collectionId === collectionId) bridge.dropLoadedItems(targetIds);
+    if (bridge.scopeRef.current.collectionId === collectionId) bridge.dropLoadedItems(targetIds, since);
     // Shown through an ancestor: the photo may still be there by way of
     // another folder, so ask again instead of dropping it.
     else if (showsFolder(collectionId)) await bridge.refreshBrowse(targetIds);
@@ -345,8 +345,9 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     if (!fromId || !toId || fromId === toId || !targetIds.length) return;
     const target = collections.find((c) => c.collection_id === toId);
     let undo;
+    let since;
     try {
-      undo = await api.collectionMoveItems(fromId, toId, targetIds, { includeDescendants: removesFromSubtree(fromId) });
+      [undo, since] = await bridge.takeOut(() => api.collectionMoveItems(fromId, toId, targetIds, { includeDescendants: removesFromSubtree(fromId) }));
     } catch (error) {
       bridge.pushToast?.({ title: bridge.t("photosMoveFailed"), message: String(error?.message || error), tone: "error" });
       return;
@@ -356,7 +357,7 @@ export default function useCollections(bridgeRef, catalogKey = null) {
       await loadCollections();
       // The photos may still show here by way of the target (it is inside the
       // folder on screen) or another folder under it: ask again rather than drop.
-      if (bridge.scopeRef.current.collectionId === fromId && !showsFolder(toId)) bridge.dropLoadedItems(targetIds);
+      if (bridge.scopeRef.current.collectionId === fromId && !showsFolder(toId)) bridge.dropLoadedItems(targetIds, since);
       else if (showsFolder(fromId) || showsFolder(toId)) await bridge.refreshBrowse(targetIds);
     };
     await settle();

@@ -435,6 +435,7 @@
   },
   "searchNotRead": "The search could not be read just now. Try again.",
   "stillSearching": "The photos are still being updated. Try again once they are shown.",
+  "smartCollectionNothing": "There is no condition to save: every name in the list is of too many photos.",
   "smartCollectionRulesLost": "Its conditions were not stored. Quit and reopen AfterFrame, then save it again.",
   "flagFailed": "Could not save flag",
   "tagShortcut": {
@@ -461,6 +462,9 @@
     "title": "Delete Rejected Photos",
     "msg_one": "1 rejected photo in this view.",
     "msg_other": "{{count}} rejected photos in this view.",
+    "msgHidden_one": "1 rejected photo here, which the Flag filter hides.",
+    "msgHidden_other": "{{count}} rejected photos here, which the Flag filter hides.",
+    "changed": "The rejected photos changed while the question was open. None was deleted. Try again.",
     "detail": "Remove from Library keeps the originals on disk. Move to Trash deletes them too; they can be put back from the Trash.",
     "detailLibraryOnly": "They leave this library; the files stay.",
     "removeFromLibrary": "Remove from Library",

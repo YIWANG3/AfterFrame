@@ -552,6 +552,7 @@ describe("searching", () => {
       let saving;
       act(() => { saving = Promise.all([workspace.updateSmartCollectionRules("s"), workspace.updateSmartCollectionRules("s")]); });
       expect(workspace.savingSmartCollection).toBe(true);
+      await settle();
       await answerAll(list(["1723"], ["1746"]));
       await act(() => saving);
       expect(api.updateCollection.mock.calls).toEqual([["s", { rules: pick }]]);
@@ -611,6 +612,7 @@ describe("searching", () => {
   // not in the grid.
   it("tries again on Enter whatever could not be read, and does nothing to photos nobody sees", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
+    api.browseImages.mockImplementation(async (options) => { browses.push(options); return ["b", "a"].map((id) => ({ asset_id: id, stem: id, app_flag: -1 })); });
     act(() => workspace.setFilters({ rating_min: 4 }));
     await type("1723 1746");
     await answer(0, list(["1723"], ["1746"]));

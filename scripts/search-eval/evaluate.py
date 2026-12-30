@@ -81,19 +81,25 @@ def _kind(category: str) -> str:
     return "visual" if category in VISUAL_KEYS else "box" if category in BOX_KEYS else "hand" if category == "hand" else "text"
 
 
+def _is_answer(answer: object) -> bool:
+    """One that _score() can tell what to make of. A question that failed has
+    one too: it says so."""
+    if isinstance(answer, dict):
+        return "error" in answer or isinstance(answer.get("photos"), list) and isinstance(answer.get("strong"), int)
+    return isinstance(answer, list)
+
+
 def _check(run: dict) -> None:
-    """Every version answered every question. Where the pictures were not
-    searched at all there is no answer that needs them. By words alone
-    (`words`) one may have failed to answer; only_seen() knows what to make of
-    that."""
+    """Every version answered every question. (Where the pictures were not
+    searched there are no questions of them.) By words alone (`words`) one may
+    have failed to answer; only_seen() knows what to make of that."""
     versions = run["versions"]
     asked: dict[str, set[str]] = defaultdict(set)
     for question in run["questions"]:
         asked[_kind(question["category"])].add(question["text"])
     kinds = ("text", "hand", "visual", "box")
     if not versions or not all(isinstance(version.get(kind), dict) for version in versions for kind in (*kinds, "words")) or any(
-            version[kind].keys() != asked[kind] for kind in kinds for version in versions
-            if kind == "text" or any(every[kind] for every in versions)):
+            version[kind].keys() != asked[kind] or not all(map(_is_answer, version[kind].values())) for kind in kinds for version in versions):
         raise Incomplete(f"{run['made']} 的记录不完整，算不了分。请重跑 npm run eval:search。")
 
 
@@ -187,12 +193,10 @@ def evaluate(run: dict, labels: dict[str, dict[str, bool]]) -> dict:
         row: dict = {"c": question.category, "t": question.text, "must": len(question.must), "right": len(question.right),
                      "nothing": question.nothing, "versions": [], "marks": question.marked_as}
         own = []
-        unnoted = only_seen(question, bare, [version["words"].get(question.text) for version in versions]) if question.category in BOX_KEYS and versions[0]["box"] else set()
+        unnoted = only_seen(question, bare, [version["words"].get(question.text) for version in versions]) if question.category in BOX_KEYS else set()
         untold += unnoted is None
         for number, version in enumerate(versions):
-            answer = version[_kind(question.category)].get(question.text)
-            if answer is None:  # the pictures were not searched
-                break
+            answer = version[_kind(question.category)][question.text]
             score, found, weaker = _score(question, answer, unnoted or set())
             own.append(score)
             scores[question.category][number].append(score)
@@ -206,8 +210,6 @@ def evaluate(run: dict, labels: dict[str, dict[str, bool]]) -> dict:
             shown.update(photo for photo, _ in (*first, *more))
             shown.update(missed[:MISSED])
             shown.update(wrong[:MISSED])
-        if not own:
-            continue
         if len(own) == 2:
             row["change"] = change(*own)
             changes[question.category][row["change"]] += 1

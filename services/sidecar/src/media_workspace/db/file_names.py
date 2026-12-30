@@ -65,7 +65,7 @@ def _read(name: str) -> _Name:
     if whole["folder"] is None:
         return _Name(whole["stem"], whole=True)
     path = name.replace("\\", "/")
-    return _Name(path if ON_DISK.match(path) else f"/{path}", whole["stem"])
+    return _Name(path if path.startswith("/") or ON_DISK.match(path) else f"/{path}", whole["stem"])
 
 
 def meaning(name: str) -> tuple:
@@ -75,11 +75,19 @@ def meaning(name: str) -> tuple:
 
 
 def _forms(names: Iterable[str]) -> list[str]:
-    """In one piece and in two, for what is compared as it is written."""
+    """In one piece and in two: a file's name is looked up as it is written."""
     return sorted({form for name in names for form in (name, unicodedata.normalize("NFD", name))})
 
 
-_PATH = r"lower(REPLACE({}.canonical_path, '\', '/'))"
+def register(connection: sqlite3.Connection) -> None:
+    """photos_named() compares as by_name() does: what is written alike may
+    differ (e and an accent is no "e"), and what isn't be the same."""
+    connection.create_function("folded_name", 1, lambda name: name and folded(name), deterministic=True)
+
+
+_PATH = r"REPLACE(folded_name({}.canonical_path), '\', '/')"
+# Asked of the names that have the part as they are written.
+_HAS = "(file.stem LIKE ? ESCAPE '!' AND (file.stem NOT GLOB '*[^ -~]*' OR instr(folded_name(file.stem), ?)))"
 
 
 def photos_named(names: Iterable[str]) -> tuple[str, list[object]]:
@@ -90,13 +98,13 @@ def photos_named(names: Iterable[str]) -> tuple[str, list[object]]:
     if whole := _forms(name.text for name in read if name.whole):
         ways.append("lower(file.stem) IN (SELECT value FROM json_each(?))")
         params.append(json.dumps(whole))
-    parts = [literal_like(form) for form in _forms(name.text for name in read if not name.whole and name.stem is None)]
+    parts = [(literal_like(form), folded(form)) for form in _forms(name.text for name in read if not name.whole and name.stem is None)]
     for start in range(0, len(parts), _AT_ONCE):
         some = parts[start:start + _AT_ONCE]
-        ways.append(f"({' OR '.join(['file.stem LIKE ? ESCAPE ' + repr('!')] * len(some))})")
-        params += some
+        ways.append(f"({' OR '.join([_HAS] * len(some))})")
+        params += [value for part in some for value in part]
     if paths := [name for name in read if name.stem is not None]:
-        stems, given = json.dumps(_forms(name.stem or "" for name in paths)), json.dumps(_forms(name.text for name in paths))
+        stems, given = json.dumps(_forms(name.stem or "" for name in paths)), json.dumps([name.text for name in paths])
         file, same = _PATH.format("file"), _PATH.format("same")
         ways.append(f"""(lower(file.stem) IN (SELECT value FROM json_each(?)) AND EXISTS (
             SELECT 1 FROM json_each(?) AS path WHERE substr({file}, -length(path.value)) = path.value AND (

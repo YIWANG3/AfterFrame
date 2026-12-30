@@ -11,10 +11,23 @@ import { ensureTagRows } from "./tags";
 
 let sampleLoad = null;
 
+const BETWEEN = "\\s,，、;；|｜";
+const PIECE = new RegExp(`"([^"]+)"|“([^”]+)”|[^${BETWEEN}"“”]+`, "gu");
+
+// A file the library has is one name, spaces and all: it gets the quotation
+// marks it was written without.
+function withMarks(text) {
+  const spaced = [...new Set(assets.map(({ stem }) => stem).filter((stem) => /\s/.test(stem)))].sort((a, b) => b.length - a.length);
+  if (!spaced.length) return text;
+  const stems = spaced.map((stem) => stem.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join("|");
+  return text.replace(new RegExp(`"[^"]+"|“[^”]+”|(?<![^${BETWEEN}])(?:${stems})\\.\\w+(?![^${BETWEEN}])`, "giu"),
+    (name) => (/^["“]/.test(name) || stemOf(name) === null ? name : `"${name}"`));
+}
+
 // The names in a list. Numbers of three digits or more, or files' names, and
 // nothing else make one ("2024 2025" is two years).
 function readList(text) {
-  const pieces = text.normalize("NFKC").split(/[\s,、;|"“”]+/).filter(Boolean);
+  const pieces = [...text.matchAll(PIECE)].map(([piece, straight, curly]) => (straight ?? curly ?? piece.normalize("NFKC")).trim()).filter(Boolean);
   const names = pieces.filter((piece) => stemOf(piece) !== null || (/\d/.test(piece) && piece.length > 2));
   const keywords = [...new Map(names.map((name) => [nameMeaning(name), name])).values()].slice(0, 500);
   const isName = (piece) => stemOf(piece) !== null || /^[\w-]*\d{3}[\w-]*$/.test(piece);
@@ -180,9 +193,12 @@ export const catalogMethods = {
   // The search box. There is no reading a sentence here: a text is looked up as
   // words, unless it is a list and nothing else, or called one. Each name is
   // looked up as the sidecar does (50 is its FIND_MATCH_LIMIT).
-  find: async ({ text = "", place = {}, asList = false } = {}) => {
-    const { keywords, isList } = readList(text);
-    const answer = { words: text, filters: [], conditions: [], ids: [], alike: [], weaker: [], none: false, pictures: "unused", list: null };
+  find: async ({ text = "", place = {}, asList = false, ignore = [] } = {}) => {
+    const words = withMarks(text);
+    const { keywords: written, isList } = readList(words);
+    // Taken off the list by the user; what is left is one still.
+    const keywords = written.filter((name) => !ignore.includes(`name:${name}`));
+    const answer = { words, filters: [], conditions: [], ids: [], alike: [], weaker: [], none: false, pictures: "unused", list: null };
     if (!keywords.length || !(isList || asList)) return { ...answer, plain: true, names: keywords.length };
     const photos = await (place.collectionId
       ? browseCollection(place.collectionId, { ...place, limit: Infinity }) : browseImages({ ...place, limit: Infinity }));

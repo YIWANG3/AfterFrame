@@ -628,14 +628,21 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(by["tag"]["changes"], {"better": 0, "worse": 0, "same": 1, "unknown": 1})
         self.assertEqual([version["pictures"] for version in result["questions"][0]["versions"]], ["used"] * 2)
         # Not a run that some of is missing of: one version's answer, or a part older ones didn't have.
-        for broken in ({"words": None}, {"box": {"night": answer}}, {"text": {}}):
+        # Or an answer there is nothing in.
+        for broken in ({"words": None}, {"box": {"night": answer}}, {"box": {}}, {"text": {}}, {"hand": {"night": answer}},
+                       *({"box": {"night": answer, "2025 night": nothing}} for nothing in (None, {}, 1, "", {"photos": [tower]}, {"photos": None, "strong": 1})),
+                       {"text": {"fog": None, "sea": []}}):
             for versions in ([run["versions"][0], {**run["versions"][1], **broken}], [{**version, **broken} for version in run["versions"]]):
                 with self.subTest(broken, both=versions[0] != run["versions"][0]), self.assertRaisesRegex(Incomplete, "请重跑"):
                     evaluate({**run, "versions": versions}, {})
         with self.assertRaisesRegex(Incomplete, "请重跑"):
             evaluate({**run, "versions": []}, {})
-        # The pictures were not searched: a run of words alone.
-        evaluate({**run, "versions": [{**version, "box": {}, "words": {}} for version in run["versions"]]}, {})
+        # The pictures were not searched: a run of words alone, with no question of them.
+        words = {**run, "questions": [pack(question) for question in tag], "versions": [{**version, "box": {}, "words": {}} for version in run["versions"]]}
+        self.assertEqual([category["key"] for category in evaluate(words, {})["categories"]], ["tag"])
+        # One that failed did answer: it says so, and that is nothing found.
+        failed = {"text": {"fog": {"error": "broken"}, "sea": [tower]}}
+        self.assertEqual(evaluate({**words, "versions": [{**words["versions"][0], **failed}]}, {})["categories"][0]["versions"][0]["total"], 0.5)
         without = {key: value for key, value in run["versions"][1].items() if key != "words"}
         with self.assertRaisesRegex(Incomplete, "请重跑"):
             evaluate({**run, "versions": [without]}, {})

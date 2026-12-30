@@ -321,6 +321,38 @@ test("B adds the selection to the folder last made, and the folder keeps the key
   await expect.poll(countOf).toBe(4);
 });
 
+// The question can stay open for long. Here an agent keeps one of the photos
+// after all meanwhile: the answer was about three, so none is deleted.
+test("⌘⌫ deletes nothing if the rejected photos change while it asks", async () => {
+  const w = ctx.window;
+  const before = await rows();
+  const rejectedIds = before.filter((row) => row.app_flag === -1).map((row) => row.asset_id);
+  expect(rejectedIds.length).toBe(3);
+  const flag = (value) => w.evaluate(([id, flag]) => window.mediaWorkspace.setAssetFlag([id], flag), [rejectedIds[0], value]);
+  await cards().first().click();
+  await w.keyboard.press("ControlOrMeta+Backspace");
+  await expect(w.getByText("3 rejected photos in this view.")).toBeVisible();
+  await flag("none");
+  await w.locator("[data-choice='library']").click();
+  await expect(w.getByText(/None was deleted/).or(w.getByText(/still being updated/))).toBeVisible();
+  expect((await rows()).length).toBe(before.length);
+  await flag("reject");
+
+  // Where the Flag filter hides them, it says that these are none of those shown.
+  await showFacet(w, "flag");
+  const pick = w.locator("[data-facet-flag='true'] [data-flag-option='pick']");
+  const picked = before.filter((row) => row.app_flag === 1).length;
+  await pick.click();
+  await expect(cards()).toHaveCount(picked);
+  await w.keyboard.press("ControlOrMeta+Backspace");
+  await expect(w.getByText("3 rejected photos here, which the Flag filter hides.")).toBeVisible();
+  await w.keyboard.press("Escape");
+  await expect(w.getByText("3 rejected photos here, which the Flag filter hides.")).toHaveCount(0);
+  await pick.click();
+  await expect(cards()).toHaveCount(before.length);
+  expect((await rows()).length).toBe(before.length);
+});
+
 test("⌘⌫ deletes the rejected photos of the view from the library", async () => {
   const before = await rows();
   const rejectedIds = before.filter((row) => row.app_flag === -1).map((row) => row.asset_id);

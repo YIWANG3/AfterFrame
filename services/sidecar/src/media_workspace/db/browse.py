@@ -381,7 +381,7 @@ _IN_STEM = "docs.asset_id IN (SELECT asset_id FROM assets WHERE stem LIKE ? ESCA
 
 def _term_clause(term: str, query: str | None, *, typing: bool) -> tuple[str, list[object]]:
     on_disk = file_names.ON_DISK.match(term)
-    if file_names.stem_of(term) and (on_disk or not file_names.is_path(term)):
+    if file_names.stem_of(term) and (on_disk or term.startswith("/") or not file_names.is_path(term)):
         photos, given = file_names.photos_named([term])
         return f"docs.asset_id IN ({photos})", given
     in_path, given = file_names.in_folder(term)

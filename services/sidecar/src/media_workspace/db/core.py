@@ -15,7 +15,7 @@ from hashlib import sha1
 from pathlib import Path
 
 from ..schema import SCHEMA_STATEMENTS, SCHEMA_VERSION
-from . import search_index
+from . import file_names, search_index
 from .colors import mark_colors_current
 from .locations import PLACE_DATA_VERSION, refresh_place_fields
 from .migrations import SchemaMigrationError, ensure_column, migrate
@@ -34,6 +34,7 @@ def connect(db_path: Path) -> sqlite3.Connection:
     # folder tree 2 MB, each time it was asked, for no gain in time
     # (docs/review/2026-12-05-前后台资源争用梳理.md, C1).
     connection.execute("PRAGMA temp_store=MEMORY")
+    file_names.register(connection)
     return connection
 
 
