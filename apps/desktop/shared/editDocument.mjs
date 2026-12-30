@@ -73,7 +73,7 @@ export const SOURCE_KINDS = /* @__PURE__ */ Object.freeze([
 export const SOURCE_ID = "s1";
 /** How such a picture was made: by a repaint, or of the photo with what was on it (a new
  *  version of it that is edited on). */
-export const SOURCE_VIAS = /* @__PURE__ */ Object.freeze(["repaint", "flatten"]);
+const SOURCE_VIAS = /* @__PURE__ */ Object.freeze(["repaint", "flatten"]);
 
 export const BUILTIN_FRAME_FORMAT = "frame-builtin@1";
 export const USER_FRAME_FORMAT = "frame-user@1";
@@ -82,7 +82,7 @@ const FRAME_FORMATS = [BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT];
 // The list a template's `def` is made of, by its format.
 const TEMPLATE_PARTS = /* @__PURE__ */ Object.freeze({ [BUILTIN_FRAME_FORMAT]: "elements", [USER_FRAME_FORMAT]: "layers", [COLLAGE_FORMAT]: "cells" });
 export const COMPONENT_FORMATS = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.keys(TEMPLATE_PARTS));
-export const GROUP_KINDS = /* @__PURE__ */ Object.freeze(["group", "clip"]);
+const GROUP_KINDS = /* @__PURE__ */ Object.freeze(["group", "clip"]);
 // A wash covers what it is in (the photo, or the artboard) and is of no size; the others are
 // put somewhere as a text and a picture are, and are as large as they say (docs/edit-document.md 3.7).
 const WASH = "wash";
@@ -91,7 +91,7 @@ export const LINE_KINDS = /* @__PURE__ */ Object.freeze(["line", "arrow"]);
 export const SHAPE_KINDS = /* @__PURE__ */ Object.freeze([WASH, "rect", "ellipse", "triangle", "polygon", "star", ...LINE_KINDS]);
 // How many corners a polygon has, and a star points: the panel goes as far.
 export const SHAPE_CORNERS = /* @__PURE__ */ Object.freeze([3, 60]);
-export const SLICE_KINDS = /* @__PURE__ */ Object.freeze(["row"]);
+const SLICE_KINDS = /* @__PURE__ */ Object.freeze(["row"]);
 // The ratios a slice may be given by name (the split tool's presets); "custom" is
 // one of `custom`'s own.
 export const SLICE_ASPECT_KEYS = /* @__PURE__ */ Object.freeze(["1:1", "3:4", "2:3", "9:16", "4:5"]);

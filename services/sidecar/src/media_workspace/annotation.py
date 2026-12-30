@@ -527,21 +527,6 @@ def parse_llm_json(text: str) -> dict[str, Any]:
         return json.loads(match.group(0))
 
 
-# ── Tag spellings ────────────────────────────────────────────────────────────
-
-def merge_with_existing_tags(connection: sqlite3.Connection, raw_tags: list[str]) -> list[str]:
-    """The library's spelling for each tag (db.tags.TagResolver: alias, the
-    library's own case, the vocabulary's other language), duplicates folded.
-    Writes nothing."""
-    resolver = TagResolver(connection)
-    out: list[str] = []
-    for raw in raw_tags:
-        resolved = resolver.resolve(raw)
-        if resolved is not None and resolved.tag not in out:
-            out.append(resolved.tag)
-    return out
-
-
 def parse_tags(raw: Any, max_tags: int) -> tuple[list[str], dict[str, str]]:
     """The model's tags as (tags in order, tag → group id). Grouped output
     is an object keyed by group id; a flat array (an older prompt, a model

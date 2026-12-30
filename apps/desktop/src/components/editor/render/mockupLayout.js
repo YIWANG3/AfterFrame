@@ -23,9 +23,6 @@
 // drawn smaller instead (mockupOutputScale).
 export const MOCKUP_MAX_UPSCALE = 1.5;
 
-export const MOCKUP_FITS = ["contain", "fill"];
-export const MOCKUP_LAYOUTS = ["screen", "stack"];
-
 // In a stack: the camera's width and the gap below it, of the photo's width.
 const STACK_WIDTH = 0.8;
 const STACK_GAP = 0.06;

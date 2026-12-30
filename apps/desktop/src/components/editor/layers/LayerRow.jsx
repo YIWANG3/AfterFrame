@@ -19,10 +19,10 @@ const ICONS = {
   ...SHAPE_ICONS,
 };
 
-export const ROW_HEIGHT = 30;
+const ROW_HEIGHT = 30;
 // Each level in from the artboard's row, and how many there is room for: a row further in than
 // that starts where those do, and its name keeps some of the panel's width.
-export const ROW_INDENT = 14;
+const ROW_INDENT = 14;
 const MAX_INDENTS = 6;
 
 // A button of a row: 22 px, drawn faintly until it is on (hidden, locked). A toggle: its

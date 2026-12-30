@@ -26,7 +26,7 @@ const COMMON = {
 
 /** A shape with an inside: filled, and no stroke until it is given one. The names are a text's,
  *  so that one paint row does for both. */
-export const SHAPE_LOOK = Object.freeze({
+const SHAPE_LOOK = Object.freeze({
   ...COMMON,
   fillEnabled: true,
   fillMode: "solid",
@@ -44,7 +44,7 @@ export const SHAPE_LOOK = Object.freeze({
 });
 
 /** A line, with an arrow's head or without: its stroke. */
-export const LINE_LOOK = Object.freeze({ ...COMMON, strokeWidth: SHAPE_STROKE, strokeColor: "#ffffff", strokeOpacity: 100 });
+const LINE_LOOK = Object.freeze({ ...COMMON, strokeWidth: SHAPE_STROKE, strokeColor: "#ffffff", strokeOpacity: 100 });
 
 // What each kind has besides.
 const OWN = {

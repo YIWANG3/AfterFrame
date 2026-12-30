@@ -14,7 +14,7 @@
 import { SOURCE_ID, USER_FRAME_FORMAT, isWash, migrateDoc, stableHash, validateDoc, walkNodes } from "./editDocument.mjs";
 import { EXPORT_FORMAT_NAMES, needsBrowserTranscode } from "./formats.mjs";
 
-export const RECIPE_KIND = "afterframe.edit-recipe";
+const RECIPE_KIND = "afterframe.edit-recipe";
 export const RECIPE_VERSION = 1;
 export const MAX_RECIPE_BYTES = 256 * 1024; // of its JSON in UTF-8; the sidecar has the same limit
 
@@ -123,7 +123,7 @@ export function sameFile(was, now) {
 const ASSETS_DIR = "edit-assets";
 /** As they are named: media:// goes by the extension, so a file has its own. Any other
  *  format is made a PNG first. */
-export const ASSET_EXTENSIONS = /* @__PURE__ */ Object.freeze(["png", "jpg", "webp"]);
+const ASSET_EXTENSIONS = /* @__PURE__ */ Object.freeze(["png", "jpg", "webp"]);
 const ASSET_FILE = /(?:^asset:|(?:^|[\\/])edit-assets[\\/][0-9a-f]{2}[\\/])([0-9a-f]{40})\.(png|jpg|webp)$/;
 
 const isAsset = ({ sha1, ext }) => isSha1(sha1) && ASSET_EXTENSIONS.includes(ext);

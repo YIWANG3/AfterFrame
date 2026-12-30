@@ -7,7 +7,7 @@ import { setOrDelete, toList } from "./filterValues";
 
 // Landscape / portrait / square as the photo shows (the sidecar reads it off
 // the thumbnail, so a camera's upright shot counts as portrait). Several = OR.
-export const ORIENTATION_OPTIONS = [
+const ORIENTATION_OPTIONS = [
   { value: "landscape", icon: RectangleHorizontal },
   { value: "portrait", icon: RectangleVertical },
   { value: "square", icon: Square },
@@ -44,7 +44,7 @@ export function OrientationFilter({ filters, onChange }) {
 
 // Pick / rejected / no flag (Lightroom's P / X / U); several picked are OR,
 // so "picked + no flag" is everything not rejected.
-export const FLAG_OPTIONS = [
+const FLAG_OPTIONS = [
   { value: "pick", icon: Flag },
   { value: "reject", icon: FlagOff },
   { value: "none", icon: null },

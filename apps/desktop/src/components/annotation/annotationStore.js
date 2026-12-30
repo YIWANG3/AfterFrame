@@ -110,28 +110,6 @@ export function invalidateAnnotations() {
   notify();
 }
 
-// ── Batch annotation job ──────────────────────────────────────────────────
-// scope: "all" | "selection" | "collection". onlyMissing defaults true
-// (skip already-annotated); pass false to re-annotate.
-export async function countAnnotationTargets(opts = {}) {
-  const res = await api.countAnnotationTargets(opts);
-  return Number(res?.count || 0);
-}
-
-export async function startAnnotationJob(opts = {}) {
-  return await api.startAnnotationJob({
-    scope: opts.scope || "all",
-    onlyMissing: opts.onlyMissing !== false,
-    assetIds: Array.isArray(opts.assetIds) ? opts.assetIds : null,
-    collectionId: opts.collectionId || null,
-    includeDescendants: opts.includeDescendants === true,
-  });
-}
-
-export async function getAnnotationJobStatus() {
-  return await api.getAnnotationJobStatus();
-}
-
 export async function fetchAnnotation(assetId) {
   if (!assetId) return null;
   if (annotationInflight.has(assetId)) return annotationInflight.get(assetId);

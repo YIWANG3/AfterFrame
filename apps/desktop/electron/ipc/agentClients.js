@@ -318,4 +318,4 @@ function register({ ipcMain, services, getUserDataPath, isPackaged }) {
   }
 }
 
-module.exports = { register, listAgentClients, setAgentClient, updateInstalledSkills, CLIENTS };
+module.exports = { register, listAgentClients, setAgentClient, updateInstalledSkills };

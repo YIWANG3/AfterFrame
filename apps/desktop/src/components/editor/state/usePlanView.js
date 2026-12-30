@@ -82,7 +82,7 @@ export function framedViewOf(plan, { draft, contentDims = null, failed = false, 
  * part of it) and the LUT's `strength`; and the one under it, to fall back on where it has
  * been let go of. Null without one.
  */
-export function photoPictureOf(pictures, strength = 1) {
+function photoPictureOf(pictures, strength = 1) {
   const picked = pickPicture(pictures);
   if (!picked) return null;
   const graded = !!picked.turned.graded;

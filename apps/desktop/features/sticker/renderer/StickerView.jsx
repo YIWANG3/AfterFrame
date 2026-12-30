@@ -21,7 +21,7 @@ const GAP = 12;
 
 /* ─── Top toolbar — replacement for Toolbar.jsx ─────────────── */
 
-export function StickerToolbar({ count, query, setQuery }) {
+function StickerToolbar({ count, query, setQuery }) {
   const { t } = useTranslation("sticker", { keyPrefix: "view" });
   return (
     <LibraryToolbar
@@ -37,7 +37,7 @@ export function StickerToolbar({ count, query, setQuery }) {
 
 /* ─── Main grid area — replacement for Gallery.jsx ───────────── */
 
-export function StickerGallery({ stickers, query, selectedId, onSelect, onDelete, loading }) {
+function StickerGallery({ stickers, query, selectedId, onSelect, onDelete, loading }) {
   const { t } = useTranslation("sticker", { keyPrefix: "view" });
   const [contextMenu, setContextMenu] = useState(null);
   const filtered = useMemo(() => {
@@ -205,7 +205,7 @@ function EmptyState({ query }) {
 
 /* ─── Right pane — replacement for Inspector.jsx ─────────────── */
 
-export function StickerInspector({ sticker, onStar }) {
+function StickerInspector({ sticker, onStar }) {
   const { t } = useTranslation("sticker", { keyPrefix: "view" });
   if (!sticker) {
     return (

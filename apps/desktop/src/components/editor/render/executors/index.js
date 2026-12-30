@@ -42,7 +42,7 @@ export const canvas2d = {
   run: runOnCanvas,
 };
 
-export const EXECUTORS = [canvas2d];
+const EXECUTORS = [canvas2d];
 
 /**
  * The executor that draws what a plan needs, whatever it is drawn for (a file, the

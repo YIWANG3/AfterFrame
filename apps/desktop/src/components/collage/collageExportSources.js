@@ -19,7 +19,7 @@ import { blendedCellRect, getImageRect } from "./collageRender";
 // Stretching the preview by up to a tenth can't be seen; a 3 × 3 grid at 4096
 // stretches a 3:2 HD preview by 1.02, and decoding nine originals for that
 // would only make the export slower.
-export const ORIGINAL_UPSCALE_LIMIT = 1.1;
+const ORIGINAL_UPSCALE_LIMIT = 1.1;
 // The original and the preview are one picture. A wider difference in shape
 // means they are not (a preview made from something else), and the original
 // would not land where the preview does.

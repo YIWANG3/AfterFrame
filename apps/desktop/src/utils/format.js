@@ -74,10 +74,6 @@ export function collapseRootPaths(paths) {
   return collapsed;
 }
 
-export function mergeRoots(existing, added) {
-  return collapseRootPaths([...(existing || []), ...(added || [])]);
-}
-
 // The separator a path uses: "\\" for a Windows path, "/" otherwise. Paths
 // built from one should keep it.
 export function pathSeparator(value) {
@@ -149,10 +145,6 @@ export function formatDayRange(from, to, locale, currentYear = new Date().getFul
   const kept = parts.filter((part, index) => !shared.has(part.type)
     && !(part.type === "literal" && shared.has(parts[index - 1]?.type)));
   return `${format.format(start)}–${kept.map((part) => part.value).join("")}`;
-}
-
-export function formatPercent(value) {
-  return `${Math.round(Number(value || 0) * 100)}%`;
 }
 
 export function formatShutterSpeed(value) {

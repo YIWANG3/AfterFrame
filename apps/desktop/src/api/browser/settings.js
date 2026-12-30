@@ -24,7 +24,7 @@ export function getInitialLocale() {
   return navigator.language?.toLowerCase().startsWith("zh") ? "zh-CN" : "en";
 }
 
-export function readWatermarkProfile() {
+function readWatermarkProfile() {
   try {
     const stored = JSON.parse(localStorage.getItem(WATERMARK_KEY)) || {};
     const map = (value) => (value && typeof value === "object" ? value : {});
