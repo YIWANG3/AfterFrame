@@ -14,7 +14,7 @@ import { createRefreshGate } from "./refreshGate";
 import { adoptLegacyPref, bool, intIn, oneOf, readPref, writePref } from "../utils/prefs";
 import { isEmptyValue,
   DEFAULT_SCOPE, LIBRARY_SORTS, appendPage, folderBase, chooseSelectionAfterReload, detailIsStale, editScopeFromRules, filterItemsByQuery, facetScopeOf, hasRefinement, isNarrowedScope, rulesDirty,
-  rulesFromScope, scopeFromRules, scopeKeyOf, searchScopeOf, rejectedFilters, sortOutsideFolder,
+  rulesFromScope, scopeFromRules, scopeKeyOf, searchScopeOf, rejectedFilters, showsRejected, sortOutsideFolder,
   scopeShowsMissingOnly, shouldResetScopeForReveal, stillInCatalog,
   readGalleryRows, unchangedGalleryRows,
   NO_SEARCH, RELEVANCE, searchFor, foundFor, isAnswered, isSearch, questionKey, questionOf, sortOf,
@@ -1201,7 +1201,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // filters; the flag condition becomes "rejected"), every page of them —
   // what "Delete Rejected Photos…" acts on. Only ids and paths.
   async function collectRejected() {
-    return collectView(rejectedFilters);
+    return collectView({ filtersOf: rejectedFilters, areShown: showsRejected(scopeRef.current.filters) });
   }
 
   // The view on screen, for what is about to be done to all of it. Nobody has
@@ -1229,7 +1229,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
 
   // Every photo of the view on screen, every page of it (the Missing view's
   // actions with nothing selected), its filters changed by `filtersOf`.
-  async function collectView(filtersOf = (filters) => filters) {
+  // `areShown`: they are in the grid, as far as it has been scrolled.
+  async function collectView({ filtersOf = (filters) => filters, areShown = true } = {}) {
     const { scope, token } = settledView();
     const filters = filtersOf(scope.filters);
     const { search, base } = searchScopeOf(scope);
@@ -1242,7 +1243,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       for (const row of page || []) rows.push({ asset_id: row.asset_id, image_path: row.image_path });
       if (!page || page.length < 500) break;
     }
-    if (!browserHasMore) {
+    if (areShown && !browserHasMore) {
       const shown = new Set(itemsRef.current.map((item) => item.asset_id));
       if (rows.some((row) => !shown.has(row.asset_id))) throw notWhatIsShown();
     }

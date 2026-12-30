@@ -72,7 +72,8 @@ _STARTS_TRIED = 24
 _PATHS_TRIED = 12
 
 _AROUND = " \t,，、;；|"
-_OWN = re.compile(r"(?<=[^\x00-\x7f])[A-Za-z0-9_][\x21-\x7e]*$")
+# But 微信图片_20250101120000 is all of a name, and _DSC1234 after a word is its own.
+_OWN = re.compile(r"(?<=[^\x00-\x7f])(?:[A-Za-z0-9]|_(?=[A-Za-z]))[\x21-\x7e]*$")
 
 
 class Names(NamedTuple):

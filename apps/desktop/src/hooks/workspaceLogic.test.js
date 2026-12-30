@@ -18,6 +18,7 @@ import {
   hasRefinement,
   refinementCount,
   rejectedFilters,
+  showsRejected,
   scopeSelectsByFlag,
   stillInCatalog,
   scopeSelectsByLocation,
@@ -369,6 +370,8 @@ describe("rejectedFilters", () => {
   it("stops excluding the flag, and only the flag", () => {
     expect(rejectedFilters({ flag: "reject", exclude: ["flag"] })).toEqual({ flag: "reject" });
     expect(rejectedFilters({ tag: "x", exclude: ["flag", "tag"] })).toEqual({ tag: "x", flag: "reject", exclude: ["tag"] });
+    for (const filters of [undefined, {}, { camera: "X" }, { flag: "reject" }, { flag: ["pick", "reject"], exclude: ["tag"] }]) expect(showsRejected(filters)).toBe(true);
+    for (const filters of [{ flag: "pick" }, { flag: "reject", exclude: ["flag"] }]) expect(showsRejected(filters)).toBe(false);
   });
 });
 

@@ -157,6 +157,15 @@ class OneRule(Library):
         self.assertEqual(self.shown(self.find("/card/A b/IMG_1723.jpg")), {there})
         self.assertEqual(self.shown(self.find("/card/A b/IMG_9999.jpg")), set())
 
+    def test_a_path_is_the_file_there_wherever_one_looks(self) -> None:
+        """Also beside a name that another file with that path's end has."""
+        self.photo("/a/IMG_1.jpg", stars=4)
+        other = self.photo("/x/a/IMG_1.jpg")
+        inside = {"base": {"status": "all", "filters": {"rating_max": 0}}}
+        answer = self.find("/a/IMG_1.jpg IMG_1.jpg", as_list=True, place=inside)
+        self.assertEqual(self.counts(answer), {"/a/IMG_1.jpg": 0, "IMG_1.jpg": 1})
+        self.assertEqual(self.shown(answer, **inside), {other})
+
     def test_a_whole_name_is_never_a_part_of_one(self) -> None:
         self.photo("/x/IMG_12345.jpg")
         found = self.photo("/x/IMG_1746.jpg")

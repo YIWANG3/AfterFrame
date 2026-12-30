@@ -660,7 +660,7 @@ def match_names(connection: sqlite3.Connection, source: str, params: Sequence[ob
         JOIN assets ON assets.asset_id = registry.asset_id
         LEFT JOIN assets AS raw_file ON raw_file.asset_id = registry.raw_asset_id
         ORDER BY assets.stem, assets.asset_id""", [*params, *given])
-    found = file_names.by_name(names, (
+    found = file_names.by_name(connection, names, (
         ({"asset_id": row["asset_id"], "file_name": os.path.basename(row["image_path"] or "") or row["stem"]},
          [(row["stem"] or "", row["canonical_path"] or ""), (row["raw_stem"] or "", row["raw_path"] or "")]) for row in rows))
     return {"limit": FIND_MATCH_LIMIT, "keywords": [

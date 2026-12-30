@@ -31,6 +31,13 @@ test("a description is asked within the status and filters, and its photos come 
   });
 });
 
+test("a list of names each of too many photos finds none of them, not all there are", async () => {
+  const { requests, search } = tools({ filters: [{ rating_min: 4 }], none: true, list: { limit: 50, aside: [], keywords: [{ keyword: "123", count: 51, matches: [] }] } });
+  const found = await search({ semantic: "123 4 stars" });
+  assert.equal(requests[0].search.none, true);
+  assert.deepEqual(found.understood.names, [{ name: "123", photos: 51 }]);
+});
+
 test("nothing but conditions is every photo that meets them", async () => {
   const { requests, search } = tools({ conditions: [{ kind: "date", label: "2025" }], filters: [{ date_from: "2025-01-01" }] });
   await search({ semantic: "2025" });

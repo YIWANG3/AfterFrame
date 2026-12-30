@@ -106,7 +106,8 @@ class NamesTests(unittest.TestCase):
             ("IMG 1234 5678.jpg 1754", ["IMG 1234 5678.jpg", "1754"]), ("cafe\u0301 12.jpg 1754", ["cafe\u0301 12.jpg", "1754"]),
             # Not there: what is left of the name once the message is off it, and no less than that.
             ("还有B0016108.JPG 和 1723", ["B0016108.JPG", "1723"]), ("还有B0016109.JPG 和 1723", ["B0016109.JPG", "1723"]), ("2024年海.jpg 2025年海.jpg", ["2024年海.jpg", "2025年海.jpg"]),
-            ("B0001723.3FR和B0001724.3FR", ["B0001723.3FR", "B0001724.3FR"]), ('"D:\\2025 11\\1234 5678.jpg" "1234 5679.jpg"', ["D:\\2025 11\\1234 5678.jpg", "1234 5679.jpg"]),
+            ("B0001723.3FR和B0001724.3FR", ["B0001723.3FR", "B0001724.3FR"]), ("微信图片_20250101120000.jpg 微信图片_20250101120001.jpg", ["微信图片_20250101120000.jpg", "微信图片_20250101120001.jpg"]), ("还有_DSC1234.JPG 和 1723", ["_DSC1234.JPG", "1723"]),
+            ('"D:\\2025 11\\1234 5678.jpg" "1234 5679.jpg"', ["D:\\2025 11\\1234 5678.jpg", "1234 5679.jpg"]),
         ):
             with self.subTest(text):
                 self.assertEqual((self.listed(text), self.kinds(text)), (names, []))

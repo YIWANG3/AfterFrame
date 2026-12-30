@@ -127,6 +127,14 @@ describe("a list over a library that changes", () => {
     expect(await workspace.collectListed()).toHaveLength(3);
   });
 
+  it("collects the rejected ones of a view that is narrowed to the picked", async () => {
+    await start(photo("IMG_1", 0, -1), photo("IMG_2", 0, 1), photo("IMG_3"));
+    act(() => workspace.setFilters({ flag: "pick" }));
+    await settle();
+    expect(grid()).toEqual(["IMG_2"]);
+    expect((await workspace.collectRejected()).map((row) => row.asset_id)).toEqual(["IMG_1"]);
+  });
+
   it("adds no photo that was rated out of it, nor one taken out of the library", async () => {
     await start(photo("IMG_1723", 4), photo("IMG_1746", 4), photo("IMG_1754", 4));
     await type("四星 1723 1746 1754");

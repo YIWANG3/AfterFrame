@@ -112,7 +112,7 @@ def photos_named(names: Iterable[str]) -> tuple[str, list[object]]:
 _Photo = TypeVar("_Photo")
 
 
-def by_name(names: Sequence[str], photos: Iterable[tuple[_Photo, Iterable[tuple[str, str]]]]) -> list[list[_Photo]]:
+def by_name(connection: sqlite3.Connection, names: Sequence[str], photos: Iterable[tuple[_Photo, Iterable[tuple[str, str]]]]) -> list[list[_Photo]]:
     """Which of these photos (photos_named) each of the names is of. A photo
     comes with the stem and the path of its file, and of its RAW's."""
     found: list[list[_Photo]] = [[] for _ in names]
@@ -129,37 +129,36 @@ def by_name(names: Sequence[str], photos: Iterable[tuple[_Photo, Iterable[tuple[
     # Most hold one of the parts or none, and the alternation says so without
     # asking each of them in turn.
     any_part = re.compile("|".join(re.escape(text) for text, _ in parts)) if parts else None
-    exact: dict[int, list[_Photo]] = defaultdict(list)
+    known = {path for there in _paths(connection, paths).values() for path in there}
     for photo, files in photos:
         hits: set[int] = set()
-        same: set[int] = set()
         for stem, path in files:
             stem = folded(stem)
             hits.update(whole.get(stem, ()))
-            for text, number in paths.get(stem, ()):
+            if stem in paths:
                 path = folded(path).replace("\\", "/")
-                if path.endswith(text):
-                    hits.add(number)
-                    if path == text:
-                        same.add(number)
+                hits.update(number for text, number in paths[stem] if (path == text if text in known else path.endswith(text)))
             if any_part and any_part.search(stem):
                 hits.update(number for text, number in parts if text in stem)
         for number in hits:
             found[number].append(photo)
-        for number in same:
-            exact[number].append(photo)
-    return [exact.get(number) or some for number, some in enumerate(found)]
+    return found
+
+
+def _paths(connection: sqlite3.Connection, stems: Iterable[str]) -> dict[str, list[str]]:
+    """Where the files of these names are."""
+    there: dict[str, list[str]] = defaultdict(list)
+    if asked := _forms(stems):
+        for stem, path in connection.execute("SELECT stem, canonical_path FROM assets WHERE lower(stem) IN (SELECT value FROM json_each(?))", (json.dumps(asked),)):
+            there[folded(stem)].append(folded(path).replace("\\", "/"))
+    return there
 
 
 def files_there(connection: sqlite3.Connection, paths: Iterable[str]) -> set[str]:
     """Those of the paths that are, or end, a photo's file's."""
     asked = {path: name for path in paths if (name := _read(path)).stem is not None}
-    stems: dict[str, list[str]] = defaultdict(list)
-    for stem, path in connection.execute(
-            "SELECT stem, canonical_path FROM assets WHERE lower(stem) IN (SELECT value FROM json_each(?))",
-            (json.dumps(_forms(name.stem or "" for name in asked.values())),)) if asked else ():
-        stems[folded(stem)].append(folded(path).replace("\\", "/"))
-    return {path for path, name in asked.items() if any(there.endswith(name.text) for there in stems[name.stem or ""])}
+    there = _paths(connection, (name.stem or "" for name in asked.values()))
+    return {path for path, name in asked.items() if any(file.endswith(name.text) for file in there[name.stem or ""])}
 
 
 def in_folder(path: str, *, starts: bool = False) -> tuple[str, list[object]]:

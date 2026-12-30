@@ -330,6 +330,9 @@ export function filtersWith(filters, key, value) {
 // The filters that find the rejected photos of a view: the view's own, with
 // the flag condition replaced by "rejected".
 export const rejectedFilters = (filters) => filtersWith(filters, "flag", "reject");
+// Whether the view shows them itself: not while it is narrowed to other flags.
+export const showsRejected = (filters) => !filters?.flag
+  || (listOf(filters.flag).includes("reject") && !listOf(filters.exclude).includes("flag"));
 
 // Opening a smart collection: its rules become the base set, and the filter
 // bar starts EMPTY — picking a format in there narrows the collection, it does

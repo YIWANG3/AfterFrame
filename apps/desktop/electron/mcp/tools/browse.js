@@ -443,7 +443,7 @@ module.exports = (ctx) => {
         "Look up a client's list of picks (file numbers like 1723, or file names) the way the app's search box does: each " +
         "keyword is matched on its own against file names (the photo's, or its paired RAW's), case-insensitively. Without an " +
         "extension it may be any part of the name; with one (IMG_1234.jpg) it is the whole name, whatever type the photo's " +
-        "file is. The answer says per keyword how many photos it found. `not_found` are the keywords no photo holds (typos, or photos " +
+        "file is; with its folder too (/CARD/A/IMG_1234.jpg) it is that file. The answer says per keyword how many photos it found. `not_found` are the keywords no photo holds (typos, or photos " +
         "not in the library), `several` those naming more than one photo, `too_broad` those matching more than `limit` " +
         "photos (left out of asset_ids). `asset_ids` are the photos found, each once, in the list's order: pass them to " +
         "manage_collections add_items, update_assets or show_in_app. Split the client's message into its numbers yourself. " +
