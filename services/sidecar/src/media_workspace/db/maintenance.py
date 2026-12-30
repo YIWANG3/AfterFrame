@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 from ..source_presence import gone, probe, probe_all, verify_all
 from .browse import count_summary_views
@@ -26,7 +27,7 @@ def verify_assets(
     commit: bool = True,
     patient: bool = False,
     progress=None,
-) -> dict[str, int]:
+) -> dict[str, Any]:
     """Stat every asset's original file and reconcile assets.exists_on_disk.
 
     This is the explicit, full-library sweep behind the File ▸ Verify Files
@@ -53,7 +54,9 @@ def verify_assets(
     A missing record whose file was copied elsewhere and imported first (a
     move between disks) takes its copy's place (fold_copies): it is then
     present, not missing, and counted in `folded`.
-    Returns {checked, present, missing, offline, unchecked, newly_missing, recovered, folded}.
+    Returns {checked, present, missing, offline, unchecked, newly_missing, recovered, folded};
+    of `asset_ids`, also `missing_ids`: the ones that were looked for now and
+    are not there.
     """
     conditions: list[str] = []
     params: list[object] = []
@@ -120,6 +123,7 @@ def verify_assets(
             )
             metrics["recovered" if present else "newly_missing"] += 1
 
+    folded: list[str] = []
     if missing:
         folded = fold_copies(connection, catalog_root or _catalog_root(connection), missing)
         metrics["folded"] = len(folded)
@@ -137,7 +141,9 @@ def verify_assets(
 
     if commit:
         connection.commit()
-    return metrics
+    if asset_ids is None:
+        return metrics
+    return {**metrics, "missing_ids": [asset_id for asset_id in missing if asset_id not in set(folded)]}
 
 
 def relink_asset(

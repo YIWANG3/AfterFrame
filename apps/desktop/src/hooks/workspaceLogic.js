@@ -281,6 +281,7 @@ const scopeNaming = (keys) => {
   return (scope) => !!scope && (filtersName(scope.filters) || rulesName(scope.base) || (scope.found?.filters || []).some(filtersName));
 };
 export const scopeSelectsByFlag = scopeNaming(["flag"]);
+const hasCaptionFilter = scopeNaming(["caption_contains"]);
 const hasTagFilter = scopeNaming(["tag", "tag_group"]);
 export const scopeSelectsByLocation = scopeNaming(["location_source", "country", "city", "geo"]);
 const rulesSearch = (rules) => !!rules && (!!rules.search || rulesSearch(rules.base));
@@ -291,7 +292,7 @@ export const scopeSelectsByTag = (scope) => hasTagFilter(scope) || scopeSearches
 export const GOES_BY = {
   rating: (scope) => sortOf(scope) === "rating-desc" || scopeSelectsByRating(scope),
   flag: scopeSelectsByFlag,
-  description: (scope) => scopeSearchesText(scope) || !!scope.filters?.caption_contains,
+  description: (scope) => scopeSearchesText(scope) || hasCaptionFilter(scope),
   tags: scopeSelectsByTag,
   location: scopeSelectsByLocation,
 };

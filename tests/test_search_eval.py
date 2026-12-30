@@ -630,7 +630,10 @@ class LibraryTests(unittest.TestCase):
         # Not a run that some of is missing of: one version's answer, or a part older ones didn't have.
         # Or an answer there is nothing in.
         for broken in ({"words": None}, {"box": {"night": answer}}, {"box": {}}, {"text": {}}, {"hand": {"night": answer}},
-                       *({"box": {"night": answer, "2025 night": nothing}} for nothing in (None, {}, 1, "", {"photos": [tower]}, {"photos": None, "strong": 1})),
+                       *({"box": {"night": answer, "2025 night": nothing}} for nothing in (
+                           None, {}, 1, "", {"photos": [tower]}, {"photos": None, "strong": 1}, {"photos": [tower] * 20, "strong": 20}, {"photos": [tower], "strong": 4},
+                           {"photos": [tower], "strong": True}, {"photos": [tower], "strong": -1}, {"photos": [None], "strong": 1}, {"photos": [9999999], "strong": 1}, {"photos": [-2], "strong": 1})),
+                       {"text": {"fog": [cat, cat], "sea": []}}, {"text": {"fog": [True], "sea": []}},
                        {"text": {"fog": None, "sea": []}}):
             for versions in ([run["versions"][0], {**run["versions"][1], **broken}], [{**version, **broken} for version in run["versions"]]):
                 with self.subTest(broken, both=versions[0] != run["versions"][0]), self.assertRaisesRegex(Incomplete, "请重跑"):

@@ -17,10 +17,10 @@ const PIECE = new RegExp(`"([^"]+)"|“([^”]+)”|[^${BETWEEN}"“”]+`, "gu"
 // A file the library has is one name, spaces and all: it gets the quotation
 // marks it was written without.
 function withMarks(text) {
-  const spaced = [...new Set(assets.map(({ stem }) => stem).filter((stem) => /\s/.test(stem)))].sort((a, b) => b.length - a.length);
+  const spaced = [...new Set(assets.map(({ stem }) => stem.normalize("NFC")).filter((stem) => /\s/.test(stem)))].sort((a, b) => b.length - a.length);
   if (!spaced.length) return text;
   const stems = spaced.map((stem) => stem.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join("|");
-  return text.replace(new RegExp(`"[^"]+"|“[^”]+”|(?<![^${BETWEEN}])(?:${stems})\\.\\w+(?![^${BETWEEN}])`, "giu"),
+  return text.normalize("NFC").replace(new RegExp(`"[^"]+"|“[^”]+”|(?<![^${BETWEEN}])(?:${stems})\\.\\w+(?![^${BETWEEN}])`, "giu"),
     (name) => (/^["“]/.test(name) || stemOf(name) === null ? name : `"${name}"`));
 }
 
@@ -182,9 +182,9 @@ export const catalogMethods = {
   },
 
   // ── browse ──
-  locateImageAsset: async ({ assetId, collectionId, includeDescendants, ...scope } = {}) => {
+  locateImageAsset: async ({ assetId, collectionId, ...scope } = {}) => {
     const rows = collectionId
-      ? await browseCollection(collectionId, { limit: Number.MAX_SAFE_INTEGER, includeDescendants })
+      ? await browseCollection(collectionId, { ...scope, limit: Number.MAX_SAFE_INTEGER })
       : await browseImages({ ...scope, limit: Number.MAX_SAFE_INTEGER });
     const index = rows.findIndex((row) => row.asset_id === assetId);
     return { index: index < 0 ? null : index };

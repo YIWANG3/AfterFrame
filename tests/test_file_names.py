@@ -266,14 +266,26 @@ class OneRule(Library):
 
     def test_the_grid_has_what_was_counted_whatever_the_letters(self) -> None:
         dice = random.Random(7)
-        stems = ("Café 1723", "Cafe 1723", "1723é", "1723e", "été", "1723が", "1723か", "1723각", "1723가", "ÉTÉ 1746", "a%b_1", "a!b")
+        stems = ("Café 1723", "Cafe 1723", "1723é", "1723e", "1723É", "\u212b1723", "\u21261723", "Ω1723", "été", "Été", "1723が", "1723か", "1723각", "1723가", "ÉTÉ 1746", "a%b_1", "a!b")
         folders = ("/café", "/x/café", "/CAFÉ", "/が/かき", "", "/cafe")
 
         def written(text: str) -> str:
             pieces = [text] if dice.random() < 0.8 else text
             return "".join(unicodedata.normalize(dice.choice(("NFC", "NFD")), piece) for piece in pieces)
 
-        for _ in range(40):
+        def alike(text: str) -> str:
+            return "".join(letter.lower() if letter.isascii() else letter for letter in unicodedata.normalize("NFC", text))
+
+        def is_of(name: str, files: list[str], every: list[str]) -> bool:
+            name = alike(name).strip()
+            if not name.endswith(".jpg"):
+                return any(name in file.rpartition("/")[2].rpartition(".")[0] for file in files)
+            if "/" not in name:
+                return any(name[:-4] == file.rpartition("/")[2].rpartition(".")[0] for file in files)
+            path = name if name.startswith("/") else f"/{name}"
+            return any(file == path if path in every else file.endswith(path) for file in files)
+
+        for _ in range(60):
             self.db.execute("DELETE FROM image_lookup_registry")
             self.db.execute("DELETE FROM assets")
             self.files = {}
@@ -283,8 +295,13 @@ class OneRule(Library):
                 names = [written(dice.choice((lambda stem: stem[dice.randint(0, 2):dice.randint(3, 9)], lambda stem: f"{stem}.jpg", lambda stem: f"{dice.choice(folders)}/{stem}.jpg"))(dice.choice(stems)))
                          for _ in range(dice.randint(1, 4))]
                 photos, params = photos_named(names)
-                counted = {match["asset_id"] for entry in find_by_keywords(self.db, names)["keywords"] for match in entry["matches"]}
-                self.assertEqual({row[0] for row in self.db.execute(photos, params)} & set(self.files), counted, names)
+                every = {photo: [alike(file) for file in files] for photo, files in self.files.items()}
+                on_disk = [file for files in every.values() for file in files]
+                each = [{photo for photo, files in every.items() if is_of(name, files, on_disk)} for name in names]
+                self.assertEqual({row[0] for row in self.db.execute(photos, params)} & set(self.files), set().union(*each), names)
+                for name, said in zip(names, each, strict=True):
+                    entries = find_by_keywords(self.db, [name])["keywords"]
+                    self.assertEqual({match["asset_id"] for entry in entries for match in entry["matches"]}, said, name)
 
     def test_a_file_in_no_folder_and_a_path_after_another(self) -> None:
         top, below = self.photo("/IMG_1723.jpg"), self.photo("/backup/IMG_1723.jpg")
@@ -295,6 +312,38 @@ class OneRule(Library):
             answer = self.find(text)
             self.assertEqual(self.shown(answer), photos, text)
         self.assertEqual(self.counts(self.find("/IMG_1723.jpg /card/IMG_1746.jpg")), {"/IMG_1723.jpg": 1, "/card/IMG_1746.jpg": 1})
+
+    # ── the eighth ──────────────────────────────────────────────────────────
+
+    def test_an_accent_on_a_capital_and_both_ways_in_one_name(self) -> None:
+        def apart(text: str) -> str:
+            return unicodedata.normalize("NFD", text)
+
+        other = self.photo("/card/B.jpg")
+        small, large, mixed = self.photo("/card/été.jpg"), self.photo("/card/" + apart("Été") + ".jpg"), self.photo("/card/\u00e0e\u0301.jpg")
+        copy = self.photo("/backup/card/Été.jpg")
+        for text, photos in (("été.jpg B.jpg", {small, other}), ("Été.jpg", {large, copy}), (apart("Été.jpg"), {large, copy}), ("/card/Été.jpg", {large}), ("/card/été.jpg", {small}),
+                             ("/card/Été.jpg /card/B.jpg", {large, other}), ("àé.jpg", {mixed}), (apart("àé.jpg") + " B.jpg", {mixed, other}), ("/card/àé.jpg /card/B.jpg", {mixed, other})):
+            answer = self.find(text)
+            self.assertEqual(self.shown(answer), photos, text)
+            if answer["list"]:
+                self.assertEqual({match["asset_id"] for entry in answer["list"]["keywords"] for match in entry["matches"]}, photos, text)
+
+    def test_a_path_goes_on_after_what_looks_like_its_end(self) -> None:
+        original, export, second, copy = (self.photo(f"/card/IMG_1723.jpg{more}") for more in ("", "-export.jpg", " (2).jpg", "副本.jpg"))
+        other = self.photo("/card/IMG_1746.jpg")
+        for text, photos in (("/card/IMG_1723.jpg-export.jpg", {export}), ("/card/IMG_1723.jpg (2).jpg", {second}), ("/card/IMG_1723.jpg副本.jpg", {copy}), ("/card/IMG_1723.jpg", {original}),
+                             ("/card/IMG_1723.jpg-export.jpg /card/IMG_1746.jpg", {export, other}), ("/card/IMG_1723.jpg (2).jpg和/card/IMG_1746.jpg", {second, other}),
+                             ("/card/IMG_1723.jpg IMG_1746.jpg", {original, other}), ("/card/IMG_1723.jpg和IMG_1746.jpg", {original, other}), ("card/IMG_1723.jpg-export.jpg", {export})):
+            self.assertEqual(self.shown(self.find(text)), photos, text)
+
+    def test_the_next_path_begins_however_it_is_written(self) -> None:
+        a, b = self.photo("/card/A.jpg"), self.photo("/card/B.jpg")
+        self.photo("/backup/B.jpg")
+        shared, drive = self.photo("//nas/card/C.jpg"), self.photo("D:/card/D.jpg")
+        for text, photos in (("/card/A.jpg和file:///card/B.jpg", {a, b}), ("file:///card/A.jpg和file:///card/B.jpg", {a, b}), ("/card/A.jpg以及//nas/card/C.jpg", {a, shared}),
+                             ("/card/A.jpg和\\\\nas\\card\\C.jpg", {a, shared}), ("/card/A.jpg和D:\\card\\D.jpg", {a, drive}), ("/card/A.jpg和file:///D:/card/D.jpg", {a, drive})):
+            self.assertEqual(self.shown(self.find(text)), photos, text)
 
 
 if __name__ == "__main__":

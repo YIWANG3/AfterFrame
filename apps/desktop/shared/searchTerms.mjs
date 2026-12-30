@@ -7,9 +7,9 @@ const ON_DISK = /^\/\/?[^/]+\//;
 export function searchTerms(query) {
   const found = [...String(query ?? "").matchAll(/"([^"]+)"|“([^”]+)”|[^\s\u0085]+/gu)];
   const said = found.filter(([term, straight, curly]) => straight || curly || ON_DISK.test(term) || !PUNCTUATION.test(term));
-  return (said.length ? said : found).map(([term, straight, curly]) => (straight || curly || term).toLowerCase());
+  return (said.length ? said : found).map(([term, straight, curly]) => straight || curly || term);
 }
 
 export function matchesTerms(fields, terms) {
-  return terms.every((term) => fields.some((value) => value != null && String(value).toLowerCase().includes(term)));
+  return terms.every((term) => fields.some((value) => value != null && String(value).toLowerCase().includes(term.toLowerCase())));
 }

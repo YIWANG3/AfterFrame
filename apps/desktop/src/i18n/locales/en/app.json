@@ -465,6 +465,7 @@
     "msgHidden_one": "1 rejected photo here, which the Flag filter hides.",
     "msgHidden_other": "{{count}} rejected photos here, which the Flag filter hides.",
     "changed": "The rejected photos changed while the question was open. None was deleted. Try again.",
+    "restKept": "The rejected photos changed while the question was open. None was permanently deleted.",
     "detail": "Remove from Library keeps the originals on disk. Move to Trash deletes them too; they can be put back from the Trash.",
     "detailLibraryOnly": "They leave this library; the files stay.",
     "removeFromLibrary": "Remove from Library",

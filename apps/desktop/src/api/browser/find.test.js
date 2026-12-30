@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { catalogMethods } from "./catalog";
+import { collectionMethods } from "./collections";
 import { assets } from "./state";
 
 const photo = (stem, patch) => ({ asset_id: stem, stem, file_name: `${stem}.jpg`, app_rating: 0, tags: [], image_metadata: {}, ...patch });
@@ -45,6 +46,25 @@ describe("the search box in the browser", () => {
       ['"IMG 1723 1746.jpg" "B0016108 (2).jpg"', ["B0016108 (2)", "IMG 1723 1746"]], ["IMG 1723 1746.jpg cat", []],
     ]) expect(await shown(text), text).toEqual(stems);
     expect((await catalogMethods.find({ text: '"IMG 1723 1746.jpg" IMG_1746.jpg' })).list.keywords.map(({ keyword, count }) => [keyword, count])).toEqual([["IMG 1723 1746.jpg", 1], ["IMG_1746.jpg", 1]]);
+  });
+
+  it("takes a name alone for the same as in a list, whatever its letters", async () => {
+    const apart = (text) => text.normalize("NFD");
+    assets.splice(0, assets.length, ...["CAFÉ 1723", "café 1723", apart("Café 1818"), "Été", "été", "IMG_1746"].map((stem) => photo(stem)));
+    for (const [name, stem] of [["CAFÉ 1723.jpg", "CAFÉ 1723"], ["CafÉ 1723.jpg", "CAFÉ 1723"], ["café 1723.jpg", "café 1723"], ["Café 1818.jpg", apart("Café 1818")], [apart("Café 1818.CR3"), apart("Café 1818")], ["Été.jpg", "Été"], ["été.jpg", "été"]]) {
+      expect(await shown(name), name).toEqual([stem]);
+      expect(await shown(`"${name}"`), name).toEqual([stem]);
+      expect(await shown(`${name} IMG_1746.jpg`), name).toEqual([stem, "IMG_1746"].sort());
+    }
+    expect(await shown("CAFÉ")).toEqual(["CAFÉ 1723", "café 1723"]);
+  });
+
+  it("finds a photo's place among the ones a folder shows", async () => {
+    const folder = await collectionMethods.createCollection("trip");
+    await collectionMethods.collectionAddItems(folder.collection_id, assets.map((one) => one.asset_id));
+    const scope = { collectionId: folder.collection_id, search: "0016108" };
+    expect(await catalogMethods.locateImageAsset({ assetId: "B0016108", ...scope })).toEqual({ index: 0 });
+    expect(await catalogMethods.locateImageAsset({ assetId: "001-red", ...scope })).toEqual({ index: null });
   });
 
   it("leaves out the names taken off a list, and what is left is one still", async () => {

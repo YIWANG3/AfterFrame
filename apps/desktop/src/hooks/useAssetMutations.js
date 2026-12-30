@@ -9,13 +9,16 @@
 //   scopeRef                        whether the view selects by the field
 //   writing(kind)                   a write (GOES_BY) is on its way; what it
 //                                   returns is told once it is in, or isn't
-//   refreshBrowse(ids)                 re-browse the view, keeping the scroll
+//   refreshBrowse(ids), refreshShownDetail()  re-read the view, keeping the
+//                                   scroll, and the photo in the Inspector
 //   loadCollections(), hasSmartCollections()  live smart-collection counts
 //   loadFacetValues()               the tag filter's options
 //   refreshSummarySoon()            the sidebar counts (Rated)
 //   bumpCatalogRevision()           the map's point cache
+//   readsBegun(), photosWritten(ids, since)   a write that a read may have missed
 //   selectedAssetIdRef, setSelectedAssetId, setBrowserOffset, takeOut(call), photosDropped(since)   the deletes
 
+import { useRef } from "react";
 import api from "../api";
 import { confirm } from "../components/confirm";
 import { invalidateTags } from "../components/annotation/tagStore";
@@ -26,6 +29,9 @@ import {
 } from "./assetMutationLogic";
 
 export default function useAssetMutations(bridgeRef) {
+  // The optimistic writes: how many have begun and how many are out, and which
+  // was the last to write each kind of thing to each photo while there are any.
+  const writesRef = useRef({ begun: 0, out: 0, last: new Map() });
   // One optimistic write: snapshot what the loaded records show (`read`),
   // show the change (`patch`), send it (`call`), and on failure put the
   // snapshot back and say so. After a successful write the change is shown
@@ -39,12 +45,19 @@ export default function useAssetMutations(bridgeRef) {
     const bridge = bridgeRef.current;
     const targetIds = uniqueIds(assetIds);
     if (!targetIds.length) return false;
-    const targetSet = new Set(targetIds);
-    const previous = snapshotFields([...bridge.itemsRef.current, bridge.detailRef.current], targetSet, read);
+    const previous = snapshotFields([...bridge.itemsRef.current, bridge.detailRef.current], new Set(targetIds), read);
+    const writes = writesRef.current;
+    const alone = writes.out === 0;
+    const turn = ++writes.begun;
+    writes.out += 1;
+    for (const id of targetIds) writes.last.set(`${kind} ${id}`, turn);
+    // Not to a photo that something else was written to since.
     const apply = (next) => {
-      bridge.setItems((current) => patchList(current, targetSet, next));
-      bridge.setDetail((current) => patchRecord(current, targetSet, next));
+      const mine = new Set(targetIds.filter((id) => writes.last.get(`${kind} ${id}`) === turn));
+      bridge.setItems((current) => patchList(current, mine, next));
+      bridge.setDetail((current) => patchRecord(current, mine, next));
     };
+    const since = bridge.readsBegun();
     const written = bridge.writing(kind);
     apply(patch);
     try {
@@ -53,26 +66,37 @@ export default function useAssetMutations(bridgeRef) {
     } catch (error) {
       apply(rollbackPatch(previous));
       written(false);
+      // With another beside it, what was there before may be that one's, which
+      // may have failed too: only the library knows.
+      if (!alone || turn !== writes.begun) {
+        void bridge.refreshBrowse(targetIds);
+        bridge.refreshShownDetail();
+      }
       bridge.pushToast?.({ title: bridge.t(failedTitle), message: String(error?.message || error), tone: "error", ttl: 6000 });
       // Handled in full here (rolled back + surfaced); the callers invoke
       // these as `void setAssetRating(...)`, so rethrowing would just produce
       // an unhandled rejection.
       return false;
+    } finally {
+      writes.out -= 1;
+      if (!writes.out) writes.last.clear();
     }
     if (bridge.hasSmartCollections()) void bridge.loadCollections();
-    follow(kind, targetIds);
+    if (!follow(kind, targetIds)) bridge.photosWritten(targetIds, since);
     written(true);
     return true;
   }
 
-  // The grid, and the map's points.
+  // The grid, and the map's points. → whether the grid is read again.
   function follow(kind, targetIds) {
     const bridge = bridgeRef.current;
     // A view that selects by it loses a photo that no longer qualifies now —
     // and the selection with it, like a delete, so nothing else gets rated by
     // the next key press.
-    if (GOES_BY[kind](bridge.scopeRef.current)) void bridge.refreshBrowse(targetIds);
+    const moves = GOES_BY[kind](bridge.scopeRef.current);
+    if (moves) void bridge.refreshBrowse(targetIds);
     bridge.bumpCatalogRevision();
+    return moves;
   }
 
   async function setAssetRating(assetIds, rating) {
@@ -215,9 +239,10 @@ export default function useAssetMutations(bridgeRef) {
   //
   // → main's answer, with `permanentPhotos` (how many photos left the catalog
   // deleted for good, for diskDeleteSummary), `permanentFailed` (how many of
-  // `failed` the permanent delete couldn't remove) and `cancelled` (the second
-  // confirmation was declined).
-  async function deleteImageAssetsFromDisk(assetIds, paths) {
+  // `failed` the permanent delete couldn't remove), `cancelled` (the second
+  // confirmation was declined) and `changed` (it wasn't, but `stillMeant`,
+  // asked of those photos after it, says they aren't what was meant any more).
+  async function deleteImageAssetsFromDisk(assetIds, paths, { stillMeant } = {}) {
     const targetIds = uniqueIds(assetIds);
     if (!targetIds.length) return null;
     const notifyOffline = (offlineIds) => {
@@ -252,7 +277,9 @@ export default function useAssetMutations(bridgeRef) {
       cancelLabel: t("cancel"),
       danger: true,
     });
-    if (!approved) return { ...first, ...counted, failed: otherFailed, cancelled: true };
+    const rest = { ...first, ...counted, failed: otherFailed, cancelled: true };
+    if (!approved) return rest;
+    if (stillMeant && !(await stillMeant(plan.assetIds).catch(() => false))) return { ...rest, changed: true };
 
     const [second, sinceThen] = await takeOut(() => api.deleteImageAssetsFromDisk(plan.assetIds, [], { permanent: true, files: plan.filesByAsset }));
     const permanentIds = deletedFromDisk(second, plan.assetIds);

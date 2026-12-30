@@ -11,7 +11,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, byImagePath, galleryCards, importAndWait } = require("./helpers/app");
+const { launchApp, closeApp, byImagePath, callToolOk, galleryCards, importAndWait } = require("./helpers/app");
 const { writeUniqueJpeg } = require("./helpers/images");
 
 test.describe.configure({ mode: "serial" });
@@ -73,7 +73,7 @@ test.beforeAll(async () => {
   fs.mkdirSync(photosDir);
   fs.mkdirSync(trashDir);
   photos = [];
-  for (let n = 1; n <= 9; n += 1) {
+  for (let n = 1; n <= 11; n += 1) {
     photos.push(await writeUniqueJpeg(path.join(photosDir, `smb_del_${n}.jpg`)));
   }
   // What a camera set to RAW+JPEG writes: one photo, two files.
@@ -87,7 +87,7 @@ test.beforeAll(async () => {
 
   const imported = await importAndWait(ctx.mcpPort, { image_dirs: [photosDir] });
   expect(imported.status).toBe("succeeded");
-  for (let n = 1; n <= 9; n += 1) await expect(card(n)).toBeVisible({ timeout: 30_000 });
+  for (let n = 1; n <= 11; n += 1) await expect(card(n)).toBeVisible({ timeout: 30_000 });
   await expect(cardOf(pairJpg)).toBeVisible({ timeout: 30_000 });
 });
 
@@ -185,6 +185,28 @@ test("a photo with a paired RAW: the confirmation counts both files and names th
   expect(fs.existsSync(pairJpg)).toBe(false);
   expect(fs.existsSync(pairRaw)).toBe(false);
   expect(fs.readdirSync(trashDir)).not.toContain(path.basename(pairRaw));
+});
+
+// The second question can stay open for long, too. An agent keeps the photo
+// it is about: it isn't deleted for good, whatever the answer.
+test("Delete Rejected Photos deletes none for good that is kept after all while it asks", async () => {
+  for (const n of [10, 11]) {
+    await card(n).click();
+    await w().keyboard.press("x");
+    await expect(card(n)).toHaveAttribute("data-flag", "reject");
+  }
+  await stubTrashBehavior("mixed", { allowNames: [path.basename(photo(10))] });
+  const kept = await card(11).getAttribute("data-asset-id");
+  await w().keyboard.press("ControlOrMeta+Backspace");
+  await expect(w().getByText("2 rejected photos in this view.")).toBeVisible();
+  await w().locator("[data-choice='trash']").click();
+  await expect(permanentDialog()).toBeVisible({ timeout: 10_000 });
+  await callToolOk(ctx.mcpPort, "update_assets", { asset_ids: [kept], flag: "none" });
+  await button("Delete Permanently").click();
+  await expect(toast("The rejected photos changed while the question was open. None was permanently deleted.")).toBeVisible();
+  await expect(toast("Moved 1 rejected photo to the Trash")).toBeVisible();
+  await expect(card(10)).toHaveCount(0);
+  expect([inTrash(10), onDisk(11), await inLibrary(11)]).toEqual([true, true, true]);
 });
 
 test("Delete Rejected Photos with some trashed and some deleted for good says both counts", async () => {

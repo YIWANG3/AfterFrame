@@ -131,6 +131,9 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   const [browserLoadingMore, setBrowserLoadingMore] = useState(false);
   const [browserHasMore, setBrowserHasMore] = useState(true);
   const [browserOffset, setBrowserOffset] = useState(0);
+  // How far the grid (itemsRef) reaches into its view, for what waited since.
+  const reachRef = useRef(null);
+  reachRef.current = { hasMore: browserHasMore, rows: browserOffset };
   // Monotonic catalog-content revision: bumped on every refreshAll, every
   // catalog-changed event (imports, metadata refresh, agent writes) AND every
   // in-UI mutation below (deletes, collection membership, ratings) — those
@@ -288,7 +291,14 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     t, pushToast, itemsRef, detailRef, setItems, setDetail, scopeRef,
     refreshBrowse: (ids) => refreshBrowse(ids),
     writing,
-    takeOut,
+    takeOut, refreshShownDetail,
+    // Rows that were asked for before a photo was written to, and are still
+    // to come, have what it was before.
+    readsBegun: () => browserRequestIdRef.current,
+    photosWritten: (ids, since) => {
+      const { request, page } = readRef.current;
+      if (revealRef.current || [request, page].some((out) => out && out <= since)) void readAgain(ids);
+    },
     // Photos that were taken out are gone from the grid already. A read that
     // is out would bring them back, and a page that was asked for meanwhile
     // (after `since`) left out as many.
@@ -381,11 +391,14 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // that search landing 200 ms later.
   const searchTimerRef = useRef(null);
   useEffect(() => {
-    if (!isTypedAhead(scopeRef.current)) return undefined;
-    searchTimerRef.current = setTimeout(searchTyped, 250);
+    searchSoon();
     return () => clearTimeout(searchTimerRef.current);
   }, [typedQuery]); // eslint-disable-line react-hooks/exhaustive-deps
   const isTypedAhead = ({ query }) => typedQueryRef.current.trim() !== query.trim();
+  function searchSoon() {
+    clearTimeout(searchTimerRef.current);
+    if (isTypedAhead(scopeRef.current)) searchTimerRef.current = setTimeout(searchTyped, 250);
+  }
   function searchTyped() {
     clearTimeout(searchTimerRef.current);
     if (isTypedAhead(scopeRef.current)) updateScope(searchFor(scopeRef.current, typedQueryRef.current));
@@ -501,10 +514,11 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // changed what is there since: no answer of now, nothing kept.
   async function answeredNow(asked) {
     const opening = latestOpeningRef.current;
-    for (let turn = 0; turn < 4; turn += 1) {
+    for (let turn = 0; ; turn += 1) {
       await writesIn();
       if (opening !== latestOpeningRef.current) break;
       if (questionKey(asked) == null || (isAnswered(asked) && !asked.found.failed && !asked.found.stale && !isOutdated(asked))) return asked;
+      if (turn === 4) break;
       asked = { ...asked, found: await answerFor(asked) };
       if (asked.found.failed) throw new Error(t("searchNotRead"));
     }
@@ -753,7 +767,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     }
     try {
       const nextOffset = append ? browserOffset : 0;
-      const pageLimit = preserveView ? Math.max(PAGE_SIZE, browserOffset) : PAGE_SIZE;
+      // As far as it reaches, also if that was only just loaded (loadedRowsRef).
+      const pageLimit = preserveView ? Math.max(PAGE_SIZE, browserOffset, loadedRowsRef.current?.offset ?? 0) : PAGE_SIZE;
       const { search, base } = searchScopeOf(target);
       const activeFilters = target.filters && Object.keys(target.filters).length ? target.filters : undefined;
       const options = { offset: nextOffset, search, sort: sortOf(target) || undefined, filters: activeFilters, packedIndex: true };
@@ -873,6 +888,9 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // read after that.
   async function refreshBrowse(changedIds) {
     changed("photos");
+    await readAgain(changedIds);
+  }
+  async function readAgain(changedIds) {
     if (revealRef.current) wantRead();
     else await loadBrowser({ scope: scopeRef.current, preserveView: true, changedIds });
   }
@@ -918,25 +936,19 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // Of these photos of a view of missing originals, the ones still missing:
   // the Missing view's Remove asks before it confirms. The view shows what
   // the last check found, and a file put back since is still in it, so each
-  // original is checked again now, waiting for a slow share rather than
-  // going by the old answer; one that is back leaves the view and is left
-  // out. A file on a drive that isn't connected, or that never answered,
-  // stays as the catalog has it.
+  // original is looked for again now, waiting for a slow share; one that is
+  // back leaves the view and is left out. So are the ones there is no telling
+  // of (`unsure`, how many), on a drive that isn't connected or that never
+  // answered: what an earlier check said of them is no reason to remove them.
   async function stillMissing(assetIds) {
     const ids = [...new Set((assetIds || []).filter(Boolean))];
-    if (!ids.length || !api.has("verifyAssets")) return ids;
+    if (!ids.length || !api.has("verifyAssets")) return { missing: ids, unsure: 0 };
     setMissingChecks((count) => count + 1);
     try {
-      await followMissingCheck(await api.verifyAssets({ assetIds: ids, patient: true }));
-      // The catalog's word on each, now: not the view on screen, which may
-      // be another by the time a slow share has answered.
-      const missing = new Set();
-      for (let at = 0; at < ids.length; at += 500) {
-        const chunk = ids.slice(at, at + 500);
-        const rows = await api.browseImages({ status: "missing", ids: chunk, limit: chunk.length, offset: 0 });
-        for (const row of rows || []) missing.add(row.asset_id);
-      }
-      return ids.filter((id) => missing.has(id));
+      const checked = await api.verifyAssets({ assetIds: ids, patient: true });
+      await followMissingCheck(checked);
+      const missing = new Set(checked.missing_ids);
+      return { missing: ids.filter((id) => missing.has(id)), unsure: checked.offline + checked.unchecked };
     } finally {
       setMissingChecks((count) => count - 1);
     }
@@ -1148,7 +1160,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       if (resetScope) pushToast?.({ title: t("relatedAsset.showingAll"), ttl: 4000 });
       seedAnnotations(payload);
       seedTags(payload);
-      setItems(nextItems);
+      // What was written to the rows before these while they were read is in them.
+      setItems((current) => (offset === 0 ? nextItems : appendPage(current, payload)));
       setRevealAssetRequest(request);
       setBrowserOffset(offset + payload.length);
       if (count > 0) setBrowserHasMore(payload.length === count);
@@ -1162,6 +1175,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       releaseReveal();
       if (requestId === browserRequestIdRef.current) setBrowserLoading(false);
       readWhatWasMissed();
+      // A text it took into no scope is still to be asked.
+      if (!revealRef.current) searchSoon();
     }
   }
 
@@ -1250,19 +1265,22 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // The view on screen, for what is about to be done to all of it. Nobody has
   // seen the photos of a search that is on its way or typed and not asked yet,
   // nor the ones that came since the grid was read or its list looked up:
-  // while there are such, nothing is done.
-  function settledView() {
+  // while there are such, nothing is done. Without `asked`, at the click: the
+  // writes that are on their way may be waited for then. `asked` is the `view`
+  // it gave, which no other may have taken the place of meanwhile.
+  function settledView(asked = null) {
     const scope = scopeRef.current;
+    const view = JSON.stringify([latestOpeningRef.current, { ...scope, found: !!scope.found?.showWeaker }]);
     const { search, base } = searchScopeOf(scope);
     const isAsked = questionKey(scope) != null;
     const known = !isAsked || (isAnswered(scope) && !scope.found.stale && !isOutdated(scope));
     const words = search || base ? (isAsked ? scope.found?.asOf.words : changesRef.current.words) : 0;
-    if (!known || writesRef.current.size || isTypedAhead(scope) || revealRef.current || !isReadShown() || readRef.current.words < words
+    if (!known || (asked != null && (asked !== view || writesRef.current.size)) || isTypedAhead(scope) || revealRef.current || !isReadShown() || readRef.current.words < words
       || scopeKeyOf(scope) !== loadedScopeRef.current) {
       readWhatWasMissed();
       throw new Error(t("stillSearching"));
     }
-    return { scope, token: [readRef.current.shown, ...["photos", ...Object.keys(GOES_BY)].map((what) => changesRef.current[what])].join(" ") };
+    return { scope, view, token: [readRef.current.shown, ...["photos", ...Object.keys(GOES_BY)].map((what) => changesRef.current[what])].join(" ") };
   }
   // What was about to be done is not what the grid shows: both are read again.
   function notWhatIsShown() {
@@ -1274,17 +1292,32 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // actions with nothing selected). `rejected`: the rejected ones of its
   // folder, search and filters, where the condition on the flag becomes that
   // ("Delete Rejected Photos…").
-  async function collectView({ rejected = false } = {}) {
+  async function collectView({ rejected = false, view = settledView().view } = {}) {
     await writesIn();
-    const { scope, token } = settledView();
-    const filters = rejected ? rejectedFilters(scope.filters) : scope.filters;
+    const { scope, token } = settledView(view);
     const { search, base } = searchScopeOf(scope);
+    const sort = sortOf(scope) || undefined;
+    const includeDescendants = scope.includeDescendants !== false;
+    // The answer, if the view is what it was when it was asked for.
+    const meanwhile = async (reading) => {
+      const answer = await reading;
+      if (settledView(view).token !== token) throw new Error(t("stillSearching"));
+      return answer;
+    };
+    const read = (filters, limit, offset) => meanwhile(scope.collectionId
+      ? api.browseCollection(scope.collectionId, { limit, offset, search, filters, sort, includeDescendants })
+      : api.browseImages({ status: scope.status, limit, offset, search, filters, base, sort, similarTo: scope.similarTo || undefined }));
+    // Whether a photo is one of the first of the view, which the grid has.
+    const isWithin = async (assetId, count) => {
+      if (scope.similarTo) return (await read(scope.filters, count, 0)).some((row) => row.asset_id === assetId);
+      const { index } = await meanwhile(api.locateImageAsset({
+        assetId, status: scope.status, collectionId: scope.collectionId, includeDescendants: scope.collectionId ? includeDescendants : undefined, search, base, sort, filters: scope.filters,
+      }));
+      return index == null || index < count;
+    };
     const rows = [];
     for (let offset = 0; ; offset += 500) {
-      const page = scope.collectionId
-        ? await api.browseCollection(scope.collectionId, { limit: 500, offset, search, filters, sort: sortOf(scope) || undefined, includeDescendants: scope.includeDescendants !== false })
-        : await api.browseImages({ status: scope.status, limit: 500, offset, search, filters, base, sort: sortOf(scope) || undefined, similarTo: scope.similarTo || undefined });
-      if (settledView().token !== token) throw new Error(t("stillSearching"));
+      const page = await read(rejected ? rejectedFilters(scope.filters) : scope.filters, 500, offset);
       for (const row of page || []) rows.push({ asset_id: row.asset_id, image_path: row.image_path });
       if (!page || page.length < 500) break;
     }
@@ -1294,20 +1327,36 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       const shown = new Map(itemsRef.current.map((item) => [item.asset_id, !rejected || item.app_flag === -1]));
       const count = [...shown.values()].filter(Boolean).length;
       const ids = [...new Set(rows.map((row) => row.asset_id))];
+      const reach = reachRef.current;
       if (ids.some((id, index) => (index < count ? !shown.get(id) : shown.has(id)))
-        || ids.length < count || (ids.length > count && !browserHasMore)) throw notWhatIsShown();
+        || ids.length < count || (ids.length > count && !reach.hasMore)) throw notWhatIsShown();
+      // The first the grid doesn't have is further on, or it was told of none
+      // rejected before that one.
+      if (rejected && ids.length > count && await isWithin(ids[count], reach.rows)) throw notWhatIsShown();
     }
     return rows;
   }
   const collectRejected = () => collectView({ rejected: true });
+  // Which of these photos are rejected in the library now, wherever they are
+  // shown, and where their files are.
+  async function stillRejected(assetIds) {
+    await writesIn();
+    const rows = [];
+    for (let at = 0; at < assetIds.length; at += 500) {
+      const ids = assetIds.slice(at, at + 500);
+      rows.push(...await api.browseImages({ status: "all", ids, limit: ids.length, offset: 0, filters: { flag: "reject" } }));
+    }
+    return rows.map(({ asset_id, image_path }) => ({ asset_id, image_path }));
+  }
 
   // The photos a list names, in its order: those it said it found, and the
   // grid shows.
   async function collectListed() {
+    const { view } = settledView();
     await writesIn();
-    const { list } = settledView().scope.found;
+    const { list } = settledView(view).scope.found;
     const listed = pickedAssetIds(list.keywords, list.limit);
-    const shown = new Set((await collectView()).map((row) => row.asset_id));
+    const shown = new Set((await collectView({ view })).map((row) => row.asset_id));
     if (listed.length !== shown.size || listed.some((id) => !shown.has(id))) throw notWhatIsShown();
     return listed;
   }
@@ -1847,6 +1896,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     removeTagsFromAssets: assetMutations.removeTagsFromAssets,
     locationsChanged: assetMutations.locationsChanged,
     collectRejected,
+    stillRejected,
     collectView,
     collectListed,
   };

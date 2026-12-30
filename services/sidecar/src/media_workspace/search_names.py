@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator
-from itertools import pairwise
+from itertools import islice, pairwise
 from typing import NamedTuple, Protocol
 from urllib.parse import unquote
 
@@ -61,8 +61,8 @@ _TOKEN = re.compile(rf"[^{_BETWEEN}]+")
 _EXTENSION = re.compile(rf"(?:{'|'.join(map(re.escape, sorted(IMPORTABLE_EXTENSIONS, key=len, reverse=True)))})(?![A-Za-z0-9_]|\.[A-Za-z0-9])", re.IGNORECASE)
 _PATH = re.compile(rf"(?<![^\s,，、;；|：(（{_FIRST}-{_LAST}])(?://?[^/\s][^/]*/|[A-Za-z]:[\\/]|\\\\(?=\S))")
 # …/B0001723.3FR和/Volumes/…: a file ends, and the next path begins.
-_NEXT_PATH = re.compile(rf"({_EXTENSION.pattern})(和|与|及|跟|以及)(?=/[^/\s]|[A-Za-z]:[\\/])", re.IGNORECASE)
-_FILE_URL = re.compile(r"\bfile://(?P<server>[^/\s]*)(?P<path>/\S*)", re.IGNORECASE)
+_NEXT_PATH = re.compile(rf"({_EXTENSION.pattern})(和|与|及|跟|以及)(?=//?[^/\s]|[A-Za-z]:[\\/]|\\\\\S)", re.IGNORECASE)
+_FILE_URL = re.compile(r"(?<![A-Za-z0-9_])file://(?P<server>[^/\s]*)(?P<path>/(?:(?!file://)\S)*)", re.IGNORECASE)
 # ＤＳＣ０１４４２, as an input method for Chinese may write it.
 _NARROW = {ord(wide): unicodedata.normalize("NFKC", wide) for wide in map(chr, range(0xFF10, 0xFF5B)) if wide.isalnum()}
 _NAME_LENGTH = 255
@@ -233,9 +233,11 @@ def _hold_paths(text: str, library: Library, hold: Callable[[Part], str]) -> str
     for start, following in pairwise([*(match.start() for match in _PATH.finditer(text)), len(text)]):
         held = HELD.search(text, start, following)
         regions.append((start, text[start:held.start() if held else following]))
-    ends = [match.end() if (match := _EXTENSION.search(region)) else 0 for _, region in regions]
-    files = library.files(region[:end] for (_, region), end in zip(regions, ends, strict=True) if end) if any(ends) else set()
-    for (start, region), end in zip(regions, ends, strict=True):
+    # Where it may end, a file that is there first: …/IMG_1.jpg (2).jpg.
+    ends = [[match.end() for match in islice(_EXTENSION.finditer(region), _STARTS_TRIED)] for _, region in regions]
+    files = library.files(region[:end] for (_, region), some in zip(regions, ends, strict=True) for end in some) if any(ends) else set()
+    for (start, region), some in zip(regions, ends, strict=True):
+        end = max((end for end in some if region[:end] in files), default=some[0] if some else 0)
         if not end:
             slash = max(region.rfind("/"), region.rfind("\\"))
             space = re.compile(r"\s").search(region, slash)

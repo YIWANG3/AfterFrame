@@ -86,7 +86,9 @@
     "failed": "Couldn't relink",
     "removeFailed": "Couldn't remove",
     "allBack_one": "Its file is back on disk: nothing to remove",
-    "allBack_other": "Their files are back on disk: nothing to remove"
+    "allBack_other": "Their files are back on disk: nothing to remove",
+    "unsure_one": "{{count}} photo left alone: its drive isn’t connected or didn’t answer",
+    "unsure_other": "{{count}} photos left alone: their drive isn’t connected or didn’t answer"
   },
   "toolbar": {
     "addMenu": "Import and library actions",

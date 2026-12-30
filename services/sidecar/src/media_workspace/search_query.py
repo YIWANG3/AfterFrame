@@ -12,10 +12,8 @@ text: exclusions, open ranges, a five star hotel. Dates are calendar days.
 """
 from __future__ import annotations
 
-import json
 import re
 import sqlite3
-import unicodedata
 from calendar import monthrange
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -586,10 +584,7 @@ def vocabulary(connection: sqlite3.Connection) -> Vocabulary:
                                   (f'{{tag caption}} : "{word.replace(chr(34), " ")}"',)).fetchone() is not None
 
     def stems(wanted: Iterable[str]) -> dict[str, str]:
-        small = [file_names.folded(name) for name in wanted]  # with its accents in one piece, or not
-        ways = {*small, *(unicodedata.normalize("NFD", name) for name in small)}
-        return {file_names.folded(stem): stem for stem, in connection.execute(
-            "SELECT DISTINCT stem FROM assets WHERE lower(stem) IN (SELECT value FROM json_each(?))", (json.dumps(sorted(ways)),))}
+        return file_names.stems_there(connection, wanted)
 
     def files(paths: Iterable[str]) -> set[str]:
         return file_names.files_there(connection, paths)

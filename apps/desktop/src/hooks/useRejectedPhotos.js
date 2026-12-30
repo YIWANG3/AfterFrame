@@ -2,15 +2,16 @@
 // screen, out of the library or into the Trash, the user's choice.
 //
 // What is deleted is what the question was about. It can stay open for long,
-// and a photo in it may be kept after all meanwhile (by an agent, say): they
-// are collected again once it is answered, and if they are others, none is
-// deleted.
+// and a photo in it may be kept after all meanwhile (by an agent, say): the
+// library is asked about each of them once it is answered, and if one isn't
+// rejected any more, or is somewhere else, none is deleted. The same goes for
+// the question that may follow, about the ones that have no Trash to go to.
 
 import { useTranslation } from "react-i18next";
 import api from "../api";
 import { choose } from "../components/confirm";
 import { shortcutLabel } from "../shortcuts/store";
-import { diskDeleteSummary } from "./assetMutationLogic";
+import { deletedFromDisk, diskDeleteSummary } from "./assetMutationLogic";
 import { showsRejected } from "./workspaceLogic";
 
 const DELETED_TOAST = { trash: "rejected.trashed", permanent: "rejected.deletedPermanently", mixed: "rejected.deletedMixed" };
@@ -47,8 +48,12 @@ export default function useRejectedPhotos({ workspaceRef, pushToast }) {
       danger: true,
     });
     if (!choice) return;
+    const stillMeant = async (some) => {
+      const asked = new Set(some);
+      return written(await workspaceRef.current.stillRejected(some)) === written(rejected.filter((row) => asked.has(row.asset_id)));
+    };
     try {
-      if (written(await workspaceRef.current.collectRejected()) !== written(rejected)) throw new Error(t("rejected.changed"));
+      if (!(await stillMeant(ids))) throw new Error(t("rejected.changed"));
     } catch (error) {
       failed(error);
       return;
@@ -58,7 +63,11 @@ export default function useRejectedPhotos({ workspaceRef, pushToast }) {
       pushToast({ title: t("rejected.removed", { count: ids.length }), ttl: 4000 });
     } else if (choice === "trash") {
       const paths = rejected.map((row) => row.image_path).filter(Boolean);
-      const result = await workspaceRef.current.deleteImageAssetsFromDisk(ids, paths);
+      const result = await workspaceRef.current.deleteImageAssetsFromDisk(ids, paths, { stillMeant });
+      if (result?.changed) {
+        const count = deletedFromDisk(result, ids).length;
+        pushToast({ title: t("rejected.restKept"), message: count ? t("rejected.trashed", { count }) : undefined, tone: "error", ttl: 7000 });
+      }
       if (result?.failed?.length) {
         pushToast({ title: t(result.permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: result.failed.length }), tone: "error", ttl: 5000 });
       } else if (!result?.offline?.length && !result?.cancelled) {

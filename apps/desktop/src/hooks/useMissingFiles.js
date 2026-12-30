@@ -7,9 +7,10 @@
 // The view's photos are the ones the last check of the disk found missing,
 // and a file put back since is still among them until the next check. So
 // Remove checks the photos it is about to remove first and leaves out the
-// ones that are back (useWorkspace.stillMissing): what it counts and removes
-// is what is missing now. The question can stay open while a drive is plugged
-// in, so they are checked once more when it is answered. Relink needs no such
+// ones that are back, and the ones that can't be looked for now
+// (useWorkspace.stillMissing): what it counts and removes is what is missing
+// now. The question can stay open while a drive is plugged in, or taken out,
+// so they are checked once more when it is answered. Relink needs no such
 // check: the sidecar looks at each original's own place first, and one that is
 // back is only marked so.
 
@@ -44,9 +45,11 @@ export default function useMissingFiles({ workspaceRef, pushToast }) {
   const remove = (ids) => run(t("missingView.removeFailed"), async () => {
     const targets = await targetsOf(ids);
     if (!targets.length) return;
+    let left = 0; // how many there is no telling of
     const missingOf = async (some) => {
-      const missing = await workspaceRef.current.stillMissing(some);
-      if (!missing.length) pushToast?.({ title: t("missingView.allBack", { count: some.length }), ttl: 5000 });
+      const { missing, unsure } = await workspaceRef.current.stillMissing(some);
+      left += unsure;
+      if (!missing.length) pushToast?.({ title: left ? t("missingView.unsure", { count: left }) : t("missingView.allBack", { count: some.length }), ttl: left ? 7000 : 5000 });
       return missing;
     };
     const list = await missingOf(targets);
@@ -54,7 +57,7 @@ export default function useMissingFiles({ workspaceRef, pushToast }) {
     const ok = await confirm({
       title: t("missingView.removeTitle"),
       message: t("missingView.removeMsg", { count: list.length }),
-      detail: t("missingView.removeDetail"),
+      detail: [t("missingView.removeDetail"), left ? t("missingView.unsure", { count: left }) : null].filter(Boolean).join(" "),
       confirmLabel: t("missingView.removeConfirm"),
       cancelLabel: tApp("cancel"),
       danger: true,
@@ -63,7 +66,7 @@ export default function useMissingFiles({ workspaceRef, pushToast }) {
     const gone = await missingOf(list);
     if (!gone.length) return;
     await workspaceRef.current.deleteImageAssets(gone);
-    pushToast?.({ title: t("missingView.removed", { count: gone.length }), ttl: 4000 });
+    pushToast?.({ title: t("missingView.removed", { count: gone.length }), message: left ? t("missingView.unsure", { count: left }) : undefined, ttl: left ? 7000 : 4000 });
   });
 
   const relink = (ids) => run(t("missingView.failed"), async () => {

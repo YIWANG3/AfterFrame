@@ -376,7 +376,6 @@ def words_condition(search: str) -> tuple[str, list[object]]:
 
 
 _IN_INDEX = "docs.doc_id IN (SELECT rowid FROM search_index WHERE search_index MATCH ?)"
-_IN_STEM = "docs.asset_id IN (SELECT asset_id FROM assets WHERE stem LIKE ? ESCAPE '!')"
 
 
 def _term_clause(term: str, query: str | None, *, typing: bool) -> tuple[str, list[object]]:
@@ -389,7 +388,8 @@ def _term_clause(term: str, query: str | None, *, typing: bool) -> tuple[str, li
         there, params = file_names.in_folder(term, starts=True)
         return f"(docs.asset_id IN ({there}) OR (NOT EXISTS ({there}) AND docs.asset_id IN ({in_path})))", [*params, *params, *given]
     if query is None:
-        return _IN_STEM, [literal_like(term)]
+        in_stem, params = file_names.in_stem(term)
+        return f"docs.asset_id IN ({in_stem})", params
     clause = _IN_INDEX
     params = [query]
     if typing:
@@ -403,7 +403,8 @@ def _term_clause(term: str, query: str | None, *, typing: bool) -> tuple[str, li
             clause += f" OR ({unknown} AND {_IN_INDEX[:-1]} AND {text} LIKE ?))"
             params += [query, stem_starts, f"%{term}%"]
     if any(char.isdigit() for char in term):
-        clause, params = f"{clause} OR {_IN_STEM}", [*params, literal_like(term)]
+        in_stem, named = file_names.in_stem(term)
+        clause, params = f"{clause} OR docs.asset_id IN ({in_stem})", [*params, *named]
     if "/" in term or "\\" in term:
         clause, params = f"{clause} OR docs.asset_id IN ({in_path})", [*params, *given]
     return f"({clause})", params
