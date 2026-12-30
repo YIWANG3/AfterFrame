@@ -98,6 +98,9 @@ test("the Inspector shows the palette; a swatch is a filter", async () => {
   await expect(strip).toBeVisible();
   const swatches = strip.locator("[data-swatch]");
   expect(await swatches.count()).toBeGreaterThanOrEqual(1);
+  // Dots alone: how much of the photo each covers is in its tooltip.
+  await expect(strip).toHaveText("");
+  await expect(swatches.first()).toHaveAttribute("title", /\d+% of the picture/);
   const hex = await swatches.first().getAttribute("data-swatch");
   await strip.locator(`[data-swatch="${hex}"]`).click();
   // Both sides settle at their own pace (the grid re-browses, and on the CI
