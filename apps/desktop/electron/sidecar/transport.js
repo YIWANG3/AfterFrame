@@ -8,6 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const readline = require("node:readline");
 const { spawnSafely } = require("../spawnSafely");
+const { devPython, devPythonLaunch } = require("./devPython");
 const { canYieldToBrowsing } = require("./jobArgv");
 const { LANES, laneOf } = require("./lanes");
 
@@ -19,13 +20,6 @@ const { LANES, laneOf } = require("./lanes");
 const UTF8_ENV = { PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" };
 const HIDDEN = { windowsHide: true };
 const FOUND = "--found=";
-
-// The dev sidecar's interpreter. Windows has no python3 of its own: the name
-// resolves to the Microsoft Store stub, so use python there.
-// AFTERFRAME_PYTHON overrides it (a venv, a specific version).
-function devPython(platform, env = process.env) {
-  return env.AFTERFRAME_PYTHON || (platform === "win32" ? "python" : "python3");
-}
 
 function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, resourcesPath, getCatalogPath, onIndexed = () => {}, spawnProcess = spawn, platform = process.platform, setPriority = os.setPriority, laneConfig = LANES }) {
   const processes = new Set();
@@ -467,10 +461,11 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
         "--source", "media_workspace"]
       : [];
     const pythonPath = [sidecarSrc, process.env.AFTERFRAME_SIDECAR_COVERAGE_PYLIB].filter(Boolean).join(path.delimiter);
+    const python = devPythonLaunch(platform);
     return {
-      cmd: devPython(platform),
+      cmd: python.cmd,
       args: [...coverageArgs, "-m", "media_workspace", "--catalog", getCatalogPath(), ...command],
-      env: { ...process.env, ...UTF8_ENV, PYTHONPATH: pythonPath, ...toolEnv },
+      env: { ...process.env, ...UTF8_ENV, PYTHONPATH: pythonPath, ...toolEnv, ...python.env },
     };
   }
 
