@@ -48,10 +48,18 @@ export function usePhotoStrip({ open, items, index, item, photo, slide, layer, s
   });
   useEffect(() => {
     if (!open) return undefined;
-    const onKeyDown = (event) => pushed(event);
+    // App's listener comes before this one, and React shows the photo it goes
+    // to in between: the key that came to the first photo is no push past it.
+    let page;
+    const onKeyDownFirst = () => { page = strip.track?.page; };
+    const onKeyDown = (event) => { if (strip.track?.page === page) pushed(event); };
+    window.addEventListener("keydown", onKeyDownFirst, true);
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open]);
+    return () => {
+      window.removeEventListener("keydown", onKeyDownFirst, true);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, strip]);
 
   return {
     strip, box,
