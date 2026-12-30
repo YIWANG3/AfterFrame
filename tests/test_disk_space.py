@@ -25,7 +25,8 @@ from media_workspace.db import (
 )
 from media_workspace.derived import register_image_file
 from media_workspace.disk_space import GB, JobSpace, background_reserve, space_issue
-from media_workspace.job_runner import run_import_job, run_preview_job
+from media_workspace.jobs.import_job import run_import_job
+from media_workspace.jobs.preview_job import run_preview_job
 from media_workspace.preview_service import PreviewService
 
 
@@ -83,7 +84,7 @@ class DiskSpaceTest(unittest.TestCase):
 
         with patch("media_workspace.disk_space.space_issue", side_effect=["low"]), \
                 patch("media_workspace.disk_space.time.sleep", side_effect=cancel), \
-                patch("media_workspace.job_runner.resolve_image_batch") as resolve:
+                patch("media_workspace.jobs.import_job.resolve_image_batch") as resolve:
             run_import_job(self.conn, self.catalog.root, job_id, [], [self.root])
         resolve.assert_not_called()
         self.assertEqual(get_job(self.conn, job_id)["status"], "cancelled")

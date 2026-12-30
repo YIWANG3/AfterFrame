@@ -1,4 +1,4 @@
-"""The catch-up on opening a catalog, as a job (job_runner.run_watched_scan_job).
+"""The catch-up on opening a catalog, as a job (jobs/watched_scan_job.py).
 
 It finds the files that landed in the watched folders while the app was
 closed. It ran as a sidecar request, which may take 30 s at most; watched
@@ -16,10 +16,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from media_workspace import cli, job_runner
+from media_workspace import cli
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import connect, create_job, get_job, init_db, request_job_cancel, upsert_image_asset
-from media_workspace.job_runner import _ProgressGate, run_watched_scan_job
+from media_workspace.jobs import lifecycle
+from media_workspace.jobs.lifecycle import _ProgressGate
+from media_workspace.jobs.watched_scan_job import run_watched_scan_job
 from media_workspace.models import ImageCandidate
 
 
@@ -76,7 +78,7 @@ class WatchedScanJobTest(unittest.TestCase):
     def test_it_says_how_far_it_is_a_folder_at_a_time(self) -> None:
         job_id = self.job([self.exports, self.phone])
         seen: list[tuple[float, object]] = []
-        update_job = job_runner.update_job
+        update_job = lifecycle.update_job
 
         def recording(connection, job_id, **fields):
             if "result" in fields and fields["result"].get("current_phase"):
@@ -84,8 +86,8 @@ class WatchedScanJobTest(unittest.TestCase):
             return update_job(connection, job_id, **fields)
 
         # Every update written, not one each half second.
-        with mock.patch.object(job_runner, "update_job", recording), \
-                mock.patch.object(job_runner, "_ProgressGate", lambda: _ProgressGate(interval=0)):
+        with mock.patch.object(lifecycle, "update_job", recording), \
+                mock.patch.object(lifecycle, "_ProgressGate", lambda: _ProgressGate(interval=0)):
             run_watched_scan_job(self.connection, job_id)
 
         self.assertEqual([progress for progress, _ in seen], [0.0, 0.5, 1.0])

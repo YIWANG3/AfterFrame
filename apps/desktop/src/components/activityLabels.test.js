@@ -44,9 +44,10 @@ describe("background activity in Chinese", () => {
     expect(jobLine(running("brand_new_phase", "Brand New Phase", 0, 0), zh)).toBe("Brand New Phase");
   });
 
-  it("has a name in both languages for every phase the job runner reports", () => {
-    const runner = fs.readFileSync(new URL("../../../../services/sidecar/src/media_workspace/job_runner.py", import.meta.url), "utf8");
-    const keys = new Set([...runner.matchAll(/"(?:key|phase)": "([a-z_]+)"/g)].map((match) => match[1]));
+  it("has a name in both languages for every phase the job runners report", () => {
+    const jobs = new URL("../../../../services/sidecar/src/media_workspace/jobs/", import.meta.url);
+    const runners = fs.readdirSync(jobs).filter((name) => name.endsWith(".py")).map((name) => fs.readFileSync(new URL(name, jobs), "utf8")).join("\n");
+    const keys = new Set([...runners.matchAll(/"(?:key|phase)": "([a-z_]+)"/g)].map((match) => match[1]));
     expect(keys.size).toBeGreaterThan(8);
     for (const key of keys) {
       expect(enNav.activity.phases[key], `en phase ${key}`).toBeTruthy();

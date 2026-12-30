@@ -1,6 +1,6 @@
 import unittest
 
-from media_workspace.job_runner import PROGRESS_WRITE_SECONDS, _ProgressGate
+from media_workspace.jobs.lifecycle import PROGRESS_WRITE_SECONDS, _ProgressGate
 
 
 class FakeClock:
