@@ -1,6 +1,5 @@
 {
   "analysis": {
-    "privacy": "照片、名字和搜索内容都只在这台电脑上处理。",
     "models": "本地模型",
     "search": "搜索",
     "colors": "色彩",
