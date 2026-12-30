@@ -27,7 +27,7 @@
 
 「依赖」写的是必须先做完的步骤。
 
-### 阶段 1　收回成片（[设计](finished-photos-return.md)）
+### 阶段 1　收回成片（[设计](finished-photos-return.md)，[#828](https://github.com/YIWANG3/AfterFrame/issues/828)）
 
 | 步 | 内容 | 估计 | 依赖 |
 | --- | --- | --- | --- |
@@ -37,7 +37,7 @@
 | 1.4 | 详情的「其他版本」列出同一张原片的成片；网格角上标数量 | 3 到 4 天 | 1.1 |
 | 1.5 | 顺手的两个：darktable 旁车里的排除和编号副本；RapidRAW 旁车里的星级 | 1 到 2 天 | 无 |
 
-### 阶段 2　就地保存和批量套用（[设计](paste-edits-and-plugins.md)）
+### 阶段 2　就地保存和批量套用（[设计](paste-edits-and-plugins.md)，[#829](https://github.com/YIWANG3/AfterFrame/issues/829)）
 
 | 步 | 内容 | 估计 | 依赖 |
 | --- | --- | --- | --- |
@@ -47,7 +47,7 @@
 | 2.3 | 边框和水印的批量套用 | 1 周 | 2.2 |
 | 2.4 | LUT 的批量套用 | 2 到 3 天 | 2.2 |
 
-### 阶段 3　来源（[清单](photo-source-survey.md)、[设计](photo-sources-offline-and-ui.md)）
+### 阶段 3　来源（[清单](photo-source-survey.md)、[设计](photo-sources-offline-and-ui.md)，[#756](https://github.com/YIWANG3/AfterFrame/issues/756)）
 
 | 步 | 内容 | 估计 | 依赖 |
 | --- | --- | --- | --- |
@@ -64,7 +64,7 @@
 
 到 3.3 为止就能看到完整的 16 万张，可以在这里停下来看一次再继续。
 
-### 阶段 4　插件和发布预览（[设计](paste-edits-and-plugins.md)）
+### 阶段 4　插件和发布预览（[设计](paste-edits-and-plugins.md)，[#830](https://github.com/YIWANG3/AfterFrame/issues/830)）
 
 | 步 | 内容 | 估计 | 依赖 |
 | --- | --- | --- | --- |
@@ -95,7 +95,7 @@
 
 | 议题 | 原因 |
 | --- | --- |
-| 多端、云、账号和收费（[考虑稿](web-sync-and-accounts.md)） | 已定只考虑不实施。前置的「照片身份」在 3.1 里做 |
+| 多端、云、账号和收费（[考虑稿](web-sync-and-accounts.md)，[#831](https://github.com/YIWANG3/AfterFrame/issues/831)） | 已定只考虑不实施。前置的「照片身份」在 3.1 里做 |
 | 拷卡（[设计](card-ingest.md)） | 已定低优先级 |
 | 命令型插件 | 已定先不做 |
 | 第三方带界面的插件 | 等第一方的发布预览用过之后再设计 |

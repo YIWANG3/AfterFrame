@@ -1,6 +1,6 @@
 # 批量套用与插件 · 拷贝编辑点、粘贴编辑点，小众功能按需打开
 
-> **状态（2026-12-30）** [#746 摄影工作流](photo-workflow-rfc.md)里「作品制作与图包」一段的设计稿，待评审，没有改代码，没有排期。前半是批量套用，后半是插件。插件的方向沿用 [plugin-architecture-research.md](plugin-architecture-research.md)，这里补上现状核对和两个同类产品的做法。
+> **状态（2026-12-30）** [#746 摄影工作流](photo-workflow-rfc.md)里「作品制作与图包」一段的设计稿，待评审，没有改代码，没有排期。前半是批量套用，后半是插件。插件的方向沿用 [plugin-architecture-research.md](plugin-architecture-research.md)，这里补上现状核对和两个同类产品的做法。 批量套用跟踪在 [#829](https://github.com/YIWANG3/AfterFrame/issues/829)，插件和发布预览在 [#830](https://github.com/YIWANG3/AfterFrame/issues/830)。
 
 ## 结论
 
