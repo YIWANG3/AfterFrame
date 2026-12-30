@@ -2,6 +2,8 @@
 
 评审：Codex（GPT），对象是 `bc4f58214`，结论是暂缓合并。修复：Claude。规则、参数和最终数字以 [docs/search.md](../search.md) 为准，评测的做法见 [scripts/search-eval/README.md](../../scripts/search-eval/README.md)。
 
+提交：全部修复在 `ac0a52d6a`；`5b06c40ae` 合并 main；`0979bff63` 是文档里的实测数字和一处测试数据。
+
 状态分四种：**已验证**（修好，有回归测试或实测）、**待实际环境验证**、**未修**、**不用改**（附理由）。新增的回归测试拿到 `bc4f58214` 的代码上跑，有 32 处失败，修复后全过。
 
 ## 模型和排序
