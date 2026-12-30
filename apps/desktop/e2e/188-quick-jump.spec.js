@@ -226,3 +226,81 @@ test("a library page search keeps its text and focus when Quick Jump is cancelle
     await checkSearch(w.getByTestId("manager-search"));
   } finally { await closeApp(ctx.app, ctx.userDataDir); }
 });
+
+test.describe("As the app starts, before the catalog has been read", () => {
+  // The window is there seconds before the catalog's first answers on a slow disk. Here
+  // the summary, which the renderer waits for, comes when the test lets it.
+  async function startReading(ctx) {
+    await ctx.app.evaluate(({ ipcMain }) => {
+      const channel = "workspace:summary";
+      const send = ipcMain._invokeHandlers.get(channel);
+      const allowed = new Promise((resume) => { globalThis.finishReading188 = resume; });
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, async (...args) => {
+        await allowed;
+        return send(...args);
+      });
+    });
+    await ctx.window.reload();
+    // Its effects, the key listener's too, have run.
+    await ctx.window.waitForFunction(() => typeof window.__afterframeTest?.openEditor === "function");
+  }
+  const finishReading = (ctx) => ctx.app.evaluate(() => globalThis.finishReading188());
+
+  test("the shortcut opens Quick Jump, and the catalog's collections join it", async () => {
+    const ctx = await launchApp({
+      testName: "jump-starting",
+      prepareCatalog(dir) {
+        sqlite(path.join(dir, "catalog.sqlite3"), `
+          INSERT INTO collections (collection_id, name, kind) VALUES ('early188', 'Early Harbour', 'manual');
+          INSERT INTO collection_items (collection_id, asset_id, added_at)
+            SELECT 'early188', asset_id, CURRENT_TIMESTAMP FROM assets WHERE stem='001-red';
+        `);
+      },
+    });
+    try {
+      const w = ctx.window;
+      await expect(galleryCards(w).first()).toBeVisible();
+      await startReading(ctx);
+      await w.getByTestId("sidebar-tags").click();
+      const search = w.getByTestId("tags-view").getByRole("textbox").first();
+      await search.fill("blue");
+      await w.keyboard.press("ControlOrMeta+k");
+      await expect(field(w)).toBeFocused();
+      // What needs no catalog is there at once, and what does isn't said to be missing.
+      await field(w).fill("shortcuts");
+      await expect(options(w).first()).toContainText("Shortcuts");
+      await field(w).fill("early harbour");
+      await expect(options(w)).toHaveCount(0);
+      await expect(palette(w).getByRole("listbox")).toHaveAttribute("aria-busy", "true");
+      await expect(palette(w)).not.toContainText("No matching places or actions");
+      await finishReading(ctx);
+      await expect(options(w)).toHaveText(["Early HarbourCollections"]);
+      await expect(field(w)).toBeFocused();
+      await expect(field(w)).toHaveValue("early harbour");
+      await expect(search).toHaveValue("blue");
+      await w.keyboard.press("Enter");
+      await expect(w.getByTestId("gallery-title")).toContainText("Early Harbour");
+      await expect(galleryCards(w)).toHaveCount(1);
+    } finally { await closeApp(ctx.app, ctx.userDataDir); }
+  });
+
+  test("Quick Jump gives way to the welcome page when there is no catalog", async () => {
+    const ctx = await launchApp({ testName: "jump-no-catalog", noCatalog: true });
+    try {
+      const w = ctx.window;
+      const welcome = w.getByText("Welcome to AfterFrame");
+      await expect(welcome).toBeVisible();
+      await startReading(ctx);
+      await expect(w.getByTestId("sidebar-tags")).toBeVisible();
+      await w.keyboard.press("ControlOrMeta+k");
+      await expect(field(w)).toBeFocused();
+      await finishReading(ctx);
+      await expect(welcome).toBeVisible();
+      await expect(palette(w)).toHaveCount(0);
+      await w.keyboard.press("ControlOrMeta+k");
+      await expect(welcome).toBeVisible();
+      await expect(palette(w)).toHaveCount(0);
+    } finally { await closeApp(ctx.app, ctx.userDataDir); }
+  });
+});
