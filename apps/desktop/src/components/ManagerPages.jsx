@@ -6,7 +6,7 @@
 import { coverImagePath } from "./galleryRepair";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Download, FileSpreadsheet, FolderInput, ListFilter, MoreHorizontal, Pencil, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Download, FileSpreadsheet, FolderInput, Funnel, MoreHorizontal, Pencil, SlidersHorizontal, Trash2 } from "lucide-react";
 import { ManagerEmptyState, ManagerToolbar } from "./managerChrome";
 import api from "../api";
 import { usePref } from "../hooks/usePref";
@@ -107,7 +107,7 @@ export function SmartCollectionsPage({ collections, tab, onTab, counts, onOpen, 
         {!smartCount ? (
           <ManagerEmptyState
             testId="manager-empty"
-            icon={ListFilter}
+            icon={Funnel}
             title={t("manager.noSmart")}
             hint={t("manager.noSmartHint")}
             action={onNew ? { label: t("sidebar.newSmart"), onClick: onNew } : null}
@@ -119,7 +119,7 @@ export function SmartCollectionsPage({ collections, tab, onTab, counts, onOpen, 
             {smart.map((c) => (
               <div key={c.collection_id} data-manager-smart={c.collection_id} className="group/card relative cursor-pointer select-none" onClick={() => open(c)} onContextMenu={(event) => { event.preventDefault(); setMenu({ item: c, x: event.clientX, y: event.clientY }); }}>
                 <div className="relative aspect-square overflow-hidden rounded-xl border border-border/40 group-hover/card:border-accent/40">
-                  <Cover path={coverOf(c)} icon={ListFilter} />
+                  <Cover path={coverOf(c)} icon={Funnel} />
                   <button type="button" aria-label={t("manager.more")} onClick={(event) => { event.stopPropagation(); setMenu({ item: c, x: event.clientX, y: event.clientY }); }} className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded bg-black/45 text-white opacity-0 transition group-hover/card:opacity-100">
                     <MoreHorizontal className="h-4 w-4" />
                   </button>
@@ -136,7 +136,7 @@ export function SmartCollectionsPage({ collections, tab, onTab, counts, onOpen, 
             <tbody>
               {smart.map((c) => (
                 <tr key={c.collection_id} data-manager-smart={c.collection_id} className="cursor-pointer border-b border-border/40 hover:bg-hover/50" onClick={() => open(c)} onContextMenu={(event) => { event.preventDefault(); setMenu({ item: c, x: event.clientX, y: event.clientY }); }}>
-                  <td className="py-2 pl-1"><span className="flex items-center gap-2"><ListFilter className="h-4 w-4 shrink-0 text-muted2" />{name(c)}</span></td>
+                  <td className="py-2 pl-1"><span className="flex items-center gap-2"><Funnel className="h-4 w-4 shrink-0 text-muted2" />{name(c)}</span></td>
                   <td className="w-24 py-2 pr-2 text-right tabular-nums text-muted2">{c.item_count || 0}</td>
                 </tr>
               ))}

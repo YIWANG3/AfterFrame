@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ListFilter, Save, SlidersHorizontal } from "lucide-react";
+import { Funnel, Save, SlidersHorizontal } from "lucide-react";
 import InlineEdit from "../InlineEdit";
 import { ACTION_CHIP } from "./Popover";
 
@@ -57,7 +57,7 @@ export default function SmartCollectionControls({ smart }) {
         </button>
       )}
       <button type="button" className={ACTION_CHIP} onClick={() => setNaming(true)}>
-        <ListFilter className="h-3 w-3" />
+        <Funnel className="h-3 w-3" />
         {smart.activeName ? t("filter.saveSmartAs") : t("filter.saveSmart")}
       </button>
     </>

@@ -1,7 +1,8 @@
 // The sidebar is the user's to arrange (docs/collections-and-folders-design.md):
 // any entry but All Assets hides from its right-click menu, a section from
 // its "⋯" too, and Settings › General › Sidebar shows them again. Each of the
-// three sections has the same tools beside its heading (search, +, ⋯), and
+// three sections has a search and a ⋯ beside its heading, collections and
+// folders a + as well (a smart collection is saved from the filter bar), and
 // "Open in Manager" lands on that section's tab of the manager page, where
 // Smart Collections, Collections and Folders are three tabs.
 // One app launch, on the seeded catalog; the tests build on each other.
@@ -70,8 +71,59 @@ test.describe("customizing the sidebar", () => {
     await expect(w().getByTestId("disk-folder-search")).toHaveCount(0);
   });
 
-  test("the smart section's + starts a new one in the filter bar", async () => {
-    await w().locator("[data-smart-collections]").getByRole("button", { name: "New smart collection" }).click();
+  test("the three sections open the same search field", async () => {
+    const fields = [["smart", "smart-collection-search"], ["folders", "collection-search"], ["diskFolders", "disk-folder-search"]];
+    const looks = [];
+    for (const [section, testId] of fields) {
+      await w().locator(`[data-sidebar-section-toggle='${section}']`).locator("..").getByRole("button", { name: /^Search / }).click();
+      const field = w().getByTestId(testId);
+      await expect(field).toBeFocused();
+      looks.push(await field.evaluate((input) => {
+        const box = input.parentElement;
+        const { backgroundColor, borderTopWidth, borderRadius, boxShadow } = getComputedStyle(box);
+        const { width, height } = box.getBoundingClientRect();
+        return { backgroundColor, borderTopWidth, borderRadius, boxShadow, width, height, placeholder: getComputedStyle(input, "::placeholder").color };
+      }));
+      await field.press("Escape");
+      await expect(field).toHaveCount(0);
+    }
+    expect(looks[0].backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    expect(looks[1]).toEqual(looks[0]);
+    expect(looks[2]).toEqual(looks[0]);
+  });
+
+  test("a section's magnifier is lit only while its field is on screen: folding ends the search", async () => {
+    const fields = [["smart", "smart-collection-search"], ["folders", "collection-search"], ["diskFolders", "disk-folder-search"]];
+    for (const [section, testId] of fields) {
+      const heading = w().locator(`[data-sidebar-section-toggle='${section}']`);
+      const button = heading.locator("..").getByRole("button", { name: /^Search / });
+      const field = w().getByTestId(testId);
+      await expect(button).toHaveAttribute("aria-pressed", "false");
+      await button.click();
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+      await field.fill("zzz");
+
+      await heading.click();
+      await expect(heading).toHaveAttribute("aria-expanded", "false");
+      await expect(field).toHaveCount(0);
+      await expect(button).toHaveAttribute("aria-pressed", "false");
+
+      // One click searches again, from the start, and unfolds the section.
+      await button.click();
+      await expect(heading).toHaveAttribute("aria-expanded", "true");
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue("");
+      await button.click();
+      await expect(field).toHaveCount(0);
+      await expect(button).toHaveAttribute("aria-pressed", "false");
+    }
+  });
+
+  test("the smart section has no +; the manager's button starts one in the filter bar", async () => {
+    await expect(w().locator("[data-smart-collections]").getByRole("button", { name: "New smart collection" })).toHaveCount(0);
+    await w().getByTestId("sidebar-more-smart").click();
+    await moreMenu().locator("[data-menu-item='manage']").click();
+    await w().getByTestId("manager-empty").getByRole("button", { name: "New smart collection" }).click();
     await expect(w().locator("[data-filter-bar]")).toBeVisible();
     await expect(w().getByText("Set the conditions in the filter bar, then choose Save as smart collection.")).toBeVisible();
   });

@@ -9,9 +9,9 @@
 // their order come from components/diskFolderTree.js.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Album, ChevronDown, ChevronRight, EyeOff, Folder, FolderCog, FolderSearch, FolderUp, FolderX, HardDrive, Plus, RefreshCw, Search, Trash2, FolderSync, Eye, X } from "lucide-react";
+import { Album, ChevronDown, ChevronRight, EyeOff, Folder, FolderCog, FolderSearch, FolderUp, FolderX, HardDrive, Plus, RefreshCw, Trash2, FolderSync, Eye } from "lucide-react";
 import FaceMenu from "./FaceMenu";
-import { SectionHeading, useRevealRow, useSectionOpen } from "./SidebarSection";
+import { SectionHeading, SectionSearch, SectionSearchButton, useRevealRow, useSectionOpen, useSectionSearch } from "./SidebarSection";
 import { DISK_FOLDER_SORTS, ancestorsOf, canHideLevel, folderName, isSynced, isWithin, showsAutoSync, syncedBy, visibleRows } from "./diskFolderTree";
 import SectionMoreMenu from "./SectionMoreMenu";
 import { setSidebarHidden } from "./sidebarLayout";
@@ -23,13 +23,12 @@ import { oneOf } from "../utils/prefs";
 // `rootProps` on the section itself, as for the smart collections.
 export default function DiskFolders({ folders, watchedDirs, activePath, onOpen, actions, onImport, onOpenManager, onDragOver, onDragLeave, onDrop, dropActive = false, headingProps = {}, rootProps = {} }) {
   const { t } = useTranslation("nav");
-  const [open, toggleOpen] = useSectionOpen("diskFolders");
+  const [open, toggleOpen, showSection] = useSectionOpen("diskFolders");
   const [expanded, setExpanded] = useState(() => new Set());
   const [menu, setMenu] = useState(null);
   const [sort, setSort] = usePref("sidebar.diskFolderSort", "name", oneOf(DISK_FOLDER_SORTS));
-  const [searching, setSearching] = useState(false);
-  const [query, setQuery] = useState("");
-  const closeSearch = () => { setSearching(false); setQuery(""); };
+  const search = useSectionSearch(open, showSection);
+  const { query } = search;
 
   // The folder on screen stays visible: the folders above it open.
   useEffect(() => {
@@ -69,16 +68,7 @@ export default function DiskFolders({ folders, watchedDirs, activePath, onOpen, 
         onToggle={toggleOpen}
         holdsActive={!!activePath}
       >
-        <button
-          type="button"
-          className={`rounded p-0.5 transition-colors hover:bg-hover hover:text-text ${searching ? "text-text" : "text-muted2"}`}
-          title={t("diskFolders.search")}
-          aria-label={t("diskFolders.search")}
-          aria-pressed={searching}
-          onClick={() => { if (searching) closeSearch(); else { if (!open) toggleOpen(); setSearching(true); } }}
-        >
-          <Search className="h-4 w-4" />
-        </button>
+        <SectionSearchButton search={search} label={t("diskFolders.search")} />
         {onImport && (
           <button
             type="button"
@@ -106,26 +96,7 @@ export default function DiskFolders({ folders, watchedDirs, activePath, onOpen, 
           ].filter((item) => item !== false && item !== undefined)}
         />
       </SectionHeading>
-      {open && searching && (
-        <div className="relative mx-2.5 mb-1.5">
-          <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted2" />
-          <input
-            autoFocus
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => { if (event.key === "Escape") closeSearch(); }}
-            placeholder={t("diskFolders.search")}
-            aria-label={t("diskFolders.search")}
-            data-testid="disk-folder-search"
-            className="h-7 w-full rounded-md bg-[var(--fill-2)] pl-6 pr-6 text-[12px] text-text outline-none placeholder:text-muted2/60"
-          />
-          {query && (
-            <button type="button" className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted2 hover:text-text" aria-label={t("sidebar.clearFolderSearch")} onClick={() => setQuery("")}>
-              <X className="h-3 w-3" />
-            </button>
-          )}
-        </div>
-      )}
+      {open && search.searching && <SectionSearch search={search} label={t("diskFolders.search")} testId="disk-folder-search" />}
       {open && (
         <div ref={listRef}>
           {!folders?.length && <div className="px-2.5 py-2 text-[11px] text-muted2">{t("diskFolders.empty")}</div>}

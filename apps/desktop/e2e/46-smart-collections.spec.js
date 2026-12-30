@@ -37,7 +37,7 @@ test.afterAll(async () => {
 test("nothing to save until there is a condition", async () => {
   await window.getByRole("button", { name: "Filters" }).click();
   await expect(window.getByRole("button", { name: "Save as smart collection" })).toHaveCount(0);
-  // The section is there from the start, empty, with its + for a new one.
+  // The section is there from the start, empty.
   await expect(window.locator("[data-smart-collections]")).toContainText("No smart collections yet");
   await expect(window.locator("[data-smart-collection]")).toHaveCount(0);
 });
