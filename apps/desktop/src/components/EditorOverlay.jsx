@@ -14,7 +14,6 @@ import { titleOf } from "./editor/inspect/panelTitle";
 import { versionNameOf } from "./editor/inspect/versionNames";
 import { panelOf } from "./editor/inspect/panelOf";
 import { ownLookOf } from "./editor/text/textStyleMemory";
-import TextCanvas from "./editor/TextCanvas";
 import { useFrameTool } from "./editor/state/useFrameTool";
 import { useFrameCommands } from "./editor/state/useFrameCommands";
 import { useFramePlacement } from "./editor/state/useFramePlacement";
@@ -23,8 +22,6 @@ import { testHooks } from "../testHooks";
 import { getSourceDimensions } from "./editor/render/canvasHelpers";
 import { layerDrawer } from "./editor/render/drawLayers";
 import { outputNodes } from "./editor/render/drawables";
-import { photoRadiusPx } from "./editor/render/frameBackdrop";
-import PlanCanvas, { LayerCanvas, PlanDepthMap } from "./editor/components/PlanCanvas";
 import { mockupHidesPhoto } from "./editor/render/mockupLayout";
 import { backgroundMode, lutOf } from "./editor/doc/canvasCommands";
 import { geometryOfPicture, lutOfPicture, pictureOfSelection } from "./editor/doc/pictureEdits";
@@ -46,17 +43,14 @@ import EditorHeader from "./editor/components/EditorHeader";
 import EditorLoading from "./editor/components/EditorLoading";
 import HeldStage from "./editor/components/HeldStage";
 import InsertBar from "./editor/components/InsertBar";
-import PanelChrome from "./editor/components/PanelChrome";
-import PanelHeader from "./editor/components/PanelHeader";
-import PanelFooter from "./editor/components/PanelFooter";
-import PhotoRail from "./editor/components/PhotoRail";
 import CropPanel from "./editor/components/CropPanel";
 import CropOverlay from "./editor/components/CropOverlay";
-import CropPicture from "./editor/components/CropPicture";
 import AngleRuler from "./editor/components/AngleRuler";
+import RightCard from "./editor/components/RightCard";
 import SplitPanel from "./editor/components/SplitPanel";
-import SplitOverlay from "./editor/components/SplitOverlay";
-import SplitPicture, { SplitSoft } from "./editor/components/SplitPicture";
+import StageLayers from "./editor/components/StageLayers";
+import { StageWhole, StageWindow } from "./editor/components/StagePhoto";
+import StageSplit from "./editor/components/StageSplit";
 // The photo's pages are feature modules (features/): their hooks are called here like the
 // editor's own (rules of hooks), their panels are lazy chunks, and what one draws over the
 // canvas is found by the page (manifest `editorTool.overlay`).
@@ -114,11 +108,11 @@ import { useTextTool } from "./editor/state/useTextTool";
 import { useImageInsert } from "./editor/state/useImageInsert";
 import { useInsert } from "./editor/state/useInsert";
 import { usePanelFocus } from "./editor/state/usePanelFocus";
-import { PHOTO_PAGES, locksLayers, panelShown, railKeyOf, useRightCard } from "./editor/state/useRightCard";
+import { PHOTO_PAGES, locksLayers, panelShown, useRightCard } from "./editor/state/useRightCard";
 import { useLayerSelection } from "./editor/state/useLayerSelection";
 import { useLayersPanel } from "./editor/state/useLayersPanel";
 import { useSelectionEdits } from "./editor/state/useSelectionEdits";
-import { isWindowView, movesView, showsFrame, splitBoxOf, splitPhotoRectOf, viewKind, viewOnPicture } from "./editor/state/editorView";
+import { isWindowView, movesView, showsFrame, splitBoxOf, viewKind, viewOnPicture } from "./editor/state/editorView";
 import { editOf, minZoomOf, turnedSize, wheelZoom } from "./editor/state/cropGestures";
 import { useArtboardFit } from "./editor/state/useArtboardFit";
 import { useCarriedCrop } from "./editor/state/useCarriedCrop";
@@ -136,12 +130,8 @@ import { LayerScope, goesOn, useLayer } from "../ui/layers";
 import { d4SwapsAxes, mirrorGeometry, turnGeometry } from "../../shared/editGeometry.mjs";
 import { PHOTO_ID } from "../../shared/editRecipe.mjs";
 import { shouldIgnoreKey } from "./editor/keys";
-import { canvasMockupAsset, IDENTITY_VIEW_TRANSFORM, LAYERS_PANEL_EDGE, RIGHT_CARDS_WIDTH, stageCenterX } from "./editor/imageMath";
+import { canvasMockupAsset, IDENTITY_VIEW_TRANSFORM, stageCenterX } from "./editor/imageMath";
 
-// The names of the pages, Crop and Split, in the row over each.
-const TITLES = {
-  crop: "overlay.tools.crop", lut: "image.lut", cutout: "image.cutOut", repaint: "repaint:tool", stickers: "insert.sticker", split: "overlay.tools.split",
-};
 // Where layers come from beside the editor's own: the stickers' library and its page.
 const [stickerSource] = layerSources;
 
@@ -152,10 +142,6 @@ function overlayOf(page) {
   if (!row) throw new Error(`No feature has the page "${page}"`);
   return row.Overlay;
 }
-
-// The pages of the photo this version lacks, by key, as their manifests say they are then
-// (PhotoRail's `lacking`).
-const lackingPages = () => Object.fromEntries(editorToolFeatures.filter(({ cap }) => !api.can(cap)).map(({ key, unavailable }) => [key, unavailable]));
 
 // The canvas as it is laid out (doc/layout.js): the margins with the camera's body and
 // the ratio's in them, and the camera as settled. What says whether there is an artboard.
@@ -1106,16 +1092,7 @@ export default function EditorOverlay({
   const exportLimit = exportLimitOf(edit.doc, editLayout, s1);
   // The photo as Crop turns it.
   const turnedPhoto = s1 && turnedSize(geometry, { width: s1.w, height: s1.h });
-  // The whole photo, and its depth map, in the photo's window: by the window's corner.
-  const wholeInWindow = photoBox && { ...wholeBox, x: wholeBox.x - photoBox.x, y: wholeBox.y - photoBox.y };
   const waitedOver = inWindow ? photoBox : wholeBox; // where a wait is said: what is seen of the photo
-  // The photo, the frame and the artboard have no box of their own on the canvas: with the pointer on their
-  // row they are outlined there (8.4), and not for being selected, which a line round the picture
-  // that is judged would say for as long.
-  const { hover } = picking;
-  const stageOutline = !hover || hover.onStage ? null
-    : hover.id === photoOf(edit.doc).id ? { kind: "photo", rect: photoBox }
-      : [frameOf(edit.doc)?.id, boardOf(edit.doc).id].includes(hover.id) ? { kind: "frame", rect: stageRect } : null;
   const dimsLabel = s1 && (imageRect || isReadAgain) ? dimsLabelOf({
     mode, s1, exportSize,
     split: { board: splitBoard, isNative: isNativeScale(savedScale), windows: splitTool.windows, count: splitTool.count },
@@ -1149,15 +1126,8 @@ export default function EditorOverlay({
   // Whether it can go behind something in the photo: a text, a picture or a shape on it, not a
   // wash. The map of the photo's depth is shown with the panel that has its box.
   const isInDepth = !!inspectedLayer && picking.attachedIds.has(inspectedLayer.id) && !isWash(inspectedLayer);
-  const depthMapShown = isInDepth && depthMapVisible && !!depthField;
+  const depthMap = isInDepth && depthMapVisible && depthField ? { field: depthField, preview: previewSize, orient } : null;
 
-  // The row over a page, and over Crop and Split. Outside what the page loads by itself.
-  const panelHeader = TITLES[panel] && (
-    // The repaint's foot is its own, with what makes one.
-    <PanelHeader title={t(TITLES[panel])} onDone={page === "repaint" ? closePanel : null}>
-      {page === "lut" && <Suspense fallback={null}><LutActions tool={lutTool} /></Suspense>}
-    </PanelHeader>
-  );
   // The rail's: each its own panel, whatever is selected. Crop and Split opened from the frame's
   // panel close it: Done leads to the picture, not back to that.
   function openFromRail(key) {
@@ -1170,6 +1140,10 @@ export default function EditorOverlay({
     if (panel !== "frame" && panel !== "artboard") card.back({ button });
     else if (card.pick(new Set())) hand({ testId: panel === "frame" ? "tool-frame" : "artboard-row" }, { button });
   }
+  // The stage's canvases are sharp once a zoom, the window or the layers panel has been still.
+  const canvasSettled = latticeOn ? stageSettled : undefined;
+  // What the stage's photo is drawn with, in the window or all of it (StagePhoto.jsx).
+  const photoCanvas = { graphics, canvasRef: planCanvasRef, view: stageView, onDraw: countPlanDraw, photoBox, wholeBox, hit: photoHit };
   // What this version can't do: what it takes, in words.
   const lockedHint = t(LOCKED_HINT_KEY, { ns: "common" });
   const hintUnless = (can) => (can ? null : lockedHint);
@@ -1269,126 +1243,27 @@ export default function EditorOverlay({
           {imageRect ? (
             <>
               {inWindow ? (
-                <>
-                  {/* The output (Properties). In a frame the artboard, drawn as saveImage
-                      renders it, and over it a window as large as the
-                      photo, to take hold of it by; without one, the CROPPED photo
-                      in that window, which clips it. */}
-                  {framed && (
-                    <PlanCanvas
-                      key={graphics}
-                      mode="artboard"
-                      ref={planCanvasRef}
-                      rect={stageRect}
-                      contentRect={photoBox}
-                      view={stageView}
-                      palette={plain.palette}
-                      stage
-                      size={viewportSize}
-                      settled={latticeOn ? stageSettled : undefined}
-                      onItsWay={onItsWay}
-                      onDraw={countPlanDraw}
-                    />
-                  )}
-                  <div
-                    className="absolute overflow-hidden"
-                    data-frame-photo={framed ? "true" : undefined}
-                    style={{
-                      left: `${photoBox.x}px`, top: `${photoBox.y}px`,
-                      width: `${photoBox.width}px`, height: `${photoBox.height}px`,
-                      // What the depth map is clipped to.
-                      borderRadius: framed
-                        ? `${photoRadiusPx(photoOf(edit.doc).style, Math.min(photoBox.width, photoBox.height))}px`
-                        : undefined,
-                      cursor: photoCursor,
-                    }}
-                    // The layers' canvas is over it, with its own.
-                    onPointerDown={beginPan}
-                    onDoubleClick={onPhotoDoubleClick}
-                  >
-                    <div
-                      className="absolute inset-0"
-                      style={angle ? { transform: `rotate(${angle}deg)` } : undefined}
-                    >
-                      {/* The whole photo, turned, in this window: the preview, or the sharp
-                          raster of the crop where it serves, each in its own part of it. */}
-                      {!framed && (
-                        <PlanCanvas
-                          key={graphics}
-                          mode="photo"
-                          ref={planCanvasRef}
-                          rect={wholeInWindow}
-                          view={stageView}
-                          onPx={angle ? "window" : "photo"}
-                          stage
-                          onDraw={countPlanDraw}
-                        />
-                      )}
-                      {depthMapShown && (
-                        <PlanDepthMap
-                          key={graphics}
-                          field={depthField}
-                          preview={previewSize}
-                          orient={orient}
-                          style={{
-                            left: `${wholeInWindow.x}px`,
-                            top: `${wholeInWindow.y}px`,
-                            width: `${wholeInWindow.width}px`,
-                            height: `${wholeInWindow.height}px`,
-                            opacity: 0.7,
-                            // On a camera's "screen" the photo is not there to lie over.
-                            visibility: isInDisplay ? "hidden" : undefined,
-                          }}
-                        />
-                      )}
-                    </div>
-                  </div>
-                </>
+                <StageWindow
+                  {...photoCanvas}
+                  palette={plain.palette}
+                  framed={framed}
+                  rect={stageRect}
+                  size={viewportSize}
+                  settled={canvasSettled}
+                  onItsWay={onItsWay}
+                  photoStyle={photoOf(edit.doc).style}
+                  angle={angle}
+                  // On a camera's "screen" the photo is not there to lie over.
+                  depthMap={depthMap && { ...depthMap, isHidden: isInDisplay }}
+                />
               ) : (
-                /* Rotating image layer — only the image rotates. Kept, hidden, in Split, which
-                   shows the artboard drawn (SplitPicture), and drawn there too: a canvas
-                   mounted anew is drawn before it is seen all the same (PlanCanvas). */
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    // About the middle of what the crop keeps.
-                    transform: `rotate(${cropped.geometry.angle}deg)`,
-                    transformOrigin: `${photoBox.x + photoBox.width / 2}px ${photoBox.y + photoBox.height / 2}px`,
-                    ...(mode === "split" ? { visibility: "hidden" } : null),
-                  }}
-                >
-                  {/* The whole photo, turned: what Crop and the cut-out and repaint pages take hold of. */}
-                  {cropSubject ? <CropPicture key={graphics} picture={cropSubject.shown} rect={wholeBox} hit={photoHit} /> : (
-                    <PlanCanvas
-                      key={graphics}
-                      mode="photo"
-                      ref={planCanvasRef}
-                      rect={wholeBox}
-                      view={stageView}
-                      hit={mode === "split" ? null : photoHit}
-                      stage={mode !== "split"}
-                      onDraw={countPlanDraw}
-                    />
-                  )}
-
-                  {/* Show depth map (debug overlay), in the photo's box, under the same
-                      turn: pixel-aligned with it at any zoom. */}
-                  {depthMapShown && (
-                    <PlanDepthMap
-                      key={graphics}
-                      field={depthField}
-                      preview={previewSize}
-                      orient={orient}
-                      style={{
-                        left: `${wholeBox.x}px`,
-                        top: `${wholeBox.y}px`,
-                        width: `${wholeBox.width}px`,
-                        height: `${wholeBox.height}px`,
-                        opacity: 0.7,
-                      }}
-                    />
-                  )}
-                </div>
+                <StageWhole
+                  {...photoCanvas}
+                  angle={cropped.geometry.angle}
+                  added={cropSubject}
+                  isHidden={mode === "split"}
+                  depthMap={depthMap}
+                />
               )}
 
               {/* Layer stack — text groups + depth layers, in user-defined order.
@@ -1396,66 +1271,26 @@ export default function EditorOverlay({
                   The side panel (z=20) and crop overlay (z=10) stay above the entire stack
                   regardless of how many layers the user adds. */}
               {inWindow && (
-                <div className="absolute inset-0 isolate">
-                  {/* The layers, drawn (R5's 丙1): over the photo and its depth map, under
-                      the hit boxes and handles and the outlines. */}
-                  <LayerCanvas
-                    ref={layerCanvas.layerCanvasRef}
-                    compositor={layerCompositor}
-                    nodes={drawnLayers.layerNodes}
-                    rect={stageRect}
-                    size={viewportSize}
-                    depth={drawnLayers.layerDepth}
-                    wholePx={framed}
-                    settled={latticeOn ? stageSettled : undefined}
-                    typed={layerCanvas.typedLayerId}
-                    typedBox={layerCanvas.typedBoxRef}
-                    resizing={layerCanvas.resizedLayers}
-                    pictures={stickerImageCache}
-                  />
-                  {/* Of one opening: the same id is another text in the next one's document. */}
-                  <TextCanvas
-                    key={openingKey}
-                    layers={shownNodes}
-                    selection={picking.stageSelection}
-                    imageRect={stageRect}
-                    placed={drawnLayers.placed}
-                    onPick={picking.pressOnStage}
-                    onSelect={setSelectedIds}
-                    onPressBeside={pressBeside}
-                    onOpen={picking.openOnStage}
-                    onWords={layerFields.onWords}
-                    onGestureStart={layerGestures.start}
-                    onGesture={layerGestures.move}
-                    onGestureEnd={layerGestures.end}
-                    onEditingChange={layerCanvas.setTypedLayerId}
-                    onDraft={layerCanvas.draftTyped}
-                    editBoxRef={layerCanvas.typedBoxRef}
-                    onResizingChange={layerCanvas.setResizedLayers}
-                    pinnedSide={picking.pinnedSide}
-                    typeIn={insert.typeIn}
-                    onTypeInTaken={insert.onTypeInTaken}
-                    onTypingEnded={insert.onTypingEnded}
-                    backgroundPanRect={photoBox}
-                    onBackgroundPointerDown={beginOutputViewPan}
-                    onBackgroundClick={spacePressed ? null : () => setSelectedIds(new Set([PHOTO_ID]))}
-                    onBackgroundDoubleClick={onPhotoDoubleClick}
-                    lockedIds={picking.lockedLayerIds}
-                    hovered={picking.hovered()}
-                    onHover={picking.hoverOnStage}
-                    stickerPicture={layerCanvas.stickerPicture}
-                  />
-                  {stageOutline?.rect && (
-                    <div
-                      data-stage-outline={stageOutline.kind}
-                      className="pointer-events-none absolute"
-                      style={{
-                        left: stageOutline.rect.x, top: stageOutline.rect.y, width: stageOutline.rect.width, height: stageOutline.rect.height,
-                        zIndex: 16, outline: "1px solid rgba(210, 160, 90, 0.5)",
-                      }}
-                    />
-                  )}
-                </div>
+                <StageLayers
+                  openingKey={openingKey}
+                  doc={edit.doc}
+                  shownNodes={shownNodes}
+                  canvas={layerCanvas}
+                  drawn={drawnLayers}
+                  selection={picking}
+                  gestures={layerGestures}
+                  insert={insert}
+                  rect={stageRect}
+                  size={viewportSize}
+                  framed={framed}
+                  settled={canvasSettled}
+                  onSelect={setSelectedIds}
+                  onWords={layerFields.onWords}
+                  onPressBeside={pressBeside}
+                  onPan={beginOutputViewPan}
+                  onFit={onPhotoDoubleClick}
+                  onPhoto={spacePressed ? null : () => setSelectedIds(new Set([PHOTO_ID]))}
+                />
               )}
 
               {/* What the open page draws over the canvas (manifest `editorTool.overlay`):
@@ -1477,37 +1312,17 @@ export default function EditorOverlay({
                 />
               )}
 
-              {/* Until the picture of the artboard is drawn (a font on its way, a picture of
-                  another shape): the photo where the layout puts it, on the artboard's
-                  background and camera, as Properties draws them. The picture covers it. */}
-              {mode === "split" && splitBox && !splitPicture.canvas && contentDims && (
-                <div data-split-placeholder="true">
-                  {splitPicture.soft ? (
-                    <SplitSoft soft={splitPicture.soft} box={splitBox} />
-                  ) : (
-                    <PlanCanvas
-                      key={graphics}
-                      mode="artboard"
-                      rect={splitBox}
-                      contentRect={splitPhotoRectOf(editLayout, splitBox)}
-                      view={splitView}
-                      palette={plain.palette}
-                      size={viewportSize}
-                    />
-                  )}
-                </div>
-              )}
-              {mode === "split" && splitBox && <SplitPicture key={graphics} picture={splitPicture} box={splitBox} />}
-              {mode === "split" && splitTool.rectPx && (
-                <SplitOverlay
-                  rect={splitTool.rectPx}
-                  count={splitTool.count}
-                  windows={splitTool.windows}
-                  board={splitTool.board}
+              {mode === "split" && (
+                <StageSplit
+                  graphics={graphics}
+                  tool={splitTool}
+                  picture={splitPicture}
                   box={splitBox}
-                  viewportSize={viewportSize}
-                  onBeginResize={splitTool.beginResize}
-                  onBeginMove={splitTool.beginMove}
+                  layout={editLayout}
+                  size={viewportSize}
+                  view={splitView}
+                  palette={plain.palette}
+                  hasPhoto={!!contentDims}
                 />
               )}
             </>
@@ -1552,166 +1367,150 @@ export default function EditorOverlay({
           onShape={insert.onShape}
         />
 
-        <div
-          className="pointer-events-none absolute z-20 flex flex-row-reverse gap-2"
-          style={{ right: LAYERS_PANEL_EDGE, top: LAYERS_PANEL_EDGE, bottom: LAYERS_PANEL_EDGE, width: RIGHT_CARDS_WIDTH }}
+        <RightCard
+          panel={panel}
+          page={page}
+          cardRef={panelRef}
+          canOpen={editBegun}
+          lockedHint={lockedHint}
+          isRepainting={!!repaintingAssetId && repaintingAssetId === source?.asset_id}
+          onOpen={openFromRail}
+          onClose={closePanel}
+          actions={page === "lut" && <Suspense fallback={null}><LutActions tool={lutTool} /></Suspense>}
+          // Kept, hidden, once it was opened: its prompt, and the repaint it waits for.
+          repaint={card.usedRepaint && (
+            <Suspense fallback={null}>
+              <AiRepaintPanel
+                key={openingKey}
+                inputPath={pixelPathOf(sid, sourcePath)}
+                outputBasePath={originPath}
+                originAssetId={source?.asset_id}
+                repaintingAssetId={repaintingAssetId}
+                versions={versionRows.map((row) => ({
+                  ...row,
+                  ...(!row.via && { previewPath: source?.preview_path ?? source?.image_preview_path }),
+                }))}
+                unreadable={photoSources.unreadable}
+                onUse={pickVersion}
+                onStarted={repaintStarted}
+                onResult={takeRepaint}
+                followed={page === "repaint" ? followedRepaint : null}
+                onCompareChange={setCompareState}
+                compareState={compareState}
+                folder={folderJoin.folder}
+                addToFolder={folderJoin.addToFolder}
+                onAddToFolderChange={folderJoin.setAddToFolder}
+                targetCollectionId={folderJoin.targetCollectionId}
+              />
+            </Suspense>
+          )}
         >
-          {/* On the right of the panel, and before it for the keys: what it opens comes next. */}
-          <PhotoRail
-            at={railKeyOf(panel)}
-            canOpen={editBegun}
-            lacking={lackingPages()}
-            lockedHint={lockedHint}
-            isRepainting={!!repaintingAssetId && repaintingAssetId === source?.asset_id}
-            onOpen={openFromRail}
-            onClose={closePanel}
-          />
-          <PanelChrome ref={panelRef} isShown={panel !== null}>
-            {/* The panel's root says which it is (data-editor-panel): a column of the card's
-                height. AI Repaint, below, has one of its own. */}
-            {panel !== null && page !== "repaint" && (
-              <div className="flex h-full flex-col" data-editor-panel={panel}>
-                {panelHeader}
-                {mode === "crop" ? (
-                  <CropPanel
-                    t={t}
-                    aspectKey={cropped.geometry.aspect}
-                    onCommitAspect={commitAspect}
-                    onTurn={(dir) => cropPanel.turnPhoto((now) => turnGeometry(now, dir))}
-                    onMirror={(axis) => cropPanel.turnPhoto((now) => mirrorGeometry(now, axis))}
-                    imageZoom={cropped.view.zoom}
-                    minZoom={turnedPhoto ? minZoomOf(editOf(cropped.geometry, cropped.view), cropped.turned ?? turnedPhoto) : 0}
-                    onZoomChange={cropPanel.changeZoom}
-                    onZoomCommit={cropPanel.flushZoomSlider}
-                    onReset={cropPanel.reset}
-                    onDone={closePanel}
-                    ready={loadState === "ready"}
-                    canDone={editBegun}
-                  />
-                ) : mode === "split" ? (
-                  <SplitPanel
-                    t={t}
-                    aspectKey={splitTool.aspectKey}
-                    customAspect={splitTool.custom}
-                    onCommitAspect={splitTool.commitAspect}
-                    count={splitTool.count}
-                    isAutoCount={splitTool.isAutoCount}
-                    onCommitCount={splitTool.commitCount}
-                    board={splitTool.board}
-                    windows={splitTool.windows}
-                    region={splitTool.region}
-                    picture={splitPicture}
-                    onResetRegion={splitTool.resetRegion}
-                    preset={preset}
-                    choosing={splitExport.choosing}
-                    outputDir={splitTo.dir}
-                    subfolder={splitTo.subfolder}
-                    onSubfolderChange={splitTo.setSubfolder}
-                    onChooseFolder={splitTo.choose}
-                    onUseOriginalFolder={splitTo.outputDir ? splitTo.forget : null}
-                    folder={fileSaveFolder}
-                    addToFolder={folderJoin.addToFolder}
-                    onAddToFolderChange={folderJoin.setAddToFolder}
-                    canExport={splitCanExport}
-                    exporting={splitExport.exporting}
-                    progress={splitExport.progress}
-                    onExport={() => splitExportRef.current?.()}
-                    onDone={closePanel}
-                  />
-                ) : page === "lut" ? (
-                  <Suspense fallback={null}>
-                    <LutPanel
-                      tool={lutTool}
-                      lut={lutTool.lut}
-                      base={chosenPicture ? null : lutTool.base}
-                      onDone={closePanel}
-                    />
-                  </Suspense>
-                ) : page === "cutout" ? (
-                  <Suspense fallback={null}>
-                    <StickerPanel
-                      sourcePath={sourcePath}
-                      sourceLabel={labelOf(source)}
-                      pushToast={pushToast}
-                      region={stickerTool.region}
-                      onClearRegion={stickerTool.clear}
-                      renderInput={stickerTool.renderInput}
-                      cropped={stickerTool.cropped}
-                      ready={stickerTool.ready}
-                      picture={stickerTool.picture}
-                      lut={lut}
-                      grader={lutTool.grader}
-                      onPlace={placeCutout}
-                      onPick={insert.placeSticker}
-                      onBack={() => card.back()}
-                    />
-                  </Suspense>
-                ) : page === "stickers" ? (
-                  <Suspense fallback={null}>
-                    <stickerSource.Page
-                      onPick={insert.placeSticker}
-                      onBack={() => card.back()}
-                    />
-                  </Suspense>
-                ) : (
-                  <InspectPanel
-                    panel={panel}
-                    title={titleOf(edit.doc, selectedIds, inspectedLayer, t)}
-                    frame={frameProps}
-                    artboard={{ artboard: artboardProps, onDone: closePanel }}
-                    photo={photoProps}
-                    layer={inspectedLayer}
-                    inspector={inspectorPropsOf({
-                      fields: layerFields, logoColor, instance: instanceEdits,
-                      depth: isInDepth ? depthPropsOf({
-                        scene: depth, model: depthModel, isDue: reopened.lacksDepth, canCompute: !!rendition,
-                        feather: depthFeather, setFeather: setDepthFeather, commandCoalesced, onCommit: flushLayerCommit,
-                      }) : null,
-                    })}
-                    // What the template has leads back to the frame, as its row is under that.
-                    onOpenFrame={inspectedLayer && instanceEdits.elementOf(inspectedLayer.id) ? () => setSelectedIds(new Set([FRAME_ID])) : null}
-                    // A text of the user's own, not one of the template's.
-                    handwriting={inspectedLayer?.type === "text" && !instanceEdits.elementOf(inspectedLayer.id)
-                      ? { hint: handwritingHint, onOpen: (button) => insert.handwriting.open(button, inspectedLayer) } : null}
-                    ownLook={inspectedLayer && ownLookOf(edit.doc, inspectedLayer.id, contextOf(edit.doc))}
-                    {...selectionEdits}
-                  />
-                )}
-                {(page === "cutout" || page === "stickers") && <PanelFooter onDone={closePanel} />}
-              </div>
-            )}
-            {/* Kept, hidden, once it was opened: its prompt, and the repaint it waits for. */}
-            {card.usedRepaint && (
-              <div className={page === "repaint" ? "flex h-full flex-col" : "hidden"} data-editor-panel={page === "repaint" ? panel : undefined}>
-                {page === "repaint" && panelHeader}
-                <Suspense fallback={null}>
-                  <AiRepaintPanel
-                    key={openingKey}
-                    inputPath={pixelPathOf(sid, sourcePath)}
-                    outputBasePath={originPath}
-                    originAssetId={source?.asset_id}
-                    repaintingAssetId={repaintingAssetId}
-                    versions={versionRows.map((row) => ({
-                      ...row,
-                      ...(!row.via && { previewPath: source?.preview_path ?? source?.image_preview_path }),
-                    }))}
-                    unreadable={photoSources.unreadable}
-                    onUse={pickVersion}
-                    onStarted={repaintStarted}
-                    onResult={takeRepaint}
-                    followed={page === "repaint" ? followedRepaint : null}
-                    onCompareChange={setCompareState}
-                    compareState={compareState}
-                    folder={folderJoin.folder}
-                    addToFolder={folderJoin.addToFolder}
-                    onAddToFolderChange={folderJoin.setAddToFolder}
-                    targetCollectionId={folderJoin.targetCollectionId}
-                  />
-                </Suspense>
-              </div>
-            )}
-          </PanelChrome>
-        </div>
+          {panel !== null && page !== "repaint" && (mode === "crop" ? (
+            <CropPanel
+              t={t}
+              aspectKey={cropped.geometry.aspect}
+              onCommitAspect={commitAspect}
+              onTurn={(dir) => cropPanel.turnPhoto((now) => turnGeometry(now, dir))}
+              onMirror={(axis) => cropPanel.turnPhoto((now) => mirrorGeometry(now, axis))}
+              imageZoom={cropped.view.zoom}
+              minZoom={turnedPhoto ? minZoomOf(editOf(cropped.geometry, cropped.view), cropped.turned ?? turnedPhoto) : 0}
+              onZoomChange={cropPanel.changeZoom}
+              onZoomCommit={cropPanel.flushZoomSlider}
+              onReset={cropPanel.reset}
+              onDone={closePanel}
+              ready={loadState === "ready"}
+              canDone={editBegun}
+            />
+          ) : mode === "split" ? (
+            <SplitPanel
+              t={t}
+              aspectKey={splitTool.aspectKey}
+              customAspect={splitTool.custom}
+              onCommitAspect={splitTool.commitAspect}
+              count={splitTool.count}
+              isAutoCount={splitTool.isAutoCount}
+              onCommitCount={splitTool.commitCount}
+              board={splitTool.board}
+              windows={splitTool.windows}
+              region={splitTool.region}
+              picture={splitPicture}
+              onResetRegion={splitTool.resetRegion}
+              preset={preset}
+              choosing={splitExport.choosing}
+              outputDir={splitTo.dir}
+              subfolder={splitTo.subfolder}
+              onSubfolderChange={splitTo.setSubfolder}
+              onChooseFolder={splitTo.choose}
+              onUseOriginalFolder={splitTo.outputDir ? splitTo.forget : null}
+              folder={fileSaveFolder}
+              addToFolder={folderJoin.addToFolder}
+              onAddToFolderChange={folderJoin.setAddToFolder}
+              canExport={splitCanExport}
+              exporting={splitExport.exporting}
+              progress={splitExport.progress}
+              onExport={() => splitExportRef.current?.()}
+              onDone={closePanel}
+            />
+          ) : page === "lut" ? (
+            <Suspense fallback={null}>
+              <LutPanel
+                tool={lutTool}
+                lut={lutTool.lut}
+                base={chosenPicture ? null : lutTool.base}
+                onDone={closePanel}
+              />
+            </Suspense>
+          ) : page === "cutout" ? (
+            <Suspense fallback={null}>
+              <StickerPanel
+                sourcePath={sourcePath}
+                sourceLabel={labelOf(source)}
+                pushToast={pushToast}
+                region={stickerTool.region}
+                onClearRegion={stickerTool.clear}
+                renderInput={stickerTool.renderInput}
+                cropped={stickerTool.cropped}
+                ready={stickerTool.ready}
+                picture={stickerTool.picture}
+                lut={lut}
+                grader={lutTool.grader}
+                onPlace={placeCutout}
+                onPick={insert.placeSticker}
+                onBack={() => card.back()}
+              />
+            </Suspense>
+          ) : page === "stickers" ? (
+            <Suspense fallback={null}>
+              <stickerSource.Page
+                onPick={insert.placeSticker}
+                onBack={() => card.back()}
+              />
+            </Suspense>
+          ) : (
+            <InspectPanel
+              panel={panel}
+              title={titleOf(edit.doc, selectedIds, inspectedLayer, t)}
+              frame={frameProps}
+              artboard={{ artboard: artboardProps, onDone: closePanel }}
+              photo={photoProps}
+              layer={inspectedLayer}
+              inspector={inspectorPropsOf({
+                fields: layerFields, logoColor, instance: instanceEdits,
+                depth: isInDepth ? depthPropsOf({
+                  scene: depth, model: depthModel, isDue: reopened.lacksDepth, canCompute: !!rendition,
+                  feather: depthFeather, setFeather: setDepthFeather, commandCoalesced, onCommit: flushLayerCommit,
+                }) : null,
+              })}
+              // What the template has leads back to the frame, as its row is under that.
+              onOpenFrame={inspectedLayer && instanceEdits.elementOf(inspectedLayer.id) ? () => setSelectedIds(new Set([FRAME_ID])) : null}
+              // A text of the user's own, not one of the template's.
+              handwriting={inspectedLayer?.type === "text" && !instanceEdits.elementOf(inspectedLayer.id)
+                ? { hint: handwritingHint, onOpen: (button) => insert.handwriting.open(button, inspectedLayer) } : null}
+              ownLook={inspectedLayer && ownLookOf(edit.doc, inspectedLayer.id, contextOf(edit.doc))}
+              {...selectionEdits}
+            />
+          ))}
+        </RightCard>
 
         {mode === "crop" ? (
           <AngleRuler
