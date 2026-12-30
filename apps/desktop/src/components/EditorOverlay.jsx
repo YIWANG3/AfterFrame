@@ -1,5 +1,5 @@
 import api from "../api";
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useGraphicsBack } from "../graphicsLoss";
 import { useTranslation } from "react-i18next";
 import { isWash } from "../../shared/editDocument.mjs";
@@ -25,12 +25,9 @@ import { savedEdit, savedGroups } from "./editor/render/saveArgs";
 import { layerDrawer } from "./editor/render/drawLayers";
 import { outputNodes } from "./editor/render/drawables";
 import { photoRadiusPx } from "./editor/render/frameBackdrop";
-import { depthPlacement } from "./editor/render/depthProjection";
-import { createLayerCompositor } from "./editor/render/layerCompositor";
 import PlanCanvas, { LayerCanvas, PlanDepthMap } from "./editor/components/PlanCanvas";
 import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
 import { orientationOf } from "./editor/doc/artboardCommands";
-import { pinnedShift } from "./editor/doc/boxes";
 import { holdBlobs } from "./editor/doc/blobStore";
 import { backgroundMode, lutOf } from "./editor/doc/canvasCommands";
 import { geometryOfPicture, lutOfPicture, pictureOfSelection } from "./editor/doc/pictureEdits";
@@ -39,19 +36,17 @@ import { frameInfoOf, withKinds } from "./editor/doc/frameInfo";
 import { componentOf, frameOf, whyFrameStays } from "./editor/doc/frameCommands";
 import { cameraOf, isNativeScale } from "./editor/doc/layout";
 import { attachNode } from "./editor/doc/newNodes";
-import { groupsAround, leavesOn, placeIn } from "./editor/doc/nodeTree";
+import { placeIn } from "./editor/doc/nodeTree";
 import { ORIGINAL, isOnOriginal, sourceIdOf } from "./editor/doc/photoSources";
 import { whyNoVersion } from "./editor/doc/flattened";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
 import { clampedGeometry, freedGeometry } from "./editor/render/editOf";
 import { plainCutOf } from "./editor/render/plainLayer";
-import { exportPixelsOf, imageOf, savedScaleOf } from "./editor/render/renderPlan";
+import { exportPixelsOf, savedScaleOf } from "./editor/render/renderPlan";
 import { layerDensityOf, parentCornerOf, stageBoxOf } from "./editor/render/stageLattice";
-import { onScreenPx, photoOnStage } from "./editor/render/photoOnStage";
+import { onScreenPx } from "./editor/render/photoOnStage";
 import LayersPanel from "./editor/layers/LayersPanel";
-import { lockedIds as lockedIdsOf } from "./editor/layers/layerTree";
-import { entered, escaped, press } from "./editor/layers/picking";
-import { hoveredOf, movedOf, stageSelectionOf } from "./editor/layers/stageSelection";
+import { escaped } from "./editor/layers/picking";
 import EditorHeader from "./editor/components/EditorHeader";
 import EditorLoading from "./editor/components/EditorLoading";
 import HeldStage from "./editor/components/HeldStage";
@@ -75,12 +70,14 @@ import { Panel as StickerPanel, cutoutNode, useTool as useStickerTool } from "..
 import { editorToolFeatures, layerSources } from "../../features/index.js";
 import { useEditDocument } from "./editor/state/useEditDocument";
 import { useLayerCommands } from "./editor/state/useLayerCommands";
+import { useLayerCanvas } from "./editor/state/useLayerCanvas";
 import { useLayerFields } from "./editor/state/useLayerFields";
 import { useLayerGestures } from "./editor/state/useLayerGestures";
 import { useEditorKeys } from "./editor/state/useEditorKeys";
 import { useEditorView } from "./editor/state/useEditorView";
 import { useOriginalPicture } from "./editor/state/useOriginalPicture";
 import { usePhotoPictures, useShownPicture } from "./editor/state/usePhotoPictures";
+import { usePressBeside } from "./editor/state/usePressBeside";
 import { usePhotoSources, sourcePathOf } from "./editor/state/usePhotoSources";
 import { useRepaintResults } from "./editor/state/useRepaintResults";
 import { usePointerHeld } from "./editor/state/usePointerHeld";
@@ -88,9 +85,11 @@ import { colorsOfLook, lookOf, prepareLook } from "./editor/state/photoLook";
 import { turnedPreview } from "./editor/state/photoPictures";
 import { useRoiRaster } from "./editor/state/useRoiRaster";
 import { usePlainLayer } from "./editor/state/usePlainLayer";
-import { usePlacedLayers } from "./editor/state/usePlacedLayers";
 import { usePlanView } from "./editor/state/usePlanView";
 import { useDevicePixelRatio } from "./editor/state/useDevicePixelRatio";
+import { useStageLayers } from "./editor/state/useStageLayers";
+import { useStageSelection } from "./editor/state/useStageSelection";
+import { useStageView } from "./editor/state/useStageView";
 import { useStageWidth } from "./editor/state/useStageWidth";
 import { useStageDraft } from "./editor/state/useStageDraft";
 import { useSettledPalette } from "./editor/state/useSettledPalette";
@@ -122,16 +121,11 @@ import { PHOTO_PAGES, locksLayers, panelShown, railKeyOf, useRightCard } from ".
 import { useLayerSelection } from "./editor/state/useLayerSelection";
 import { useLayersPanel } from "./editor/state/useLayersPanel";
 import { useSelectionEdits } from "./editor/state/useSelectionEdits";
-import {
-  baseViewFor, fitTransformFor, isWindowView, maxScaleFor, movesView, panViewBy, screenViewFor, shownTransformFor,
-  showsFrame, splitBoxOf, splitPhotoRectOf, viewKind, viewOnPicture, zoomViewBy,
-} from "./editor/state/editorView";
+import { isWindowView, movesView, showsFrame, splitBoxOf, splitPhotoRectOf, viewKind, viewOnPicture } from "./editor/state/editorView";
 import { editOf, minZoomOf, turnedSize, wheelZoom } from "./editor/state/cropGestures";
 import { useArtboardFit } from "./editor/state/useArtboardFit";
 import { useCarriedCrop } from "./editor/state/useCarriedCrop";
 import { useStickerImageCache } from "./editor/state/useStickerImageCache";
-import { ungradedSrc } from "./editor/render/editedPicture";
-import { loadSticker } from "./editor/render/stickerPictures";
 import { canDecodeBlocks, decodeBlock } from "./editor/render/blockDecode";
 import { useLayoutEnv } from "./editor/state/useLayoutEnv";
 import { useLogoColor } from "./editor/state/useLogoColor";
@@ -151,12 +145,6 @@ import { canvasMockupAsset, hasPad, IDENTITY_VIEW_TRANSFORM, LAYERS_PANEL_EDGE, 
 const TITLES = {
   crop: "overlay.tools.crop", lut: "image.lut", cutout: "image.cutOut", repaint: "repaint:tool", stickers: "insert.sticker", split: "overlay.tools.split",
 };
-// How near the crop's box a press is still its handles', and how far one may go and be a click.
-const CROP_SLACK = 16;
-const CLICK_SLACK = 3;
-const isInRect = ({ x, y }, rect, slack = 0) => (
-  !!rect && x >= rect.x - slack && x <= rect.x + rect.width + slack && y >= rect.y - slack && y <= rect.y + rect.height + slack
-);
 // Where layers come from beside the editor's own: the stickers' library and its page.
 const [stickerSource] = layerSources;
 
@@ -254,7 +242,6 @@ export default function EditorOverlay({
   // the document has it, the plan or none, and what is wholly off the artboard too.
   const shownNodes = useMemo(() => outputNodes(edit.doc, { ...contextOf(edit.doc), layout: editLayout }), [edit, editLayout, contextOf]);
   const layerGestures = useLayerGestures({ editRef, contextOf, crossings, applyDoc: applyDocEdit, commitCurrent, flushLayerCommit, nudge: nudgeDocument, endNudge });
-  const [viewPanning, setViewPanning] = useState(false); // for the cursor, and what waits for its end
   // The edit that is opened again, and how: once for each opening. It shows as it was saved,
   // with the photo selected; a photo is opened to be cropped.
   const recipe = useMemo(() => stored && withCameraMissing(stored, (id) => mockupById(id) !== null), [stored]);
@@ -305,10 +292,6 @@ export default function EditorOverlay({
   const { copySelection, pasteClipboard } = useTextTool({ copyNodes, paste, selectedIds, setSelectedIds });
   const lutAvailable = api.can("lut");
   const layersPanel = useLayersPanel(owner);
-  // What the pointer is over, a layer on the canvas (`onStage`) or a row: outlined on the canvas.
-  const [hover, setHover] = useState(null);
-  const hoverRow = useCallback((id, isOver) => setHover((now) => (isOver ? { id, onStage: false } : now?.id === id ? null : now)), []);
-  const hoverOnStage = useCallback((id, isOver) => setHover((now) => (isOver ? { id, onStage: true } : now?.id === id ? null : now)), []);
   // Changes of the frame wait for different things (logos, fonts, a LUT's grade): they
   // are made in the order they were asked for, so a later choice is what stays. One
   // still waiting is not made any more after an undo, a Clear, a mode or a page of the
@@ -393,48 +376,8 @@ export default function EditorOverlay({
   // Decoded sticker images for the layer renderer — the editor core's: layers
   // carry stickers whether or not the sticker feature is present.
   const stickerImageCache = useStickerImageCache(shownNodes);
-  // A sticker's picture as the save draws it, for the stage's outline and shape: loading
-  // where it was not asked for yet.
-  const stickerPicture = useCallback((path) => {
-    if (!path) return null;
-    if (!stickerImageCache.has(path)) stickerImageCache.set(path, loadSticker(path));
-    return stickerImageCache.get(path);
-  }, [stickerImageCache]);
-
-  // The pictures the stage's layers are drawn from (R5's plan 4.1, 4.2): the editor's,
-  // kept from one view to the next (G17) as LayerCanvas comes and goes, the stickers' from
-  // the same cache as the hit boxes' (丙16). Let go of once the editor is closed, or
-  // unmounted: in the next task, so that StrictMode's mounting it again keeps them. And
-  // once another opening has begun (below).
-  // A node past its cap is a piece of the view over its stand-in (R5's C6): sharp at any
-  // zoom.
-  const layerCompositorRef = useRef(null);
-  layerCompositorRef.current ??= createLayerCompositor({ pictures: stickerImageCache, pieces: true, counts: testHooks()?.layerCounts() });
-  const layerCompositor = layerCompositorRef.current;
-  useEffect(() => {
-    if (!open) layerCompositor.release();
-  }, [open, layerCompositor]);
-  useLayoutEffect(() => () => layerCompositor.release(), [layerCompositor]);
-  // The text typed in on the stage (TextCanvas's editor): the layer canvas draws its words as
-  // they are typed (its draft, R5's C5) and moves the editor (typedBoxRef's element) to where
-  // it draws them; once the text is no longer typed in, from the document again.
-  const [typedLayerId, setTypedLayerId] = useState(null);
-  const typedBoxRef = useRef(null);
-  // The layers resized by a handle on the stage (TextCanvas), their ids: a text with effects is
-  // held while it is, and each of several.
-  const [resizedLayers, setResizedLayers] = useState(null);
-  const layerCanvasRef = useRef(null);
-  // The words typed drawn where the layout will put the text with them: one pinned to its
-  // left or right across the artboard (a frame's) keeps that edge, moved as the layout moves
-  // it, by its measure (pinnedShift), so that nothing moves as they go in.
-  const draftTyped = useCallback((id, text) => {
-    const doc = editRef.current.doc;
-    const layout = layoutRef.current;
-    const frame = frameOf(doc);
-    const node = (frame && layout?.resolved?.[frame.id]?.find((part) => part.id === id)) ?? placeIn(doc, id)?.node;
-    const shift = node && layout?.size?.w > 0 ? pinnedShift(node, text, { measure: layoutMeasureRef.current }) : 0;
-    layerCanvasRef.current?.draft(id, text, shift ? { dx: shift / layout.size.w } : null);
-  }, [editRef, layoutRef]);
+  const layerCanvas = useLayerCanvas({ open, pictures: stickerImageCache, editRef, layoutRef, measureRef: layoutMeasureRef });
+  const { layerCompositor } = layerCanvas;
 
   // The model is chosen in Settings, which opens over the editor: the photo's depth is made again by it.
   const { depthModel } = useDepthModel({
@@ -459,20 +402,6 @@ export default function EditorOverlay({
   // its margins, through a window with the layers over it, or the plain crop-space photo.
   const view = viewKind(card);
   const inWindow = isWindowView(view);
-
-  // The view that fits the edit there is now, in the margins its document is laid out with,
-  // as the stage shows it: after a change, that is, not for one to come. Null without a
-  // picture to fit: useArtboardFit makes the view right once there is one.
-  function fitTransform() {
-    if (!transformedPreview) return null;
-    const edited = { ...geometryRef.current, pad: layoutRef.current.pad };
-    return fitTransformFor(view, edited, { transformedPreview, viewportSize, placement });
-  }
-
-  function resetViewToFit() {
-    const fitted = fitTransform();
-    if (fitted) setArtboardView(fitted);
-  }
 
   // What is on screen and no step yet becomes one: a run of edits that waits, a wheel pan, a
   // slider still held, a number still typed. Its release adds none then. A drag on the stage or
@@ -503,47 +432,6 @@ export default function EditorOverlay({
   }
   const handleUndo = () => stepHistory(rawHandleUndo);
   const handleRedo = () => stepHistory(rawHandleRedo);
-
-  // A drag on the picture out of Crop: the view goes with it, the edit stays as it is.
-  function beginOutputViewPan(event) {
-    event.preventDefault();
-    event.stopPropagation();
-    const target = event.currentTarget;
-    const startPoint = pointFromClient(event.clientX, event.clientY);
-    const startTransform = shownTransform;
-    const picture = { rect: baseView?.rect, viewport: viewportSize };
-    target?.setPointerCapture?.(event.pointerId);
-    setViewPanning(true);
-
-    const onMove = (moveEvent) => {
-      if (moveEvent.pointerId !== event.pointerId) return;
-      if (!sourceImageRef.current) return; // the stage is held: an undo in the middle of a drag
-      const point = pointFromClient(moveEvent.clientX, moveEvent.clientY);
-      setArtboardView(panViewBy(startTransform, point.x - startPoint.x, point.y - startPoint.y, picture));
-    };
-
-    const onUp = (upEvent) => {
-      if (upEvent.pointerId !== event.pointerId) return;
-      if (target?.hasPointerCapture?.(upEvent.pointerId)) target.releasePointerCapture(upEvent.pointerId);
-      setViewPanning(false);
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-    };
-
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-  }
-
-  // The same by the wheel (useViewportWheel).
-  function panView(dx, dy) {
-    setArtboardView((current) => panViewBy(current, dx, dy, { rect: baseView?.rect, viewport: viewportSize }));
-  }
-  function zoomView(factor) {
-    const maxScale = maxScaleFor(view, fitTransform().scale, cropView.zoom);
-    setArtboardView((current) => zoomViewBy(current, factor, { rect: baseView?.rect, placement, maxScale }));
-  }
 
   // What the editor begins each opening with, once it has a picture (the image load itself
   // lives in usePhotoPictures; its depth, the new photo's own or none, in useSceneDepth).
@@ -663,35 +551,13 @@ export default function EditorOverlay({
   // keys and the align bar move: useLayerGestures, useSelectionEdits.)
   const layerFields = useLayerFields({ doc: edit.doc, layout: editLayout, editRef, contextOf, applyDoc: applyDocEdit, commandCoalesced, commitCurrent });
 
-  const baseView = baseViewFor(view, outputView);
-
-  // What of the layers is attached to the photo, by id: the rest is on the artboard
-  // around it, where no depth goes over it.
-  const attachedIds = useMemo(() => new Set(leavesOn(edit.doc, "photo").map(({ id }) => id)), [edit.doc]);
-  // What the canvas lets the pointer through: what is locked, and a locked template's elements.
-  const lockedLayerIds = useMemo(() => lockedIdsOf(edit.doc, editLayout), [edit.doc, editLayout]);
-  // The layers that have a box on the canvas: a wash has none.
-  const boxedIds = useMemo(() => new Set(shownNodes.filter((node) => !isWash(node)).map(({ id }) => id)), [shownNodes]);
-  const stageSelection = useMemo(() => stageSelectionOf(edit.doc, selectedIds, boxedIds), [edit.doc, selectedIds, boxedIds]);
-  // A layer pressed on the canvas, and double-clicked: what is chosen then (TextCanvas).
-  function pressOnStage(id, how) {
-    const { next, drags, released } = press(edit.doc, selectedIds, id, how);
-    setSelectedIds(next);
-    return { drags, released, moved: movedOf(edit.doc, next, boxedIds) };
-  }
-  function openOnStage(id) {
-    const { select, edit: isTyped } = entered(edit.doc, selectedIds, id);
-    if (select) setSelectedIds(select);
-    return isTyped;
-  }
-  // The edge a layer on the artboard is pinned to across, as laid out: what its box grows
-  // from as it is edited (TextCanvas). Null for one on the photo.
-  function pinnedSide(id) {
-    const frame = frameOf(edit.doc);
-    const node = (frame && editLayout.resolved?.[frame.id]?.find((part) => part.id === id))
-      ?? placeIn(edit.doc, id)?.node;
-    return node?.place?.h?.edge ?? null;
-  }
+  // How it is looked at out of Crop.
+  const { baseView, shownTransform, screenOutputView, viewPanning, fitTransform, resetViewToFit, beginOutputViewPan, panView, zoomView } = useStageView({
+    view, editorView, geometryRef, layoutRef, transformedPreview, viewportSize, placement, outputView, pointFromClient, sourceImageRef,
+  });
+  // The layers as the stage takes hold of them, and what the pointer is over.
+  const picking = useStageSelection({ doc: edit.doc, layout: editLayout, shownNodes, selectedIds, setSelectedIds });
+  const { setHover } = picking;
 
   // Crop — pointer interactions + commit ops. Owns activeInteraction (cursor) and the
   // in-flight pointer/angle drag state. The wheel works everywhere but in Split. A
@@ -755,8 +621,6 @@ export default function EditorOverlay({
     fit: resetViewToFit,
     onPicture: (before, after) => setArtboardView((current) => viewOnPicture(current, before, after, fitTransform())),
   });
-  const shownTransform = shownTransformFor(view, artboardView, baseView, viewportSize);
-  const screenOutputView = screenViewFor(view, baseView, shownTransform);
   const screenOutputRect = screenOutputView?.rect ?? null;
   // In a frame the photo is drawn with it, by the artboard.
   const docFramed = showsFrame("artboard", outputCanvasOf(boardOf(edit.doc).size, editLayout), photoOf(edit.doc).style);
@@ -894,69 +758,12 @@ export default function EditorOverlay({
   // where it throws, the last good one of this photo). None where the stage's is of the
   // photo alone (丙 18): then they go by the layout, as the stage's picture does.
   const layerPlan = stageView.alone ? null : stageView.plan;
-  // Where each layer is drawn, by id (丙4, drawablesOf): TextCanvas puts its box there.
-  const { placed, within: placedWithin, failed: placingFailed } = usePlacedLayers({ plan: layerPlan, blobs, on: inWindow, item: pictureKey });
-  // Where the photo is on screen, what the crop keeps of it and all of it: where that plan
-  // puts it in a frame, else where the layout has it (photoOnStage).
-  const { photo: photoBox, whole: wholeBox } = useMemo(
-    () => photoOnStage({ view: paintedView, stageRect, plan: layerPlan }),
-    [paintedView, stageRect, layerPlan],
-  );
-  // What the stage's layer canvas draws (R5's plan 4.1, 丙3): the plan's nodes (`placed`), in
-  // its order; and what is shown and is no node of it (a node dragged wholly off the
-  // artboard) at its place in the document, as shownNodes has it. Without a plan,
-  // shownNodes, a wash over the photo as the layout has it. Each says which groups it is
-  // in that are seen through (`within`), where it is in any.
-  // The wash's box, in millionths of the output: the nodes are the same for a box that
-  // moved by less (a pan moves both), and the wash is drawn where the key says.
-  const washKey = !placed && photoBox ? [
-    (photoBox.x - stageRect.x) / stageRect.width, (photoBox.y - stageRect.y) / stageRect.height,
-    photoBox.width / stageRect.width, photoBox.height / stageRect.height,
-  ].map((v) => Math.round(v * 1e6)).join() : "";
-  // Of what is no node of the plan, those groups by id: as a string, which is the same where
-  // the document is another for something else.
-  const outsideWithinKey = JSON.stringify(Object.fromEntries(shownNodes.filter(({ id }) => !placed?.has(id))
-    .map(({ id }) => [id, groupsAround(edit.doc, id)]).filter(([, within]) => within.length)));
   // The picture that is held to be seen without its LUT.
   const comparedId = lutTool.comparing && chosenPicture ? chosenPicture.id : null;
-  const layerNodes = useMemo(() => {
-    if (!inWindow) return null;
-    const [x, y, width, height] = washKey ? washKey.split(",").map((v) => Number(v) / 1e6) : [];
-    const washRect = washKey ? { x, y, width, height } : null;
-    const inGroups = (node, within) => (within ? { ...node, within } : node);
-    const nodes = placed ? [...placed].map(([id, layer]) => inGroups({ id, layer }, placedWithin.get(id))) : [];
-    const outsideWithin = JSON.parse(outsideWithinKey);
-    let at = 0;
-    for (const layer of shownNodes) {
-      const i = placed ? nodes.findIndex((n) => n.id === layer.id) : -1;
-      if (i >= 0) {
-        at = i + 1;
-        continue;
-      }
-      if (placed && isWash(layer)) continue;
-      const node = { id: layer.id, layer: isWash(layer) && washRect ? { ...layer, rect: washRect } : layer };
-      nodes.splice(at, 0, inGroups(node, outsideWithin[layer.id]));
-      at += 1;
-    }
-    if (comparedId) return nodes.map((node) => (node.id === comparedId ? { ...node, layer: { ...node.layer, src: ungradedSrc(node.layer.src) } } : node));
-    return nodes;
-  }, [inWindow, placed, placedWithin, shownNodes, washKey, outsideWithinKey, comparedId]);
-
-  // What hides the layers behind the subject on the stage's layer canvas (R5's plan 4.5): the
-  // depth where the layers' plan has it, as a save hides them (canvas2d's paintLayers): its
-  // matrix and clip in the plan's px, which LayerCanvas puts on the output's box on the
-  // stage. None without a plan (a photo the plan cannot place is one the save refuses),
-  // nor without a depth: the layers are drawn in front, as the file draws them.
-  const layerDepth = useMemo(() => {
-    if (!depthField || !inWindow || !layerPlan) return null;
-    const image = imageOf(layerPlan);
-    const behind = image?.masks?.depth;
-    if (!behind?.matrix) return null;
-    return {
-      field: depthField, feather: behind.feather, placement: depthPlacement(depthField, behind.s1 ?? image.s1),
-      matrix: behind.matrix, clip: behind.clip ?? null, planSize: layerPlan.size,
-    };
-  }, [depthField, inWindow, layerPlan]);
+  const drawnLayers = useStageLayers({
+    plan: layerPlan, blobs, on: inWindow, item: pictureKey, view: paintedView, stageRect, doc: edit.doc, shownNodes, comparedId, depthField,
+  });
+  const { photoBox, wholeBox } = drawnLayers;
 
   // Layers are stored on the whole photo and shown on the output as each render reads
   // them (shownNodes, above): a change of the margins or the crop moves nothing that is
@@ -1121,7 +928,7 @@ export default function EditorOverlay({
   // number in hand, no drag, no text typed in on the stage, no save, and nothing open over the
   // editor (the question before an overwrite, a menu, Settings) but its own cards.
   const isNothingInHand = () => !onItsWay && !cropPanel.zoomSliderFromRef.current && !pointerHeld() && !layerGestures.isActive() && !activeInteraction
-    && !typedLayerId && !isSaving() && !splitExportingRef.current && !splitExport.choosing && goesOn(editorLayer);
+    && !layerCanvas.typedLayerId && !isSaving() && !splitExportingRef.current && !splitExport.choosing && goesOn(editorLayer);
   // The pictures the photo can be drawn from, and the ways to another.
   const photoSources = usePhotoSources({
     stay: original.stay, isOpen: original.isOpen, begun: isInHistory, doc: edit.doc, path: sourcePath, loadState,
@@ -1265,7 +1072,7 @@ export default function EditorOverlay({
     stickerImageCache, depthField,
     // getLayerCanvas and getLayerMask (R5's C4): the stage's layer canvas, and its compositor,
     // which says what hid a layer behind the subject.
-    layerCanvasRef, layerCompositor, layerNodes, layersFailed: placingFailed,
+    layerCanvasRef: layerCanvas.layerCanvasRef, layerCompositor, layerNodes: drawnLayers.layerNodes, layersFailed: drawnLayers.placingFailed,
     docFramed,
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef,
     splitBox, splitPicture, originPath,
@@ -1335,7 +1142,7 @@ export default function EditorOverlay({
     saves: { handleSave, handleSaveAs, offersOverwrite },
     onExportPanels: splitCanExport ? () => void splitExportRef.current?.() : null,
     layers: { selectedIds, isLocked: layersLocked, onAction: layerMenuAction, onCopy: copySelection },
-    stage: { isMovable: inWindow, moved: stageSelection.moved, rect: screenOutputRect, gestures: layerGestures },
+    stage: { isMovable: inWindow, moved: picking.stageSelection.moved, rect: screenOutputRect, gestures: layerGestures },
     onDone: () => card.back(),
   });
   const photoCursor = !beginPan ? "default" : panning && !spacePressed ? "grabbing" : "grab";
@@ -1343,11 +1150,10 @@ export default function EditorOverlay({
   // repaint pages): in the window view the window over it is.
   const photoHit = { onPointerDown: beginPan, onDoubleClick: onPhotoDoubleClick, cursor: photoCursor };
 
-  // As of the last render: a click beside the crop's box is over once its drag, if any, is.
-  const leaveCropRef = useRef(null);
-  leaveCropRef.current = () => {
-    if (mode === "crop") card.back();
-  };
+  const { pressInCrop, pressBeside } = usePressBeside({
+    pointFromClient, cropRect, onLeaveCrop: () => { if (mode === "crop") card.back(); },
+    framedRect: framed ? stageRect : null, editRef, setSelectedIds,
+  });
 
   if (!open) return null;
 
@@ -1367,6 +1173,7 @@ export default function EditorOverlay({
   // The photo, the frame and the artboard have no box of their own on the canvas: with the pointer on their
   // row they are outlined there (8.4), and not for being selected, which a line round the picture
   // that is judged would say for as long.
+  const { hover } = picking;
   const stageOutline = !hover || hover.onStage ? null
     : hover.id === photoOf(edit.doc).id ? { kind: "photo", rect: photoBox }
       : [frameOf(edit.doc)?.id, boardOf(edit.doc).id].includes(hover.id) ? { kind: "frame", rect: stageRect } : null;
@@ -1470,7 +1277,7 @@ export default function EditorOverlay({
   const inspectedLayer = panel === "layer" ? [...selectedIds].map(layerFields.shownOf).find(Boolean) ?? null : null;
   // Whether it can go behind something in the photo: a text, a picture or a shape on it, not a
   // wash. The map of the photo's depth is shown with the panel that has its box.
-  const isInDepth = !!inspectedLayer && attachedIds.has(inspectedLayer.id) && !isWash(inspectedLayer);
+  const isInDepth = !!inspectedLayer && picking.attachedIds.has(inspectedLayer.id) && !isWash(inspectedLayer);
   const depthMapShown = isInDepth && depthMapVisible && !!depthField;
 
   // The row over a page, and over Crop and Split. Outside what the page loads by itself.
@@ -1491,30 +1298,6 @@ export default function EditorOverlay({
   function closePanel(button) {
     if (panel !== "frame" && panel !== "artboard") card.back({ button });
     else if (card.pick(new Set())) hand({ testId: panel === "frame" ? "tool-frame" : "artboard-row" }, { button });
-  }
-  // A press on the canvas beside the photo: on the frame round it that is selected, as by its
-  // row, the artboard where it has no template; past that, nothing is.
-  function pressBeside(event) {
-    const at = pointFromClient(event.clientX, event.clientY);
-    const { doc } = editRef.current;
-    setSelectedIds(new Set(framed && isInRect(at, stageRect) ? [(frameOf(doc) ?? boardOf(doc)).id] : []));
-  }
-  // A click beside what the crop keeps is done with it, as it is beside anything in hand. A drag
-  // there moves the photo, and near the box's edge it is its handles that are meant.
-  function pressInCrop(event) {
-    const { currentTarget, target, clientX, clientY } = event;
-    if (event.button || !currentTarget.contains(target) || target.closest("[data-editor-wheel-scope], [data-crop-handle], [data-crop-ruler], button")) return;
-    if (!cropRect || isInRect(pointFromClient(clientX, clientY), cropRect, CROP_SLACK)) return;
-    const end = () => {
-      for (const [name, listener] of listeners) window.removeEventListener(name, listener, true);
-    };
-    const listeners = [
-      ["pointermove", (move) => { if (Math.hypot(move.clientX - clientX, move.clientY - clientY) > CLICK_SLACK) end(); }],
-      // Once the drag it may have begun is let go of: nothing is left in the middle of one.
-      ["pointerup", () => { end(); setTimeout(() => leaveCropRef.current(), 0); }],
-      ["pointercancel", end],
-    ];
-    for (const [name, listener] of listeners) window.addEventListener(name, listener, true);
   }
   // What this version can't do: what it takes, in words.
   const lockedHint = t(LOCKED_HINT_KEY, { ns: "common" });
@@ -1746,39 +1529,39 @@ export default function EditorOverlay({
                   {/* The layers, drawn (R5's 丙1): over the photo and its depth map, under
                       the hit boxes and handles and the outlines. */}
                   <LayerCanvas
-                    ref={layerCanvasRef}
+                    ref={layerCanvas.layerCanvasRef}
                     compositor={layerCompositor}
-                    nodes={layerNodes}
+                    nodes={drawnLayers.layerNodes}
                     rect={stageRect}
                     size={viewportSize}
-                    depth={layerDepth}
+                    depth={drawnLayers.layerDepth}
                     wholePx={framed}
                     settled={latticeOn ? stageSettled : undefined}
-                    typed={typedLayerId}
-                    typedBox={typedBoxRef}
-                    resizing={resizedLayers}
+                    typed={layerCanvas.typedLayerId}
+                    typedBox={layerCanvas.typedBoxRef}
+                    resizing={layerCanvas.resizedLayers}
                     pictures={stickerImageCache}
                   />
                   {/* Of one opening: the same id is another text in the next one's document. */}
                   <TextCanvas
                     key={openingKey}
                     layers={shownNodes}
-                    selection={stageSelection}
+                    selection={picking.stageSelection}
                     imageRect={stageRect}
-                    placed={placed}
-                    onPick={pressOnStage}
+                    placed={drawnLayers.placed}
+                    onPick={picking.pressOnStage}
                     onSelect={setSelectedIds}
                     onPressBeside={pressBeside}
-                    onOpen={openOnStage}
+                    onOpen={picking.openOnStage}
                     onWords={layerFields.onWords}
                     onGestureStart={layerGestures.start}
                     onGesture={layerGestures.move}
                     onGestureEnd={layerGestures.end}
-                    onEditingChange={setTypedLayerId}
-                    onDraft={draftTyped}
-                    editBoxRef={typedBoxRef}
-                    onResizingChange={setResizedLayers}
-                    pinnedSide={pinnedSide}
+                    onEditingChange={layerCanvas.setTypedLayerId}
+                    onDraft={layerCanvas.draftTyped}
+                    editBoxRef={layerCanvas.typedBoxRef}
+                    onResizingChange={layerCanvas.setResizedLayers}
+                    pinnedSide={picking.pinnedSide}
                     typeIn={insert.typeIn}
                     onTypeInTaken={insert.onTypeInTaken}
                     onTypingEnded={insert.onTypingEnded}
@@ -1786,10 +1569,10 @@ export default function EditorOverlay({
                     onBackgroundPointerDown={beginOutputViewPan}
                     onBackgroundClick={spacePressed ? null : () => setSelectedIds(new Set([PHOTO_ID]))}
                     onBackgroundDoubleClick={onPhotoDoubleClick}
-                    lockedIds={lockedLayerIds}
-                    hovered={hoveredOf(edit.doc, selectedIds, hover, boxedIds)}
-                    onHover={hoverOnStage}
-                    stickerPicture={stickerPicture}
+                    lockedIds={picking.lockedLayerIds}
+                    hovered={picking.hovered()}
+                    onHover={picking.hoverOnStage}
+                    stickerPicture={layerCanvas.stickerPicture}
                   />
                   {stageOutline?.rect && (
                     <div
@@ -1871,7 +1654,7 @@ export default function EditorOverlay({
           depth={!!depthField}
           photoThumb={photoThumb}
           frozen={layersLocked}
-          onHover={hoverRow}
+          onHover={picking.hoverRow}
           onShow={(id) => layerCommands.toggleRowsShown([id])}
           onLock={(id) => layerCommands.toggleRowsLocked([id])}
           onRename={layerCommands.renameRow}
