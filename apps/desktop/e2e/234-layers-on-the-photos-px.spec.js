@@ -29,8 +29,17 @@ const viewport = () => page().locator("[data-editor-viewport='true']");
 // Waves both ways and aslant: a picture of them moved by a part of a px is another everywhere.
 // The part of the photo it is of, { x, y, width, height } in its px, seen with the photo turned
 // by `angle` about that part's middle.
+//
+// They are nearly as steep as they can be, for that is how finely shiftOf reads a place. Colours
+// are whole levels: what is drawn a part of a px along, by less than half a level of the steepest
+// step from one px to the next, comes out as if it were not. So a place is read to 0.5 / that
+// step. The shortest wave, with the crop drawn 1.75 times as large (a screen at 200 %), steps
+// 11.6 levels: 0.043 px, what the limit of 0.05 is for, and less at 100 %. Half as steep, as they
+// were at first, that was 0.086 px, and a layer that lay where it belongs read up to 0.066 from
+// the photo, by the window. With these it is 0.034 at most (2026-12-30, a Mac at 200 %, all 40
+// windows of sizeToHalfPx, the development build and the packaged app the same).
 function pictureOf({ x: left, y: top, width, height }, angle = 0) {
-  const wave = (v, length) => 128 + 60 * Math.sin((2 * Math.PI * v) / length);
+  const wave = (v, length) => 128 + 120 * Math.sin((2 * Math.PI * v) / length);
   const [cos, sin] = [Math.cos((angle * Math.PI) / 180), Math.sin((angle * Math.PI) / 180)];
   const pixels = Buffer.alloc(width * height * 3);
   for (let i = 0; i < width * height; i++) {
@@ -41,6 +50,11 @@ function pictureOf({ x: left, y: top, width, height }, angle = 0) {
   }
   return sharp(pixels, { raw: { width, height, channels: 3 } }).png().toBuffer();
 }
+
+// Two frames on, and what they started done.
+const framesShown = () => page().evaluate(() => new Promise((done) => {
+  requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)));
+}));
 
 // How far the browser paints the edges of the photo from where the layout has them, px of the
 // screen: [left, top]. Of one that is turned, the corner of what is seen.
@@ -69,6 +83,8 @@ async function justUnderAHalving(kept, width) {
 async function sizeToHalfPx(kept, angle, width) {
   for (let by = 40; by > 0; by--) {
     await sizeWindow(ctx.app, page(), [1024 + by, 600 + by]);
+    // sizeWindow lets a px by, and these are one apart: the page may have the last one's still.
+    await framesShown();
     await call("waitForRender");
     const off = await offThePx(kept, angle);
     if (Math.max(...off.map(Math.abs)) > 0.4 && !(await justUnderAHalving(kept, width))) return off;
@@ -83,7 +99,7 @@ async function seen(box) {
   await dismissToasts(page());
   await call("waitForRender");
   await expect.poll(async () => (await call("getPlanCanvas")).settled && (await call("getLayerCanvas")).settled).toBe(true);
-  await page().evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
+  await framesShown();
   const shot = await readRaw(await captureElement(ctx.app, page(), viewport()));
   const at = await viewport().boundingBox();
   const k = shot.width / at.width;
