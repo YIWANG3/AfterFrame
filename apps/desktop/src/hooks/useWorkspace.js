@@ -459,13 +459,19 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     while (writesRef.current.size) await Promise.all(writesRef.current);
   }
   // A first question can take seconds on a cold disk: its words are looked up
-  // by themselves meanwhile. This is the question that takes that long.
+  // by themselves meanwhile. This is the question that takes that long. Not
+  // while a reveal is in flight: a version clicked before the answer has the
+  // grid, and reading the words would take it from the click.
   const [slow, setSlow] = useState(null);
   const awaitingFind = unanswered && slow !== question;
   useEffect(() => {
     if (!unanswered) return undefined;
-    const waited = setTimeout(() => setSlow(question), FIND_PATIENCE_MS);
-    return () => { clearTimeout(waited); setSlow(null); };
+    let over = false;
+    const waited = setTimeout(async () => {
+      await revealSettled();
+      if (!over) setSlow(question);
+    }, FIND_PATIENCE_MS);
+    return () => { over = true; clearTimeout(waited); setSlow(null); };
   }, [question, unanswered]);
 
   async function answerFor(asked) {

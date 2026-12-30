@@ -185,6 +185,43 @@ test.describe("A version clicked as a search lands", () => {
   });
 });
 
+// The first search after the start can take seconds, and after 1.5 s the grid
+// looks its words up meanwhile. That took the grid from a version clicked
+// before, and the click came to nothing (74's second test on the Windows
+// machine, where the first answer took two seconds).
+test.describe("A version clicked while a search takes long", () => {
+  const { ctx, loadEveryPhoto, link, expectRevealed } = launchHolding("version-in-a-slow-search");
+
+  test("the grid scrolls to it when the search is answered, and nothing else is read meanwhile", async () => {
+    await loadEveryPhoto();
+    await ctx.app.evaluate(({ ipcMain }) => {
+      const slow = globalThis.slowSearch = { asked: 0, release: null, words: 0 };
+      const answered = new Promise((resolve) => { slow.release = resolve; });
+      const wrap = (channel, before) => {
+        const handler = ipcMain._invokeHandlers.get(channel);
+        ipcMain.removeHandler(channel);
+        ipcMain.handle(channel, async (event, ...args) => { await before(...args); return handler(event, ...args); });
+      };
+      wrap("workspace:find", async () => { slow.asked += 1; await answered; });
+      // The words by themselves: a text, where an answered search is an object.
+      wrap("workspace:browse", async (options) => { if (options?.search === "nav-") slow.words += 1; });
+    });
+    const slow = (key) => ctx.app.evaluate((_electron, name) => globalThis.slowSearch[name], key);
+    const search = ctx.window.getByPlaceholder("Search", { exact: true });
+    await search.fill("nav-");
+    await expect.poll(() => slow("asked")).toBe(1);
+    await link("navigation-0399").click();
+    await expect.poll(() => slow("asked")).toBe(2); // the click asks for itself
+    await ctx.window.waitForTimeout(2500);
+    expect(await slow("words")).toBe(0);
+    await ctx.app.evaluate(() => globalThis.slowSearch.release());
+    await expectRevealed("navigation-0399", "nav-0399.jpg");
+    await expect(search).toHaveValue("nav-");
+    await expect(ctx.window.getByTestId("gallery-scroll")).toHaveAttribute("data-count", "400");
+    expect(await slow("words")).toBe(0);
+  });
+});
+
 test.describe("A version clicked as a Refresh lands", () => {
   const { ctx, hold, held, loadEveryPhoto, clickFarVersionAsItLands } = launchHolding("version-as-refresh-lands");
 
