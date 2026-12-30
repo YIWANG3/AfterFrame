@@ -26,6 +26,7 @@
 | 文档 | 状态 |
 |---|---|
 | [photo-workflow-rfc.md](photo-workflow-rfc.md) | [#746](https://github.com/YIWANG3/AfterFrame/issues/746) 摄影工作流讨论稿。易用性优先，修图留在外部软件。[交互演示](prototypes/photo-workflow.html)涵盖跨库选版和返修范围 |
+| [photo-workflow-roadmap.md](photo-workflow-roadmap.md) | [#746](https://github.com/YIWANG3/AfterFrame/issues/746) 各份设计稿的步骤排成一张先后顺序表（2026-12-30，建议，未排期）：收回成片 → 就地保存和批量套用 → 来源 → 插件和发布预览；哪些不排、开工前要先定什么 |
 | [card-ingest.md](card-ingest.md) | [#746](https://github.com/YIWANG3/AfterFrame/issues/746) 存储卡长期保留旧片时，如何识别新片、沿用年份目录、校验拷贝并交给 Lightroom |
 | [multiple-photo-sources.md](multiple-photo-sources.md) | [#756](https://github.com/YIWANG3/AfterFrame/issues/756) 一次搜遍文件夹、Lightroom Classic 和 Capture One，保留所选版本，处理离线与预览缺失 |
 | [photo-source-survey.md](photo-source-survey.md) | [#756](https://github.com/YIWANG3/AfterFrame/issues/756) 的调研附件（2026-12-30）：每种图库怎么读、要什么权限、工作量；两个真实 Lightroom 目录的解析结果；离线照片不建条目是最大缺口 |
