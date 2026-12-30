@@ -253,15 +253,6 @@ def family_sql(extension_expr: str) -> str:
     return f"CASE {extension_expr}{whens} ELSE {extension_expr} END"
 
 
-def export_format_for(path: Path | str) -> str | None:
-    """Which EXPORT_FORMATS entry a file already is ("jpeg" for .JPG), or None."""
-    suffix = Path(path).suffix.lower()
-    for name, spec in EXPORT_FORMATS.items():
-        if suffix in spec.extensions:
-            return name
-    return None
-
-
 # --- RAW by content ----------------------------------------------------------
 # A file without an extension, or with one the registry doesn't know, can still
 # be a RAW: a CR3 is an ISO BMFF with a `crx ` brand, and most other RAWs are
@@ -350,7 +341,6 @@ def emit_js() -> str:
     ]
     showable = frozenset(ext for fmt in REGISTRY if fmt.browser_native or fmt.transcode_for_browser for ext in fmt.extensions)
     transcode = frozenset(ext for fmt in REGISTRY if fmt.transcode_for_browser for ext in fmt.extensions)
-    video_mime = {ext: fmt.mime for fmt in REGISTRY if fmt.kind == "video" for ext in fmt.extensions}
     export_formats = {
         name: {"extension": spec.extension, "extensions": list(spec.extensions), "mime": spec.mime, "label": spec.label}
         for name, spec in EXPORT_FORMATS.items()
@@ -386,8 +376,6 @@ def emit_js() -> str:
         "\n"
         "// Originals media:// renders to a JPEG before Chromium sees them.\n"
         f"export const TRANSCODE_RE = /\\.({_regex_alternatives(transcode)})$/i;\n"
-        "\n"
-        f"export const VIDEO_MIME = Object.freeze({js(dict(sorted(video_mime.items())))});\n"
         "\n"
         "// What the editor, Split, the collage and MCP exports write; keys are the\n"
         "// names tools and `export_assets.format` accept.\n"

@@ -123,9 +123,9 @@ const steady = (v) => (typeof v === "number" ? Math.round(v * 1e9) / 1e9 : v);
 // glow or shadows: what is drawn in motion, and those alone); and the narrowest blur, px at
 // the stand-in's density, its glow and shadows are drawn from it with. The margins a piece is
 // made with about what is on ctx are stageWindow.js's (VIEW_MARGINS, pieceWithin).
-export const STAND_IN_EDGE = 4096;
-export const STAND_IN_PIXELS = 4e6;
-export const SHARP_BLUR_PX = 2;
+const STAND_IN_EDGE = 4096;
+const STAND_IN_PIXELS = 4e6;
+const SHARP_BLUR_PX = 2;
 const areaOfRect = (r) => (r ? r.width * r.height : 0);
 // Whether rect `b` is in rect `a` (both whole px of one canvas).
 const inside = (a, b) => b.x >= a.x && b.y >= a.y && b.x + b.width <= a.x + a.width && b.y + b.height <= a.y + a.height;

@@ -5,7 +5,7 @@
 
 export const STATS_RANGES = ["all", "year", "12m"];
 const pad2 = (n) => String(n).padStart(2, "0");
-export const isoDay = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const isoDay = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 
 // The page's time range as gallery facet filters (date_from, as the date
 // filter stores it).
@@ -107,7 +107,7 @@ export function weekdayCounts(days) {
   return out;
 }
 
-export function lastDayOfMonth(month) {
+function lastDayOfMonth(month) {
   const [y, m] = month.split("-").map(Number);
   return isoDay(new Date(y, m, 0));
 }

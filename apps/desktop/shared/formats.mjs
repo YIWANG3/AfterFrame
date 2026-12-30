@@ -12,10 +12,9 @@ import {
   IMPORTABLE_EXTENSIONS,
   MEDIA_RE,
   TRANSCODE_RE,
-  VIDEO_MIME,
 } from "./formats.generated.mjs";
 
-export { BROWSER_IMAGE_RE, EXPORT_FORMATS, FORMATS, IMPORTABLE_EXTENSIONS, MEDIA_RE, TRANSCODE_RE, VIDEO_MIME };
+export { EXPORT_FORMATS, FORMATS, MEDIA_RE, TRANSCODE_RE };
 
 // The names a save or export format goes by ("jpeg", "png", "webp"): what
 // `export_assets.format` and the sidecar's --format accept.
@@ -59,7 +58,7 @@ export function extensionOf(filePath) {
 }
 
 // The registry row for a file, or null when the catalog doesn't import its type.
-export function formatFor(filePath) {
+function formatFor(filePath) {
   return BY_EXTENSION.get(extensionOf(filePath)) || null;
 }
 
@@ -92,10 +91,6 @@ export function browserDecodesOriginal(filePath) {
 // The range server serves both kinds of playable original.
 export function mediaMime(filePath) {
   return formatFor(filePath)?.mime || "application/octet-stream";
-}
-
-export function videoMime(filePath) {
-  return VIDEO_MIME[extensionOf(filePath)] || "application/octet-stream";
 }
 
 // The export format a file already is ("jpeg" for .JPG and .jpeg), or null.

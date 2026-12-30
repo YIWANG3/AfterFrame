@@ -4,7 +4,7 @@
 // land depends on which collections it carries, so the ids are kept here too
 // for the dragover handlers. The data type marks the drag as ours.
 
-export const COLLECTION_DRAG_TYPE = "application/x-afterframe-folder";
+const COLLECTION_DRAG_TYPE = "application/x-afterframe-folder";
 
 let dragging = [];
 

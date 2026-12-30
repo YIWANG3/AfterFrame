@@ -102,8 +102,8 @@ const sameSel = (a, b) => !!a && !!b && a.start === b.start && a.end === b.end;
 // words: past that the oldest go one at a time, so a long text typed at length can't hold the
 // page's memory). Past either, the floor moves up. One press takes at most STEP_LIMIT of
 // Chromium's steps, its whole stack.
-export const RUN_LIMIT = 1000;
-export const CHAR_LIMIT = 4_000_000;
+const RUN_LIMIT = 1000;
+const CHAR_LIMIT = 4_000_000;
 const STEP_LIMIT = 1000;
 
 /**

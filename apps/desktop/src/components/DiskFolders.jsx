@@ -180,7 +180,7 @@ export default function DiskFolders({ folders, watchedDirs, activePath, onOpen, 
   );
 }
 
-export function autoSyncHint(path, watchedDirs, t) {
+function autoSyncHint(path, watchedDirs, t) {
   const by = syncedBy(path, watchedDirs);
   if (!by) return null;
   return isWithin(by, path)

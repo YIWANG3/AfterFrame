@@ -8,7 +8,7 @@ import VOCABULARY from "@sidecar-data/tag_vocabulary.json";
 import { assets, collections, emitCatalogChanged, normalizeTag } from "./state";
 
 // (group_id, English name, ai_fill) — db/tags.py BUILTIN_GROUPS, in order.
-export const BUILTIN_GROUPS = [
+const BUILTIN_GROUPS = [
   ["weather", "Weather", 1], ["season", "Season", 1], ["time", "Time of day", 1], ["light", "Light", 1],
   ["subject", "Subject", 1], ["place", "Place type", 1], ["event", "Occasion", 1], ["gear", "Gear", 1],
   ["technique", "Technique", 1], ["style", "Style", 1], ["color", "Color", 1], ["mood", "Mood", 1],
@@ -16,7 +16,7 @@ export const BUILTIN_GROUPS = [
 ];
 
 export const groups = BUILTIN_GROUPS.map(([group_id, name, ai_fill], index) => ({ group_id, name, kind: "builtin", sort_order: index, ai_fill }));
-export const tagMeta = new Map(); // tag → { group_id, pinned, aliases: Set }
+const tagMeta = new Map(); // tag → { group_id, pinned, aliases: Set }
 const aliases = new Map(); // normalized spelling → tag
 
 const conceptBySpelling = new Map();
@@ -87,7 +87,7 @@ function entryFor(tag, counts) {
 }
 const order = (a, b) => (b.pinned - a.pinned) || (b.count - a.count) || a.tag.localeCompare(b.tag);
 
-export function listTagsGrouped({ limit, query, group } = {}) {
+function listTagsGrouped({ limit, query, group } = {}) {
   ensureTagRows();
   const counts = tagCounts();
   const q = normalizeTag(query || "");
@@ -144,7 +144,7 @@ function retire(source, target) {
   tagMeta.get(target).aliases.delete(normalizeTag(target));
 }
 
-export function mergeTags(sources, into) {
+function mergeTags(sources, into) {
   const target = resolveTag(into);
   if (!target) throw new Error("A target tag is required");
   const sourceTags = [...new Set((sources || []).map((raw) => resolveTag(raw)).filter((r) => r && !r.isNew && r.tag !== target.tag).map((r) => r.tag))];
@@ -173,7 +173,7 @@ export function mergeTags(sources, into) {
   return { target: target.tag, merged: sourceTags, photos };
 }
 
-export function renameTag(tag, to) {
+function renameTag(tag, to) {
   const current = resolveTag(tag);
   if (!current || current.isNew) throw new Error(`Unknown tag: ${tag}`);
   const name = String(to || "").trim();
@@ -198,7 +198,7 @@ export function renameTag(tag, to) {
   return { tag: name, from: current.tag, merged: false };
 }
 
-export function deleteTag(tag) {
+function deleteTag(tag) {
   const resolved = resolveTag(tag);
   if (!resolved || resolved.isNew) throw new Error(`Unknown tag: ${tag}`);
   let photos = 0;
@@ -216,7 +216,7 @@ export function deleteTag(tag) {
   return { tag: resolved.tag, photos };
 }
 
-export function setTagGroup(tags, groupId) {
+function setTagGroup(tags, groupId) {
   if (groupId && !groupExists(groupId)) throw new Error(`Unknown tag group: ${groupId}`);
   const moved = [];
   for (const raw of tags || []) {
@@ -230,7 +230,7 @@ export function setTagGroup(tags, groupId) {
   return { tags: moved, group_id: groupId || null };
 }
 
-export function pinTag(tag, pinned) {
+function pinTag(tag, pinned) {
   const resolved = resolveTag(tag);
   if (!resolved) throw new Error("A tag is required");
   ensureTag(resolved);
@@ -239,7 +239,7 @@ export function pinTag(tag, pinned) {
   return { tag: resolved.tag, pinned: !!pinned };
 }
 
-export function regroupByVocabulary() {
+function regroupByVocabulary() {
   let regrouped = 0;
   for (const [tag, meta] of tagMeta) {
     const concept = conceptFor(tag);
@@ -252,7 +252,7 @@ export function regroupByVocabulary() {
 }
 
 let nextGroup = 1;
-export function manageTagGroups({ action, group, name, aiFill } = {}) {
+function manageTagGroups({ action, group, name, aiFill } = {}) {
   if (action === "create") {
     const label = String(name || "").trim();
     if (!label) throw new Error("A tag group needs a name");

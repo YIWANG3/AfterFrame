@@ -5,8 +5,7 @@ import api from "../../api";
 import useSemanticStatus from "../../hooks/useSemanticStatus";
 import { RunButton, RunRow, useAnalysisRun } from "./AnalysisRun";
 import { ConfirmAction, ModelItem, TransferButton } from "./ModelItem";
-import { ErrorNote } from "./PeopleSettings";
-import { FieldRow, SecondaryButton, Toggle } from "./SettingsPrimitives";
+import { ErrorNote, FieldRow, SecondaryButton, Toggle } from "./SettingsPrimitives";
 
 const refresh = () => window.dispatchEvent(new Event("semantic:changed"));
 

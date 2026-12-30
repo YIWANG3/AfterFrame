@@ -13,7 +13,7 @@ import { PHOTO_SIDES, innerBorderOf } from "../photoStyle";
 import { IN_MEMORY, angledLinearGradient, parseCssColor, scratchCanvas } from "./canvasHelpers";
 import { CANVAS_LIMIT, fitFactor, fitsCanvas } from "./canvasLimit";
 
-export const PHOTO_BG_MODES = ["palette", "blur"];
+const PHOTO_BG_MODES = ["palette", "blur"];
 export const DEFAULT_BG_BLUR = 50;
 // 100 on the blur slider = a blur radius of 8% of the short edge.
 const BLUR_FRACTION_AT_100 = 0.08;

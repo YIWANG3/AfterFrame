@@ -257,4 +257,4 @@ function createUpdater({
   return { register, start, check, download, install, setAutoCheck, snapshot };
 }
 
-module.exports = { createUpdater, installBlocker, SHARED_STAGING_ID, RELEASES_URL };
+module.exports = { createUpdater, installBlocker, SHARED_STAGING_ID };

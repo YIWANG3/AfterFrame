@@ -199,7 +199,7 @@
 
 ## Phase 6 — 协调层按领域拆分
 
-状态：**待开始，依赖下一 feature 落点**
+状态：**由 [refactor-plan.md](refactor-plan.md) 接手（2026-12-30）**
 
 候选拆分：
 
