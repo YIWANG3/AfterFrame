@@ -17,12 +17,12 @@ import { topmostPaths } from "../components/diskFolderCards";
 import { createRefreshGate } from "./refreshGate";
 import { usePref } from "./usePref";
 import { folderBase } from "./workspaceLogic";
-import { diskDeleteSummary } from "./assetMutationLogic";
+import { diskDeletedFiles, filesOfPhotos } from "./assetMutationLogic";
 
 // How often the tree is asked again while an import runs.
 export const BUSY_REFRESH_INTERVAL_MS = 30_000;
 
-// What Move to Trash on a folder says it did (diskDeleteSummary).
+// What Move to Trash on a folder says it did (diskDeletedFiles).
 const DELETED_TOAST = { trash: "diskFolders.trashed", permanent: "diskFolders.deletedPermanently", mixed: "diskFolders.deletedMixed" };
 const pathList = (value) => (Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : undefined);
 
@@ -221,14 +221,19 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, bu
     }
     if (!photos.length) return;
     const canTrash = api.can("fileSystem");
+    const { files, raw } = filesOfPhotos(photos);
     const shownPaths = chosen.slice(0, 3).map((folder) => folder.path).join("\n") + (chosen.length > 3 ? "\n…" : "");
     const choice = await choose({
       title: chosen.length === 1 ? t("diskFolders.removeTitle", { name: chosen[0].name }) : t("diskFolders.removeTitleMany", { count: chosen.length }),
       message: chosen.length === 1 ? t("diskFolders.removeMsg", { count: photos.length }) : t("diskFolders.removeMsgMany", { count: photos.length }),
-      detail: `${t("diskFolders.removeDetail")} ${chosen.length === 1 ? chosen[0].path : `\n${shownPaths}`}`,
+      detail: [
+        t("diskFolders.removeDetail"),
+        canTrash && raw ? tApp("trashIncludesRaw", { raw: tApp("pairedRawFiles", { count: raw }) }) : null,
+        chosen.length === 1 ? chosen[0].path : `\n${shownPaths}`,
+      ].filter(Boolean).join(" "),
       choices: [
         { id: "library", label: t("diskFolders.removeFromLibrary") },
-        ...(canTrash ? [{ id: "trash", label: t("diskFolders.removeToTrash", { count: photos.length }), danger: true }] : []),
+        ...(canTrash ? [{ id: "trash", label: t("diskFolders.removeToTrash", { count: files }), danger: true }] : []),
       ],
       cancelLabel: tApp("cancel"),
       danger: true,
@@ -246,7 +251,7 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, bu
         if (result?.failed?.length) pushToast?.({ title: tApp(result.permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: result.failed.length }), tone: "error", ttl: 5000 });
         // (Photos whose drive isn't connected stayed; the delete said so, #518.)
         else if (!result?.offline?.length && !result?.cancelled && !kept) {
-          const summary = diskDeleteSummary(result, photos.length);
+          const summary = diskDeletedFiles(result);
           pushToast?.({ title: t(DELETED_TOAST[summary.kind], { count: summary.count, permanent: summary.permanent }), ttl: 4000 });
         }
       }

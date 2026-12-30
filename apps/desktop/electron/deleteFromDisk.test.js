@@ -223,15 +223,16 @@ async function deleting(commands, options) {
 for (const permanent of [false, true]) {
   const how = permanent ? "for good" : "to the Trash";
 
-  test(`nothing of a photo goes ${how} that has a file the question didn't name, one of its files moved, or left the library`, async () => {
-    const commands = sidecar({ jpg: "present", raw: "present", moved: "present", solo: "present" }, { jpg: "raw" });
-    const files = { jpg: ["/p/jpg.jpg"], moved: ["/old/moved.jpg"], solo: ["/p/solo.jpg", "/Users/me/Documents/thesis.pdf"], left: ["/p/left.jpg"] };
-    assert.deepEqual(await deleting(commands, { assetIds: ["jpg", "moved", "left", "unnamed", "solo"], files, permanent }),
-      { gone: ["/p/solo.jpg"], changed: ["jpg", "moved", "left", "unnamed"], offline: [], failed: 0, records: ["solo"] });
+  test(`nothing of a photo goes ${how} that has a file the question didn't name, or not one it named, one of its files moved, or left the library`, async () => {
+    const commands = sidecar({ jpg: "present", raw: "present", moved: "present", more: "present", solo: "present" }, { jpg: "raw" });
+    // `more` was a pair, and is shown as two photos since.
+    const files = { jpg: ["/p/jpg.jpg"], moved: ["/old/moved.jpg"], more: ["/p/more.jpg", "/p/more.dng"], solo: ["/p/solo.jpg"], left: ["/p/left.jpg"] };
+    assert.deepEqual(await deleting(commands, { assetIds: ["jpg", "moved", "more", "left", "unnamed", "solo"], files, permanent }),
+      { gone: ["/p/solo.jpg"], changed: ["jpg", "moved", "more", "left", "unnamed"], offline: [], failed: 0, records: ["solo"] });
   });
 
   test(`a photo that changes while others go ${how} is left alone`, async () => {
-    for (const change of ["is kept after all", "gets a RAW", "is moved", "left the library"]) {
+    for (const change of ["is kept after all", "gets a RAW", "is moved", "is the RAW of another now", "left the library"]) {
       const commands = sidecar({ a: "present", b: "present", c: "present" });
       const { photoFiles } = commands;
       let done = false;
@@ -242,7 +243,7 @@ for (const permanent of [false, true]) {
         if (change === "is kept after all") photos.b.rejected = false;
         if (change === "gets a RAW") photos.b.files = [file, { asset_id: "raw", path: "/p/b.dng", raw: true }];
         if (change === "is moved") photos.b.files = [{ ...file, path: "/elsewhere/b.jpg" }];
-        if (change === "left the library") delete photos.b;
+        if (["is the RAW of another now", "left the library"].includes(change)) delete photos.b;
         return photos;
       };
       const gone = [];

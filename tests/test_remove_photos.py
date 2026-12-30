@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -123,6 +124,44 @@ class RemovePhotosTest(unittest.TestCase):
         self.assertEqual({record["asset_id"] for record in remove_missing(self.db, self.catalog.root, [jpg])["removed"]}, {jpg, raw})
         self.assertEqual(self.there(), set())
 
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "needs a folder that may not be read")
+    def test_a_folder_that_may_not_be_read_loses_nothing(self) -> None:
+        photo, path = self.photo("a.jpg")
+        jpg, *_ = self.pair()
+        self.addCleanup(path.parent.chmod, 0o700)
+        path.parent.chmod(0)
+        checked = verify_assets(self.db, asset_ids=[photo, jpg], patient=True)
+        self.assertEqual((checked["missing"], checked["unchecked"], checked["missing_ids"], checked["unsure_ids"]), (0, 3, [], [photo, jpg]))
+        self.assertEqual(remove_missing(self.db, self.catalog.root, [photo, jpg]), {"removed": [], "kept": [photo, jpg], "unsure": [photo, jpg]})
+        self.assertEqual(len(self.there()), 3)
+
+    def test_the_last_look_has_to_find_it_gone_too(self) -> None:
+        photo, path = self.photo("a.jpg")
+        path.unlink()
+        for state in ("offline", "unknown"):
+            with mock.patch("media_workspace.db.maintenance.probe", return_value={str(path): (state, None)}):
+                self.assertEqual(remove_missing(self.db, self.catalog.root, [photo]), {"removed": [], "kept": [photo], "unsure": [photo]})
+        self.assertEqual(remove_missing(self.db, self.catalog.root, [photo])["kept"], [])
+
+    def test_a_raw_that_was_asked_about_before_its_jpg_came_stays_with_it(self) -> None:
+        for gone in (False, True):
+            with self.subTest(gone=gone):
+                raw, raw_path = self.photo(f"RAW_{gone}.dng")
+                set_asset_flag(self.db, [raw], "reject")
+                agreed = {raw: [str(raw_path)]}
+                self.assertEqual(list(raw_pairs.files_of(self.db, [raw])), [raw])
+                jpg, _ = self.photo(f"RAW_{gone}.jpg")
+                self.assertEqual(raw_pairs.files_of(self.db, [raw]), {})
+                if gone:
+                    raw_path.unlink()
+                    self.assertEqual(remove_missing(self.db, self.catalog.root, [raw]), {"removed": [], "kept": [raw], "unsure": []})
+                self.assertEqual(self.remove([raw], only="rejected", files=agreed), (set(), [raw]))
+                self.assertEqual(self.remove([raw]), (set(), [raw]))
+                raw_pairs.set_mode(self.db, "separate")
+                self.assertEqual(self.remove([raw], only="rejected", files=agreed), ({raw}, []))
+                raw_pairs.set_mode(self.db, "merge")
+                self.assertIn(jpg, self.there())
+
     def test_a_photo_that_is_found_while_it_is_looked_for_stays(self) -> None:
         for found in ("by an import", "by hand", "in its place"):
             for remove in (False, True):
@@ -164,7 +203,7 @@ class RemovePhotosTest(unittest.TestCase):
         jpg, jpg_path, raw, raw_path = self.pair()
         files = [{"asset_id": jpg, "path": str(jpg_path), "raw": False}, {"asset_id": raw, "path": str(raw_path), "raw": True}]
         self.assertEqual(run("photo-files", "--asset-id", jpg, "--asset-id", "gone"), {jpg: {"files": files, "rejected": False}})
-        self.assertEqual(run("delete-image-assets", "--asset-id", jpg, "--only-rejected"), {"removed": [], "kept": [jpg]})
+        self.assertEqual(run("delete-image-assets", "--asset-id", jpg, "--only-rejected"), {"removed": [], "kept": [jpg], "unsure": []})
         self.assertEqual(run("remove-missing-assets", "--asset-id", jpg), {"removed": [], "kept": [jpg], "unsure": []})
         run("set-asset-flag", "--asset-id", jpg, "--flag", "reject")
         self.assertTrue(run("photo-files", "--asset-id", jpg)[jpg]["rejected"])

@@ -102,6 +102,16 @@ class ProbeTest(unittest.TestCase):
         with mock.patch.object(source_presence.os, "stat", stat):
             self.assertEqual(probe([path])[path], ("offline", None))
 
+    def test_a_file_that_may_not_be_looked_for_is_not_missing(self) -> None:
+        """A folder whose rights changed: its photos were called missing, and could be removed as such."""
+        path = str(self.root / "kept.jpg")
+        for code, state in ((errno.EACCES, "unknown"), (errno.EPERM, "unknown"), (errno.EINVAL, "unknown"), (errno.ENOENT, "missing"), (errno.ENOTDIR, "missing")):
+            for there in (None, True):  # on the system disk, and on a volume that is there
+                error = OSError(code, os.strerror(code), path)
+                with self.subTest(code, there=there), mock.patch.object(source_presence, "volume_root", return_value=there and str(self.root)), \
+                        mock.patch.object(source_presence.os, "stat", side_effect=error), mock.patch.object(source_presence.os.path, "isdir", return_value=True):
+                    self.assertEqual(probe([path])[path], (state, None))
+
     def test_no_answer_in_time_is_unknown_and_the_volume_rests(self) -> None:
         blocked = f"{ABSENT_VOLUME}/blocked.jpg"
         other = f"{ABSENT_VOLUME}/other.jpg"

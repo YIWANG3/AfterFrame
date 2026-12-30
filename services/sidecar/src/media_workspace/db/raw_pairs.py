@@ -327,7 +327,10 @@ def hidden_raw_ids(connection: sqlite3.Connection, asset_ids: list[str]) -> set[
 
 def files_of(connection: sqlite3.Connection, asset_ids: list[str]) -> dict[str, list[dict]]:
     """The files of each of these photos that is in the catalog, as the user
-    sees it: its own and, of a merged pair, the RAW's."""
+    sees it: its own and, of a merged pair, the RAW's. The RAW by itself is no
+    photo then, though it may have been one when somebody was asked about it."""
+    hidden = hidden_raw_ids(connection, asset_ids)
+    asset_ids = [asset_id for asset_id in asset_ids if asset_id not in hidden]
     raws = merged_raws(connection, asset_ids)
     ids = expand_ids(connection, asset_ids)
     paths: dict[str, str] = {}

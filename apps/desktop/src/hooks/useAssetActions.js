@@ -10,6 +10,7 @@ import api from "../api";
 import { confirm } from "../components/confirm";
 import { fileName } from "../utils/format";
 import { madeInCatalog } from "../utils/madeInCatalog";
+import { filesOfPhotos } from "./assetMutationLogic";
 
 // Missing thumbnails made in one background pass: a short wait for the first
 // of them to show, and few enough processes for a long list.
@@ -70,11 +71,12 @@ export default function useAssetActions({ workspaceRef, itemById, pushToast }) {
     const photos = photosOf(ids);
     if (!photos.length) return;
     const list = photos.map((photo) => photo.asset_id);
+    const { files, raw } = filesOfPhotos(photos);
     const catalogPath = workspaceRef.current.info?.catalogPath;
     const ok = await confirm({
       title: t("diskDeleteTitle"),
-      message: t("diskDeleteMsg", { count: list.length }),
-      detail: await withVersions(t("diskDeleteDetail"), list),
+      message: t("diskDeleteMsg", { count: files }),
+      detail: await withVersions(raw ? t("diskDeleteDetailRaw", { raw: t("pairedRawFiles", { count: raw }) }) : t("diskDeleteDetail"), list),
       confirmLabel: t("diskDeleteConfirm"),
       cancelLabel: t("cancel"),
       danger: true,

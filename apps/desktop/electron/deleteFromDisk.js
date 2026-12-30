@@ -182,7 +182,8 @@ async function deleteFromDisk({
   // `now`: what the library says of the photo. (Of a pair that comes back for
   // the permanent delete, one file may have gone to the Trash already.)
   const isAsAgreed = (id, own, now) => now?.files.length === own.length
-    && own.every(({ file, state }) => now.files.some((one) => one.path === file) && ((permanent && state === "missing") || files?.[id]?.includes(file)))
+    && files?.[id]?.every((agreed) => own.some(({ file }) => file === agreed))
+    && own.every(({ file, state }) => now.files.some((one) => one.path === file) && ((permanent && state === "missing") || files[id].includes(file)))
     && (only !== "rejected" || now.rejected);
 
   const offline = []; // Includes files we could not check, as with an unknown source state.

@@ -26,7 +26,7 @@ import { invalidateTags } from "../components/annotation/tagStore";
 import { GOES_BY } from "./workspaceLogic";
 import {
   FLAG_VALUES, descriptionFields, descriptionPatch, flagFields, flagPatch, normalizeDescription,
-  deletedFromDisk, patchList, patchRecord, permanentDeletePlan, ratingFields, ratingPatch, rollbackPatch, snapshotFields, uniqueIds,
+  deletedFromDisk, filesOfPhoto, patchList, patchRecord, permanentDeletePlan, ratingFields, ratingPatch, rollbackPatch, snapshotFields, uniqueIds,
 } from "./assetMutationLogic";
 
 export default function useAssetMutations(bridgeRef) {
@@ -227,7 +227,7 @@ export default function useAssetMutations(bridgeRef) {
   // looks again as it removes them, and a photo that is another now is kept.
   const agreedOn = (photos, { catalogPath, only }) => ({
     assetIds: uniqueIds(photos.map((photo) => photo.asset_id)),
-    files: Object.fromEntries(photos.map((photo) => [photo.asset_id, [photo.image_path, photo.pair_raw_path].filter(Boolean)])),
+    files: Object.fromEntries(photos.map((photo) => [photo.asset_id, filesOfPhoto(photo)])),
     catalogPath, only,
   });
 
@@ -298,7 +298,7 @@ export default function useAssetMutations(bridgeRef) {
       title: t("diskDeletePermanentTitle"),
       message: t("diskDeletePermanentMsg", { count: plan.photos }),
       detail: plan.raw
-        ? t("diskDeletePermanentDetailRaw", { count: plan.files, raw: t("diskDeletePermanentRawFiles", { count: plan.raw }) })
+        ? t("diskDeletePermanentDetailRaw", { count: plan.files, raw: t("pairedRawFiles", { count: plan.raw }) })
         : t("diskDeletePermanentDetail", { count: plan.files }),
       confirmLabel: t("diskDeletePermanentConfirm"),
       cancelLabel: t("cancel"),

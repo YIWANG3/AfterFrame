@@ -65,7 +65,7 @@ import DiscoverView, { prefetchDiscover } from "./components/DiscoverView";
 import FilterBar from "./components/FilterBar";
 import FilterGroupsDialog from "./components/FilterGroupsDialog";
 import { activeFilterCount, filtersWith, refinementCount } from "./hooks/workspaceLogic";
-import { diskDeleteSummary } from "./hooks/assetMutationLogic";
+import { diskDeletedFiles, filesOfPhotos } from "./hooks/assetMutationLogic";
 import MapDrawer from "./components/map/MapDrawer";
 import MapResizeHandle from "./components/map/MapResizeHandle";
 // The feature modules' library views (features/<id>/manifest.mjs
@@ -122,7 +122,7 @@ const COMPACT_THUMB_SIZE = 132;
 // opens a window for each.
 const REVEAL_CONFIRM_FOLDERS = 10;
 // What a Delete from Disk of a collection's photos says it did
-// (diskDeleteSummary): to the Trash, deleted for good, or both.
+// (diskDeletedFiles): to the Trash, deleted for good, or both.
 const DELETED_FOLDER_TOAST = { trash: "folders.deletedToTrash", permanent: "folders.deletedPermanently", mixed: "folders.deletedMixed" };
 
 function hasSelfDragMarkers() {
@@ -1448,6 +1448,7 @@ export default function App() {
     const under = new Set(roots.flatMap((c) => descendantIds(all, c.collection_id))).size;
     const contents = (await Promise.resolve(api.collectionContents(rootIds)).catch(() => null)) || { total: 0, shared: 0, photos: [] };
     const own = contents.photos || [];
+    const { files, raw } = filesOfPhotos(own);
     const many = roots.length > 1;
     const catalogPath = workspace.info?.catalogPath;
     const title = many ? tNav("folders.deleteConfirmTitleMany", { count: roots.length }) : tNav("folders.deleteConfirmTitleOne", { name: roots[0].name });
@@ -1460,11 +1461,12 @@ export default function App() {
         detail: [
           contents.shared > 0 ? tNav("folders.deleteShared", { count: contents.shared }) : null,
           under > 0 ? tNav("folders.deleteSubfolders", { count: under }) : null,
+          raw > 0 && api.can("fileSystem") ? t("trashIncludesRaw", { raw: t("pairedRawFiles", { count: raw }) }) : null,
         ].filter(Boolean).join(" ") || undefined,
         choices: [
           { id: "folder", label: tNav(many ? "folders.deleteOnlyFolders" : "folders.deleteOnlyFolder") },
           { id: "library", label: tNav("folders.deleteFromLibrary", { count: own.length }) },
-          ...(api.can("fileSystem") ? [{ id: "trash", label: tNav("folders.deleteToTrash", { count: own.length }), danger: true }] : []),
+          ...(api.can("fileSystem") ? [{ id: "trash", label: tNav("folders.deleteToTrash", { count: files }), danger: true }] : []),
         ],
         cancelLabel,
         danger: true,
@@ -1481,8 +1483,6 @@ export default function App() {
       if (!approved) return false;
     }
     try {
-      let failed = 0;
-      let permanentFailed = 0;
       let summary = null;
       if (choice === "library") {
         // Photos that changed while the question was open stay, and the folder with them.
@@ -1491,20 +1491,16 @@ export default function App() {
       }
       if (choice === "trash") {
         const result = await workspaceRef.current.deleteImageAssetsFromDisk(own, { catalogPath });
-        failed = result?.failed?.length || 0;
-        permanentFailed = result?.permanentFailed || 0;
-        summary = diskDeleteSummary(result, own.length);
-        // Photos on an offline drive, a cancelled permanent-delete, or ones
-        // that changed while the question was open stayed: keep the folder
-        // that holds them too.
-        if (result?.offline?.length || result?.cancelled || result?.changed?.length) {
-          if (failed) pushToast({ title: t(permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: failed }), tone: "error", ttl: 5000 });
-          return false;
-        }
+        const failed = result?.failed?.length || 0;
+        if (failed) pushToast({ title: t(result.permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: failed }), tone: "error", ttl: 5000 });
+        // Photos whose files couldn't be deleted, on an offline drive, of a
+        // cancelled permanent-delete, or that changed while the question was
+        // open stayed: keep the folder that holds them too.
+        if (failed || result?.offline?.length || result?.cancelled || result?.changed?.length) return false;
+        summary = diskDeletedFiles(result);
       }
       for (const id of rootIds) await workspaceRef.current.deleteCollection(id);
-      if (failed) pushToast({ title: t(permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: failed }), tone: "error", ttl: 5000 });
-      else if (choice === "library") pushToast({ title: tNav("folders.deletedFromLibrary", { count: own.length }), ttl: 4000 });
+      if (choice === "library") pushToast({ title: tNav("folders.deletedFromLibrary", { count: own.length }), ttl: 4000 });
       else if (choice === "trash") pushToast({ title: tNav(DELETED_FOLDER_TOAST[summary.kind], { count: summary.count, permanent: summary.permanent }), ttl: 4000 });
       return true;
     } catch (error) {

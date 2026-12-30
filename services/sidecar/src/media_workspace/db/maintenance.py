@@ -14,7 +14,7 @@ from .assets import name_after_path
 from .browse import count_summary_views
 from .edit_recipes import keep_recipes_of
 from .locations import delete_asset_location
-from .raw_pairs import files_of
+from .raw_pairs import files_of, hidden_raw_ids
 from .resource_sets import get_resource_set_for_asset
 
 
@@ -703,15 +703,19 @@ def remove_photos(
     if they still are what was to be taken out: `only` "rejected" ones, or
     "missing" ones, none of whose files is there; and of `files`, those and no
     others. Somebody was asked, and until they answered a photo may have been
-    kept after all, found again, or paired with its RAW. So it is looked at
-    here, in the transaction that removes it.
+    kept after all, found again, or paired with its RAW, or be the RAW, now
+    merged into the JPG that came after it. So it is looked at here, in the
+    transaction that removes it.
 
-    Returns `removed`, a record each (delete_image_asset_from_catalog), and
-    `kept`, the photos that stay. One that left meanwhile is in neither."""
+    Returns `removed`, a record each (delete_image_asset_from_catalog),
+    `kept`, the photos that stay, and `unsure`, the ones of those that would
+    go as missing, but there is no telling. One that left meanwhile is in none."""
     if not connection.in_transaction:
         connection.execute("BEGIN IMMEDIATE")
     photos = files_of(connection, asset_ids)
     states = probe([file["path"] for own in photos.values() for file in own]) if only == "missing" else {}
+
+    unsure: list[str] = []
 
     def is_meant(asset_id: str) -> bool:
         paths = [file["path"] for file in photos[asset_id]]
@@ -719,14 +723,19 @@ def remove_photos(
             return False
         if only == "rejected":
             return connection.execute("SELECT app_flag FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()[0] == -1
-        return all(states[path][0] != "present" for path in paths) if only else True
+        found = {states[path][0] for path in paths} if only else set()
+        if found - {"missing"} and "present" not in found:
+            unsure.append(asset_id)
+        return not found - {"missing"}
 
     meant = [asset_id for asset_id in photos if is_meant(asset_id)]
     # The RAW of one of them may be among them too.
     records = dict.fromkeys(file["asset_id"] for asset_id in meant for file in photos[asset_id])
     removed = [delete_image_asset_from_catalog(connection, catalog_root, record, commit=False) for record in records]
     connection.commit()
-    return {"removed": removed, "kept": [asset_id for asset_id in photos if asset_id not in records]}
+    there = {*photos, *hidden_raw_ids(connection, asset_ids)}
+    kept = [asset_id for asset_id in dict.fromkeys(asset_ids) if asset_id in there and asset_id not in records]
+    return {"removed": removed, "kept": kept, "unsure": unsure}
 
 
 # Photos at a time: how long a file that comes back can go unnoticed.
@@ -736,19 +745,20 @@ _REMOVED_AT_A_TIME = 200
 def remove_missing(connection: sqlite3.Connection, catalog_root: Path, asset_ids: list[str]) -> dict[str, list]:
     """Take those of these photos out of the catalog that have no file any
     more, each looked for just before, waiting for a slow share. Returns what
-    remove_photos does, with `unsure`: the ones among `kept` that there is no
-    telling of (verify_assets)."""
+    remove_photos does."""
     done: dict[str, list] = {"removed": [], "kept": [], "unsure": []}
     ids = list(dict.fromkeys(asset_ids))
     for start in range(0, len(ids), _REMOVED_AT_A_TIME):
-        photos = files_of(connection, ids[start:start + _REMOVED_AT_A_TIME])
+        batch = ids[start:start + _REMOVED_AT_A_TIME]
+        photos = files_of(connection, batch)
+        there = {*photos, *hidden_raw_ids(connection, batch)}
         paths = {asset_id: [file["path"] for file in files] for asset_id, files in photos.items()}
         checked = verify_assets(connection, asset_ids=list(photos), catalog_root=catalog_root, patient=True)
         answer = remove_photos(connection, catalog_root, checked["missing_ids"], only="missing", files=paths)
         removed = {str(record["asset_id"]) for record in answer["removed"]}
         done["removed"] += answer["removed"]
-        done["kept"] += [asset_id for asset_id in photos if asset_id not in removed]
-        done["unsure"] += checked["unsure_ids"]
+        done["kept"] += [asset_id for asset_id in batch if asset_id in there and asset_id not in removed]
+        done["unsure"] += [*checked["unsure_ids"], *answer["unsure"]]
     return done
 
 

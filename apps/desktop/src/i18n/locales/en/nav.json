@@ -87,8 +87,8 @@
     "removeFailed": "Couldn't remove",
     "allBack_one": "Its file is on disk: nothing to remove",
     "allBack_other": "Their files are on disk: nothing to remove",
-    "unsure_one": "{{count}} photo left alone: its drive isn’t connected or didn’t answer",
-    "unsure_other": "{{count}} photos left alone: their drive isn’t connected or didn’t answer"
+    "unsure_one": "{{count}} photo left alone: its drive isn’t connected, or its folder can’t be read",
+    "unsure_other": "{{count}} photos left alone: their drive isn’t connected, or their folder can’t be read"
   },
   "toolbar": {
     "addMenu": "Import and library actions",

@@ -74,7 +74,7 @@
     "failed": "重新连接失败",
     "removeFailed": "移除失败",
     "allBack_other": "原文件在磁盘上，没有要移除的照片",
-    "unsure_other": "{{count}} 张保留：所在的磁盘没有连接，或者没有响应"
+    "unsure_other": "{{count}} 张保留：所在的磁盘没有连接，或者文件夹读不了"
   },
   "toolbar": {
     "addMenu": "导入与图库操作",

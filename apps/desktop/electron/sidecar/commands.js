@@ -814,7 +814,8 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
     // Photos out of the catalog, a merged RAW with its JPG. With
     // `onlyRejected`, and with `files` ({ assetId: [path, …] }), one that
     // isn't rejected any more, or has other files, is kept; that is looked at
-    // as it is removed. → { removed: [a record each], kept: [assetId, …] }.
+    // as it is removed. → { removed: [a record each], kept: [assetId, …],
+    // unsure: [assetId, …] }, the last for removeMissing.
     deleteImageAssets(assetIds, { onlyRejected = false, files = null } = {}) {
       const argv = ["delete-image-assets"];
       for (const id of assetIds) argv.push("--asset-id", String(id));
@@ -824,7 +825,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
     },
 
     // Of these photos, the ones that have no file any more, looked for now.
-    // → the same, and `unsure`: the ones of `kept` there is no telling of.
+    // → the same; `unsure`: the ones of `kept` there is no telling of.
     removeMissing(assetIds) {
       return callJson(["remove-missing-assets", ...assetIds.flatMap((id) => ["--asset-id", String(id)])]);
     },

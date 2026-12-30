@@ -170,6 +170,9 @@ test("a photo with a paired RAW: the confirmation counts both files and names th
   await expect(selected()).toHaveCount(1);
   await w().keyboard.press("Shift+Backspace");
   await expect(trashDialog()).toBeVisible();
+  // The first question counts them too: one photo on screen, two files.
+  await expect(w().getByText("Move these 2 files to the Trash and remove them from the catalog?")).toBeVisible();
+  await expect(w().getByText("The original files, including 1 paired RAW file, are moved to the Trash (recoverable from there).")).toBeVisible();
   await button("Move to Trash").click();
 
   await expect(permanentDialog()).toBeVisible({ timeout: 10_000 });

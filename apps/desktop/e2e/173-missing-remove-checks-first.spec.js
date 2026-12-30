@@ -140,4 +140,27 @@ test.describe("the Missing view's Remove", () => {
     await expect(w().getByText("Its file is on disk: nothing to remove")).toBeVisible({ timeout: 15_000 });
     expect(await rowById(ids.pair)).toMatchObject({ pair_raw_path: raw });
   });
+
+  // A folder whose rights changed (a share, say): its photos can't be looked
+  // for, which is not the same as gone.
+  test("photos in a folder that may not be read are left alone", async () => {
+    test.skip(process.platform === "win32", "takes a folder's rights away with chmod");
+    fs.renameSync(files.b, `${files.b}.away`);
+    for (const pressed of ["false", "true"]) {
+      await missingChip().click();
+      await expect(missingChip()).toHaveAttribute("aria-pressed", pressed);
+    }
+    await expect(cardById(ids.b)).toBeVisible({ timeout: 15_000 });
+    await expect(checking()).toHaveCount(0, { timeout: 15_000 });
+    fs.renameSync(`${files.b}.away`, files.b);
+    fs.chmodSync(shoot, 0);
+    try {
+      await bar().getByRole("button", { name: "Remove All from Library…" }).click();
+      await expect(w().getByText(/left alone: (its|their) drive isn’t connected, or (its|their) folder can’t be read/)).toBeVisible({ timeout: 15_000 });
+      await expect(w().getByRole("button", { name: "Remove", exact: true })).toHaveCount(0);
+      expect(await rowById(ids.b)).not.toBeNull();
+    } finally {
+      fs.chmodSync(shoot, 0o755);
+    }
+  });
 });
