@@ -11,7 +11,7 @@ import { mockupRotation } from "../render/mockupLayout";
 import { keyOfElement } from "./useInstanceEdits";
 
 /**
- * How the photo lies on the artboard (frame/ArtboardSection.jsx): the artboard's panel, and a
+ * How the photo lies on the artboard (components/frame/ArtboardSection.jsx): the artboard's panel, and a
  * part of the frame's.
  * @param {object} options
  *   doc, layout; commands: useBoardCommands'

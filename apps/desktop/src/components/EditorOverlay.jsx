@@ -767,12 +767,12 @@ export default function EditorOverlay({
   // The size it is saved at as it is saved (renderPlan.savedScaleOf), of the picture of the
   // photo the save draws: one asked as large as the photo's own size, or larger, is that size.
   const savedScale = savedScaleOf(edit.doc, editLayout, s1);
-  // Of the parts of an edit (useEditDocument's partsNow) on a photo of this size: what is
-  // rendered, or the one there is or as it was opened, on the picture there is by then.
-  const savedAt = (size, parts) => savedOf(parts, {
-    s1: size, contextOf, versionOf: lutTool.versionOf, isAgain: !!recipe, depthField, rendition: recipe && originalPicture.rendition,
+  // Of the parts of an edit (useEditDocument's partsNow) saved at this size: what is rendered,
+  // or the one there is or as it was opened, of the picture there is by then.
+  const savedAt = (exportScale, parts) => savedOf(parts, {
+    exportScale, contextOf, versionOf: lutTool.versionOf, isAgain: !!recipe, depthField, rendition: recipe && originalPicture.rendition,
   });
-  const savedNow = (parts) => savedAt(sizeOfSource(sourceImageRef.current), parts);
+  const savedNow = (parts) => savedAt(savedScaleOf(parts.doc, parts.layout, sizeOfSource(sourceImageRef.current)), parts);
   const reopened = useReopenedEdit({
     recipe, original, doc: edit.doc, partsNow, depth, rendition, luts: lutTool, envRef: layoutEnvRef,
     settle: (options) => layoutSettleRef.current(options), // what the edit is drawn with (useLayoutEnv, below)
@@ -792,7 +792,7 @@ export default function EditorOverlay({
     },
     keptBack: reopened.keptBack,
     source, originPath, original,
-    shownEdit: savedAt(s1, { doc: edit.doc, layout: editLayout, offBoard, depthFeather }),
+    shownEdit: savedAt(savedScale, { doc: edit.doc, layout: editLayout, offBoard, depthFeather }),
     exportNative: isNativeScale(savedScale),
     buildSave,
     savedEdit: () => savedNow(partsNow()),
@@ -1368,6 +1368,7 @@ export default function EditorOverlay({
         />
 
         <RightCard
+          t={t}
           panel={panel}
           page={page}
           cardRef={panelRef}

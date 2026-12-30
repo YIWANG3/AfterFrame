@@ -6,7 +6,6 @@ import { holdBlobs } from "../doc/blobStore";
 import { boardOf } from "../doc/commands";
 import { ORIGINAL, isOnOriginal, sourceIdOf } from "../doc/photoSources";
 import { layerDrawer } from "../render/drawLayers";
-import { savedScaleOf } from "../render/renderPlan";
 import { savedEdit, savedGroups } from "../render/saveArgs";
 
 /**
@@ -56,16 +55,17 @@ export function saveInputOf({ doc, layout, blobs, photo, drawnWith }) {
  * What of an edit goes into the file.
  * @param {object} parts  { doc, layout, offBoard, depthFeather }, useEditDocument's partsNow's
  * @param {object} options
- *   s1: the photo's own size; contextOf: useEditDocument's; versionOf: the LUT tool's
+ *   exportScale: the size it is saved at (renderPlan.savedScaleOf); contextOf:
+ *     useEditDocument's; versionOf: the LUT tool's
  *   isAgain: the edit is made again from its original
  *   depthField: useSceneDepth's; rendition: of the photo itself, in an edit that is made again
  *     from it, which rendition; else null
  */
-export function savedOf({ doc, ...parts }, { s1, contextOf, versionOf, isAgain, depthField, rendition }) {
+export function savedOf({ doc, ...parts }, { exportScale, contextOf, versionOf, isAgain, depthField, rendition }) {
   return {
     ...savedEdit({
       ...contextOf(doc), ...parts, doc, groups: savedGroups(doc, { offBoard: parts.offBoard, isAgain }),
-      exportScale: savedScaleOf(doc, parts.layout, s1), versionOf,
+      exportScale, versionOf,
     }),
     // Which picture of the photo the file is of.
     depthField, rendition: isOnOriginal(doc) ? rendition : sourceIdOf(doc),
