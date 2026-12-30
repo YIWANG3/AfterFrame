@@ -8,8 +8,10 @@
 // and a file put back since is still among them until the next check. So
 // Remove checks the photos it is about to remove first and leaves out the
 // ones that are back (useWorkspace.stillMissing): what it counts and removes
-// is what is missing now. Relink needs no such check: the sidecar looks at
-// each original's own place first, and one that is back is only marked so.
+// is what is missing now. The question can stay open while a drive is plugged
+// in, so they are checked once more when it is answered. Relink needs no such
+// check: the sidecar looks at each original's own place first, and one that is
+// back is only marked so.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -42,11 +44,13 @@ export default function useMissingFiles({ workspaceRef, pushToast }) {
   const remove = (ids) => run(t("missingView.removeFailed"), async () => {
     const targets = await targetsOf(ids);
     if (!targets.length) return;
-    const list = await workspaceRef.current.stillMissing(targets);
-    if (!list.length) {
-      pushToast?.({ title: t("missingView.allBack", { count: targets.length }), ttl: 5000 });
-      return;
-    }
+    const missingOf = async (some) => {
+      const missing = await workspaceRef.current.stillMissing(some);
+      if (!missing.length) pushToast?.({ title: t("missingView.allBack", { count: some.length }), ttl: 5000 });
+      return missing;
+    };
+    const list = await missingOf(targets);
+    if (!list.length) return;
     const ok = await confirm({
       title: t("missingView.removeTitle"),
       message: t("missingView.removeMsg", { count: list.length }),
@@ -56,8 +60,10 @@ export default function useMissingFiles({ workspaceRef, pushToast }) {
       danger: true,
     });
     if (!ok) return;
-    await workspaceRef.current.deleteImageAssets(list);
-    pushToast?.({ title: t("missingView.removed", { count: list.length }), ttl: 4000 });
+    const gone = await missingOf(list);
+    if (!gone.length) return;
+    await workspaceRef.current.deleteImageAssets(gone);
+    pushToast?.({ title: t("missingView.removed", { count: gone.length }), ttl: 4000 });
   });
 
   const relink = (ids) => run(t("missingView.failed"), async () => {

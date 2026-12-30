@@ -5,7 +5,8 @@
 // photos whose files were back, and confirming dropped their records,
 // ratings, tags and collection places for good. Now it checks the photos it
 // is about to remove first: one whose file is back leaves the view and is
-// left out, and when all of them are back there is nothing to confirm.
+// left out, and when all of them are back there is nothing to confirm. It
+// checks once more when it is answered: a drive may be back by then.
 // (While the view's own check runs, the bar's actions wait: 158.)
 
 const { test, expect } = require("@playwright/test");
@@ -97,5 +98,22 @@ test.describe("the Missing view's Remove", () => {
     const b = await rowById(ids.b);
     expect(b).not.toBeNull();
     expect(b.exists_on_disk).toBe(true);
+  });
+
+  test("a file that comes back while it asks is kept", async () => {
+    fs.renameSync(files.b, `${files.b}.away`);
+    await missingChip().click();
+    await expect(missingChip()).toHaveAttribute("aria-pressed", "false");
+    await missingChip().click();
+    await expectShowing(["b"]);
+    await expect(checking()).toHaveCount(0, { timeout: 15_000 });
+    await expect(w().getByText("Its file is back on disk: nothing to remove")).toHaveCount(0, { timeout: 15_000 });
+
+    await bar().getByRole("button", { name: "Remove All from Library…" }).click();
+    await expect(w().getByText("Remove this missing photo from the library?")).toBeVisible({ timeout: 15_000 });
+    fs.renameSync(`${files.b}.away`, files.b);
+    await w().getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(w().getByText("Its file is back on disk: nothing to remove")).toBeVisible({ timeout: 15_000 });
+    expect(await rowById(ids.b)).toMatchObject({ exists_on_disk: true });
   });
 });
