@@ -8,7 +8,7 @@ Nothing here opens, commits or rolls back a transaction: that is the caller's.""
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 # ── the catalogs ────────────────────────────────────────────────────────────
@@ -19,7 +19,7 @@ def source_at(connection: sqlite3.Connection, path: str) -> sqlite3.Row | None:
 
 def path_of_identity(connection: sqlite3.Connection, kind: str, identity: str) -> str | None:
     row = connection.execute("SELECT path FROM catalog_sources WHERE kind=? AND identity=?", (kind, identity)).fetchone()
-    return None if row is None else str(row[0])
+    return None if row is None else row[0]
 
 
 def is_known_signature(connection: sqlite3.Connection, kind: str, signature: str) -> bool:
@@ -28,9 +28,10 @@ def is_known_signature(connection: sqlite3.Connection, kind: str, signature: str
     ).fetchone() is not None
 
 
-def revision_at(connection: sqlite3.Connection, path: str) -> str | None:
+def revision_at(connection: sqlite3.Connection, path: str) -> str:
+    """Changes with every sync of the catalog; empty before the first."""
     row = connection.execute("SELECT revision FROM catalog_sources WHERE path=?", (path,)).fetchone()
-    return None if row is None else str(row[0])
+    return "" if row is None else row[0]
 
 
 def linked_sources(connection: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -41,7 +42,7 @@ def linked_sources(connection: sqlite3.Connection) -> list[dict[str, Any]]:
 
 def linked_source_path(connection: sqlite3.Connection, source_id: str) -> str | None:
     row = connection.execute("SELECT path FROM catalog_sources WHERE source_id=? AND linked=1", (source_id,)).fetchone()
-    return None if row is None else str(row[0])
+    return None if row is None else row[0]
 
 
 def unlink_source(connection: sqlite3.Connection, source_id: str, revision: str) -> None:
@@ -68,11 +69,12 @@ def save_source(
     )
 
 
-def source_items(connection: sqlite3.Connection, source_id: str) -> list[sqlite3.Row]:
-    """Each photo of the catalog as it was last taken in: file_key, data_json."""
+def source_items(connection: sqlite3.Connection, source_id: str) -> Iterator[sqlite3.Row]:
+    """Each photo of the catalog as it was last taken in: file_key, data_json.
+    Read one at a time, a catalog can have a hundred thousand."""
     return connection.execute(
         "SELECT file_key, data_json FROM catalog_source_items WHERE source_id=?", (source_id,)
-    ).fetchall()
+    )
 
 
 def save_source_items(connection: sqlite3.Connection, source_id: str, items: Iterable[tuple[str, str, str]]) -> None:

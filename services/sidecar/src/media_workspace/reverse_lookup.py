@@ -1157,7 +1157,7 @@ def index_clip_file(connection, path: Path, kind: str, commit: bool = True) -> M
     previous_signature = _previous_asset_signature(connection, resolved)
     existing = asset_id_at(connection, str(resolved))
     preexisting = existing is not None
-    asset_id = existing if existing is not None else stable_asset_id(kind, fingerprint, str(resolved))
+    asset_id = str(existing) if existing is not None else stable_asset_id(kind, fingerprint, str(resolved))
     metadata = probe_audio(resolved) if kind == "audio" else probe_video(resolved) or {}
     # Lightroom can't write stars into a clip, so a rated video has a sidecar.
     sidecar = sidecar_path(resolved) if kind == "video" else None

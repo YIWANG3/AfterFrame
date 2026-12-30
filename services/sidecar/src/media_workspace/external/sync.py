@@ -141,7 +141,7 @@ def _apply(db: sqlite3.Connection, catalog: CatalogPaths, data: Snapshot, source
     sid = source["source_id"]
     with db:
         db.execute("BEGIN IMMEDIATE")
-        if (catalog_sources.revision_at(db, str(data.path)) or "") != source["revision"]:
+        if catalog_sources.revision_at(db, str(data.path)) != source["revision"]:
             raise SourceError("changed")
         confirmed = []
         indexed: set[str] = set()

@@ -17,7 +17,7 @@ assets.asset_id, assets.file_size, assets.modified_time, assets.exists_on_disk,
 
 def asset_id_at(connection: sqlite3.Connection, path: str) -> str | None:
     row = connection.execute("SELECT asset_id FROM asset_files WHERE path = ?", (path,)).fetchone()
-    return None if row is None else str(row[0])
+    return None if row is None else row[0]
 
 
 def asset_exists(connection: sqlite3.Connection, asset_id: str) -> bool:
@@ -26,7 +26,7 @@ def asset_exists(connection: sqlite3.Connection, asset_id: str) -> bool:
 
 def canonical_path_of(connection: sqlite3.Connection, asset_id: str) -> str | None:
     row = connection.execute("SELECT canonical_path FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()
-    return None if row is None else str(row[0])
+    return None if row is None else row[0]
 
 
 def signature_at(connection: sqlite3.Connection, path: str) -> sqlite3.Row | None:
