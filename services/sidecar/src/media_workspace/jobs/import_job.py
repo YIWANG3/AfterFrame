@@ -1,8 +1,11 @@
 """The import job: index the RAW sources, index the photos and match them, make
-their previews."""
+their previews. run_import_job runs the phases planned for what was asked;
+_ImportRun is one import under way, with a method for each phase."""
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +20,7 @@ from ..db import (
 )
 from ..disk_space import JobSpace
 from ..preview_service import PreviewService
+from ..progress import ProgressCallback
 from ..reverse_lookup import ImportSources, ImportSourceUnavailable, resolve_image_batch
 from ..scanner import scan_raw_directory
 from ..source_presence import folder_is_gone
@@ -96,6 +100,355 @@ def _scan_fraction(update: dict[str, int | str]) -> float:
     return max(0.0, min(0.99, float(processed) / float(discovered)))
 
 
+@dataclass
+class _ImportRun:
+    """One import under way: what was asked for, the phases planned for it, the
+    phase it is at, and what the phases have found so far."""
+
+    connection: Any
+    catalog_path: Path
+    job_id: str
+    raw_dirs: list[Path]
+    image_dirs: list[Path]  # as asked; once they are indexed, those that finished
+    generate_hd: bool
+    analyze_colors: bool
+    respect_tombstones: bool
+    persist_roots: bool
+    rescan: str | None
+    phases: list[dict[str, Any]]
+    payload: dict[str, Any]
+    space: JobSpace = field(init=False)
+    phase_cursor: int = 0
+    phase_results: list[dict[str, Any]] = field(default_factory=list)
+    raw_sources: ImportSources = field(default_factory=ImportSources)
+    image_sources: ImportSources = field(default_factory=ImportSources)
+    changed_paths: list[Path] = field(default_factory=list)
+    batched_thumbnails: bool = False
+    # What the import's batches made, for the thumbnail phase's totals.
+    batch_preview_results: list[dict[str, Any]] = field(default_factory=list)
+    tracking_inserts: bool = False
+
+    def at(self, *keys: str) -> bool:
+        return self.phase_cursor < len(self.phases) and self.phase["key"] in keys
+
+    @property
+    def phase(self) -> dict[str, Any]:
+        return self.phases[self.phase_cursor]
+
+    def summary(self) -> dict[str, Any]:
+        result: dict[str, Any] = {"phase_results": self.phase_results, "current_phase": None}
+        failed = self.raw_sources.failed + self.image_sources.failed
+        if failed:
+            result["failed_sources"] = list(dict.fromkeys(str(p) for p in failed))
+        return result
+
+    def progress_when_stopped(self) -> float:
+        return max(0.0, len(self.phase_results) / len(self.phases))
+
+    def track_inserts(self) -> None:
+        """A second writer can create photos under the same root in the same
+        second. For automatic sends, record only inserts on this connection.
+        The temporary trigger leaves the catalog schema untouched. An
+        interrupted job without a final ID list is never eligible to send."""
+        self.connection.execute("CREATE TEMP TABLE annotation_import_ids (asset_id TEXT PRIMARY KEY)")
+        self.connection.execute("""
+            CREATE TEMP TRIGGER annotation_imported AFTER INSERT ON main.assets BEGIN
+                INSERT OR IGNORE INTO annotation_import_ids VALUES (new.asset_id);
+            END
+        """)
+        self.tracking_inserts = True
+
+    def stop_tracking_inserts(self) -> None:
+        self.connection.execute("DROP TRIGGER IF EXISTS temp.annotation_imported")
+        self.connection.execute("DROP TABLE IF EXISTS temp.annotation_import_ids")
+
+    def final_payload(self) -> dict[str, Any]:
+        if not self.tracking_inserts:
+            return self.payload
+        ids = [row[0] for row in self.connection.execute("SELECT asset_id FROM temp.annotation_import_ids")]
+        return {**self.payload, "annotation_ids": ids}
+
+    def _phase_payload(self) -> dict[str, Any]:
+        return {
+            **self.payload,
+            "phase": self.phase["key"],
+            "phase_label": self.phase["label"],
+            "phase_index": self.phase_cursor + 1,
+        }
+
+    def _begin_phase(self) -> None:
+        update_job(
+            self.connection,
+            self.job_id,
+            payload=self._phase_payload(),
+            result={"phase_results": self.phase_results, "current_phase": None},
+            progress=(self.phase_cursor / len(self.phases)),
+        )
+
+    def _write_progress(self, update: dict[str, Any], phase_fraction: float) -> None:
+        update_job(
+            self.connection,
+            self.job_id,
+            payload=self._phase_payload(),
+            result={
+                "phase_results": self.phase_results,
+                "current_phase": _phase_result(self.phase, update),
+            },
+            progress=(self.phase_cursor + phase_fraction) / len(self.phases),
+            commit=True,
+        )
+
+    def _finish_phase(self, result: dict[str, Any]) -> None:
+        self.phase_results.append(_phase_result(self.phase, result))
+        self.phase_cursor += 1
+
+    def scan_sources(self) -> None:
+        """Index the RAW sources, for the photos to be matched against."""
+        totals: dict[str, Any] = {
+            "indexed": 0,
+            "skipped": 0,
+            "unchanged": 0,
+            "forced": 0,
+            "processed": 0,
+            "discovered": 0,
+            "total": 0,
+        }
+        gate = _ProgressGate()
+        last_scan: dict[str, Any] = {}
+
+        def progress(update: dict[str, Any]) -> None:
+            nonlocal last_scan
+            last_scan = update
+            _check_cancel(self.connection, self.job_id)
+            if not gate.due(update):
+                return
+            overall_processed = int(totals["processed"]) + int(update.get("processed", 0) or 0)
+            overall_discovered = int(totals["discovered"]) + int(update.get("discovered", 0) or 0)
+            overall = {
+                **totals,
+                **update,
+                "processed": overall_processed,
+                "discovered": overall_discovered,
+                "total": overall_discovered,
+            }
+            self._write_progress(overall, _scan_fraction(overall))
+            self.space.check_catalog()
+
+        for raw_dir in self.raw_dirs:
+            if not os.path.exists(raw_dir):
+                if not (self.respect_tombstones or (self.rescan == "all" and folder_is_gone(raw_dir))):
+                    self.raw_sources.failed.append(raw_dir)
+                continue
+            last_scan = {}
+            try:
+                result = scan_raw_directory(
+                    self.connection,
+                    raw_dir,
+                    workers=8,
+                    fingerprint_mode="head-only",
+                    metadata_profile="matcher",
+                    progress_callback=progress,
+                )
+            except OSError as error:
+                if not (error.filename and Path(error.filename).is_relative_to(raw_dir)):
+                    raise
+                self.raw_sources.failed.append(raw_dir)
+                result = last_scan
+            else:
+                self.raw_sources.completed.append(raw_dir)
+            for key in ("indexed", "skipped", "unchanged", "forced", "processed"):
+                totals[key] = int(totals.get(key, 0)) + int(result.get(key, 0))
+            totals["discovered"] = int(totals.get("discovered", 0)) + int(result.get("discovered", 0))
+            totals["total"] = totals["discovered"]
+            for key in ("workers", "fingerprint_mode", "metadata_profile"):
+                if key in result:
+                    totals[key] = result[key]
+        self._finish_phase(totals)
+
+    def index_media(self) -> None:
+        """Index the photos and match them with the RAW sources, a batch at a
+        time with its previews."""
+        self._begin_phase()
+        gate = _ProgressGate()
+        # How long the specs have an import wait after each file it indexes. A
+        # spec that needs an import still running while it clicks around sets
+        # it, instead of importing thousands of files and hoping the machine is
+        # slow enough: that took minutes on CI and its timing differed
+        # five-fold between runners.
+        file_delay = _e2e_delay("AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS")
+        hold_file = _e2e_hold_file()
+
+        def progress(update: dict[str, Any]) -> None:
+            processed = int(update.get("processed", 0) or 0)
+            if processed:
+                _e2e_pace(self.connection, file_delay)
+            _check_cancel(self.connection, self.job_id)
+            # The spec waits for this count before it ejects the drive.
+            held = processed > 0 and _e2e_held(self.connection, hold_file)
+            if not (held or gate.due(update)):
+                return
+            self._write_progress(update, _fraction(int(update.get("processed", 0)), int(update.get("total", 0))))
+            if held:
+                _e2e_hold(self.connection, self.job_id, hold_file)
+            self.space.check_catalog()
+
+        batch_previews = self._batch_previews()
+        resolved = resolve_image_batch(
+            self.connection,
+            self.image_dirs,
+            thresholds=Thresholds(),
+            refresh=True,
+            progress_callback=progress,
+            respect_tombstones=self.respect_tombstones,
+            persist_roots=self.persist_roots,
+            batch_callback=batch_previews,
+            # Importing a folder again reads only what changed. A photo
+            # that didn't is still matched against the RAW sources, from
+            # the metadata the catalog holds ("Match with RAW").
+            skip_unchanged=True,
+            # An automatic import silently skips already absent roots.
+            require_sources=not self.respect_tombstones,
+            sources=self.image_sources,
+            rescan=self.rescan is not None,
+        )
+        # Empty paths means the whole catalog to the preview service.
+        # Keep the original selection in the job payload for retry.
+        self.image_dirs = self.image_sources.completed
+        self.batched_thumbnails = batch_previews is not None
+        self.changed_paths = [Path(path) for path in resolved.get("changed_paths", [])]
+        # Create resource sets for any exports that don't have one yet
+        for row in list_image_assets_missing_resource_set(self.connection):
+            attach_asset_to_resource_set(
+                self.connection, str(row["asset_id"]),
+                version_kind="import", commit=False,
+            )
+        self.connection.commit()
+        self._finish_phase(resolved)
+
+    def _batch_previews(self) -> Callable[[list[Path], list[Path]], None] | None:
+        """Each batch shows up whole: indexed, then its thumbnails (and
+        colours), before the next is indexed. The gallery refreshes while an
+        import runs, so a drive fills in batch by batch rather than staying
+        empty until every file is indexed (#130)."""
+        if not any(phase["key"] == "generate_previews" for phase in self.phases):
+            return None
+        service = PreviewService(ensure_catalog(self.catalog_path), space=self.space)
+
+        def make(paths: list[Path], changed: list[Path]) -> None:
+            self.batch_preview_results.append(service.generate_batch(
+                self.connection, kind="preview", paths=paths, force_paths=changed,
+                analyze_colors=self.analyze_colors,
+                progress_callback=lambda _update: _check_cancel(self.connection, self.job_id),
+                paths_are_files=True,
+            ))
+
+        return make
+
+    def _preview_progress(self) -> ProgressCallback:
+        gate = _ProgressGate()
+
+        def progress(update: dict[str, Any]) -> None:
+            _check_cancel(self.connection, self.job_id)
+            if not gate.due(update):
+                return
+            self._write_progress(update, _fraction(int(update.get("processed", 0)), int(update.get("total", 0))))
+
+        return progress
+
+    def make_previews(self) -> None:
+        """The thumbnails the batches missed, and again the HD previews that
+        are there already and out of date."""
+        self._begin_phase()
+        progress = self._preview_progress()
+        service = PreviewService(ensure_catalog(self.catalog_path), space=self.space)
+        # Batches already made (and re-made, when changed) their thumbnails:
+        # this pass only picks up what they missed, so it skips what's ready.
+        force_paths = [] if self.batched_thumbnails else self.changed_paths
+        results = [
+            service.generate_batch(
+                self.connection, kind="preview", asset_type="image",
+                progress_callback=progress, paths=self.image_dirs,
+                force_paths=force_paths, analyze_colors=self.analyze_colors,
+            ),
+            # Video poster frames share the standard preview tier (no HD).
+            service.generate_batch(
+                self.connection, kind="preview", asset_type="video",
+                progress_callback=progress, paths=self.image_dirs,
+                force_paths=force_paths,
+            ),
+            # Embedded album art shares the thumbnail cache, never the HD tier.
+            service.generate_batch(
+                self.connection, kind="preview", asset_type="audio",
+                progress_callback=progress, paths=self.image_dirs,
+                force_paths=force_paths,
+            ),
+            # RAW: the 512 thumbnail only. Its HD tier is made when something
+            # needs it (the lightbox, editor or collage asks for it), not for
+            # every RAW on a drive.
+            service.generate_batch(
+                self.connection, kind="preview", asset_type="raw",
+                progress_callback=progress, paths=self.image_dirs,
+                force_paths=force_paths,
+            ),
+            *self._refresh_hd_previews(service, progress),
+        ]
+        # Merge all batches so the phase result reflects everything
+        # generated, not just the image tier.
+        merged = {
+            key: sum(int((r or {}).get(key, 0)) for r in results)
+            for key in ("generated", "skipped", "failed", "deferred", "total")
+        }
+        # The batches' thumbnails were made during indexing; this pass
+        # skipped them as ready. Count them as made by this import. A
+        # batch's failures were retried here, so failures are this pass's.
+        made_in_batches = sum(int((r or {}).get("generated", 0)) for r in self.batch_preview_results)
+        merged["generated"] += made_in_batches
+        merged["skipped"] = max(0, merged["skipped"] - made_in_batches)
+        self._finish_phase(merged)
+
+    def _refresh_hd_previews(self, service: PreviewService, progress: ProgressCallback) -> list[dict[str, Any]]:
+        """An asset that already has an HD preview must not keep a stale one
+        (an old Lightroom export, a RAW rewritten in place). Only refresh
+        existing HD entries here; images get new ones in their own phase
+        when the HD setting is on, RAW on demand."""
+        results = []
+        hd_refresh_types = ["raw"] if self.generate_hd else ["image", "raw"]
+        for hd_type in hd_refresh_types if self.changed_paths else []:
+            existing_hd_paths = [
+                Path(row["canonical_path"])
+                for row in list_assets_for_preview(
+                    self.connection,
+                    asset_type=hd_type,
+                    kind="preview-hd",
+                    paths=self.changed_paths,
+                )
+                if row["existing_relative_path"] and row["existing_status"] == "ready"
+            ]
+            if existing_hd_paths:
+                results.append(
+                    service.generate_batch(
+                        self.connection,
+                        kind="preview-hd",
+                        asset_type=hd_type,
+                        progress_callback=progress,
+                        paths=existing_hd_paths,
+                        force_paths=existing_hd_paths,
+                    )
+                )
+        return results
+
+    def make_hd_previews(self) -> None:
+        self._begin_phase()
+        self._finish_phase(PreviewService(ensure_catalog(self.catalog_path), space=self.space).generate_batch(
+            self.connection,
+            kind="preview-hd",
+            asset_type="image",
+            progress_callback=self._preview_progress(),
+            paths=self.image_dirs,
+            force_paths=self.changed_paths,
+        ))
+
+
 def run_import_job(
     connection,
     catalog_path: Path,
@@ -112,22 +465,6 @@ def run_import_job(
     """`rescan`: which folders are the library's own, gone over again, rather
     than picked for this import (resolve_image_batch): "images" (Add RAW
     Sources matches the photos already here) or "all" (Run Import)."""
-    thresholds = Thresholds()
-    phase_results: list[dict[str, Any]] = []
-    changed_paths: list[Path] = []
-    batched_thumbnails = False
-    # What the import's batches made, for the thumbnail phase's totals.
-    batch_preview_results: list[dict[str, Any]] = []
-    raw_sources = ImportSources()
-    image_sources = ImportSources()
-
-    def summary() -> dict[str, Any]:
-        result: dict[str, Any] = {"phase_results": phase_results, "current_phase": None}
-        failed = raw_sources.failed + image_sources.failed
-        if failed:
-            result["failed_sources"] = list(dict.fromkeys(str(p) for p in failed))
-        return result
-
     phases = _build_import_phases(mode, bool(raw_dirs), bool(image_dirs), generate_hd)
     if not phases:
         result: dict[str, Any] = {"phase_results": [], "current_phase": None}
@@ -164,368 +501,28 @@ def run_import_job(
     }
     update_job(connection, job_id, status="running", payload=payload, progress=0.0)
 
-    # A second writer can create photos under the same root in the same
-    # second. For automatic sends, record only inserts on this connection.
-    # The temporary trigger leaves the catalog schema untouched. An
-    # interrupted job without a final ID list is never eligible to send.
-    tracking_inserts = False
-
-    def final_payload() -> dict[str, Any]:
-        if not tracking_inserts:
-            return payload
-        ids = [row[0] for row in connection.execute("SELECT asset_id FROM temp.annotation_import_ids")]
-        return {**payload, "annotation_ids": ids}
-
+    run = _ImportRun(
+        connection, catalog_path, job_id, raw_dirs, image_dirs,
+        generate_hd=generate_hd, analyze_colors=analyze_colors, respect_tombstones=respect_tombstones,
+        persist_roots=persist_roots, rescan=rescan, phases=phases, payload=payload,
+    )
     try:
         if grant:
-            connection.execute("CREATE TEMP TABLE annotation_import_ids (asset_id TEXT PRIMARY KEY)")
-            connection.execute("""
-                CREATE TEMP TRIGGER annotation_imported AFTER INSERT ON main.assets BEGIN
-                    INSERT OR IGNORE INTO annotation_import_ids VALUES (new.asset_id);
-                END
-            """)
-            tracking_inserts = True
-        space = JobSpace(connection, job_id, lambda: _check_cancel(connection, job_id))
-        space.check_catalog()
-        phase_cursor = 0
-
-        if raw_dirs:
-            scan_phase = phases[phase_cursor]
-            if scan_phase["key"] == "scan_sources":
-                scan_totals: dict[str, Any] = {
-                    "indexed": 0,
-                    "skipped": 0,
-                    "unchanged": 0,
-                    "forced": 0,
-                    "processed": 0,
-                    "discovered": 0,
-                    "total": 0,
-                }
-
-                scan_gate = _ProgressGate()
-                last_scan: dict[str, Any] = {}
-
-                def scan_progress(update: dict[str, int | str]) -> None:
-                    nonlocal last_scan
-                    last_scan = update
-                    _check_cancel(connection, job_id)
-                    if not scan_gate.due(update):
-                        return
-                    overall_processed = int(scan_totals["processed"]) + int(update.get("processed", 0) or 0)
-                    overall_discovered = int(scan_totals["discovered"]) + int(update.get("discovered", 0) or 0)
-                    phase_result = {
-                        **scan_totals,
-                        **update,
-                        "processed": overall_processed,
-                        "discovered": overall_discovered,
-                        "total": overall_discovered,
-                    }
-                    update_job(
-                        connection,
-                        job_id,
-                        payload=payload,
-                        result={
-                            "phase_results": phase_results,
-                            "current_phase": _phase_result(scan_phase, phase_result),
-                        },
-                        progress=(phase_cursor + _scan_fraction(phase_result)) / len(phases),
-                        commit=True,
-                    )
-                    space.check_catalog()
-
-                for raw_dir in raw_dirs:
-                    if not os.path.exists(raw_dir):
-                        if not (respect_tombstones or (rescan == "all" and folder_is_gone(raw_dir))):
-                            raw_sources.failed.append(raw_dir)
-                        continue
-                    last_scan = {}
-                    try:
-                        result = scan_raw_directory(
-                            connection,
-                            raw_dir,
-                            workers=8,
-                            fingerprint_mode="head-only",
-                            metadata_profile="matcher",
-                            progress_callback=scan_progress,
-                        )
-                    except OSError as error:
-                        if not (error.filename and Path(error.filename).is_relative_to(raw_dir)):
-                            raise
-                        raw_sources.failed.append(raw_dir)
-                        result = last_scan
-                    else:
-                        raw_sources.completed.append(raw_dir)
-                    for key in ("indexed", "skipped", "unchanged", "forced", "processed"):
-                        scan_totals[key] = int(scan_totals.get(key, 0)) + int(result.get(key, 0))
-                    scan_totals["discovered"] = int(scan_totals.get("discovered", 0)) + int(result.get("discovered", 0))
-                    scan_totals["total"] = scan_totals["discovered"]
-                    for key in ("workers", "fingerprint_mode", "metadata_profile"):
-                        if key in result:
-                            scan_totals[key] = result[key]
-                phase_results.append(_phase_result(scan_phase, scan_totals))
-                phase_cursor += 1
-
-        if phase_cursor < len(phases) and phases[phase_cursor]["key"] in {"index_processed_media", "match_processed_media"}:
-            resolve_phase = phases[phase_cursor]
-            update_job(
-                connection,
-                job_id,
-                payload={
-                    **payload,
-                    "phase": resolve_phase["key"],
-                    "phase_label": resolve_phase["label"],
-                    "phase_index": phase_cursor + 1,
-                },
-                result={"phase_results": phase_results, "current_phase": None},
-                progress=(phase_cursor / len(phases)),
-            )
-
-            resolve_gate = _ProgressGate()
-            file_delay = _e2e_delay("AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS")
-            hold_file = _e2e_hold_file()
-
-            def resolve_progress(update: dict[str, int | str]) -> None:
-                processed = int(update.get("processed", 0) or 0)
-                if processed:
-                    _e2e_pace(connection, file_delay)
-                _check_cancel(connection, job_id)
-                # The spec waits for this count before it ejects the drive.
-                held = processed > 0 and _e2e_held(connection, hold_file)
-                if not (held or resolve_gate.due(update)):
-                    return
-                phase_fraction = _fraction(int(update.get("processed", 0)), int(update.get("total", 0)))
-                update_job(
-                    connection,
-                    job_id,
-                    payload={
-                        **payload,
-                        "phase": resolve_phase["key"],
-                        "phase_label": resolve_phase["label"],
-                        "phase_index": phase_cursor + 1,
-                    },
-                    result={
-                        "phase_results": phase_results,
-                        "current_phase": _phase_result(resolve_phase, update),
-                    },
-                    progress=(phase_cursor + phase_fraction) / len(phases),
-                    commit=True,
-                )
-                if held:
-                    _e2e_hold(connection, job_id, hold_file)
-                space.check_catalog()
-
-            # Each batch shows up whole: indexed, then its thumbnails (and
-            # colours), before the next is indexed. The gallery refreshes
-            # while an import runs, so a drive fills in batch by batch rather
-            # than staying empty until every file is indexed (#130).
-            batch_previews = None
-            if any(phase["key"] == "generate_previews" for phase in phases):
-                batch_service = PreviewService(ensure_catalog(catalog_path), space=space)
-
-                def batch_previews(paths: list[Path], changed: list[Path]) -> None:
-                    batch_preview_results.append(batch_service.generate_batch(
-                        connection, kind="preview", paths=paths, force_paths=changed,
-                        analyze_colors=analyze_colors,
-                        progress_callback=lambda _update: _check_cancel(connection, job_id),
-                        paths_are_files=True,
-                    ))
-
-            resolve_result = resolve_image_batch(
-                connection,
-                image_dirs,
-                thresholds=thresholds,
-                refresh=True,
-                progress_callback=resolve_progress,
-                respect_tombstones=respect_tombstones,
-                persist_roots=persist_roots,
-                batch_callback=batch_previews,
-                # Importing a folder again reads only what changed. A photo
-                # that didn't is still matched against the RAW sources, from
-                # the metadata the catalog holds ("Match with RAW").
-                skip_unchanged=True,
-                # An automatic import silently skips already absent roots.
-                require_sources=not respect_tombstones,
-                sources=image_sources,
-                rescan=rescan is not None,
-            )
-            # Empty paths means the whole catalog to the preview service.
-            # Keep the original selection in the job payload for retry.
-            image_dirs = image_sources.completed
-            batched_thumbnails = batch_previews is not None
-            changed_paths = [Path(path) for path in resolve_result.get("changed_paths", [])]
-            # Create resource sets for any exports that don't have one yet
-            for row in list_image_assets_missing_resource_set(connection):
-                attach_asset_to_resource_set(
-                    connection, str(row["asset_id"]),
-                    version_kind="import", commit=False,
-                )
-            connection.commit()
-            phase_results.append(_phase_result(resolve_phase, resolve_result))
-            phase_cursor += 1
-
-        if image_dirs and phase_cursor < len(phases) and phases[phase_cursor]["key"] == "generate_previews":
-            preview_phase = phases[phase_cursor]
-            update_job(
-                connection,
-                job_id,
-                payload={
-                    **payload,
-                    "phase": preview_phase["key"],
-                    "phase_label": preview_phase["label"],
-                    "phase_index": phase_cursor + 1,
-                },
-                result={"phase_results": phase_results, "current_phase": None},
-                progress=(phase_cursor / len(phases)),
-            )
-
-            preview_gate = _ProgressGate()
-
-            def preview_progress(update: dict[str, int | str]) -> None:
-                _check_cancel(connection, job_id)
-                if not preview_gate.due(update):
-                    return
-                phase_fraction = _fraction(int(update.get("processed", 0)), int(update.get("total", 0)))
-                update_job(
-                    connection,
-                    job_id,
-                    payload={
-                        **payload,
-                        "phase": preview_phase["key"],
-                        "phase_label": preview_phase["label"],
-                        "phase_index": phase_cursor + 1,
-                    },
-                    result={
-                        "phase_results": phase_results,
-                        "current_phase": _phase_result(preview_phase, update),
-                    },
-                    progress=(phase_cursor + phase_fraction) / len(phases),
-                    commit=True,
-                )
-
-            preview_service = PreviewService(ensure_catalog(catalog_path), space=space)
-            # Batches already made (and re-made, when changed) their thumbnails:
-            # this pass only picks up what they missed, so it skips what's ready.
-            thumbnail_force_paths = [] if batched_thumbnails else changed_paths
-            batch_results = [
-                preview_service.generate_batch(
-                    connection, kind="preview", asset_type="image",
-                    progress_callback=preview_progress, paths=image_dirs,
-                    force_paths=thumbnail_force_paths, analyze_colors=analyze_colors,
-                ),
-                # Video poster frames share the standard preview tier (no HD).
-                preview_service.generate_batch(
-                    connection, kind="preview", asset_type="video",
-                    progress_callback=preview_progress, paths=image_dirs,
-                    force_paths=thumbnail_force_paths,
-                ),
-                # Embedded album art shares the thumbnail cache, never the HD tier.
-                preview_service.generate_batch(
-                    connection, kind="preview", asset_type="audio",
-                    progress_callback=preview_progress, paths=image_dirs,
-                    force_paths=thumbnail_force_paths,
-                ),
-                # RAW: the 512 thumbnail only. Its HD tier is made when something
-                # needs it (the lightbox, editor or collage asks for it), not for
-                # every RAW on a drive.
-                preview_service.generate_batch(
-                    connection, kind="preview", asset_type="raw",
-                    progress_callback=preview_progress, paths=image_dirs,
-                    force_paths=thumbnail_force_paths,
-                ),
-            ]
-            # An asset that already has an HD preview must not keep a stale one
-            # (an old Lightroom export, a RAW rewritten in place). Only refresh
-            # existing HD entries here; images get new ones in their own phase
-            # when the HD setting is on, RAW on demand.
-            hd_refresh_types = ["raw"] if generate_hd else ["image", "raw"]
-            for hd_type in hd_refresh_types if changed_paths else []:
-                existing_hd_paths = [
-                    Path(row["canonical_path"])
-                    for row in list_assets_for_preview(
-                        connection,
-                        asset_type=hd_type,
-                        kind="preview-hd",
-                        paths=changed_paths,
-                    )
-                    if row["existing_relative_path"] and row["existing_status"] == "ready"
-                ]
-                if existing_hd_paths:
-                    batch_results.append(
-                        preview_service.generate_batch(
-                            connection,
-                            kind="preview-hd",
-                            asset_type=hd_type,
-                            progress_callback=preview_progress,
-                            paths=existing_hd_paths,
-                            force_paths=existing_hd_paths,
-                        )
-                    )
-            # Merge all batches so the phase result reflects everything
-            # generated, not just the image tier.
-            preview_result = {
-                key: sum(int((r or {}).get(key, 0)) for r in batch_results)
-                for key in ("generated", "skipped", "failed", "deferred", "total")
-            }
-            # The batches' thumbnails were made during indexing; this pass
-            # skipped them as ready. Count them as made by this import. A
-            # batch's failures were retried here, so failures are this pass's.
-            made_in_batches = sum(int((r or {}).get("generated", 0)) for r in batch_preview_results)
-            preview_result["generated"] += made_in_batches
-            preview_result["skipped"] = max(0, preview_result["skipped"] - made_in_batches)
-            phase_results.append(_phase_result(preview_phase, preview_result))
-            phase_cursor += 1
-
-        if image_dirs and phase_cursor < len(phases) and phases[phase_cursor]["key"] == "generate_previews_hd":
-            preview_hd_phase = phases[phase_cursor]
-            update_job(
-                connection,
-                job_id,
-                payload={
-                    **payload,
-                    "phase": preview_hd_phase["key"],
-                    "phase_label": preview_hd_phase["label"],
-                    "phase_index": phase_cursor + 1,
-                },
-                result={"phase_results": phase_results, "current_phase": None},
-                progress=(phase_cursor / len(phases)),
-            )
-
-            preview_hd_gate = _ProgressGate()
-
-            def preview_hd_progress(update: dict[str, int | str]) -> None:
-                _check_cancel(connection, job_id)
-                if not preview_hd_gate.due(update):
-                    return
-                phase_fraction = _fraction(int(update.get("processed", 0)), int(update.get("total", 0)))
-                update_job(
-                    connection,
-                    job_id,
-                    payload={
-                        **payload,
-                        "phase": preview_hd_phase["key"],
-                        "phase_label": preview_hd_phase["label"],
-                        "phase_index": phase_cursor + 1,
-                    },
-                    result={
-                        "phase_results": phase_results,
-                        "current_phase": _phase_result(preview_hd_phase, update),
-                    },
-                    progress=(phase_cursor + phase_fraction) / len(phases),
-                    commit=True,
-                )
-
-            preview_hd_result = PreviewService(ensure_catalog(catalog_path), space=space).generate_batch(
-                connection,
-                kind="preview-hd",
-                asset_type="image",
-                progress_callback=preview_hd_progress,
-                paths=image_dirs,
-                force_paths=changed_paths,
-            )
-            phase_results.append(_phase_result(preview_hd_phase, preview_hd_result))
-        result = summary()
+            run.track_inserts()
+        run.space = JobSpace(connection, job_id, lambda: _check_cancel(connection, job_id))
+        run.space.check_catalog()
+        if raw_dirs and run.at("scan_sources"):
+            run.scan_sources()
+        if run.at("index_processed_media", "match_processed_media"):
+            run.index_media()
+        # From here on only the folders that finished indexing count.
+        if run.image_dirs and run.at("generate_previews"):
+            run.make_previews()
+        if run.image_dirs and run.at("generate_previews_hd"):
+            run.make_hd_previews()
+        result = run.summary()
         if result.get("failed_sources"):
-            if not (raw_sources.completed or image_sources.completed):
+            if not (run.raw_sources.completed or run.image_sources.completed):
                 raise ImportSourceUnavailable(result["failed_sources"][0])
             result["partial"] = True
         update_job(
@@ -533,7 +530,7 @@ def run_import_job(
             job_id,
             status="succeeded",
             payload={
-                **final_payload(),
+                **run.final_payload(),
                 "phase": None,
                 "phase_label": None,
                 "phase_index": len(phases),
@@ -545,22 +542,21 @@ def run_import_job(
         return result
     except JobCancelled:
         return _mark_cancelled(
-            connection, job_id, final_payload(),
-            result=summary(),
-            progress=max(0.0, len(phase_results) / len(phases)),
+            connection, job_id, run.final_payload(),
+            result=run.summary(),
+            progress=run.progress_when_stopped(),
         )
     except Exception as error:
         update_job(
             connection,
             job_id,
             status="failed",
-            payload=final_payload(),
-            result=summary(),
-            progress=max(0.0, len(phase_results) / len(phases)),
+            payload=run.final_payload(),
+            result=run.summary(),
+            progress=run.progress_when_stopped(),
             error_text=str(error),
         )
         raise
     finally:
         if grant:
-            connection.execute("DROP TRIGGER IF EXISTS temp.annotation_imported")
-            connection.execute("DROP TABLE IF EXISTS temp.annotation_import_ids")
+            run.stop_tracking_inserts()
