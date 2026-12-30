@@ -730,6 +730,29 @@ def annotation_scope(rows: list[sqlite3.Row]) -> str:
     return sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest()
 
 
+def count_assets_for_annotation(
+    connection: sqlite3.Connection,
+    *,
+    asset_type: str | None = "image",
+    only_missing: bool = True,
+    asset_ids: list[str] | None = None,
+    collection_id: str | list[str] | None = None,
+    include_descendants: bool = False,
+    import_job_ids: list[str] | None = None,
+) -> int:
+    """How many assets a batch-annotation job would process (for UI counts)."""
+    rows = list_assets_for_annotation(
+        connection,
+        asset_type=asset_type,
+        only_missing=only_missing,
+        asset_ids=asset_ids,
+        collection_id=collection_id,
+        include_descendants=include_descendants,
+        import_job_ids=import_job_ids,
+    )
+    return len(rows)
+
+
 def upsert_preview_entry(
     connection: sqlite3.Connection,
     asset_id: str,

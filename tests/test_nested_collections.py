@@ -7,6 +7,7 @@ from pathlib import Path
 
 from media_workspace.db import (
     connect,
+    count_assets_for_annotation,
     init_db,
     list_assets_for_annotation,
     list_map_points,
@@ -228,8 +229,8 @@ class NestedCollectionTests(unittest.TestCase):
         self.assertEqual(get_facet_values(c, self.trips, include_descendants=True)["cameras"][0]["count"], 4)
         self.assertEqual(len(list_map_points(c, collection_id=self.trips, min_precision="exact")), 1)
         self.assertEqual(len(list_map_points(c, collection_id=self.trips, min_precision="exact", include_descendants=True)), 4)
-        self.assertEqual(len(list_assets_for_annotation(c, collection_id=self.trips)), 1)
-        self.assertEqual(len(list_assets_for_annotation(c, collection_id=self.trips, include_descendants=True)), 4)
+        self.assertEqual(count_assets_for_annotation(c, collection_id=self.trips), 1)
+        self.assertEqual(count_assets_for_annotation(c, collection_id=self.trips, include_descendants=True), 4)
         annotate = list_assets_for_annotation(c, collection_id=self.japan, include_descendants=True)
         self.assertEqual(sorted(row["asset_id"] for row in annotate), ["image_a", "image_b", "image_c"])
         # Several at once: a photo of both, or of one inside the other, comes once.

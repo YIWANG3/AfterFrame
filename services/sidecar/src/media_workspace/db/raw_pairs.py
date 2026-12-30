@@ -339,3 +339,11 @@ def companion_files(connection: sqlite3.Connection, asset_ids: list[str]) -> lis
         {"asset_id": image_id, "raw_asset_id": raw_id, "raw_path": paths.get(raw_id)}
         for image_id, raw_id in raws.items()
     ]
+
+
+def forget_assets(connection: sqlite3.Connection, asset_ids: list[str]) -> None:
+    """Drop the pairs these photos were in (they are leaving the catalog)."""
+    for asset_id in asset_ids:
+        connection.execute(
+            "DELETE FROM raw_pairs WHERE image_asset_id = ? OR raw_asset_id = ?", (asset_id, asset_id),
+        )

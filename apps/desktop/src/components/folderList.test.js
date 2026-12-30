@@ -20,6 +20,11 @@ describe("sidebar folder list", () => {
     expect(sorted(FOLDERS, "name")).toEqual(["Album", "trip 2", "Trip 10"]);
   });
 
+  it("sorts Chinese names too", () => {
+    const list = [folder("京都夜景"), folder("大阪"), folder("京都 2025")];
+    expect(sorted(list, "name", "zh-CN")).toEqual(["大阪", "京都 2025", "京都夜景"]);
+  });
+
   it("puts the newest first", () => {
     expect(sorted(FOLDERS, "newest")).toEqual(["trip 2", "Trip 10", "Album"]);
   });

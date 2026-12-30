@@ -20,7 +20,7 @@ import { folderBase } from "./workspaceLogic";
 import { diskDeleteSummary } from "./assetMutationLogic";
 
 // How often the tree is asked again while an import runs.
-const BUSY_REFRESH_INTERVAL_MS = 30_000;
+export const BUSY_REFRESH_INTERVAL_MS = 30_000;
 
 // What Move to Trash on a folder says it did (diskDeleteSummary).
 const DELETED_TOAST = { trash: "diskFolders.trashed", permanent: "diskFolders.deletedPermanently", mixed: "diskFolders.deletedMixed" };

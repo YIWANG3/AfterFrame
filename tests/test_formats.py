@@ -56,6 +56,7 @@ class RegistryTest(unittest.TestCase):
     def test_kind_by_extension(self) -> None:
         self.assertEqual(formats.kind_of(Path("/p/IMG_0001.JPG")), "image")
         self.assertEqual(formats.kind_of(Path("/p/DSC_0001.NEF")), "raw")
+        self.assertEqual(formats.kind_of(Path("a.cr3")), "raw")
         self.assertEqual(formats.kind_of(Path("/p/clip.MOV")), "video")
         self.assertEqual(formats.kind_of(Path("/p/00001.MTS")), "video")
         self.assertEqual(formats.kind_of(Path("/p/IMG_0001.HIF")), "image")
