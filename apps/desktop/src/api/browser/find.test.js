@@ -16,11 +16,33 @@ describe("the search box in the browser", () => {
 
   it("looks each name of a list up in the place on screen", async () => {
     const found = await catalogMethods.find({ text: "6707, B0016108.JPG；9999", place: { status: "all" } });
-    expect(found).toMatchObject({ words: "", filters: [{ name_contains: ["6707", "B0016108"] }], list: { limit: 50 } });
-    expect(found.list.keywords.map(({ keyword, count }) => [keyword, count])).toEqual([["6707", 1], ["B0016108", 1], ["9999", 0]]);
+    expect(found).toMatchObject({ words: "", filters: [{ name_contains: ["6707", "B0016108.JPG", "9999"] }], none: false, list: { limit: 50 } });
+    expect(found.list.keywords.map(({ keyword, count }) => [keyword, count])).toEqual([["6707", 1], ["B0016108.JPG", 1], ["9999", 0]]);
     const shown = await catalogMethods.browseImages({ search: { words: found.words, filters: found.filters } });
     expect(shown.map((row) => row.asset_id).sort()).toEqual(["0Y1A6707-9", "B0016108"]);
-    expect((await catalogMethods.find({ text: "6707 0016108", place: { status: "rated" } })).filters).toEqual([{ name_contains: ["6707"] }]);
+    expect((await catalogMethods.find({ text: "6707 0016108", place: { status: "rated" } })).list.keywords.map(({ count }) => count)).toEqual([1, 0]);
+  });
+
+  // What the grid shows of a text: a list's names, or the words.
+  const shown = async (text) => {
+    const { words, filters, none, list } = await catalogMethods.find({ text });
+    return (await catalogMethods.browseImages({ search: list ? { words, filters, none } : words })).map((row) => row.stem).sort();
+  };
+
+  it("takes a whole name for all of a name, alone and in a list", async () => {
+    assets.splice(0, assets.length, ...["IMG_1723", "IMG_17234", "IMG_1746", "IMG_1723 (2)", "2025年猫"].map((stem) => photo(stem)));
+    for (const [text, stems] of [
+      ["IMG_1723.jpg IMG_1746.jpg", ["IMG_1723", "IMG_1746"]], ["IMG_1723.3FR img_1746.CR3", ["IMG_1723", "IMG_1746"]], ["1723 1746", ["IMG_1723", "IMG_1723 (2)", "IMG_17234", "IMG_1746"]],
+      ["2025年猫.jpg IMG_1746.jpg", ["2025年猫", "IMG_1746"]], ["IMG_1723.jpg", ["IMG_1723"]], ["IMG_1723.CR3", ["IMG_1723"]], ["1723.jpg", []], ["IMG_1723.jpg cat", []],
+    ]) expect(await shown(text), text).toEqual(stems);
+  });
+
+  it("shows nothing of a list with nothing but names that are of too many", async () => {
+    assets.splice(0, assets.length, ...Array.from({ length: 51 }, (_, number) => photo(`IMG_1234_${number + 10}`)));
+    expect(await shown("1234 9988")).toEqual([]);
+    expect(await shown("1234 IMG_1234")).toEqual([]);
+    expect(await catalogMethods.find({ text: "1234 IMG_1234" })).toMatchObject({ filters: [], none: true });
+    expect(await shown("1234 IMG_1234_10.jpg")).toEqual(["IMG_1234_10"]);
   });
 
   it("takes a message for a list when the user says so", async () => {

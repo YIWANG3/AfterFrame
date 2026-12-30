@@ -697,6 +697,10 @@ describe("a search's question and answer", () => {
   it("saves a list as its names, under what the collection has of the same kind", () => {
     const list = { words: "", filters: [{ name_contains: ["1723"] }], list: { limit: 9, keywords: [] } };
     expect(rulesFromScope(found(list))).toEqual({ status: "all", search: "", filters: { name_contains: ["1723"] } });
+    // Names too broad for a list, and no other: no photo, and no rule.
+    const none = found({ ...list, filters: [{ rating_min: 4 }], none: true });
+    expect(searchScopeOf(none).search).toMatchObject({ none: true, filters: [{ rating_min: 4 }] });
+    expect(rulesFromScope(none)).toBe(null);
     expect(rulesFromScope(found(list, { editingRules: true, savedText: "x", filters: { name_contains: ["17"] } })))
       .toEqual({ status: "all", search: "", filters: { name_contains: ["17"] }, base: { status: "all", search: "", filters: { name_contains: ["1723"] } } });
   });

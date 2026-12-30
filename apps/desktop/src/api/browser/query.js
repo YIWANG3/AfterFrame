@@ -4,6 +4,7 @@
 
 import { parseRatio, SIZE_KEYS } from "../../utils/sizeFilters";
 import { matchesTerms, searchTerms } from "../../../shared/searchTerms.mjs";
+import { isNameOf, stemOf } from "../../../shared/fileNames.mjs";
 import { filterExtensions } from "../../../shared/formats.mjs";
 import { assets, fileExt, folderAssetIds, normalizeTag } from "./state";
 import { aliasesOf, groups as tagGroups, tagEntry } from "./tags";
@@ -42,12 +43,16 @@ export function matchesRules(asset, rules, depth = 0) {
 // caption/detected_text/tags.
 export function matchesSearch(asset, search) {
   if (typeof search === "object") {  // what find came to: a list's names
-    return matchesSearch(asset, search.words) && search.filters.every((filters) => matchesFacetFilters(asset, filters));
+    return !search.none && matchesSearch(asset, search.words) && search.filters.every((filters) => matchesFacetFilters(asset, filters));
   }
   const meta = asset.image_metadata || {};
   const ann = asset.annotation;
   const tags = (asset.tags || []).flatMap((tag) => [tag, ...aliasesOf(tag)]);
-  return matchesTerms([asset.stem, meta.camera_model, meta.lens_model, asset.userDescription, ann?.caption, ann?.detected_text, ...tags], searchTerms(search));
+  const terms = searchTerms(search);
+  const files = terms.filter((term) => stemOf(term) !== null);
+  return files.every((name) => isNameOf(name, asset.stem)) && matchesTerms(
+    [asset.stem, meta.camera_model, meta.lens_model, asset.userDescription, ann?.caption, ann?.detected_text, ...tags],
+    terms.filter((term) => !files.includes(term)));
 }
 
 // Mirrors the sidecar's facet filter semantics (db/browse.py _facet_clauses),
@@ -189,9 +194,9 @@ function matchesFacetConditions(asset, filters) {
   if (String(filters.caption_contains || "").trim() && !contains(asset.description, filters.caption_contains)) return false;
   if (String(filters.ocr_contains || "").trim() && !contains(asset.annotation?.detected_text, filters.ocr_contains)) return false;
   if (String(filters.path_contains || "").trim() && !contains(asset.image_path || asset.file_name, filters.path_contains)) return false;
-  // A list of picks: any of the keywords in the file's name (not its folders).
+  // A list of picks: any of the names is of this file.
   const names = facetValues(filters.name_contains).map((v) => String(v).trim()).filter(Boolean);
-  if (names.length && !names.some((name) => contains(asset.stem || asset.file_name, name))) return false;
+  if (names.length && !names.some((name) => isNameOf(name, asset.stem))) return false;
   const folders = facetValues(filters.in_collection);
   const withDescendants = filters.in_collection_descendants === true;
   if (folders.length && !folders.some((id) => folderAssetIds(id, withDescendants).includes(asset.asset_id))) return false;

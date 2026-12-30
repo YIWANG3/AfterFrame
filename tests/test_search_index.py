@@ -11,7 +11,7 @@ import time
 import unittest
 from argparse import Namespace
 from contextlib import closing
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest import mock
 
 from media_workspace import cli
@@ -62,7 +62,7 @@ class SearchTestCase(unittest.TestCase):
         search_index.refresh(self.db)
 
     def add_photo(self, asset_id: str, path: str, metadata: dict) -> None:
-        file = Path(path)
+        file = PureWindowsPath(path) if "\\" in path else Path(path)
         self.db.execute(
             "INSERT INTO assets (asset_id, asset_type, canonical_path, stem, normalized_stem, stem_key, extension, "
             "fingerprint, file_size, modified_time, metadata_json) VALUES (?, 'image', ?, ?, ?, ?, ?, 'fp', 1, 'm', ?)",
@@ -119,7 +119,7 @@ class SearchWordsTest(SearchTestCase):
     def test_a_file_is_found_by_its_whole_name(self) -> None:
         name = Path(self.db.execute("SELECT canonical_path FROM assets WHERE asset_id = 'cat'").fetchone()[0]).name
         self.assertFinds({name: {"cat"}, name.upper(): {"cat"}, f"{name}x": set()})
-        # Not one that has the same letters between other marks, unless there is no such file.
+        # Not one that has the same letters between other marks, nor more of them.
         self.add_photo("under", "/photos/a/IMG_2025-01-02.jpg", {})
         self.add_photo("dash", "/photos/a/IMG-2025-01-02.jpg", {})
         self.add_photo("raw", "/photos/raw/DSC 1.CR3", {})
@@ -127,8 +127,8 @@ class SearchWordsTest(SearchTestCase):
         self.db.commit()
         search_index.refresh(self.db)
         self.assertFinds({
-            "IMG_2025-01-02.jpg": {"under"}, "IMG-2025-01-02.JPG": {"dash"}, "IMG 2025.jpg": set(), "IMG.2025-01-02.jpg": {"under", "dash"},
-            "IMG_2025-01-02": {"under", "dash"}, "2025-01-02.jpg": {"under", "dash"}, "IMG%2025-01-02.jpg": {"under", "dash"},
+            "IMG_2025-01-02.jpg": {"under"}, "IMG-2025-01-02.JPG": {"dash"}, "IMG 2025.jpg": set(), "IMG.2025-01-02.jpg": set(),
+            "IMG_2025-01-02": {"under", "dash"}, "2025-01-02.jpg": set(), "IMG%2025-01-02.jpg": set(),
         })
         self.assertIn("dash", self.found('"DSC 1.cr3"'))  # its RAW's name
 

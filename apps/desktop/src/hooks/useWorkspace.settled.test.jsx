@@ -1,0 +1,302 @@
+// What is done to all of a view, over a library that keeps changing while it
+// is asked: whatever comes in between, nothing is done to a photo the grid
+// doesn't show, and in the end the grid shows what there is. The whole hook
+// over a small library that answers late, out of order and sometimes not.
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import api from "../api";
+import useWorkspace from "./useWorkspace";
+
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
+vi.mock("../api", () => {
+  const nothing = async () => null;
+  return {
+    default: {
+      capabilities: {}, has: (name) => name === "find", can: () => true, getInfo: async () => ({ catalogPath: "/library.afcatalog" }),
+      getCatalogRoots: async () => [], getFacetValues: async () => ({}), getAssetDetailById: nothing, getActiveJobs: async () => [],
+      getPreviewSettings: nothing, onMenuAction: () => () => {}, getSummary: nothing, listCollections: nothing, onCatalogChanged: nothing,
+      browseImages: nothing, find: nothing, locateImageAsset: nothing, setAssetRating: nothing, setAssetFlag: nothing, deleteImageAssets: nothing, createCollection: nothing,
+    },
+  };
+});
+
+const LIMIT = 90; // photos of one name in a list
+let root;
+let workspace;
+let library; // [{ asset_id, stem, app_rating, app_flag }]
+let catalogChanged;
+let waiting; // answers on their way: [{ method, land, fail }]
+let held; // whether they are
+let made; // smart collections saved
+const pushToast = vi.fn();
+
+const named = (name, photo) => photo.stem.includes(name);
+const passes = (filters) => (photo) => Object.entries(filters || {}).every(([key, value]) => ({
+  rating_min: () => photo.app_rating >= value, flag: () => photo.app_flag === { reject: -1, pick: 1 }[value], name_contains: () => value.some((name) => named(name, photo)),
+}[key]()));
+const view = ({ search, filters, base }) => {
+  const found = typeof search === "object" ? search : { words: search || "", filters: [] };
+  if (found.none) return [];
+  return (base ? view(base) : [...library].reverse())
+    .filter((photo) => (!found.words || photo.stem.includes(found.words)) && [filters, ...found.filters].every((some) => passes(some)(photo)));
+};
+// As the sidecar has it (find.py): numbers are a list, "四星" a condition.
+const answerTo = ({ text, place, ignore }) => {
+  const names = (text.match(/\d+/g) || []).filter((name) => !ignore.includes(`name:${name}`));
+  const rated = text.includes("四星") && !ignore.includes("rating");
+  const filters = rated ? [{ rating_min: 4 }] : [];
+  const conditions = rated ? [{ kind: "rating", label: "4★" }] : [];
+  const answer = { filters, conditions, ids: [], alike: [], weaker: [], none: false, pictures: "unused", list: null, names: 0, partial: false };
+  if (!names.length) return { ...answer, words: text.replace("四星", "").trim() };
+  const photos = view(place).filter((photo) => filters.every((some) => passes(some)(photo)));
+  const keywords = names.map((keyword) => {
+    const hits = photos.filter((photo) => named(keyword, photo));
+    return { keyword, count: hits.length, matches: hits.slice(0, LIMIT) };
+  });
+  const listed = keywords.filter(({ count }) => count <= LIMIT).map(({ keyword }) => keyword);
+  return { ...answer, words: "", filters: [...filters, ...(listed.length ? [{ name_contains: listed }] : [])], none: !listed.length, list: { limit: LIMIT, aside: [], keywords } };
+};
+
+function answers(method, compute) {
+  vi.spyOn(api, method).mockImplementation(async (...args) => {
+    const answer = structuredClone(await compute(...args));
+    if (!held) return answer;
+    return new Promise((resolve, reject) => { waiting.push({ method, args, land: () => resolve(answer), fail: () => reject(new Error("busy")) }); });
+  });
+}
+
+const Host = () => { workspace = useWorkspace({ pushToast }); return null; };
+const settle = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
+const land = async (index = 0, how = "land") => { const [one] = waiting.splice(index, 1); await act(async () => one[how]()); await settle(); return one.method; };
+const landAll = async () => { for (let turn = 0; waiting.length; turn += 1) { expect(turn).toBeLessThan(60); await land(); } };
+const type = async (text) => { act(() => workspace.setQuery(text)); await settle(250); };
+const grid = () => workspace.filteredItems.map((item) => item.asset_id).sort();
+const reject = async (promise) => { let error; await act(async () => { await promise.catch((caught) => { error = caught; }); }); return error?.message; };
+const photo = (stem, app_rating = 0, app_flag = 0) => ({ asset_id: stem, stem, app_rating, app_flag });
+const tell = (payload) => act(async () => { catalogChanged(payload); });
+const INDEXED = { scope: "search", reason: "indexed" };
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const events = { addEventListener() {}, removeEventListener() {} };
+  const document = { ...events, nodeType: 9, hidden: false, documentElement: { dataset: {}, style: { setProperty() {} } } };
+  vi.stubGlobal("document", document);
+  vi.stubGlobal("window", { ...events, document, dispatchEvent() {}, HTMLIFrameElement: class {}, matchMedia: () => ({ ...events, matches: true }), setTimeout: (...args) => setTimeout(...args) });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  [waiting, held, made] = [[], false, []];
+  library = [];
+  vi.spyOn(api, "getSummary").mockImplementation(async () => ({ browse_assets: library.length }));
+  vi.spyOn(api, "listCollections").mockImplementation(async () => made);
+  vi.spyOn(api, "onCatalogChanged").mockImplementation((listener) => { catalogChanged = listener; return () => {}; });
+  answers("browseImages", (options) => view(options).slice(options.offset || 0, (options.offset || 0) + options.limit));
+  answers("find", answerTo);
+  answers("locateImageAsset", ({ assetId, ...scope }) => { const index = view(scope).findIndex((row) => row.asset_id === assetId); return { index: index < 0 ? null : index }; });
+  const write = (change) => async (ids, value) => { library = library.map((one) => (ids.includes(one.asset_id) ? { ...one, ...change(value) } : one)); };
+  vi.spyOn(api, "setAssetRating").mockImplementation(write((app_rating) => ({ app_rating })));
+  vi.spyOn(api, "setAssetFlag").mockImplementation(write((flag) => ({ app_flag: flag === "reject" ? -1 : 0 })));
+  vi.spyOn(api, "deleteImageAssets").mockImplementation(async (ids) => { library = library.filter((one) => !ids.includes(one.asset_id)); });
+  vi.spyOn(api, "createCollection").mockImplementation(async (name, kind, rules) => { made.push({ collection_id: `made${made.length}`, name, kind, rules: structuredClone(rules) }); return made.at(-1); });
+  root = createRoot({ ...events, nodeType: 1, nodeName: "DIV", tagName: "DIV", ownerDocument: document });
+});
+afterEach(() => { act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+const start = async (...photos) => { library = photos; await act(async () => root.render(<Host />)); await settle(); };
+
+describe("a list over a library that changes", () => {
+  it("collects no photo that came since, until the grid has it", async () => {
+    await start(photo("A1723", 0, -1), photo("B1746", 0, -1));
+    await type("1723 1746");
+    expect((await workspace.collectRejected()).map((row) => row.asset_id).sort()).toEqual(["A1723", "B1746"]);
+    held = true;
+    library.push(photo("C1723", 0, -1));
+    await tell(INDEXED);
+    expect(waiting.map(({ method }) => method)).toEqual(["find"]);
+    expect(await reject(workspace.collectRejected())).toBe("stillSearching");
+    expect(workspace.searchPending).toBe(true);
+    await land();
+    expect(grid()).toEqual(["A1723", "B1746"]);
+    expect(await reject(workspace.collectRejected())).toBe("stillSearching");
+    await landAll();
+    held = false;
+    expect(grid()).toEqual(["A1723", "B1746", "C1723"]);
+    expect(await workspace.collectRejected()).toHaveLength(3);
+    expect(await workspace.collectListed()).toHaveLength(3);
+  });
+
+  it("adds no photo that was rated out of it, nor one taken out of the library", async () => {
+    await start(photo("IMG_1723", 4), photo("IMG_1746", 4), photo("IMG_1754", 4));
+    await type("四星 1723 1746 1754");
+    expect(await workspace.collectListed()).toEqual(["IMG_1723", "IMG_1746", "IMG_1754"]);
+    await act(() => workspace.setAssetRating(["IMG_1746"], 3));
+    await settle();
+    expect([grid(), await workspace.collectListed()]).toEqual([["IMG_1723", "IMG_1754"], ["IMG_1723", "IMG_1754"]]);
+    expect(workspace.found.list.keywords.map(({ count }) => count)).toEqual([1, 0, 1]);
+    await act(() => workspace.deleteImageAssets(["IMG_1754"]));
+    await settle();
+    expect(await workspace.collectListed()).toEqual(["IMG_1723"]);
+  });
+
+  it("says that an answer is of before, asks no more by itself, and saves none of it", async () => {
+    await start(photo("IMG_1723"));
+    await type("1723 1746");
+    const { found } = workspace;
+    held = true;
+    library.push(photo("IMG_1746"));
+    await tell(INDEXED);
+    await land(0, "fail");
+    await settle(5000);
+    expect(waiting).toEqual([]);
+    expect(workspace).toMatchObject({ searchPending: false, found: { stale: true, failed: false, list: found.list, asOf: found.asOf } });
+    expect(await reject(workspace.collectListed())).toBe("stillSearching");
+    let saving;
+    act(() => { saving = workspace.saveSmartCollection("picks"); saving.catch(() => {}); });
+    await settle();
+    await land(0, "fail");
+    expect(await reject(saving)).toBe("searchNotRead");
+    expect(made).toEqual([]);
+    held = false;
+    act(() => workspace.searchNow());
+    await settle();
+    expect(workspace.found.stale).toBe(false);
+    expect(grid()).toEqual(["IMG_1723", "IMG_1746"]);
+    await act(() => workspace.saveSmartCollection("picks"));
+    expect(made).toMatchObject([{ rules: { filters: { name_contains: ["1723", "1746"] } } }]);
+    expect([workspace.activeSmartCollectionId, grid()]).toEqual(["made0", ["IMG_1723", "IMG_1746"]]);
+  });
+
+  it("keeps the rest of the text when one name is taken off", async () => {
+    await start(photo("IMG_1723", 4), photo("DSC_1723", 3), photo("IMG_1746", 3));
+    await type("四星 1723 1746");
+    act(() => workspace.dropName("1746"));
+    await settle();
+    expect(workspace).toMatchObject({ query: "四星 1723 1746", found: { conditions: [{ kind: "rating" }], list: { keywords: [{ keyword: "1723", count: 1 }] } } });
+    expect(grid()).toEqual(["IMG_1723"]);
+    act(() => workspace.dropName("1723"));
+    await settle();
+    expect(workspace).toMatchObject({ query: "", found: null });
+  });
+
+  it("shows nothing for names that are all of too many, and has nothing to save", async () => {
+    await start(...Array.from({ length: LIMIT + 1 }, (_, number) => photo(`IMG_1234_${String(number).padStart(2, "0")}`)));
+    await type("1234 9988");
+    expect(grid()).toEqual([]);
+    await type("1234 1234");
+    expect([grid(), workspace.canSaveSmartCollection, await workspace.collectListed()]).toEqual([[], false, []]);
+  });
+
+  it.each(["fail", "partial"])("asks once more for a text come back to, whose answer was lacking (%s)", async (how) => {
+    await start(photo("cat"), photo("dog"));
+    if (how === "partial") api.find.mockImplementationOnce(async (question) => ({ ...answerTo(question), partial: true }));
+    else api.find.mockImplementationOnce(async () => { throw new Error("busy"); });
+    await type("cat");
+    await settle(3000);
+    expect(api.find).toHaveBeenCalledTimes(1);
+    held = true;
+    await type("dog");
+    await type("cat");
+    held = false;
+    await landAll();
+    await settle(3000);
+    expect(api.find.mock.calls.map(([{ text }]) => text)).toEqual(["cat", "dog", "cat"]);
+    expect(workspace.found).toMatchObject({ failed: false, partial: false });
+  });
+
+  it("reads the photos after a reveal that changed while it had the gallery", async () => {
+    await start(photo("IMG_1", 0, -1), photo("IMG_2", 0, -1));
+    held = true;
+    act(() => { void workspace.revealInAllAssets("IMG_1"); });
+    act(() => { void workspace.revealAssets(["IMG_1"]); });
+    await settle();
+    library.push(photo("IMG_3", 0, -1));
+    await tell({ scope: "assets", reason: "agent", ids: ["IMG_3"] });
+    expect(await reject(workspace.collectRejected())).toBe("stillSearching");
+    await landAll();
+    held = false;
+    expect([grid(), (await workspace.collectRejected()).length]).toEqual([["IMG_1", "IMG_2", "IMG_3"], 3]);
+  });
+});
+
+// Whatever comes when: each seed is one run of thirty things a user, an agent
+// or an import may do, with every answer landing (or failing) in any order.
+const done = []; // whether there was anything to collect
+afterAll(() => { expect(done.filter(Boolean).length).toBeGreaterThan(200); });
+it.each(Array.from({ length: 300 }, (_, seed) => seed))("does nothing to a photo the grid doesn't show (%i)", async (seed) => {
+  let state = seed * 2654435761 + 1;
+  const roll = (sides) => { state = (state * 1103515245 + 12345) % 2147483648; return Math.floor((state / 2147483648) * sides); };
+  const one = (list) => list[roll(list.length)];
+  const NUMBERS = ["1723", "1746", "1754"];
+  let count = 0;
+  const fresh = () => photo(`${one(["IMG", "DSC", "cat"])}${count += 1}_${one(NUMBERS)}`, one([0, 4]), one([0, -1]));
+  // One in five has more than a page.
+  await start(...Array.from({ length: seed % 5 ? 5 : 250 }, fresh));
+  held = true;
+  const collected = [];
+  // Read, compared with the grid the moment the answer is there.
+  const collect = async (what) => {
+    const promise = workspace[what]();
+    promise.then((rows) => {
+      const ids = rows.map((row) => row.asset_id ?? row);
+      const shown = new Set(grid());
+      collected.push([what, workspace.browserHasMore ? [] : ids.filter((id) => !shown.has(id))]);
+      done.push(ids.length > 0);
+    }, () => {});
+    await settle();
+  };
+  const things = {
+    type: () => type(one(["1723 1746", "四星 1723 1746", "1723 1754", "cat", "四星 cat", "IMG", ""])),
+    filter: async () => { act(() => workspace.setFilters(one([{}, { rating_min: 4 }]))); await settle(); },
+    rate: () => act(async () => { void workspace.setAssetRating([one(library).asset_id], one([0, 4])); }),
+    flag: () => act(async () => { void workspace.setAssetFlag([one(library).asset_id], one(["reject", "none"])); }),
+    remove: () => (library.length > 2 ? act(async () => { void workspace.deleteImageAssets([one(library).asset_id]); }) : settle()),
+    came: async () => { const next = fresh(); library.push(next); await tell({ scope: "assets", reason: "agent", ids: [next.asset_id] }); },
+    imported: async () => { library.push(fresh()); await act(async () => { void workspace.refreshAll({ preserveView: true }); }); await tell(INDEXED); },
+    indexed: () => tell(INDEXED),
+    library: async () => { act(() => workspace.setStatusFilter("all")); await settle(); },
+    reveal: () => act(async () => { void workspace.revealAsset(one(library).asset_id); }),
+    show: () => act(async () => { void workspace.revealAssets([one(library).asset_id]); }),
+    enter: async () => { act(() => workspace.searchNow()); await settle(); },
+    dropName: () => act(async () => { const name = workspace.found?.list?.keywords[0]?.keyword; if (name) workspace.dropName(name); }),
+    dropRating: () => act(async () => { const [condition] = workspace.found?.conditions || []; if (condition) workspace.dropCondition(condition); }),
+    save: () => act(async () => { workspace.saveSmartCollection("x").catch(() => {}); }),
+    rejected: () => collect("collectRejected"),
+    listed: () => (workspace.found?.list ? collect("collectListed") : settle()),
+    view: () => collect("collectView"),
+    wait: () => settle(one([0, 100, 1600])),
+    more: () => act(async () => { void workspace.loadMoreBrowser(); }),
+    quiet: () => landAll(),
+  };
+  const often = ["rejected", "listed", "view", "quiet", "quiet", "quiet", "type", "type", "rate"];
+  const log = [];
+  for (let step = 0; step < 30; step += 1) {
+    const what = one([...Object.keys(things), ...often]);
+    log.push(what);
+    await things[what]();
+    for (let landing = roll(4); landing && waiting.length; landing -= 1) {
+      const index = roll(waiting.length);
+      const how = waiting[index].method === "find" && roll(5) === 0 ? "fail" : "land";
+      log.push(`${how} ${await land(index, how)}`);
+    }
+  }
+  held = false;
+  await landAll();
+  await settle(3000);
+  await landAll();
+  if (workspace.found?.failed || workspace.found?.stale) { act(() => workspace.searchNow()); await settle(); }
+  expect(collected.filter(([, wrong]) => wrong.length), log.join(", ")).toEqual([]);
+  // And when it is quiet, everything agrees: the grid, the list, what is saved.
+  const text = workspace.query.trim();
+  const { found } = workspace;
+  const base = made.find((one) => one.collection_id === workspace.activeSmartCollectionId)?.rules;
+  const place = { filters: workspace.filters, base };
+  const truth = view({ ...place, search: text ? answerTo({ text, place, ignore: JSON.parse(found.key).ignore }) : "" });
+  const ids = truth.map((row) => row.asset_id).sort();
+  while (workspace.browserHasMore) await act(() => workspace.loadMoreBrowser());
+  expect(grid(), log.join(", ")).toEqual(ids);
+  expect((await workspace.collectView()).map((row) => row.asset_id).sort()).toEqual(ids);
+  if (found?.list) expect((await workspace.collectListed()).sort()).toEqual(ids);
+  expect(workspace.searchPending).toBe(false);
+});

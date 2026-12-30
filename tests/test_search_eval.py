@@ -305,13 +305,25 @@ class WorkDirectoryTests(unittest.TestCase):
         self.assertEqual([*self.data.glob("gone-*")], [])
 
     def test_a_removal_that_was_cut_short_is_finished(self):
-        with patch("shutil.rmtree", side_effect=KeyboardInterrupt), suppress(KeyboardInterrupt), work_directory(self.data) as work:
-            pass
-        gone, = self.data.iterdir()
-        self.assertEqual([path.name for path in gone.iterdir()], [work.name])
-        with work_directory(self.data):
-            self.assertFalse(gone.exists())
-        self.assertEqual([*self.data.iterdir()], [])
+        """Wherever that was: before the first file, or with some of them gone."""
+        unlink, removed = os.unlink, []
+
+        def one_only(path, **options):
+            if removed:
+                raise KeyboardInterrupt
+            removed.append(path)
+            unlink(path, **options)
+
+        for cut in (patch("shutil.rmtree", side_effect=KeyboardInterrupt), patch.object(copies.os, "unlink", one_only)):
+            with self.subTest(cut), cut, suppress(KeyboardInterrupt), work_directory(self.data) as work:
+                for name in ("a", "b", "c"):
+                    (work / name).touch()
+            gone, = self.data.iterdir()
+            self.assertEqual([path.name for path in gone.iterdir()], [work.name])
+            with work_directory(self.data):
+                self.assertFalse(gone.exists())
+            self.assertEqual([*self.data.iterdir()], [])
+        self.assertEqual(len(removed), 1)
 
     def test_the_copies_can_be_kept(self):
         with redirect_stdout(StringIO()), work_directory(self.data, keep=True) as work:
@@ -617,8 +629,13 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual([version["pictures"] for version in result["questions"][0]["versions"]], ["used"] * 2)
         # Not a run that some of is missing of: one version's answer, or a part older ones didn't have.
         for broken in ({"words": None}, {"box": {"night": answer}}, {"text": {}}):
-            with self.assertRaisesRegex(Incomplete, "请重跑"):
-                evaluate({**run, "versions": [run["versions"][0], {**run["versions"][1], **broken}]}, {})
+            for versions in ([run["versions"][0], {**run["versions"][1], **broken}], [{**version, **broken} for version in run["versions"]]):
+                with self.subTest(broken, both=versions[0] != run["versions"][0]), self.assertRaisesRegex(Incomplete, "请重跑"):
+                    evaluate({**run, "versions": versions}, {})
+        with self.assertRaisesRegex(Incomplete, "请重跑"):
+            evaluate({**run, "versions": []}, {})
+        # The pictures were not searched: a run of words alone.
+        evaluate({**run, "versions": [{**version, "box": {}, "words": {}} for version in run["versions"]]}, {})
         without = {key: value for key, value in run["versions"][1].items() if key != "words"}
         with self.assertRaisesRegex(Incomplete, "请重跑"):
             evaluate({**run, "versions": [without]}, {})

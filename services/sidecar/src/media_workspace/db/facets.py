@@ -34,8 +34,8 @@ from dataclasses import dataclass, field
 
 from .. import formats
 from .collection_scope import subtree_members_subquery
+from .file_names import photos_named
 from .raw_pairs import MERGED_RAW_ID_SQL
-from .search_index import SMALL, stem_of
 
 Clause = tuple[str, list[object]]
 
@@ -617,36 +617,20 @@ def _contains_facet(name: str, *expressions: str) -> Facet:
 
 
 # A client's picks, as "Find by List…" reads them: more keywords than this is
-# not a list of picks, and each one costs two LIKEs a row.
+# not a list of picks.
 NAME_KEYWORD_LIMIT = 500
 
 
 def _name_contains(filters: dict) -> list[Clause]:
-    """Photos whose file name holds any of these keywords: the photo's own
-    name, or its RAW's ("1723" finds B0001723.3FR and the JPEG paired with
-    it). The name only — not the folders on disk, as path_contains reads.
-    With an extension, all of the name ("IMG_1234.jpg" is IMG_1234.CR3 too).
-    The same match browse.match_names counts per keyword."""
-    seen: dict[str, str] = {}
-    for value in _values(filters.get("name_contains")):
-        text = str(value).strip()
-        if text:
-            seen.setdefault(text.translate(SMALL), text)
-    keywords = list(seen.values())[:NAME_KEYWORD_LIMIT]
-    if not keywords:
+    """Photos that any of these names is of (file_names.py): "1723" finds
+    B0001723.3FR and the JPEG paired with it. The name only — not the folders
+    on disk, as path_contains reads. The same photos browse.match_names
+    counts per name."""
+    names = [text for value in _values(filters.get("name_contains")) if (text := str(value).strip())]
+    if not names:
         return []
-    patterns = []
-    for text in keywords:
-        whole = stem_of(text)
-        written = (whole or text).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        patterns.append(written if whole else f"%{written}%")
-    own = " OR ".join("assets.stem LIKE ? ESCAPE '\\'" for _ in patterns)
-    raw = " OR ".join("raw.stem LIKE ? ESCAPE '\\'" for _ in patterns)
-    return [(
-        f"(({own}) OR EXISTS (SELECT 1 FROM image_lookup_registry reg JOIN assets raw ON raw.asset_id = reg.raw_asset_id "
-        f"WHERE reg.image_asset_id = assets.asset_id AND ({raw})))",
-        [*patterns, *patterns],
-    )]
+    photos, params = photos_named(list(dict.fromkeys(names))[:NAME_KEYWORD_LIMIT])
+    return [(f"assets.asset_id IN ({photos})", params)]
 
 
 def _geo(filters: dict) -> list[Clause]:

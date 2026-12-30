@@ -34,6 +34,15 @@ def work_directory(data: Path, *, keep: bool = False) -> Iterator[Path]:
             aside.rmdir()
             return
         if os.path.samestat(os.lstat(aside / left.name), made):
+            # Its mark last: what a run leaves that is killed in the middle of
+            # this, the next one still knows for its own.
+            for entry in list(os.scandir(aside / left.name)):
+                if entry.name == _OURS:
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    shutil.rmtree(entry.path)
+                else:
+                    os.unlink(entry.path)
             shutil.rmtree(aside)
         elif os.path.lexists(left):
             print(f"{left.name} 不是评测建的，移到了 {aside}")  # and there is yet another

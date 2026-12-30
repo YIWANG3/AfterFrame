@@ -11,7 +11,9 @@ What names something is found here, once and before anything else is read:
 no date or star is read out of a name, and whether a text is a list and what
 is on it come from the same pieces. Where a name begins and ends is for the
 library to say, if it has it: IMG 1234 5678.jpg is one file and not two
-numbers, if there is a file called that.
+numbers, if there is a file called that. Which photos it is then of is not
+said here (db/file_names.py): a name is handed on as it is written, with its
+extension and its folder.
 """
 from __future__ import annotations
 
@@ -22,7 +24,7 @@ from itertools import pairwise
 from typing import NamedTuple, Protocol
 from urllib.parse import unquote
 
-from .db.search_index import FILE_NAME, ON_DISK, SMALL
+from .db.file_names import ON_DISK, folded, is_path, meaning, stem_of
 from .formats import IMPORTABLE_EXTENSIONS
 
 NAMES_MOST = 500  # more than a client picks (db/browse.FIND_KEYWORD_LIMIT)
@@ -32,6 +34,9 @@ class Library(Protocol):
     def stems(self, names: Iterable[str]) -> dict[str, str]:
         """Which of these are names of photos' files, without the extension:
         by the name in small letters, as the file has it."""
+
+    def files(self, paths: Iterable[str]) -> set[str]:
+        """Which of these are photos' files, or the end of one's path."""
 
     def on_disk(self, path: str) -> bool:
         """Whether this is part of the path of a photo's file."""
@@ -55,10 +60,11 @@ _TOKEN = re.compile(rf"[^{_BETWEEN}]+")
 # Its end is an end: not in a.jpg.bak.jpg, but in B0001723.3FR和B0001724.3FR.
 _EXTENSION = re.compile(rf"(?:{'|'.join(map(re.escape, sorted(IMPORTABLE_EXTENSIONS, key=len, reverse=True)))})(?![A-Za-z0-9_]|\.[A-Za-z0-9])", re.IGNORECASE)
 _PATH = re.compile(rf"(?<![^\s,，、;；|：(（{_FIRST}-{_LAST}])(?://?[^/\s][^/]*/|[A-Za-z]:[\\/]|\\\\(?=\S))")
-_FILE_URL = re.compile(r"\bfile://(?=/)\S+")
+_FILE_URL = re.compile(r"\bfile://(?P<server>[^/\s]*)(?P<path>/\S*)", re.IGNORECASE)
 # ＤＳＣ０１４４２, as an input method for Chinese may write it.
 _NARROW = {ord(wide): unicodedata.normalize("NFKC", wide) for wide in map(chr, range(0xFF10, 0xFF5B)) if wide.isalnum()}
 _NAME_LENGTH = 255
+_FOLDER_LENGTH = 1000
 # How much is asked of the library, however long the text: names, and paths
 # with something after them that may be of them.
 _ENDS_TRIED = 1000
@@ -67,11 +73,6 @@ _PATHS_TRIED = 12
 
 _AROUND = " \t,，、;；|"
 _OWN = re.compile(r"(?<=[^\x00-\x7f])[A-Za-z0-9_][\x21-\x7e]*$")
-
-
-def folded(name: str) -> str:
-    """As SQLite's lower() has it, and with its accents in one piece."""
-    return unicodedata.normalize("NFC", name).translate(SMALL)
 
 
 class Names(NamedTuple):
@@ -101,16 +102,18 @@ def read(text: str, library: Library) -> Names:
 
     def quoted(match: re.Match[str]) -> str:
         said = match[1] or match[2]
-        kind = "path" if ON_DISK.match(said) else "file" if FILE_NAME.fullmatch(said) else "phrase"
-        return hold(Part(match[0], said, kind))
+        if is_path(said) and not ON_DISK.match(said):
+            return hold(_part(f"/{said}", "path"))
+        return hold(Part(match[0], said, "path" if ON_DISK.match(said) else "file" if stem_of(said) else "phrase"))
 
-    left = _QUOTED.sub(quoted, HELD.sub(" ", _FILE_URL.sub(lambda match: unquote(match[0][len("file://"):]), text))).translate(_NARROW)
+    left = _QUOTED.sub(quoted, HELD.sub(" ", _FILE_URL.sub(_of_url, text))).translate(_NARROW)
     left = _hold_paths(left, library, hold)
     ends = [match for match in _EXTENSION.finditer(left) if match.start()]
     wanted: dict[tuple[int, int], str] = {
         (start, end.end()): left[start:end.start()] for end in ends[:_ENDS_TRIED] for start in _starts(left, end.start())}
     others = [match[0] for match in _TOKEN.finditer(left) if len(re.findall(r"\d+", match[0])) > 1]
-    others += [part.text if part.kind == "phrase" else _stem(part.text) for part in parts]
+    others += [piece[0] for piece in _PIECE.finditer(left) if _LIKE_A_MODEL.fullmatch(piece[0])]
+    others += [part.text if part.kind == "phrase" else stem_of(part.text) or "" for part in parts]
     asked = [name for name in [*wanted.values(), *others] if name]
     asked += [cut for name in asked if (cut := _COPY.sub("", name)) != name]
     stems = library.stems(dict.fromkeys(asked)) if asked else {}
@@ -122,24 +125,47 @@ def read(text: str, library: Library) -> Names:
         if not any(used[start:end]):
             used[start:end] = b"\1" * (end - start)
             taken.append((start, end))
+    # Its folder may stand before it: 100CANON/IMG_1234.JPG.
+    inside = {span: folder for span in taken[:_ENDS_TRIED] if (folder := _folder_before(left, span[0]))}
+    there = library.files(folder + left[slice(*span)] for span, folder in inside.items()) if inside else set()
     pieces, at = [], 0
     for start, end in sorted(taken):
-        name = left[start:end]
-        if folded(_stem(name)) not in stems and folded(_COPY.sub("", _stem(name))) in stems:  # a copy of one that is there: that one
-            name = _file_name(name, stems)
-        pieces += [left[at:start], hold(_part(name, "file"))]
+        kind, name = "file", left[start:end]
+        if (path := inside.get((start, end), "") + name) in there and len(path) <= end - at:
+            kind, name, start = "path", f"/{path}", end - len(path)
+        pieces += [left[at:start], hold(_part(name, kind))]
         at = end
+    parts = [_as_there(part, stems) if part.kind == "file" else part for part in parts]
     return Names("".join([*pieces, left[at:]]), parts, stems)
+
+
+def _folder_before(text: str, end: int) -> str:
+    start = end
+    if text[end - 1:end] in ("/", "\\"):
+        while start and end - start < _FOLDER_LENGTH and (text[start - 1] in "/\\" or _TOKEN.fullmatch(text[start - 1])):
+            start -= 1
+    return text[start:end]
+
+
+def _of_url(match: re.Match[str]) -> str:
+    """The path of file:///Users/…, file:///D:/… and file://nas/…"""
+    path, server = unquote(match["path"]), match["server"]
+    if server and server.lower() != "localhost":
+        return f"//{server}{path}"
+    return path[1:] if re.match(r"/[A-Za-z]:/", path) else path
+
+
+def _as_there(part: Part, stems: dict[str, str]) -> Part:
+    """A copy, IMG_1234 (2).jpg, of a file that is there is that one."""
+    stem = stem_of(part.text) or ""
+    alone = stems.get(folded(_COPY.sub("", stem)))
+    if folded(stem) in stems or not alone:
+        return part
+    return _part(alone + part.text[len(stem):], "file")
 
 
 def _part(name: str, kind: str) -> Part:
     return Part(f'"{name}"' if re.search(r"\s", name) else name, name, kind)
-
-
-def _stem(name: str) -> str:
-    name = re.split(r"[\\/]", name)[-1]
-    end = _EXTENSION.search(name, max(0, len(name) - 8))
-    return name[:end.start()] if end and end.end() == len(name) else name
 
 
 _MARKS = frozenset(",，、;；:：|")
@@ -186,24 +212,38 @@ def _like_files(text: str, ends: list[re.Match[str]]) -> Iterator[tuple[int, int
 
 def _hold_paths(text: str, library: Library, hold: Callable[[Part], str]) -> str:
     """A path goes on over spaces: to the name of a file, or the last word
-    with a slash; and further, as far as the library has it."""
+    with a slash; and further, as far as the library has it. A file may also
+    stand beside a folder, /DCIM/100CANON/ IMG_1234.JPG: if there is no such
+    path, but that folder."""
     pieces, at, tried = [], 0, 0
-    starts = [match.start() for match in _PATH.finditer(text)]
-    for start, following in pairwise([*starts, len(text)]):
+
+    def there(path: str) -> bool:
+        nonlocal tried
+        tried += 1
+        return tried <= _PATHS_TRIED and library.on_disk(path)
+
+    regions = []
+    for start, following in pairwise([*(match.start() for match in _PATH.finditer(text)), len(text)]):
         held = HELD.search(text, start, following)
-        region = text[start:held.start() if held else following]
-        if named := _EXTENSION.search(region):
-            end = named.end()
-        else:
+        regions.append((start, text[start:held.start() if held else following]))
+    ends = [match.end() if (match := _EXTENSION.search(region)) else 0 for _, region in regions]
+    files = library.files(region[:end] for (_, region), end in zip(regions, ends, strict=True) if end) if any(ends) else set()
+    for (start, region), end in zip(regions, ends, strict=True):
+        if not end:
             slash = max(region.rfind("/"), region.rfind("\\"))
             space = re.compile(r"\s").search(region, slash)
             end = len(region[:space.start() if space else None].rstrip(_AROUND))
-        for word in re.finditer(r"\S+", region):
+        elif region[:end] not in files:
+            for space in re.finditer(r"\s+", region[:end]):
+                folder = region[:space.start()]
+                if folder[-1] in "/\\" or there(f"{folder}/"):
+                    end = space.start()
+                    break
+        for word in re.finditer(r"\S+", region) if region[:end] not in files else ():
             further = region[:word.end()].rstrip(_AROUND)
             if len(further) <= end:
                 continue
-            tried += 1
-            if tried > _PATHS_TRIED or not library.on_disk(further):
+            if not there(further):
                 break
             end = len(further)
         pieces += [text[at:start], hold(_part(region[:end], "path"))]
@@ -230,27 +270,29 @@ _LETTER = re.compile(r"[^\W\d_]")
 
 
 class Listed(NamedTuple):
-    names: list[str]  # to be looked up: "1723" is part of a name, "2025年猫.jpg" all of one
+    names: list[str]  # as written: "1723", "2025年猫.jpg", "/DCIM/IMG_1234.JPG"
     is_list: bool
     is_all: bool  # there is nothing else in the text
-    folders: list[str]  # which a list says and is not asked for
+    others: list[str]  # what a list says and is not asked for: folders, D850
 
 
 def listed(names: Names, left: str, *, called: bool = False) -> Listed:
     """The names in what is left of the text, and whether they are what it is
     about. Two files or numbers make a list. The box asks as the user types,
     so it must not take "Canon R5M2 2025", "RF100-400mm" or "the summers of
-    2024 and 2025" for one. A year counts only among names and nothing else
-    ("1723 2024"). `called`: the user says it is a list."""
-    found: dict[str, str] = {}
+    2024 and 2025" for one, nor the camera in a list for one of its numbers. A
+    year counts only among names and nothing else ("1723 2024"). `called`: the
+    user says it is a list."""
+    found: dict[tuple, str] = {}
+    doubtful: dict[tuple, str] = {}  # less than a number: R5M2, D850, 12a
     sure = years = numbers = 0
     rest: list[str] = []
     folders: list[str] = []
 
     def add(name: str) -> bool:
-        if folded(name) in found or len(found) == NAMES_MOST:
+        if meaning(name) in found or len(found) == NAMES_MOST:
             return False
-        found[folded(name)] = name
+        found[meaning(name)] = name
         return True
 
     plain = _AMOUNT.sub(" ", unicodedata.normalize("NFKC", left))
@@ -260,12 +302,10 @@ def listed(names: Names, left: str, *, called: bool = False) -> Listed:
         at = token.end()
         if HELD.fullmatch(token[0]):
             part = names.parts[ord(token[0]) - ord(_FIRST)]
-            if part.kind == "phrase":
-                name, is_name = part.text, re.search(r"\d", part.text) is not None and folded(part.text) in names.stems
-            else:
-                name, is_name = _file_name(part.text, names.stems), _stem(part.text) != re.split(r"[\\/]", part.text)[-1]
+            is_name = stem_of(part.text) is not None or (
+                part.kind == "phrase" and re.search(r"\d", part.text) is not None and folded(part.text) in names.stems)
             if is_name or (called and part.kind == "phrase"):
-                sure += add(name) and is_name
+                sure += add(part.text) and is_name
             elif part.kind == "path":
                 folders.append(part.text)
             else:
@@ -281,28 +321,20 @@ def listed(names: Names, left: str, *, called: bool = False) -> Listed:
                 continue
             rest.append(token[0][end:piece.start()])
             end = piece.end()
-            if add(name):
-                numbers += 1
-                if _YEAR.fullmatch(name):
-                    years += 1
-                elif re.search(r"\d{3}", name) and not _LIKE_A_MODEL.fullmatch(name):
-                    sure += 1
+            if not add(name):
+                continue
+            numbers += 1
+            if _YEAR.fullmatch(name):
+                years += 1
+            elif folded(name) in names.stems or (re.search(r"\d{3}", name) and not _LIKE_A_MODEL.fullmatch(name)):
+                sure += 1
+            else:
+                doubtful[meaning(name)] = name
         rest.append(token[0][end:])
     beside = " ".join([*rest, plain[at:]])
     only_numbers = numbers == len(found) == sure + years and numbers >= (2 if sure else 3) and not folders and not _LETTER.search(beside)
-    return Listed(list(found.values()), bool(found) and (called or sure >= 2 or only_numbers),
-                  not folders and not _LETTER.search(_JOINS.sub(" ", beside)), folders)
-
-
-def _file_name(text: str, stems: dict[str, str]) -> str:
-    """What a file is looked up by: all of its name where the library has one
-    called that, whatever its type (a client is sent the JPEG of a RAW), or
-    where it is too little to go by (13.jpg, a.jpg). Otherwise what a name may
-    have in it."""
-    name = re.split(r"[\\/]", text)[-1]
-    stem = _stem(name)
-    alone = _COPY.sub("", stem)
-    own = stems.get(folded(stem)) or stems.get(folded(alone))
-    if own:
-        return own + name[len(stem):]
-    return alone if re.search(r"\d{3}", alone) else name
+    is_list = bool(found) and (called or sure >= 2 or only_numbers)
+    if is_list and not called:
+        found = {key: name for key, name in found.items() if key not in doubtful}
+    return Listed(list(found.values()), is_list, not folders and not _LETTER.search(_JOINS.sub(" ", beside)),
+                  [*folders, *(() if called else doubtful.values())])

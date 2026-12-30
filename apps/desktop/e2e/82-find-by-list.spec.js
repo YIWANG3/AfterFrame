@@ -65,11 +65,12 @@ test("a pasted list shows its photos, says what each other number found, and goe
   // It is the search, not one more condition in the filter bar.
   await expect(w().getByTestId("name-filter-chip")).toHaveCount(0);
 
-  // The client did not mean 001: off the list with a click.
+  // The client did not mean 001: off the list with a click, and the message
+  // stays as it was sent.
   await chip("001").click();
   await expect(cards()).toHaveCount(3);
   await expect(chip("001")).toHaveCount(0);
-  await expect(box()).toHaveValue("B0016108.JPG, 6707, 0695, 9999");
+  await expect(box()).toHaveValue("这几张：B0016108.JPG, 6707 | 0695，还有9999, 和 001, 共12张 谢谢");
 
   await w().getByTestId("find-list-add").click();
   await expect(w().getByTestId("find-list-apply")).toHaveText("Add 3 Photos");
@@ -168,6 +169,12 @@ test("what else a list asks for holds for its photos, and what is the message's 
   await expect(chip("003")).toHaveAttribute("data-status", "none");
   const star = strip().locator("[data-search-condition='rating']");
   await expect(star).toHaveText("5★");
+  // One name off the list takes nothing else with it.
+  await chip("9999").click();
+  await expect(chip("9999")).toHaveCount(0);
+  await expect(chip("003")).toHaveAttribute("data-status", "none");
+  await expect(star).toHaveText("5★");
+  await expect(cards()).toHaveCount(1);
   await star.click();
   await expect(cards()).toHaveCount(2);
   await expect(star).toHaveCount(0);
@@ -182,6 +189,32 @@ test("what else a list asks for holds for its photos, and what is the message's 
   await expect(strip()).toHaveCount(0);
   await expect(cards()).toHaveCount(0);
   await box().fill("");
+  await expect(cards()).toHaveCount(14);
+});
+
+test("a photo that is rated out of a list is not added with it", async () => {
+  const rate = (stem, stars) => w().evaluate(async ({ name, rating }) => {
+    const row = (await window.mediaWorkspace.browseImages({ status: "all", limit: 100, offset: 0 })).find((each) => each.stem === name);
+    await window.mediaWorkspace.setAssetRating([row.asset_id], rating);
+  }, { name: stem, rating: stars });
+  await rate("003-yellow", 5);
+  await box().fill("5 stars 003-yellow.jpg 0Y1A6707-9.jpg");
+  await expect(cards()).toHaveCount(2);
+  await expect(summary()).toContainText("2 photos found");
+  // With the key, as anyone would.
+  await w().locator("[data-image-path*='003-yellow']").first().click();
+  await w().keyboard.press("3");
+  await expect(cards()).toHaveCount(1);
+  await expect(summary()).toContainText("1 photo found");
+  await expect(chip("003-yellow.jpg")).toHaveAttribute("data-status", "none");
+  await w().getByTestId("find-list-add").click();
+  await expect(w().getByTestId("find-list-apply")).toHaveText("Add 1 Photo");
+  await w().getByTestId("find-list-folder-name").fill("Five stars");
+  await w().getByTestId("find-list-apply").click();
+  await expect(sidebar("Five stars")).toHaveClass(/bg-selected/, { timeout: 15_000 });
+  expect(await stemsIn("Five stars")).toEqual(["0Y1A6707-9"]);
+  await rate("003-yellow", 0);
+  await sidebar("All Assets").click();
   await expect(cards()).toHaveCount(14);
 });
 
@@ -229,6 +262,24 @@ test("a list that cannot be looked up says so and is saved as nothing, and one s
   // One condition more, and the photos inside it cannot be asked for: the list
   // that was there is not taken for the answer.
   await setLists({ fail: true });
+  // Asked again and not answered: it is there still, says that it may be of
+  // before, and nothing is added or saved.
+  const stale = w().getByTestId("search-stale");
+  await box().press("Enter");
+  await expect(stale).toBeVisible();
+  await expect(cards()).toHaveCount(2);
+  await expect(w().getByTestId("find-list-add")).toBeDisabled();
+  await saveAs("Of before");
+  await expect(refused.last()).toBeVisible();
+  await expect(saveButton).toBeEnabled();
+  expect(await rulesOf("Of before")).toBeUndefined();
+  await w().keyboard.press("Escape");
+  await setLists({ fail: false });
+  await stale.getByRole("button", { name: "Try Again" }).click();
+  await expect(stale).toHaveCount(0);
+  await expect(w().getByTestId("find-list-add")).toBeEnabled();
+  await setLists({ fail: true });
+
   await w().getByTitle("Rating ≥ 4").click();
   await expect(failed).toBeVisible();
   await expect(strip()).toHaveCount(0);

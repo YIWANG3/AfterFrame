@@ -89,7 +89,6 @@ import TagBatchDialog from "./components/TagBatchDialog";
 import CollectionExportDialog from "./components/CollectionExportDialog";
 import ExportPhotosDialog from "./components/ExportPhotosDialog";
 import PickListStrip from "./components/PickListStrip";
-import { listText } from "./utils/pickList";
 import SearchStrip from "./components/SearchStrip";
 import useSemanticStatus from "./hooks/useSemanticStatus";
 import useImageSearch from "./hooks/useImageSearch";
@@ -1337,8 +1336,9 @@ export default function App() {
   // The photos a client's list names (PickListStrip) go into a folder, an
   // existing one or a new one (made inside the folder on screen, when there
   // is one), and that folder is where the user lands to look them over.
-  async function addPickList({ assetIds, folderId, newFolderName }) {
+  async function addPickList({ folderId, newFolderName }) {
     try {
+      const assetIds = await workspaceRef.current.collectListed();
       const folder = folderId
         ? workspace.collections.find((c) => c.collection_id === folderId)
         : await workspace.createCollection(newFolderName, workspace.activeCollectionId || null);
@@ -2444,15 +2444,11 @@ export default function App() {
                     onWiden: workspace.searchAllAssets ? () => workspace.searchAllAssets(peopleGroup) : null,
                   } : null}
                   header={workspace.found?.list ? (
-                    <PickListStrip key={workspace.query} list={workspace.found.list} folders={manualFolders} onApply={addPickList}
-                      conditions={workspace.found.conditions} onDropCondition={workspace.dropCondition} pending={workspace.searchPending}
-                      onRemove={(keyword) => {
-                        const left = workspace.found.list.keywords.map((entry) => entry.keyword).filter((name) => name !== keyword);
-                        if (left.length) workspace.findAsList(listText(left));
-                        else workspace.setQuery("");
-                      }}
+                    <PickListStrip key={workspace.query} found={workspace.found} folders={manualFolders} onApply={addPickList}
+                      onDropCondition={workspace.dropCondition} pending={workspace.searchPending} onRetry={workspace.searchNow}
+                      onRemove={workspace.dropName}
                       onSearchAll={workspace.inPlace && workspace.searchAllAssets ? () => workspace.searchAllAssets(peopleGroup) : null} />
-                  ) : workspace.found && (workspace.searching || workspace.found.failed) && !workspace.reference ? (
+                  ) : workspace.found && (workspace.searching || workspace.found.failed || workspace.found.stale) && !workspace.reference ? (
                     <SearchStrip
                       found={currentItems.length ? workspace.found : { ...workspace.found, weaker: [] }}
                       pending={workspace.searchPending}

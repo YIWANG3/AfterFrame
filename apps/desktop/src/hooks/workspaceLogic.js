@@ -100,16 +100,19 @@ export const isAnswered = (scope) => !!scope.found && scope.found.key === questi
 
 // The answer as the scope holds it. Without one (`answer` null: it failed) the
 // text is looked up as words. `asOf`: which changes of the library it knows of.
+// `stale`: it was asked again since, and that failed. `none`: it is after
+// nothing there is.
 export const foundFor = (scope, answer, asOf = null) => ({
-  key: questionKey(scope), asOf, failed: !answer,
-  words: scope.query.trim(), filters: [], conditions: [], ids: [], alike: [], weaker: [], pictures: "unused", list: null, names: 0,
+  key: questionKey(scope), asOf, failed: !answer, stale: false,
+  words: scope.query.trim(), filters: [], conditions: [], ids: [], alike: [], weaker: [], none: false, pictures: "unused", list: null, names: 0,
   ...answer, showWeaker: false,
 });
 
 // What narrows the view for it: words alone are a text like any other. `alike`
 // are found for what they show; the rest of `ids`, which is an order, only for
 // as long as they have the words.
-function foundSearch({ words, filters, ids, alike, weaker, showWeaker }) {
+function foundSearch({ words, filters, ids, alike, weaker, none, showWeaker }) {
+  if (none) return { words, filters, ids: [], alike: [], none };
   const more = showWeaker ? weaker : [];
   const ranked = [...ids, ...more];
   return filters.length || ranked.length ? { words, filters, ids: ranked, alike: [...alike, ...more] } : words;
@@ -193,12 +196,14 @@ const savableFilters = (filters) => {
 //   a smart collection → the refinement ON its rules: {…, base: rules}. Nested,
 //                        not merged: both layers may hold the same key.
 //   editing one        → the bar IS its top layer: {status, search, filters, base?}
-// null when there is nothing to save (no refinement, or the plain library).
+// null when there is nothing to save (no refinement, the plain library, or a
+// list with nothing in it but names too broad for one).
 // A search saves its words and the conditions read out of it. What the photos
 // show is not a rule: which of them come closest changes with every import.
 export function rulesFromScope(scope, options) {
   const found = scope && isAnswered(scope) ? scope.found : null;
   if (!found) return savedRules(scope, options);
+  if (found.none) return null;
   const filters = { ...scope.filters };
   const clashing = [];
   for (const condition of found.filters) {

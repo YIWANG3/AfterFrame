@@ -434,7 +434,7 @@
     "failed": "Adding to “{{name}}” failed"
   },
   "searchNotRead": "The search could not be read just now. Try again.",
-  "stillSearching": "The photos of this search are not here yet. Try again once they are.",
+  "stillSearching": "The photos are still being updated. Try again once they are shown.",
   "smartCollectionRulesLost": "Its conditions were not stored. Quit and reopen AfterFrame, then save it again.",
   "flagFailed": "Could not save flag",
   "tagShortcut": {

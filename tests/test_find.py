@@ -563,11 +563,11 @@ class FindTests(unittest.TestCase):
             ("2025年猫.jpg 1723", {"2025年猫.jpg": 1, "1723": 1}, ["2025年猫", "B0001723"]),
             ("IMG_1234-编辑.jpg IMG_1235-编辑.jpg", {"IMG_1234-编辑.jpg": 1, "IMG_1235-编辑.jpg": 1}, ["IMG_1234-编辑", "IMG_1235-编辑"]),
             ("IMG_1234.1.jpg IMG_1235.1.jpg", {"IMG_1234.1.jpg": 1, "IMG_1235.1.jpg": 1}, ["IMG_1234.1", "IMG_1235.1"]),
-            ("img_1234.CR3 1723", {"IMG_1234.CR3": 1, "1723": 1}, ["B0001723", "IMG_1234"]),  # all of that name, and no more
+            ("img_1234.CR3 1723", {"img_1234.CR3": 1, "1723": 1}, ["B0001723", "IMG_1234"]),  # all of that name, and no more
             ("8888 9999", {"8888": 0, "9999": 0}, []),
             # Written with another capital than the file, or in two pieces.
-            ("img_1746.JPG \"ÉTÉ 2024.jpg\" 1723", {"IMG_1746.JPG": 1, "ÉTÉ 2024": 0, "1723": 1}, ["B0001723", "IMG_1746"]),
-            ("“été 2024.jpg” 1723", {"e\u0301te\u0301 2024.jpg": 1, "1723": 1}, ["B0001723", "e\u0301te\u0301 2024"]),
+            ("img_1746.JPG \"ÉTÉ 2024.jpg\" 1723", {"img_1746.JPG": 1, "ÉTÉ 2024.jpg": 0, "1723": 1}, ["B0001723", "IMG_1746"]),
+            ("“été 2024.jpg” 1723", {"été 2024.jpg": 1, "1723": 1}, ["B0001723", "e\u0301te\u0301 2024"]),
         ):
             with self.subTest(text):
                 answer = self.find(text)

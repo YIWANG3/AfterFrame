@@ -309,7 +309,7 @@ def find(connection: sqlite3.Connection, text: str, *, place: dict | None = None
         "conditions": [{"kind": condition.kind, "label": condition.label} for condition in query.conditions],
         "ids": [], "alike": [], "weaker": [], "pictures": "unused",
         "partial": not complete,  # some photos' words were not to be had yet
-        "list": None, "names": query.names,
+        "list": None, "names": query.names, "none": False,
     }
     place = place or {}
     if query.listed:
@@ -367,15 +367,15 @@ def find(connection: sqlite3.Connection, text: str, *, place: dict | None = None
 
 def _listed(connection: sqlite3.Connection, query: search_query.Query, place: dict) -> dict[str, Any]:
     """Each name of a list is looked up on its own, there and inside the other
-    conditions, so that the user reads which of them found nothing. The grid
-    shows what the others found. If none did, it shows nothing, not everything."""
+    conditions, so that the user reads which of them found nothing. Those stay
+    in the condition, which a photo imported later may meet; what is of too
+    many photos to be a pick is not in it. With nothing in it the grid shows
+    nothing, not everything (`none`)."""
     conditions = tuple(condition.filters for condition in query.conditions)
     source, params = _within(connection, place, Found("", (), conditions))
-    found = match_names(connection.execute(f"""
-        SELECT assets.asset_id, assets.stem, registry.image_path, (SELECT stem FROM assets AS raw WHERE raw.asset_id = registry.raw_asset_id) AS raw_stem
-        {source} ORDER BY assets.stem, assets.asset_id""", params), query.listed)
-    names = [entry["keyword"] for entry in found["keywords"] if 0 < entry["count"] <= found["limit"]] or list(query.listed)
-    return {"filters": [*conditions, {"name_contains": names[0] if len(names) == 1 else names}], "list": {**found, "aside": list(query.aside)}}
+    found = match_names(connection, source, params, query.listed)
+    names = [entry["keyword"] for entry in found["keywords"] if entry["count"] <= found["limit"]]
+    return {"filters": [*conditions, *([{"name_contains": names}] if names else [])], "none": not names, "list": {**found, "aside": list(query.aside)}}
 
 
 class Seen(NamedTuple):

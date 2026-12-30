@@ -23,7 +23,7 @@ from datetime import date, timedelta
 from functools import cache
 
 from . import search_names
-from .db import search_index
+from .db import file_names, search_index
 
 # As much as one sentence is. More is words, or a client's list.
 MAX_LENGTH = 512
@@ -55,6 +55,7 @@ class Vocabulary:
     sight: Callable[[str], str | None] = lambda _text: None
     # What the photos' files are called, and where they are (search_names.Library).
     stems: Callable[[Iterable[str]], dict[str, str]] = lambda _names: {}
+    files: Callable[[Iterable[str]], set[str]] = lambda _paths: set()
     on_disk: Callable[[str], bool] = lambda _path: False
 
 
@@ -255,9 +256,10 @@ def _longest(text: str, names: Iterable[str], accept: Callable[[int, int], bool]
 
 def read(text: str, names: Vocabulary | None = None, *, ignore: Iterable[str] = (), as_list: bool = False, today: date | None = None) -> Query:
     """`ignore`: the conditions the user has taken off, by their kind, a person
-    as "person:Mimi". What was written for one is left out with it; a text of
-    nothing else is looked up as it is written. `as_list`: the user says that
-    it is one, whatever it looks like."""
+    as "person:Mimi", and the names off a list, as "name:1723". What was
+    written for one is left out with it; a text of nothing else is looked up
+    as it is written. `as_list`: the user says that it is one, whatever it
+    looks like."""
     names = names or Vocabulary()
     typed = text.strip()
     named = search_names.read(typed, names)
@@ -293,8 +295,9 @@ def _read(typed: str, named: search_names.Names, names: Vocabulary, ignore: froz
     listed = search_names.listed(named, left, called=as_list)
     if listed.is_list:
         # Among other words, last week is when the client wrote.
-        aside = () if listed.is_all else (*(condition.label for condition in conditions), *listed.folders)
-        return Query(typed, "", "", None, False, (), tuple(conditions) if listed.is_all else (), (), tuple(listed.names), aside)
+        aside = (*(() if listed.is_all else (condition.label for condition in conditions)), *listed.others)
+        left_on = tuple(name for name in listed.names if f"name:{name}" not in ignore) or tuple(listed.names)
+        return Query(typed, "", "", None, False, (), tuple(conditions) if listed.is_all else (), (), left_on, aside)
     remaining = left
     if taken == {"person"} and len(conditions) == 1 and not ignore and not _subject(left):
         # A name and nothing else is looked up: it may be a collection's too.
@@ -583,14 +586,17 @@ def vocabulary(connection: sqlite3.Connection) -> Vocabulary:
                                   (f'{{tag caption}} : "{word.replace(chr(34), " ")}"',)).fetchone() is not None
 
     def stems(wanted: Iterable[str]) -> dict[str, str]:
-        small = [search_names.folded(name) for name in wanted]  # with its accents in one piece, or not
+        small = [file_names.folded(name) for name in wanted]  # with its accents in one piece, or not
         ways = {*small, *(unicodedata.normalize("NFD", name) for name in small)}
-        return {search_names.folded(stem): stem for stem, in connection.execute(
+        return {file_names.folded(stem): stem for stem, in connection.execute(
             "SELECT DISTINCT stem FROM assets WHERE lower(stem) IN (SELECT value FROM json_each(?))", (json.dumps(sorted(ways)),))}
 
+    def files(paths: Iterable[str]) -> set[str]:
+        return file_names.files_there(connection, paths)
+
     def on_disk(path: str) -> bool:
-        photos, given = search_index.on_disk(path)
+        photos, given = file_names.in_folder(path)
         return connection.execute(f"SELECT EXISTS ({photos})", given).fetchone()[0] == 1
 
     return Vocabulary([(row[0].strip(), row[1]) for row in people], [(row[0], row[1] or "") for row in cameras],
-                      [row[0] for row in lenses], places, tags, is_word, search_index.sight, stems, on_disk)
+                      [row[0] for row in lenses], places, tags, is_word, search_index.sight, stems, files, on_disk)

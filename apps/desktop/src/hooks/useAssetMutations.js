@@ -6,13 +6,13 @@
 //   t, pushToast                    the failure toast
 //   itemsRef, detailRef             the loaded records, for the snapshot
 //   setItems, setDetail             the optimistic patch and its rollback
-//   scopeRef, revealRef             whether the view selects by the field
+//   scopeRef                        whether the view selects by the field
 //   refreshBrowse(ids)                 re-browse the view, keeping the scroll
 //   loadCollections(), hasSmartCollections()  live smart-collection counts
 //   loadFacetValues()               the tag filter's options
 //   refreshSummarySoon()            the sidebar counts (Rated)
 //   bumpCatalogRevision()           the map's point cache
-//   selectedAssetIdRef, setSelectedAssetId, setBrowserOffset   the deletes
+//   selectedAssetIdRef, setSelectedAssetId, setBrowserOffset, photosDropped()   the deletes
 
 import api from "../api";
 import { confirm } from "../components/confirm";
@@ -55,7 +55,7 @@ export default function useAssetMutations(bridgeRef) {
       return false;
     }
     if (bridge.hasSmartCollections()) void bridge.loadCollections();
-    if (refreshWhen(bridge.scopeRef.current) && !bridge.revealRef.current) void bridge.refreshBrowse(targetIds);
+    if (refreshWhen(bridge.scopeRef.current)) void bridge.refreshBrowse(targetIds);
     bridge.bumpCatalogRevision();
     return true;
   }
@@ -142,7 +142,7 @@ export default function useAssetMutations(bridgeRef) {
     invalidateTags(targetIds);
     bridge.loadFacetValues();
     if (bridge.hasSmartCollections()) void bridge.loadCollections();
-    if (scopeSelectsByTag(bridge.scopeRef.current) && !bridge.revealRef.current) void bridge.refreshBrowse(targetIds);
+    if (scopeSelectsByTag(bridge.scopeRef.current)) void bridge.refreshBrowse(targetIds);
     bridge.bumpCatalogRevision();
   }
 
@@ -151,7 +151,7 @@ export default function useAssetMutations(bridgeRef) {
     const bridge = bridgeRef.current;
     bridge.loadFacetValues();
     if (bridge.hasSmartCollections()) void bridge.loadCollections();
-    if (scopeSelectsByLocation(bridge.scopeRef.current) && !bridge.revealRef.current) void bridge.refreshBrowse(targetIds);
+    if (scopeSelectsByLocation(bridge.scopeRef.current)) void bridge.refreshBrowse(targetIds);
     bridge.bumpCatalogRevision();
   }
 
@@ -167,6 +167,7 @@ export default function useAssetMutations(bridgeRef) {
     bridge.setItems((current) => current.filter((item) => !dropped.has(item.asset_id)));
     // Not inside the setItems updater: StrictMode runs updaters twice.
     if (loaded) bridge.setBrowserOffset((offset) => Math.max(0, offset - loaded));
+    bridge.photosDropped();
   }
 
   // The records are gone: out of the grid, and out of the Inspector when the

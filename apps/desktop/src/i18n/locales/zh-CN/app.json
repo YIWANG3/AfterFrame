@@ -404,7 +404,7 @@
     "failed": "加入「{{name}}」失败"
   },
   "searchNotRead": "刚才没有读懂这次搜索，请再试一次。",
-  "stillSearching": "这次搜索的照片还没显示出来，等显示后再试。",
+  "stillSearching": "照片还在更新，等显示出来后再试。",
   "smartCollectionRulesLost": "筛选条件没有存进去。请完全退出并重新打开 AfterFrame,再保存一次。",
   "flagFailed": "旗标保存失败",
   "tagShortcut": {

@@ -2,6 +2,7 @@
 // locating, facet options, and the writes to one photo (rating, flag,
 // description, delete).
 
+import { nameMeaning, stemOf } from "../../../shared/fileNames.mjs";
 import { familyOf, formatLabel } from "../../../shared/formats.mjs";
 import { loadSampleLibrary } from "./samples";
 import { assets, collections, folderAssetIds, newAssetId, showDescription } from "./state";
@@ -13,9 +14,10 @@ let sampleLoad = null;
 // The names in a list. Numbers of three digits or more, or files' names, and
 // nothing else make one ("2024 2025" is two years).
 function readList(text) {
-  const pieces = text.normalize("NFKC").split(/[\s,、;|"“”]+/).filter(Boolean).map((piece) => piece.replace(/\.[a-z][a-z0-9]{1,4}$/i, ""));
-  const keywords = [...new Set(pieces.filter((piece) => /\d/.test(piece) && piece.length > 2))].slice(0, 500);
-  const isName = (piece) => /^[\w-]*\d{3}[\w-]*$/.test(piece);
+  const pieces = text.normalize("NFKC").split(/[\s,、;|"“”]+/).filter(Boolean);
+  const names = pieces.filter((piece) => stemOf(piece) !== null || (/\d/.test(piece) && piece.length > 2));
+  const keywords = [...new Map(names.map((name) => [nameMeaning(name), name])).values()].slice(0, 500);
+  const isName = (piece) => stemOf(piece) !== null || /^[\w-]*\d{3}[\w-]*$/.test(piece);
   return { keywords, isList: keywords.length > 1 && pieces.every(isName) && !keywords.every((piece) => /^(?:19|20)\d\d$/.test(piece)) };
 }
 
@@ -180,7 +182,7 @@ export const catalogMethods = {
   // looked up as the sidecar does (50 is its FIND_MATCH_LIMIT).
   find: async ({ text = "", place = {}, asList = false } = {}) => {
     const { keywords, isList } = readList(text);
-    const answer = { words: text, filters: [], conditions: [], ids: [], alike: [], weaker: [], pictures: "unused", list: null };
+    const answer = { words: text, filters: [], conditions: [], ids: [], alike: [], weaker: [], none: false, pictures: "unused", list: null };
     if (!keywords.length || !(isList || asList)) return { ...answer, plain: true, names: keywords.length };
     const photos = await (place.collectionId
       ? browseCollection(place.collectionId, { ...place, limit: Infinity }) : browseImages({ ...place, limit: Infinity }));
@@ -189,8 +191,10 @@ export const catalogMethods = {
       const hits = photos.filter((photo) => matchesFacetFilters(photo, { name_contains: keyword }));
       return { keyword, count: hits.length, matches: hits.slice(0, limit).map(({ asset_id, file_name, stem }) => ({ asset_id, file_name: file_name || stem })) };
     });
-    const names = found.filter(({ count }) => count && count <= limit).map(({ keyword }) => keyword);
-    return { ...answer, words: "", filters: [{ name_contains: names.length ? names : keywords }], list: { limit, keywords: found, aside: [] }, names: 0 };
+    // Too broad for a pick is left out, and with nothing but that there is no
+    // photo. One that isn't there yet stays in: it may be imported.
+    const names = found.filter(({ count }) => count <= limit).map(({ keyword }) => keyword);
+    return { ...answer, words: "", filters: names.length ? [{ name_contains: names }] : [], none: !names.length, list: { limit, keywords: found, aside: [] }, names: 0 };
   },
   // The web catalog has no gazetteer; the Discover page falls back to
   // month groups when both lists are empty.

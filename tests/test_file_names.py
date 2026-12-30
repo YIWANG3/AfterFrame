@@ -1,0 +1,244 @@
+"""Which photos a file's name is of (db/file_names.py): the same ones wherever
+it is looked up, and the ones a plain reading of the rule says."""
+from __future__ import annotations
+
+import json
+import random
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from media_workspace import find as finder
+from media_workspace.db import connect, init_db, list_image_assets
+from media_workspace.db.browse import FIND_MATCH_LIMIT, Found, count_image_assets, find_by_keywords
+from media_workspace.db.collections import add_collection_items, create_collection, list_collections
+from media_workspace.db.file_names import photos_named
+from media_workspace.db.smart_rules import normalize_rules
+
+FOLDERS = ("/card/A", "/card/B", "/backup/card/A", "/My Photos/100CANON", "/旅行")
+STEMS = ("IMG_1723", "IMG_17235", "DSC_1723", "B0001746", "IMG_1746", "img_1746", "IMG_1723-编辑", "IMG_1723 (2)", "1723", "13", "IMG_13", "2025年猫", "IMG 1723 1746", "D850", "Café 1723")
+EXTENSIONS = (".jpg", ".JPG", ".png", ".CR3")
+
+
+class Library(unittest.TestCase):
+    def setUp(self) -> None:
+        self.enterContext(patch.object(finder.picture_model, "installed", return_value=False))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "test.afcatalog"
+        root.mkdir()
+        self.db = connect(root / "catalog.sqlite3")
+        self.addCleanup(self.db.close)
+        init_db(self.db)
+        self.files: dict[str, list[str]] = {}  # a photo's file, and its RAW's
+
+    def file(self, asset_id: str, path: str, kind: str = "image") -> None:
+        name = path.rpartition("/")[2]
+        stem, _, extension = name.rpartition(".")
+        self.db.execute(
+            "INSERT INTO assets (asset_id, asset_type, canonical_path, stem, normalized_stem, stem_key, extension, fingerprint, file_size, modified_time) "
+            "VALUES (?, ?, ?, ?, '', '', ?, 'f', 1, 'm')", (asset_id, kind, path, stem, f".{extension.lower()}"))
+
+    def photo(self, path: str, raw: str | None = None, *, stars: int = 0) -> str:
+        asset_id = f"p{len(self.files)}"
+        self.file(asset_id, path)
+        if raw:
+            self.file(f"{asset_id}-raw", raw, "raw")
+        self.db.execute("UPDATE assets SET app_rating = ? WHERE asset_id = ?", (stars, asset_id))
+        self.db.execute("INSERT INTO image_lookup_registry (image_path, image_asset_id, raw_asset_id, match_status, resolver_version) VALUES (?, ?, ?, ?, 't')",
+                        (path, asset_id, f"{asset_id}-raw" if raw else None, "auto_bound" if raw else "unmatched"))
+        self.db.commit()
+        self.files[asset_id] = [path, *([raw] if raw else [])]
+        return asset_id
+
+    def find(self, text: str, **options) -> dict:
+        return finder.find(self.db, text, **options)
+
+    def shown(self, answer: dict, **view) -> set[str]:
+        """The photos in the grid, which the number above it and a smart
+        collection of the same say too."""
+        found = Found.read(json.dumps(answer))
+        photos = {row["asset_id"] for row in list_image_assets(self.db, "all", 5000, 0, found, **view)}
+        self.assertEqual(count_image_assets(self.db, "all", found, **view), len(photos))
+        base = view.get("base")
+        for condition in answer["filters"]:
+            base = {"status": "all", "search": "", "filters": condition, **({"base": base} if base else {})}
+        if not answer["words"] and not answer["none"]:
+            self.assertEqual({row["asset_id"] for row in list_image_assets(self.db, "all", 5000, 0, base=base)}, photos)
+        return photos
+
+    def counts(self, answer: dict) -> dict[str, int]:
+        return {entry["keyword"]: entry["count"] for entry in answer["list"]["keywords"]}
+
+
+def is_of(name: str, file: str) -> bool:
+    """The rule, read plainly; what is said of a path is in named()."""
+    small = str.maketrans({chr(65 + number): chr(97 + number) for number in range(26)})
+    name, file = name.translate(small), file.translate(small)
+    stem = file.rpartition("/")[2].rpartition(".")[0]
+    if not name.endswith((".jpg", ".png", ".cr3", ".3fr")):
+        return name in stem
+    if "/" in name:
+        return file.endswith("/" + name.lstrip("/"))
+    return name.rpartition(".")[0] == stem
+
+
+class OneRule(Library):
+    def named(self, name: str) -> set[str]:
+        there = {photo for photo, files in self.files.items() if any(is_of(name, file) for file in files)}
+        if "/" in name:
+            exact = {photo for photo in there if any(file.lower() == name.lower() for file in self.files[photo])}
+            return exact or there
+        return there
+
+    def test_what_the_web_version_is_tested_with(self) -> None:
+        """shared/fileNames.mjs reads names by itself."""
+        cases = json.loads((Path(__file__).parent / "disk_names.json").read_text(encoding="utf-8"))["is_of"]
+        for name, stem, expected in cases:
+            with self.subTest(name=name, stem=stem):
+                self.db.execute("DELETE FROM assets")
+                self.file("one", f"/x/{stem}.jpg")
+                photos, params = photos_named([name])
+                self.assertEqual(bool(self.db.execute(photos, params).fetchall()), expected)
+
+    def test_a_name_is_of_the_same_photos_everywhere(self) -> None:
+        dice = random.Random(6)
+        for _ in range(25):
+            self.db.execute("DELETE FROM image_lookup_registry")
+            self.db.execute("DELETE FROM assets")
+            self.files = {}
+            paths = {f"{dice.choice(FOLDERS)}/{dice.choice(STEMS)}{dice.choice(EXTENSIONS)}" for _ in range(dice.randint(3, 25))}
+            by_letters: dict[str, str] = {path.lower(): path for path in sorted(paths)}
+            for path in by_letters.values():
+                self.photo(path, f"/raw/{dice.choice(STEMS)}-{len(self.files)}.CR3" if dice.random() < 0.2 else None, stars=dice.choice((0, 4)))
+            for _ in range(12):
+                names = []
+                for _ in range(dice.randint(2, 5)):
+                    stem = dice.choice(STEMS)
+                    names.append(dice.choice((
+                        lambda: dice.choice(("1723", "1746", "IMG_17", "0001746", "9988")), lambda stem=stem: stem + dice.choice((*EXTENSIONS, ".3FR")),
+                        lambda stem=stem: f"{dice.choice(FOLDERS)}/{stem}{dice.choice(EXTENSIONS)}"))())
+                each = {name: self.named(name) for name in names}
+                every = set().union(*each.values())
+                photos, params = photos_named(names)
+                self.assertEqual({row[0] for row in self.db.execute(photos, params)} & set(self.files), every, names)
+                self.assertEqual({row["asset_id"] for row in list_image_assets(self.db, "all", 500, 0, filters={"name_contains": names})}, every, names)
+                for entry in find_by_keywords(self.db, names)["keywords"]:
+                    self.assertEqual({match["asset_id"] for match in entry["matches"]}, each[entry["keyword"]], names)
+                # As a list in the box, with its marks or without, inside a place and out of it.
+                written = " ".join(name if dice.random() < 0.5 and " " not in name else f'"{name}"' for name in names)
+                answer = self.find(written, as_list=True)
+                copies = {name for name in names if " (2)" in name and not self.named(name.rpartition("/")[2])}  # read as the file they are copies of
+                if not copies:
+                    self.assertEqual(self.shown(answer), every, written)
+                    self.assertEqual(set(self.counts(answer).values()), {len(photos) for photos in each.values()} | set(self.counts(answer).values()), written)
+                rated = {"status": "all", "filters": {"rating_min": 4}}
+                inside = self.find(written, as_list=True, place={"base": rated})
+                self.assertEqual(self.shown(inside, base=rated), self.shown(answer) & {photo for photo in self.files if self.db.execute(
+                    "SELECT app_rating FROM assets WHERE asset_id = ?", (photo,)).fetchone()[0] >= 4}, written)
+                # And each file alone, which is no list.
+                for name in names:
+                    if "." in name and name not in copies:
+                        alone = self.find(f'"{name}"')
+                        self.assertEqual((alone["list"], self.shown(alone)), (None, each[name]), name)
+
+    # ── what the sixth review found ─────────────────────────────────────────
+
+    def test_a_path_in_a_list_is_that_file(self) -> None:
+        a, b, c, d = (self.photo(f"/card/{folder}/{stem}.jpg") for stem in ("IMG_1723", "IMG_1746") for folder in "AB")
+        for text, photos in (
+            ("/card/A/IMG_1723.jpg", {a}), ("/card/A/IMG_1723.jpg /card/B/IMG_1746.jpg", {a, d}), ('"/card/A/IMG_1723.jpg" "/card/B/IMG_1746.jpg"', {a, d}),
+            ("/card/A/IMG_1723.jpg /card/B/IMG_1723.jpg", {a, b}), ("/card/A/ IMG_1723.jpg", {a}), ("IMG_1723.jpg /card/A/", {a}), ("/card/A IMG_1746.jpg", {c}),
+            ("A/IMG_1723.jpg B/IMG_1746.jpg", {a, d}), ("B/IMG_1723.jpg", {b}), ("card/A/IMG_1723.jpg", {a}), ("/card/A/IMG_1723.jpg 1746", {a, c, d}),
+        ):
+            with self.subTest(text):
+                self.assertEqual(self.shown(self.find(text)), photos)
+        # A folder whose name goes on after a space, and a file that isn't in it.
+        there = self.photo("/card/A b/IMG_1723.jpg")
+        self.assertEqual(self.shown(self.find("/card/A b/IMG_1723.jpg")), {there})
+        self.assertEqual(self.shown(self.find("/card/A b/IMG_9999.jpg")), set())
+
+    def test_a_whole_name_is_never_a_part_of_one(self) -> None:
+        self.photo("/x/IMG_12345.jpg")
+        found = self.photo("/x/IMG_1746.jpg")
+        self.photo("/x/IMG_17465.jpg")
+        for text in ("IMG_1234.jpg IMG_1746.jpg", '"IMG_1234.jpg" "IMG_1746.jpg"', "IMG_1234.3FR IMG_1746.3FR"):
+            answer = self.find(text)
+            self.assertEqual((list(self.counts(answer).values()), self.shown(answer)), ([0, 1], {found}), text)
+
+    def test_a_photo_elsewhere_takes_none_away_here(self) -> None:
+        png, other = self.photo("/two/IMG_1723.png"), self.photo("/two/IMG_1746.jpg")
+        short = self.photo("/two/IMG_13.jpg")
+        here = {"status": "all", "filters": {"in_folder": "/two", "in_folder_descendants": True}}
+        questions = {"IMG_1723.jpg": {png}, "IMG_1723.jpg IMG_1746.jpg": {png, other}, "13.jpg": set(), "/two/IMG_1746.jpg": {other}, "two/IMG_1746.jpg": {other}}
+
+        def ask() -> dict[str, set[str]]:
+            return {text: self.shown(self.find(text, place={"base": here}), base=here) for text in questions}
+
+        self.assertEqual(ask(), questions)
+        for path in ("/one/IMG_1723.jpg", "/one/IMG_1723.CR3", "/one/two/IMG_1746.jpg", "/one/noise.jpg"):
+            self.photo(path)
+        self.db.execute("UPDATE assets SET user_description = '13.jpg IMG_1723.jpg' WHERE stem = 'noise'")
+        self.db.commit()
+        self.assertEqual(ask(), questions)
+        self.assertEqual(self.shown(self.find("13.jpg")), set())
+        self.assertEqual(self.shown(self.find("13")), {short, "p6"})
+
+    def test_too_many_or_none_is_nothing(self) -> None:
+        for number in range(FIND_MATCH_LIMIT):
+            self.photo(f"/x/IMG_1234_{number:02}.jpg")
+        self.assertEqual(len(self.shown(self.find("1234 9988"))), FIND_MATCH_LIMIT)
+        self.photo("/x/IMG_1234_50.jpg")
+        for text, none, saved in (("1234 9988", False, ["9988"]), ("1234 IMG_1234", True, None), ("9987 9988", False, ["9987", "9988"])):
+            answer = self.find(text)
+            self.assertEqual((answer["none"], answer["filters"], self.shown(answer)), (none, [{"name_contains": saved}] if saved else [], set()), text)
+        one = self.photo("/x/DSC_9988.jpg")
+        self.assertEqual(self.shown(self.find("1234 9988")), {one})
+        # What was not there when it was asked is, for the same condition, as soon as it is imported.
+        before = self.find("9987 9988")
+        late = self.photo("/x/DSC_9987.jpg")
+        self.assertEqual(self.shown(before), {one, late})
+
+    def test_as_many_names_as_a_list_may_have(self) -> None:
+        names = [f"IMG_{number}.jpg" for number in range(1000, 1500)]
+        for name in names[:3]:
+            self.photo(f"/x/{name}")
+        last = self.photo("/x/sent.jpg", "/raw/IMG_1499.CR3")
+        for ways in (names, [name[:-4] for name in names], [f"/x/{name}" for name in names], [name if number % 2 else name[4:-4] for number, name in enumerate(names)]):
+            answer = self.find(" ".join(ways))
+            photos = self.shown(answer)
+            self.assertEqual((len(answer["list"]["keywords"]), len(photos), last in photos), (500, 3 if ways[0][0] == "/" else 4, ways[0][0] != "/"))
+            # As a smart collection, inside another and turned round.
+            rules = normalize_rules({"status": "all", "filters": answer["filters"][-1], "base": {"status": "all", "filters": answer["filters"][-1]}})
+            self.assertEqual(count_image_assets(self.db, "all", base=rules), len(photos))
+            self.assertEqual(count_image_assets(self.db, "all", filters={**answer["filters"][-1], "exclude": ["name_contains"]}), 4 - len(photos))
+        smart = create_collection(self.db, "list", kind="smart", rules_json=json.dumps({"status": "all", "filters": {"name_contains": names}}))["collection_id"]
+        self.assertEqual([row["item_count"] for row in list_collections(self.db) if row["collection_id"] == smart], [4])
+
+    def test_the_camera_in_a_list_is_none_of_its_numbers(self) -> None:
+        one, two, gear = (self.photo(f"/x/{stem}.jpg") for stem in ("DSC_1723", "DSC_1746", "IMG_D850"))
+        for text, aside in (("用D850拍的 1723 1746", ["D850"]), ("1723 1746 600D", ["600D"]), ("R5M2 1723 1746", ["R5M2"]), ("D850 1723 1746", ["D850"])):
+            answer = self.find(text)
+            self.assertEqual((self.counts(answer), answer["list"]["aside"], self.shown(answer)), ({"1723": 1, "1746": 1}, aside, {one, two}), text)
+        self.db.execute("UPDATE assets SET metadata_json = json_object('camera_model', 'NIKON D850') WHERE asset_id = ?", (one,))
+        self.db.commit()
+        self.assertEqual(self.shown(self.find("用NIKON D850拍的 1723 1746")), {one})
+        # Said to be one, or a file's own name.
+        self.assertEqual(self.shown(self.find("D850 1723", as_list=True)), {one, gear})
+        self.photo("/x/D850.jpg")
+        self.assertEqual(self.counts(self.find("D850 1723 1746")), {"D850": 2, "1723": 1, "1746": 1})
+
+    def test_a_name_taken_off_a_list_takes_nothing_else_with_it(self) -> None:
+        four = self.photo("/x/IMG_1723.jpg", stars=4)
+        for stem in ("DSC_1723", "IMG_17235", "IMG_1746"):
+            self.photo(f"/x/{stem}.jpg", stars=3)
+        folder = create_collection(self.db, "trip")["collection_id"]
+        add_collection_items(self.db, folder, list(self.files))
+        self.assertEqual(self.shown(self.find("四星 1723 1746")), {four})
+        answer = self.find("四星 1723 1746", ignore=["name:1746"])
+        self.assertEqual((self.counts(answer), [entry["kind"] for entry in answer["conditions"]], self.shown(answer)), ({"1723": 1}, ["rating"], {four}))
+        self.assertEqual(self.counts(self.find("四星 1723 1746", ignore=["rating", "name:1723"], place={"collectionId": folder})), {"1746": 1})
+        self.assertEqual(self.counts(self.find("1723 1746 9999", ignore=["name:9999"], as_written=True)), {"1723": 3, "1746": 1})
+
+
+if __name__ == "__main__":
+    unittest.main()

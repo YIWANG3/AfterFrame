@@ -10,13 +10,13 @@ import re
 import sqlite3
 import unicodedata
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 # The facet filters (what the filter bar sends) live in facets.py: one registry
 # that the WHERE builder, the rules validation and the option counts all read.
 from .. import formats
-from . import search_index
+from . import file_names, search_index
 from .collection_scope import members_join, members_subquery, scope_collection_ids
 from .facets import (
     _LOCATION_OWNER,
@@ -286,25 +286,28 @@ class Found:
     """What a search came to (find.py): the words still to be looked up, the
     photos to put first, in that order, the conditions it read out of the
     text, and the photos that are found for what they show, whatever words
-    they have. Takes the place of a search's text wherever a view is
-    narrowed."""
+    they have; or that it is after nothing there is (`none`). Takes the place
+    of a search's text wherever a view is narrowed."""
 
     words: str = ""
     ids: tuple[str, ...] = ()
     filters: tuple[dict, ...] = ()
     alike: tuple[str, ...] = ()
+    none: bool = False
 
     @classmethod
     def read(cls, text: str) -> Found:
         given = json.loads(text)
         return cls(str(given.get("words") or ""), tuple(map(str, given.get("ids") or ())), tuple(given.get("filters") or ()),
-                   tuple(map(str, given.get("alike") or ())))
+                   tuple(map(str, given.get("alike") or ())), bool(given.get("none")))
 
 
 def _search_clause(search: str | Found | None) -> tuple[str, list[object]]:
     """"AND …" fragment + params for what a view is narrowed by."""
     if not isinstance(search, Found):
         search = Found(search or "")
+    if search.none:
+        return "AND 0", []
     has_words, params = words_condition(search.words)
     ways = [has_words] if has_words else []
     if search.alike:
@@ -333,7 +336,7 @@ def search_terms(search: str) -> list[str]:
     """What there is to look up. Punctuation between words says nothing, as in
     cats & dogs, unless it is quoted or all there is."""
     found = [(match[1] or match[2], match[0]) for match in _SEARCH_TERM.finditer(search)]
-    terms = [quoted or term for quoted, term in found if quoted or search_index.ON_DISK.match(term) or not _is_punctuation(term)]
+    terms = [quoted or term for quoted, term in found if quoted or file_names.ON_DISK.match(term) or not _is_punctuation(term)]
     return terms or [term for _, term in found]
 
 
@@ -346,9 +349,8 @@ def words_condition(search: str) -> tuple[str, list[object]]:
     one, for the last) in the text index, in any of its columns. A number is
     also found inside a file name, and what is no word, 🌙 or "&", only there.
     What is written with a slash is also a part of the file's path; a place on
-    disk is nothing else. A whole file's name is that file's, and only if there
-    is none anything's that has its letters. "" where there is nothing to look
-    up."""
+    disk is nothing else, and a whole file's name that file's (file_names.py).
+    "" where there is nothing to look up."""
     terms = search_terms(search)
     if not terms:
         return "", []
@@ -378,17 +380,18 @@ _IN_STEM = "docs.asset_id IN (SELECT asset_id FROM assets WHERE stem LIKE ? ESCA
 
 
 def _term_clause(term: str, query: str | None, *, typing: bool) -> tuple[str, list[object]]:
-    if search_index.ON_DISK.match(term):
-        on_disk = search_index.on_disk
-        ways = [on_disk(term, starts=True)]
-        if search_index.FILE_NAME.fullmatch(re.split(r"[\\/]", term)[-1]):  # a.jpg, and no a.jpg.bak.jpg next to it
-            ways = [on_disk(term, starts=True, ends=True), on_disk(term, ends=True), *ways]
-        anywhere, given = on_disk(term)
-        return _or_else(ways, f"docs.asset_id IN ({anywhere})", given)
+    on_disk = file_names.ON_DISK.match(term)
+    if file_names.stem_of(term) and (on_disk or not file_names.is_path(term)):
+        photos, given = file_names.photos_named([term])
+        return f"docs.asset_id IN ({photos})", given
+    in_path, given = file_names.in_folder(term)
+    if on_disk:  # from its start on. Where there is none, anywhere
+        there, params = file_names.in_folder(term, starts=True)
+        return f"(docs.asset_id IN ({there}) OR (NOT EXISTS ({there}) AND docs.asset_id IN ({in_path})))", [*params, *params, *given]
     if query is None:
         return _IN_STEM, [literal_like(term)]
     clause = _IN_INDEX
-    params: list[object] = [query]
+    params = [query]
     if typing:
         # The start of a word only if it is none, or "cat" would be Cathedral.
         unknown = "NOT EXISTS (SELECT 1 FROM search_index WHERE search_index MATCH ?)"
@@ -402,22 +405,8 @@ def _term_clause(term: str, query: str | None, *, typing: bool) -> tuple[str, li
     if any(char.isdigit() for char in term):
         clause, params = f"{clause} OR {_IN_STEM}", [*params, literal_like(term)]
     if "/" in term or "\\" in term:
-        photos, given = search_index.on_disk(term)
-        clause, params = f"{clause} OR docs.asset_id IN ({photos})", [*params, *given]
-    if stem := search_index.stem_of(term):  # that file, or the RAW of the JPEG someone was sent
-        named = "SELECT asset_id FROM assets WHERE stem LIKE ? ESCAPE '!'"
-        same = f"{named} UNION SELECT image_asset_id FROM image_lookup_registry WHERE raw_asset_id IN ({named})"
-        return _or_else([search_index.on_disk(f"/{term}", ends=True), (same, [literal_like(stem)[1:-1]] * 2)], f"({clause})", params)
+        clause, params = f"{clause} OR docs.asset_id IN ({in_path})", [*params, *given]
     return f"({clause})", params
-
-
-def _or_else(ways: list[tuple[str, list[object]]], clause: str, params: list[object]) -> tuple[str, list[object]]:
-    """The photos of the first of these SELECTs that has any. Where none has,
-    the ones that meet the condition."""
-    for photos, given in reversed(ways):
-        clause = f"(docs.asset_id IN ({photos}) OR (NOT EXISTS ({photos}) AND {clause}))"
-        params = [*given, *given, *params]
-    return clause, params
 
 
 def _view_where(
@@ -614,13 +603,13 @@ def locate_image_asset(connection: sqlite3.Connection, asset_id: str, *,
 
 # ── find by list ────────────────────────────────────────────────────────────
 # A client picks from the JPEGs they were sent and answers with numbers:
-# "1723, 1746, 1754" for B0001723.3FR and its neighbours. Each keyword is
-# looked up on its own, so the dialog can say which one found nothing (a typo)
-# and which found several.
+# "1723, 1746, 1754" for B0001723.3FR and its neighbours. Each is looked up on
+# its own, so that the answer can say which one found nothing (a typo) and
+# which found several.
 #
-# How many photos one keyword may name. Past this it is not a pick but a
-# stray number ("12" out of "12 photos in total"): the count still comes back,
-# with the first matches, and the dialog leaves that keyword out.
+# How many photos one name may be of. Past this it is not a pick but a stray
+# number ("12" out of "12 photos in total"): the count still comes back, with
+# the first matches, and the list leaves that name out.
 FIND_MATCH_LIMIT = 50
 FIND_KEYWORD_LIMIT = 500
 
@@ -635,13 +624,9 @@ def find_by_keywords(
     base: dict | None = None,
     filters: dict | None = None,
 ) -> dict:
-    """Per keyword, the photos whose file name contains it, inside one place:
-    a status view, a smart collection (`base`) or a folder, narrowed by the
-    filter bar's other conditions (`filters`) when given. A keyword matches the
-    photo's own file name or its RAW's, in either case; nothing else (a
-    caption or a folder on disk holding the same digits is not what the client
-    meant). With an extension it is all of the name, whatever type the photo's
-    file is: IMG_1234.jpg is IMG_1234.CR3 too, but not IMG_12345."""
+    """Per keyword, the photos it is the name of (file_names.py), inside one
+    place: a status view, a smart collection (`base`) or a folder, narrowed by
+    the filter bar's other conditions (`filters`) when given."""
     if collection_id:
         members_sql, params = members_join(scope_collection_ids(connection, collection_id, include_descendants))
         facet_clause, facet_params = _facet_clauses(filters)
@@ -650,57 +635,36 @@ def find_by_keywords(
             FROM assets
             {members_sql}
             JOIN image_lookup_registry AS registry ON registry.image_asset_id = assets.asset_id
-            LEFT JOIN assets AS raw_assets ON raw_assets.asset_id = registry.raw_asset_id
             WHERE assets.asset_type IN ('image', 'video', 'raw', 'audio') {facet_clause}"""
     else:
         where, params = _view_where(status, None, filters, base)
         source = f"""
             FROM image_lookup_registry AS registry
             JOIN assets ON assets.asset_id = registry.image_asset_id
-            LEFT JOIN assets AS raw_assets ON raw_assets.asset_id = registry.raw_asset_id
             WHERE {where}"""
-    rows = connection.execute(
-        f"""
-        SELECT assets.asset_id, assets.stem, registry.image_path, raw_assets.stem AS raw_stem
-        {source}
-        ORDER BY assets.stem, assets.asset_id
-        """,
-        params,
-    ).fetchall()
-    return match_names(rows, keywords)
+    return match_names(connection, source, params, keywords)
 
 
-def match_names(rows: Iterable[sqlite3.Row], keywords: Iterable[str]) -> dict:
-    """What find_by_keywords says of these photos (asset_id, stem, raw_stem,
-    image_path). The name_contains filter finds the same ones, and as LIKE
-    does it takes only A to Z for the same in either case."""
-    needles: dict[str, tuple[str, str, bool]] = {}
+def match_names(connection: sqlite3.Connection, source: str, params: Sequence[object], keywords: Iterable[str]) -> dict:
+    """What find_by_keywords says of the photos of `source` (a FROM … WHERE)."""
+    once: dict[tuple, str] = {}
     for keyword in keywords:
-        text = str(keyword or "").strip()
-        if text:
-            stem = search_index.stem_of(text)
-            needles.setdefault(text.translate(search_index.SMALL), (text, (stem or text).translate(search_index.SMALL), stem is not None))
-    asked = list(needles.values())[:FIND_KEYWORD_LIMIT]
-    found: list[dict] = [{"keyword": text, "count": 0, "matches": []} for text, _, _ in asked]
-    if not asked:
-        return {"limit": FIND_MATCH_LIMIT, "keywords": found}
-    # One pass over the place's names. Most hold none of the keywords, and the
-    # alternation says so without asking each keyword in turn.
-    any_keyword = re.compile("|".join(re.escape(folded) for _, folded, _ in asked))
-    for row in rows:
-        names = f"{row['stem'] or ''}\n{row['raw_stem'] or ''}".translate(search_index.SMALL)
-        if not any_keyword.search(names):
-            continue
-        for entry, (_, folded, whole) in zip(found, asked, strict=True):
-            if folded not in (names.split("\n") if whole else names):
-                continue
-            entry["count"] += 1
-            if len(entry["matches"]) < FIND_MATCH_LIMIT:
-                entry["matches"].append({
-                    "asset_id": row["asset_id"],
-                    "file_name": os.path.basename(row["image_path"] or "") or row["stem"],
-                })
-    return {"limit": FIND_MATCH_LIMIT, "keywords": found}
+        if text := str(keyword or "").strip():
+            once.setdefault(file_names.meaning(text), text)
+    names = list(once.values())[:FIND_KEYWORD_LIMIT]
+    named, given = file_names.photos_named(names)
+    rows = connection.execute(f"""
+        SELECT assets.asset_id, assets.stem, assets.canonical_path, registry.image_path,
+               raw_file.stem AS raw_stem, raw_file.canonical_path AS raw_path
+        FROM (SELECT assets.asset_id, registry.image_path, registry.raw_asset_id {source} AND assets.asset_id IN ({named})) AS registry
+        JOIN assets ON assets.asset_id = registry.asset_id
+        LEFT JOIN assets AS raw_file ON raw_file.asset_id = registry.raw_asset_id
+        ORDER BY assets.stem, assets.asset_id""", [*params, *given])
+    found = file_names.by_name(names, (
+        ({"asset_id": row["asset_id"], "file_name": os.path.basename(row["image_path"] or "") or row["stem"]},
+         [(row["stem"] or "", row["canonical_path"] or ""), (row["raw_stem"] or "", row["raw_path"] or "")]) for row in rows))
+    return {"limit": FIND_MATCH_LIMIT, "keywords": [
+        {"keyword": name, "count": len(photos), "matches": photos[:FIND_MATCH_LIMIT]} for name, photos in zip(names, found, strict=True)]}
 
 
 # ── facet options (the filter bar's dropdowns and sliders) ──────────────────

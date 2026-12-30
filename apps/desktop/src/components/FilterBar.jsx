@@ -22,6 +22,7 @@ import ColorPopover from "./filters/ColorPopover";
 import FacetChooser, { FACET_SLOTS } from "./filters/FacetChooser";
 import { barOrder, checkShown, moveShown, shownFromHidden, toggleShown } from "./filters/barLayout";
 import useChipDrag from "./filters/useChipDrag";
+import { fileName } from "../utils/format";
 import { adoptLegacyPref, readPref } from "../utils/prefs";
 import { regionName } from "../utils/regionName";
 
@@ -448,7 +449,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
           >
             <NamesIcon aria-hidden="true" className="h-3 w-3 shrink-0" />
             <span className="max-w-[160px] truncate tabular-nums">
-              {names.length > 1 ? t("filter.pickedMore", { first: names[0], count: names.length - 1 }) : names[0]}
+              {names.length > 1 ? t("filter.pickedMore", { first: fileName(names[0]), count: names.length - 1 }) : fileName(names[0])}
             </span>
           </button>
           <button

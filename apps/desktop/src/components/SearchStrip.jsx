@@ -21,19 +21,26 @@ export function Conditions({ conditions, disabled, onDrop }) {
   );
 }
 
+// What couldn't be read, and the way to try again: the text itself, or the
+// photos that came since.
+export function SearchTrouble({ found, pending, onRetry }) {
+  const { t } = useTranslation("nav");
+  return (found.failed || found.stale) && (
+    <span role="status" data-testid={found.failed ? "search-failed" : "search-stale"} className="flex items-center gap-2 text-muted">
+      {t(found.failed ? "search.failed" : "search.stale")}
+      <Button size="sm" disabled={pending} onClick={onRetry}>{t("search.retry")}</Button>
+    </span>
+  );
+}
+
 // `pending`: another text is being read, and this belongs to the last one.
 export default function SearchStrip({ found, pending, prepared, onDrop, onShowWeaker, onSearchAll, onRetry }) {
   const { t } = useTranslation("nav");
   const weaker = found.showWeaker ? 0 : found.weaker.length;
-  if (!found.failed && !found.conditions.length && !weaker && !prepared && !onSearchAll) return null;
+  if (!found.failed && !found.stale && !found.conditions.length && !weaker && !prepared && !onSearchAll) return null;
   return (
     <div data-testid="search-strip" className="mb-2 flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1.5 px-1 text-[12px]">
-      {found.failed && (
-        <span role="status" data-testid="search-failed" className="flex items-center gap-2 text-muted">
-          {t("search.failed")}
-          <Button size="sm" disabled={pending} onClick={onRetry}>{t("search.retry")}</Button>
-        </span>
-      )}
+      <SearchTrouble found={found} pending={pending} onRetry={onRetry} />
       <Conditions conditions={found.conditions} disabled={pending} onDrop={onDrop} />
       {prepared && <span data-testid="search-prepared" className="tabular-nums text-muted2">{t("search.prepared", prepared)}</span>}
       <span className="ml-auto flex items-center gap-1.5">

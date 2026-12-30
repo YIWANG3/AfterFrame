@@ -21,6 +21,7 @@
     "showClosest_other": "Show the {{count}} closest",
     "dropCondition": "Don’t filter by “{{label}}”",
     "failed": "This search couldn’t be read just now: only its words were looked up.",
+    "stale": "Photos have changed, and they couldn’t be searched again just now. This may be out of date.",
     "retry": "Try Again"
   },
   "zoom": {

@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-import string
 import sys
 import threading
 import unicodedata
@@ -27,9 +26,6 @@ from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
-
-from ..formats import IMPORTABLE_EXTENSIONS
-from .tags import literal_like
 
 # Raise it when documents or tokenizing change: every row is then rebuilt.
 INDEX_VERSION = 2
@@ -142,34 +138,6 @@ _ALONE = re.compile(f"(?<![{_CJK}])[{_CJK}](?![{_CJK}])")
 _ALONE_MARK = "q"
 _BREAK = " \x1f "  # between two values of one column
 _BREAK_WORD = "zxbreakxz"  # what a phrase can't reach across
-
-
-# A place on disk: /Volumes/Photos/2025-11-03, C:\Photos, \\nas\photos.
-ON_DISK = re.compile(r"//?[^/]+/|[A-Za-z]:[\\/]|\\\\")
-# And a whole file's name: IMG_2025-01-02.jpg.
-FILE_NAME = re.compile(rf"[^/\\\s][^/\\]*(?:{'|'.join(map(re.escape, sorted(IMPORTABLE_EXTENSIONS)))})", re.IGNORECASE)
-
-
-# In small letters as SQLite's lower() and LIKE have it: A to Z and no others.
-SMALL = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
-
-
-def stem_of(name: str) -> str | None:
-    """A whole file's name without its extension; None for anything else."""
-    return name[:name.rindex(".")] if FILE_NAME.fullmatch(name) else None
-
-
-def on_disk(path: str, *, starts: bool = False, ends: bool = False) -> tuple[str, list[object]]:
-    """The photos with this in their path, written with either slash, in one
-    letter or a letter and its accent. A file's is also its JPEG's, which is
-    the photo in the grid where the RAW has one."""
-    path = path.replace("\\", "/")
-    ways = [literal_like(way)[starts:-1 if ends else None] for way in dict.fromkeys((unicodedata.normalize("NFC", path), unicodedata.normalize("NFD", path)))]
-    like = " OR ".join(["REPLACE(canonical_path, '\\', '/') LIKE ? ESCAPE '!'"] * len(ways))
-    photos = f"SELECT asset_id FROM assets WHERE {like}"
-    if not FILE_NAME.fullmatch(path.rpartition("/")[2]):
-        return photos, [*ways]
-    return f"{photos} UNION SELECT image_asset_id FROM image_lookup_registry WHERE raw_asset_id IN ({photos})", [*ways, *ways]
 
 
 def spaced(text: object) -> str:

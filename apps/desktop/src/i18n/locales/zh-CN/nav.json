@@ -18,6 +18,7 @@
     "showClosest_other": "显示最接近的 {{count}} 张",
     "dropCondition": "不按“{{label}}”筛选",
     "failed": "刚才没有读懂这次搜索，只按字面查了。",
+    "stale": "照片有变化，刚才没能重新查，这里可能不是最新的。",
     "retry": "再试一次"
   },
   "zoom": {

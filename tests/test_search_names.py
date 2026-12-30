@@ -26,11 +26,14 @@ class NamesTests(unittest.TestCase):
             there = {folded(name) for name in wanted}
             return {folded(name): name for name in FILES if folded(name) in there}
 
+        def files(paths):
+            return {path for path in paths if any(there.lower().endswith(f"/{path}".replace("//", "/").lower()) for there in PATHS)}
+
         def on_disk(path):
             self.paths.append(path)
             return any(path.lower() in there.lower() for there in PATHS)
 
-        self.names = Vocabulary(people=[("Ann", "p")], cameras=[("Canon EOS 600D", "Canon")], lenses=["RF400mm F2.8 L IS USM"], stems=stems, on_disk=on_disk)
+        self.names = Vocabulary(people=[("Ann", "p")], cameras=[("Canon EOS 600D", "Canon")], lenses=["RF400mm F2.8 L IS USM"], stems=stems, files=files, on_disk=on_disk)
 
     def read(self, text: str, **options) -> Query:
         return read(text, self.names, today=date(2026, 1, 1), **options)
@@ -51,13 +54,13 @@ class NamesTests(unittest.TestCase):
 
     def test_reads_them_out_of_a_message(self):
         for text, names in (
-            ("这几张：B0001723.3FR 1746 还有1754 谢谢~", ["B0001723", "1746", "1754"]), ("要这些 👉 01442，01446，01454，谢谢老师🙏", ["01442", "01446", "01454"]),
+            ("这几张：B0001723.3FR 1746 还有1754 谢谢~", ["B0001723.3FR", "1746", "1754"]), ("要这些 👉 01442，01446，01454，谢谢老师🙏", ["01442", "01446", "01454"]),
             ("Please send DSC01442 and DSC01446, thanks!", ["DSC01442", "DSC01446"]), ("001-red 002", ["001", "002"]), ("20240512_103355 20240512_103401", ["20240512_103355", "20240512_103401"]),
-            ("B0001723.3FR IMG_1754.jpeg DSC01442.ARW 0099.CR3 P1000123.RW2 clip_0042.mp4", ["B0001723", "IMG_1754", "DSC01442", "0099", "P1000123", "clip_0042"]),
+            ("B0001723.3FR IMG_1754.jpeg DSC01442.ARW 0099.CR3 P1000123.RW2 clip_0042.mp4", ["B0001723.3FR", "IMG_1754.jpeg", "DSC01442.ARW", "0099.CR3", "P1000123.RW2", "clip_0042.mp4"]),
             ("这几张：B0016108.JPG, 6707 | 0695，还有9999, 和 001, 共12张 谢谢", ["B0016108.JPG", "6707", "0695", "9999", "001"]),
             # Numbers that could be years, among numbers and nothing else.
             ("1723 2024", ["1723", "2024"]), ("2001 2002 2003", ["2001", "2002", "2003"]), ("Ann 1723 2024 1746", ["1723", "2024", "1746"]),
-            ("DSC01442(1).JPG DSC01443 (2).jpg", ["DSC01442", "DSC01443"]),
+            ("DSC01442(1).JPG DSC01443 (2).jpg", ["DSC01442(1).JPG", "DSC01443 (2).jpg"]),
         ):
             with self.subTest(text):
                 self.assertEqual(self.listed(text), names)
@@ -99,11 +102,11 @@ class NamesTests(unittest.TestCase):
         for text, names in (
             ("2025年猫.jpg 2025年狗.jpg", ["2025年猫.jpg", "2025年狗.jpg"]), ("2025年猫.JPG、2025年狗.CR3", ["2025年猫.JPG", "2025年狗.CR3"]), ('"2025年猫.jpg" "2025年狗.jpg"', ["2025年猫.jpg", "2025年狗.jpg"]),
             ("IMG_1234-编辑.jpg IMG_1235-编辑.jpg", ["IMG_1234-编辑.jpg", "IMG_1235-编辑.jpg"]), ("IMG_1234.1.jpg IMG_1235.1.jpg", ["IMG_1234.1.jpg", "IMG_1235.1.jpg"]),
-            ("IMG_1234-5678.jpg 1754，/My Photos/100CANON/IMG_1240.JPG", ["IMG_1234-5678.jpg", "1754", "IMG_1240"]), ("IMG_1234-5678 1754", ["IMG_1234-5678", "1754"]),
-            ("IMG 1234 5678.jpg 1754", ["IMG 1234 5678.jpg", "1754"]), ("cafe\u0301 12.jpg 1754", ["café 12.jpg", "1754"]),
-            # Not there: what is left of the name once the message is off it.
-            ("还有B0016108.JPG 和 1723", ["B0016108.JPG", "1723"]), ("还有B0016109.JPG 和 1723", ["B0016109", "1723"]), ("2024年海.jpg 2025年海.jpg", ["2024年海", "2025年海"]),
-            ("B0001723.3FR和B0001724.3FR", ["B0001723", "B0001724"]), ('"D:\\2025 11\\1234 5678.jpg" "1234 5679.jpg"', ["1234 5678", "1234 5679"]),
+            ("IMG_1234-5678.jpg 1754，/My Photos/100CANON/IMG_1240.JPG", ["IMG_1234-5678.jpg", "1754", "/My Photos/100CANON/IMG_1240.JPG"]), ("IMG_1234-5678 1754", ["IMG_1234-5678", "1754"]),
+            ("IMG 1234 5678.jpg 1754", ["IMG 1234 5678.jpg", "1754"]), ("cafe\u0301 12.jpg 1754", ["cafe\u0301 12.jpg", "1754"]),
+            # Not there: what is left of the name once the message is off it, and no less than that.
+            ("还有B0016108.JPG 和 1723", ["B0016108.JPG", "1723"]), ("还有B0016109.JPG 和 1723", ["B0016109.JPG", "1723"]), ("2024年海.jpg 2025年海.jpg", ["2024年海.jpg", "2025年海.jpg"]),
+            ("B0001723.3FR和B0001724.3FR", ["B0001723.3FR", "B0001724.3FR"]), ('"D:\\2025 11\\1234 5678.jpg" "1234 5679.jpg"', ["D:\\2025 11\\1234 5678.jpg", "1234 5679.jpg"]),
         ):
             with self.subTest(text):
                 self.assertEqual((self.listed(text), self.kinds(text)), (names, []))
@@ -113,20 +116,23 @@ class NamesTests(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual((self.read(text).listed, self.read(text).files), ((), ("IMG_1234.jpg",)))
         self.assertEqual(self.read("file:///My%20Photos/100CANON/IMG_1234.JPG").files, ("/My Photos/100CANON/IMG_1234.JPG",))
-        self.assertEqual(self.listed("IMG_0001.JPG+IMG_0001.CR3 IMG_0002.JPG"), ["IMG_0001", "IMG_0002"])
+        for url, path in (("file:///D:/My%20Photos/IMG_7123.JPG", "D:/My Photos/IMG_7123.JPG"), ("file://localhost/a%20b/IMG_1.JPG", "/a b/IMG_1.JPG"), ("FILE://nas/2025/IMG_1.JPG", "//nas/2025/IMG_1.JPG")):
+            self.assertEqual((self.read(url).files, self.read(f'"{url}" 四星').files), ((path,), (path,)))
+        self.assertEqual(self.listed("IMG_0001.JPG+IMG_0001.CR3 IMG_0002.JPG"), ["IMG_0001.JPG", "IMG_0002.JPG"])
         # A copy of a file that is there is that one.
-        self.assertEqual((self.read("B0016108 (2).jpg").files, self.read("B0016109 (2).jpg").files), (("B0016108.jpg",), ("B0016109 (2).jpg",)))
+        for mark in ("{}", '"{}"', "“{}”"):
+            self.assertEqual([self.read(mark.format(name)).files for name in ("B0016108 (2).jpg", "B0016109 (2).jpg")], [("B0016108.jpg",), ("B0016109 (2).jpg",)])
 
     def test_a_short_name_is_looked_up_whole(self):
         """Any photo has an a in its name, and many a 13."""
         self.assertEqual(self.listed("a.jpg b.jpg"), ["a.jpg", "b.jpg"])
         self.assertEqual(self.listed("Photo 12.jpg, Photo 13.jpg"), ["12.jpg", "13.jpg"])
-        self.assertEqual(self.listed("/photos/2025年/01.jpg /photos/2025年/02.jpg"), ["01.jpg", "02.jpg"])
+        self.assertEqual(self.listed("/photos/2025年/01.jpg /photos/2025年/02.jpg"), ["/photos/2025年/01.jpg", "/photos/2025年/02.jpg"])
 
     def test_a_name_with_spaces_is_one_if_there_is_such_a_file(self):
         self.assertEqual((self.read("IMG 1234 5678.jpg").listed, self.read("IMG 1234 5678.jpg").words), ((), '"IMG 1234 5678.jpg"'))
         self.assertEqual(self.read("四星 IMG 1234 5678.jpg 猫").files, ("IMG 1234 5678.jpg",))
-        self.assertEqual(self.listed("IMG 1234 9999.jpg"), ["1234", "9999"])
+        self.assertEqual(self.listed("IMG 1234 9999.jpg"), ["1234", "9999.jpg"])
         self.assertEqual(self.listed("2025-01-02 1234.jpg"), [])
 
     def test_what_else_a_list_says(self):
@@ -139,7 +145,7 @@ class NamesTests(unittest.TestCase):
 
     def test_called_a_list_it_is_one(self):
         self.assertEqual(self.read("Canon R5M2 2025").names, 2)
-        for text, names in (("Canon R5M2 2025", ["R5M2", "2025"]), ("1723", ["1723"]), ('"blue moon", 1723', ["blue moon", "1723"]), ("IMG_1234.jpg", ["IMG_1234"]), ("a cat", []),
+        for text, names in (("Canon R5M2 2025", ["R5M2", "2025"]), ("1723", ["1723"]), ('"blue moon", 1723', ["blue moon", "1723"]), ("IMG_1234.jpg", ["IMG_1234.jpg"]), ("用D850拍的 1723", ["D850", "1723"]), ("a cat", []),
                             # As the box writes them (pickList.js, listText).
                             ('1723, B0016108.JPG, "2025年猫.jpg", "IMG 1234 5678.jpg", "IMG_1234-5678", "cat"', ["1723", "B0016108.JPG", "2025年猫.jpg", "IMG 1234 5678.jpg", "IMG_1234-5678", "cat"])):
             with self.subTest(text):
@@ -187,7 +193,7 @@ class NamesTests(unittest.TestCase):
     def test_a_list_is_one_in_any_order(self):
         dice = random.Random(6)
         pieces = ["1723", "DSC01442", "2025年猫.jpg", "IMG_1234-5678.jpg", "/My Photos/100CANON/IMG_1234.JPG", '"IMG 1234 5678.jpg"', "四星", "2023年"]
-        names = {"1723", "DSC01442", "2025年猫.jpg", "IMG_1234-5678.jpg", "IMG_1234", "IMG 1234 5678.jpg"}
+        names = {"1723", "DSC01442", "2025年猫.jpg", "IMG_1234-5678.jpg", "/My Photos/100CANON/IMG_1234.JPG", "IMG 1234 5678.jpg"}
         for _ in range(100):
             dice.shuffle(pieces)
             text = dice.choice([" ", ", ", "，", "、", " | ", "\n"]).join(pieces)
