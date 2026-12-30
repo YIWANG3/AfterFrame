@@ -80,10 +80,19 @@ test("a pasted path finds what is there, whatever it says", async () => {
     `SELECT count(*) FROM image_lookup_registry WHERE image_path LIKE '${folder.replaceAll("'", "''")}%'`);
   await search().fill(folder);
   await expect(galleryCards(ctx.window)).toHaveCount(Number(there));
-  // In a path a date and stars are part of a name.
-  await search().fill(folder + "2025-11-03 5星");
+  // In a path a date is part of a name. What stands after it is not, unless
+  // there is a folder called that or it is in quotation marks.
+  const conditions = ctx.window.locator("[data-search-condition]");
+  await search().fill(`"${folder}2025-11-03 5星"`);
   await expect(ctx.window.getByTestId("gallery-empty-search")).toBeVisible();
-  await expect(ctx.window.locator("[data-search-condition]")).toHaveCount(0);
+  await expect(conditions).toHaveCount(0);
+  for (const text of [`${folder}2025-11-03 5星`, `5星 ${folder}2025-11-03`]) {
+    await search().fill(text);
+    await expect(conditions).toHaveText(["5★"]);
+    await expect(galleryCards(ctx.window)).toHaveCount(0);
+  }
+  await search().fill(`${file} 5星`);
+  await shown("001-red");
   await search().fill("");
 });
 
