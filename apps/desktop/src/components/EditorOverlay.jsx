@@ -1,8 +1,8 @@
 import api from "../api";
-import { Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useGraphicsBack } from "../graphicsLoss";
 import { useTranslation } from "react-i18next";
-import { DEFAULT_GEOMETRY, isWash } from "../../shared/editDocument.mjs";
+import { isWash } from "../../shared/editDocument.mjs";
 import { FRAME_ID } from "../../shared/editRecipe.mjs";
 import { fileName } from "../utils/format";
 import { WHEEL_ZOOM_STEP } from "../utils/wheelZoom";
@@ -16,6 +16,7 @@ import { panelOf } from "./editor/inspect/panelOf";
 import { ownLookOf } from "./editor/text/textStyleMemory";
 import TextCanvas from "./editor/TextCanvas";
 import { useFrameTool } from "./editor/state/useFrameTool";
+import { useFrameCommands } from "./editor/state/useFrameCommands";
 import { useFramePlacement } from "./editor/state/useFramePlacement";
 import { keyOfElement, useInstanceEdits } from "./editor/state/useInstanceEdits";
 import { testHooks } from "../testHooks";
@@ -28,21 +29,14 @@ import { depthPlacement } from "./editor/render/depthProjection";
 import { createLayerCompositor } from "./editor/render/layerCompositor";
 import PlanCanvas, { LayerCanvas, PlanDepthMap } from "./editor/components/PlanCanvas";
 import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
-import { isUserTemplate } from "./editor/frameUserTemplates";
-import { orientationOf, setExportScale } from "./editor/doc/artboardCommands";
+import { orientationOf } from "./editor/doc/artboardCommands";
 import { pinnedShift } from "./editor/doc/boxes";
 import { holdBlobs } from "./editor/doc/blobStore";
-import {
-  backgroundMode, isOfPhoto, lutOf, sameGeometryAs, sameOutputShape, setBackground, setCrop, setFill, setMargins, setPhotoStyle, setRatio,
-} from "./editor/doc/canvasCommands";
+import { backgroundMode, lutOf } from "./editor/doc/canvasCommands";
 import { geometryOfPicture, lutOfPicture, pictureOfSelection } from "./editor/doc/pictureEdits";
 import { boardOf, photoOf, setOcclusion } from "./editor/doc/commands";
 import { frameInfoOf, withKinds } from "./editor/doc/frameInfo";
-import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
-import { applyTemplate as withTemplate, componentOf, frameOf, setMockup as withMockup, whyFrameStays } from "./editor/doc/frameCommands";
-import {
-  deletable, deleteNodes, kindOf, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
-} from "./editor/doc/layerCommands";
+import { componentOf, frameOf, whyFrameStays } from "./editor/doc/frameCommands";
 import { cameraOf, isNativeScale } from "./editor/doc/layout";
 import { attachNode } from "./editor/doc/newNodes";
 import { groupsAround, leavesOn, placeIn } from "./editor/doc/nodeTree";
@@ -80,8 +74,10 @@ import { Panel as LutPanel, PanelActions as LutActions, useTool as useLutTool } 
 import { Panel as StickerPanel, cutoutNode, useTool as useStickerTool } from "../../features/sticker/renderer/index.js";
 import { editorToolFeatures, layerSources } from "../../features/index.js";
 import { useEditDocument } from "./editor/state/useEditDocument";
+import { useLayerCommands } from "./editor/state/useLayerCommands";
 import { useLayerFields } from "./editor/state/useLayerFields";
 import { useLayerGestures } from "./editor/state/useLayerGestures";
+import { useEditorKeys } from "./editor/state/useEditorKeys";
 import { useEditorView } from "./editor/state/useEditorView";
 import { useOriginalPicture } from "./editor/state/useOriginalPicture";
 import { usePhotoPictures, useShownPicture } from "./editor/state/usePhotoPictures";
@@ -110,6 +106,8 @@ import { openRecipe, toastOf, withCameraMissing } from "./editor/openRecipe";
 import { mockupById } from "./editor/mockups";
 import { newPictureId, skipIdsOf } from "./editor/textState";
 import { useCropSubject, useUneditedPicture } from "./editor/state/useCropSubject";
+import { useBoardCommands } from "./editor/state/useBoardCommands";
+import { useCropPanel } from "./editor/state/useCropPanel";
 import { useCropTool } from "./editor/state/useCropTool";
 import { rememberedSlices, useSplitTool } from "./editor/state/useSplitTool";
 import { useSplitPicture } from "./editor/state/useSplitPicture";
@@ -124,7 +122,6 @@ import { PHOTO_PAGES, locksLayers, panelShown, railKeyOf, useRightCard } from ".
 import { useLayerSelection } from "./editor/state/useLayerSelection";
 import { useLayersPanel } from "./editor/state/useLayersPanel";
 import { useSelectionEdits } from "./editor/state/useSelectionEdits";
-import { useTreeEdits } from "./editor/state/useTreeEdits";
 import {
   baseViewFor, fitTransformFor, isWindowView, maxScaleFor, movesView, panViewBy, screenViewFor, shownTransformFor,
   showsFrame, splitBoxOf, splitPhotoRectOf, viewKind, viewOnPicture, zoomViewBy,
@@ -144,36 +141,12 @@ import { useAddToFolder } from "../hooks/useAddToFolder";
 import { useEditorCorner } from "./CornerCards";
 import { LOCKED_HINT_KEY } from "./DesktopOnly";
 import { Z } from "../ui";
-import { LayerScope, goesOn, keyPressesControl, ownsKeys, useLayer } from "../ui/layers";
-import { matchShortcut } from "../shortcuts/store";
+import { LayerScope, goesOn, useLayer } from "../ui/layers";
 import { d4SwapsAxes, mirrorGeometry, turnGeometry } from "../../shared/editGeometry.mjs";
 import { PHOTO_ID } from "../../shared/editRecipe.mjs";
-import { enterAction, shouldIgnoreKey } from "./editor/keys";
-import {
-  canvasMockupAsset,
-  hasPad,
-  IDENTITY_VIEW_TRANSFORM,
-  LAYERS_PANEL_EDGE,
-  padEquals,
-  RIGHT_CARDS_WIDTH,
-  stageCenterX,
-} from "./editor/imageMath";
+import { shouldIgnoreKey } from "./editor/keys";
+import { canvasMockupAsset, hasPad, IDENTITY_VIEW_TRANSFORM, LAYERS_PANEL_EDGE, RIGHT_CARDS_WIDTH, stageCenterX } from "./editor/imageMath";
 
-// The layers panel's keys (shared/shortcuts.mjs), as the items of its menu they are.
-const LAYER_SHORTCUTS = {
-  "editor.bringForward": "bringForward",
-  "editor.sendBackward": "sendBackward",
-  "editor.toggleVisible": "toggleVisible",
-  "editor.toggleLock": "toggleLock",
-  "editor.group": "group",
-  "editor.ungroup": "ungroup",
-};
-// Those a key held down does once: a group in a group for each repeat is not what it is held for.
-const ONCE_A_PRESS = new Set(["group", "ungroup"]);
-// Which way each arrow nudges what is selected (fixed.nudge), in screen pixels.
-const NUDGES = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-// A slider has the arrows of its own.
-const SLIDER = 'input[type="range"], [role="slider"]';
 // The names of the pages, Crop and Split, in the row over each.
 const TITLES = {
   crop: "overlay.tools.crop", lut: "image.lut", cutout: "image.cutOut", repaint: "repaint:tool", stickers: "insert.sticker", split: "overlay.tools.split",
@@ -251,12 +224,6 @@ export default function EditorOverlay({
   const planCanvasRef = useRef(null);
   const editorRootRef = useRef(null);
   const panelRef = useRef(null);
-  // The edit (cropGestures.editOf) the image scale slider began on, once it has moved
-  // the photo in this gesture: its release records a step only then. The slider reports
-  // a release on every key up and click, Cmd and Shift included, and recording the live
-  // state there could cut off the redo steps.
-  const zoomSliderFromRef = useRef(null);
-  const bgLiveRef = useRef(false); // a slider or the colour picker shows a background that is no step yet
   // How the edit is looked at, which is no part of it.
   const editorView = useEditorView();
   const { cropView, cropViewRef, setCropView, artboardView, setArtboardView, stepWithView } = editorView;
@@ -287,7 +254,6 @@ export default function EditorOverlay({
   // the document has it, the plan or none, and what is wholly off the artboard too.
   const shownNodes = useMemo(() => outputNodes(edit.doc, { ...contextOf(edit.doc), layout: editLayout }), [edit, editLayout, contextOf]);
   const layerGestures = useLayerGestures({ editRef, contextOf, crossings, applyDoc: applyDocEdit, commitCurrent, flushLayerCommit, nudge: nudgeDocument, endNudge });
-  const [spacePressed, setSpacePressed] = useState(false);
   const [viewPanning, setViewPanning] = useState(false); // for the cursor, and what waits for its end
   // The edit that is opened again, and how: once for each opening. It shows as it was saved,
   // with the photo selected; a photo is opened to be cropped.
@@ -508,80 +474,14 @@ export default function EditorOverlay({
     if (fitted) setArtboardView(fitted);
   }
 
-  function applyCanvasPad(nextPad, { record = false } = {}) {
-    if (padEquals(boardOf(editRef.current.doc).size.pad, nextPad)) return;
-    // Layers are stored in full-photo coords, so a margin change doesn't move
-    // them — the display derivation reflows automatically. Just record + fit.
-    const make = (doc, { head }) => setMargins(doc, nextPad, head);
-    if (record) recordState(make);
-    else applyState(make);
-    resetViewToFit();
-  }
-
-  // What `make` makes of the document, a ratio or a background, as one history
-  // step; a new shape refits the view.
-  function recordCanvas(make) {
-    const { doc } = editRef.current;
-    recordState(make);
-    if (!sameOutputShape(doc, editRef.current.doc)) resetViewToFit();
-  }
-
-  // A canvas setting (the background, the ratio) in turn with the frame's changes that
-  // wait: one asked for before it does not land on it. `make` makes it of the
-  // document there is then. The frame is laid out again on it, in colours that
-  // read on it, and that is no part of the step. On a background made from the photo,
-  // once the photo as it is seen is read: those colours are there from the first frame.
-  function recordCanvasInTurn(make) {
-    return frameTurns.take(async (dropped) => {
-      if (isOfPhoto(boardOf(make(editRef.current.doc, { head: null })).fill)) {
-        await layoutEnv.readPhoto({ isWanted: () => !dropped() });
-        if (dropped()) return;
-      }
-      bgLiveRef.current = false;
-      recordCanvas(make);
-    });
-  }
-
-  // The photo's corners / shadow while a slider drags (no history), then
-  // committed as one step by onStyleCommit.
-  function applyPhotoStyle(style) {
-    applyState((doc, { head }) => setPhotoStyle(doc, style, head));
-  }
-
-  // The zoom slider's gesture so far, as a step of its own: at its release,
-  // and before an undo or redo that comes while it is still going (Cmd+Z
-  // with an arrow key held, or the mouse still down), which would otherwise
-  // drop it and undo the step before it as well. Before a turn or mirror too,
-  // which would be one step with it.
-  function flushZoomSlider() {
-    if (!zoomSliderFromRef.current) return;
-    zoomSliderFromRef.current = null;
-    commitCurrent();
-  }
-
   // What is on screen and no step yet becomes one: a run of edits that waits, a wheel pan, a
   // slider still held, a number still typed. Its release adds none then. A drag on the stage or
   // of the crop goes on, and is a step at its own end.
   function commitWhatIsLive() {
     flushLayerCommit();
     flushWheelCommit?.();
-    flushZoomSlider();
+    cropPanel.flushZoomSlider();
     if (historyIndexRef.current < 0 || activeInteraction || layerGestures.isActive()) return;
-    bgLiveRef.current = false;
-    commitCurrent();
-  }
-
-  // The crop panel's turns and mirrors.
-  function turnPhoto(change) {
-    flushZoomSlider(); // an arrow key still held on the slider is its own step, not one with the turn
-    commitTurn(change);
-  }
-
-  // The changes of the frame still waiting are not made any more. A background a slider or
-  // the colour picker has put on screen stays there, so it becomes a step of its own.
-  function dropFrameChanges() {
-    frameTurns.drop();
-    if (!bgLiveRef.current) return;
     bgLiveRef.current = false;
     commitCurrent();
   }
@@ -594,7 +494,7 @@ export default function EditorOverlay({
     photoSources.drop();
     dropFrameChanges();
     flushWheelCommit?.(); // land a pending wheel pan as its own step first (F8)
-    flushZoomSlider();
+    cropPanel.flushZoomSlider();
     const template = frameOf(editRef.current.doc)?.component;
     const was = sourceIdOf(editRef.current.doc);
     stepWithView(step, editRef, () => (sourceIdOf(editRef.current.doc) === was ? fitTransform() : null));
@@ -655,7 +555,7 @@ export default function EditorOverlay({
       card.begin();
       setHover(null);
       setCompareState(null);
-      zoomSliderFromRef.current = null; // a slider drag cut off by closing does not carry over
+      cropPanel.zoomSliderFromRef.current = null; // a slider drag cut off by closing does not carry over
       bgLiveRef.current = false;
       carriedCrop.end();
       endEdit();
@@ -812,6 +712,9 @@ export default function EditorOverlay({
     apply: cropped.apply, record: cropped.record, recordGeometry, commitCurrent, geometryRef: cropped.geometryRef, editRef,
     view: { kind: view, pan: panView, zoom: zoomView },
   });
+  const cropPanel = useCropPanel({
+    cropped, cropSubject, placement, updateZoom, flushWheelCommit, commitTurn, commitCurrent, record: recordState, untouchedGeometryRef,
+  });
 
   // Seamless split — the artboard's slices (doc/slices.js), written into the
   // document as the rest of the edit (docs/split-carousel-plan.md). The whole artboard,
@@ -843,11 +746,7 @@ export default function EditorOverlay({
   // has neither). A double click fits that view again. Neither where the stage is held.
   const beginPan = isReadAgain ? undefined : view === "workspace" ? beginImagePan : movesView(view) ? beginOutputViewPan : undefined;
   const panning = viewPanning || activeInteraction === "image-pan";
-  const photoCursor = !beginPan ? "default" : panning && !spacePressed ? "grabbing" : "grab";
   const onPhotoDoubleClick = movesView(view) ? resetViewToFit : undefined;
-  // What the photo is taken hold of by where it is the stage itself (Crop, the cut-out and
-  // repaint pages): in the window view the window over it is.
-  const photoHit = { onPointerDown: beginPan, onDoubleClick: onPhotoDoubleClick, cursor: photoCursor };
   // The depth map's: the preview's size.
   const previewSize = useMemo(() => previewSource && { w: previewSource.width, h: previewSource.height }, [previewSource]);
 
@@ -1063,22 +962,6 @@ export default function EditorOverlay({
   // them (shownNodes, above): a change of the margins or the crop moves nothing that is
   // stored, and an undo or a redo has nothing to drift.
 
-  // The crop panel's Reset, of what is set there. The margins, the split and the LUT are
-  // other panels' to clear.
-  function handleReset() {
-    const untouched = cropSubject ? DEFAULT_GEOMETRY : untouchedGeometryRef.current;
-    if (!untouched) return;
-    // A wheel pan or the zoom slider still going is its own step first, or the undo of the
-    // reset would not bring it back.
-    flushWheelCommit?.();
-    flushZoomSlider();
-    // With nothing to reset only the zoom goes back. recordState would compare with the
-    // current step, which can differ in what Reset leaves alone.
-    if (sameGeometryAs(cropped.geometryRef.current, untouched)) cropped.setView({ zoom: 1 });
-    else if (cropSubject) cropSubject.crops.record(untouched, { zoom: 1 });
-    else recordState((doc, { head }) => setCrop(doc, untouched, { head }), { zoom: 1 });
-  }
-
   // Save / export pipeline (render/saveDocument.js). buildSave gives the document as it
   // is when a save asks for it, of the refs, laid out as the preview has it, and the
   // photo, its depth and the pictures it is drawn with as they are rendered, its pixels
@@ -1237,7 +1120,7 @@ export default function EditorOverlay({
   // Whether what comes by itself, when it is ready, can be put into the edit: no slider or
   // number in hand, no drag, no text typed in on the stage, no save, and nothing open over the
   // editor (the question before an overwrite, a menu, Settings) but its own cards.
-  const isNothingInHand = () => !onItsWay && !zoomSliderFromRef.current && !pointerHeld() && !layerGestures.isActive() && !activeInteraction
+  const isNothingInHand = () => !onItsWay && !cropPanel.zoomSliderFromRef.current && !pointerHeld() && !layerGestures.isActive() && !activeInteraction
     && !typedLayerId && !isSaving() && !splitExportingRef.current && !splitExport.choosing && goesOn(editorLayer);
   // The pictures the photo can be drawn from, and the ways to another.
   const photoSources = usePhotoSources({
@@ -1273,6 +1156,12 @@ export default function EditorOverlay({
   layoutMeasureRef.current = layoutEnv.measure;
   layoutFontsRef.current = layoutEnv.fonts;
 
+  const boardCommands = useBoardCommands({
+    editRef, apply: applyState, record: recordState, command: documentCommand, commitCurrent, turns: frameTurns, readPhoto: layoutEnv.readPhoto,
+    fit: resetViewToFit,
+  });
+  const { bgLiveRef, applyCanvasPad, dropFrameChanges } = boardCommands;
+
   // The templates, their thumbnails on this photo and the camera's logos. The thumbnails are
   // made while there are templates to show.
   const frameTool = useFrameTool({
@@ -1290,32 +1179,11 @@ export default function EditorOverlay({
   const frameToolRef = useRef(null);
   frameToolRef.current = frameTool;
 
-  // A template's elements have the same ids in every template, so one still selected
-  // once another template is there would be that one's (a Delete would take its line away).
-  function letGoOfFrameElements() {
-    setSelectedIds((ids) => {
-      const kept = [...ids].filter((id) => !id.startsWith(`${FRAME_ID}/`));
-      return kept.length === ids.size ? ids : new Set(kept);
-    });
-  }
-
-  // A command of the frame's, as one step: the view fitted again where the output has
-  // another shape. `put`: a template put on or taken away, which fits the view whatever its
-  // shape and lets go of the elements that were selected; the pointer's outline goes with the
-  // panel it was over.
-  function changeFrame(command, { put = false } = {}) {
-    const { doc: before } = editRef.current;
-    command();
-    if (put || !sameOutputShape(before, editRef.current.doc)) resetViewToFit();
-    if (!put) return;
-    letGoOfFrameElements();
-    setHover(null);
-  }
-
-  // The size the artboard is exported at, as asked (artboardCommands.setExportScale): one step.
-  function chooseExportScale(scale) {
-    documentCommand((doc) => setExportScale(doc, scale));
-  }
+  const frameCommands = useFrameCommands({
+    editRef, applyTemplate, removeFrame, setMockup, turns: frameTurns, prepare: layoutEnv.prepare, dropFrameChanges, fit: resetViewToFit,
+    setSelectedIds, clearHover: () => setHover(null), stickerImageCache,
+  });
+  const { letGoOfFrameElements, changeFrame, frameCommand, applyFramePreset, clearFramePreset } = frameCommands;
 
   // What of the template's elements is changed and deleted, put back one by one or all at
   // once, and one made a node of the user's own: each one step.
@@ -1342,138 +1210,13 @@ export default function EditorOverlay({
     onDepthCommit: flushLayerCommit,
   };
 
-  // Whether these rows have the template's instance among them.
-  const namesFrame = (ids) => ids.some((id) => kindOf(editRef.current.doc, id) === "instance");
-
-  // A command of the layers panel's, as one step; none where it changes nothing.
-  // `frame`: it hides, shows, locks or takes away the template's instance. Then the
-  // changes of the frame still waiting are dropped first, as Clear does (one would land
-  // after it), and the view is fitted again where the artboard has another size (a
-  // camera hidden or shown). → whether it was a step.
-  function layersCommand(make, { frame = false } = {}) {
-    const doc = editRef.current.doc;
-    if (make(doc) === doc) return false;
-    if (!frame) {
-      documentCommand(make);
-      return true;
-    }
-    dropFrameChanges();
-    const before = layoutRef.current.size;
-    documentCommand(make);
-    const after = layoutRef.current.size;
-    if (before.w !== after.w || before.h !== after.h) resetViewToFit();
-    return true;
-  }
-
-  // These deleted, as one step (doc/layerCommands.deleteNodes). The template's instance
-  // goes the way Clear takes it: the view fitted to what is left, its elements let go of.
-  function deleteNodesStep(ids) {
-    const frame = namesFrame(ids);
-    if (!layersCommand((doc) => deleteNodes(doc, ids), { frame }) || !frame) return;
-    resetViewToFit();
-    letGoOfFrameElements();
-  }
-
-  // These deleted, and let go of: what is not deleted (the photo, the artboard) stays
-  // selected.
-  function deleteRows(ids) {
-    const doc = editRef.current.doc;
-    const gone = new Set(ids.filter((id) => deletable(doc, id)));
-    if (!gone.size) return;
-    deleteNodesStep(ids);
-    setSelectedIds((prev) => {
-      const kept = [...prev].filter((id) => !gone.has(id));
-      return kept.length === prev.size ? prev : new Set(kept);
-    });
-  }
-  const deleteSelection = () => deleteRows([...selectedIds]);
-
-  // A row's fields: shown, locked, its name. The photo and the artboard are neither
-  // hidden nor locked (layerCommands).
-  function setLayerFields(ids, { visible, locked, name } = {}) {
-    layersCommand((doc) => {
-      let out = doc;
-      if (visible !== undefined) out = setShown(out, ids, visible);
-      if (locked !== undefined) out = setLocked(out, ids, locked);
-      if (name !== undefined) for (const id of ids) out = renameNode(out, id, name);
-      return out;
-    }, { frame: namesFrame(ids) && (visible !== undefined || locked !== undefined) });
-  }
-
-  // The layers panel's toggles: hidden or shown, locked or not, all of these at once
-  // (layerCommands.toggleShown, toggleLocked).
-  const toggleRows = (toggle, ids) => layersCommand((doc) => toggle(doc, ids), { frame: namesFrame(ids) });
-
-  // ⌘] ⌘[: one step up or down among their siblings. A row the keyboard was on keeps the
-  // focus (LayersPanel).
-  const stepRows = (ids, by) => layersCommand((doc) => stepSiblings(doc, ids, by));
-
-  // Groups, what is on the photo and what is not, and a template's elements as layers.
-  const treeEdits = useTreeEdits({
-    editRef, contextOf, crossings, layersCommand, frameCommand, detachAll: instanceEdits.detachAll, setSelectedIds,
+  // What the layers panel, its menu and the keys do to layers.
+  const layerCommands = useLayerCommands({
+    editRef, layoutRef, command: documentCommand, contextOf, crossings, copyNodes, pasteClipboard, setSelectedIds, settle: commitWhatIsLive,
+    fit: resetViewToFit, onNewVersion: handleNewVersion,
+    frame: { dropFrameChanges, letGoOfFrameElements, frameCommand, detachAll: instanceEdits.detachAll },
   });
-
-  // An item of the layers panel's menu, on these rows (LayerMenu).
-  function layerMenuAction(key, ids) {
-    commitWhatIsLive();
-    if (key === "toggleVisible") toggleRows(toggleShown, ids);
-    else if (key === "toggleLock") toggleRows(toggleLocked, ids);
-    else if (key === "bringForward") stepRows(ids, 1);
-    else if (key === "sendBackward") stepRows(ids, -1);
-    else if (key === "group") treeEdits.group(ids);
-    else if (key === "ungroup") treeEdits.ungroup(ids);
-    else if (key === "attach") treeEdits.attach(ids);
-    else if (key === "detach") treeEdits.detach(ids);
-    else if (key === "detachFrame") treeEdits.detachFrame();
-    else if (key === "newVersion") void handleNewVersion();
-    else if (key === "copy") copyNodes(ids);
-    else if (key === "paste") pasteClipboard();
-    else if (key === "delete") deleteRows(ids);
-  }
-
-  // A command of the frame's once what it makes of the edit there is then can be drawn
-  // whole (useLayoutEnv.prepare), with the photo's EXIF as a frame has it. The logos'
-  // pictures go where a save draws them from, those it asks for as it is made too. In turn
-  // with the frame's other changes, and nothing once it is dropped.
-  // `made(doc, exif)`: the document; `command(exif, env)`: the step that makes it, `env` what
-  // that is laid out with.
-  function frameCommand(made, command, options) {
-    return frameTurns.take(async (dropped) => {
-      const ready = await layoutEnv.prepare((exif) => made(editRef.current.doc, exif), { isWanted: () => !dropped() });
-      if (!ready || dropped()) return;
-      changeFrame(() => command(ready.exif, ready.env), options);
-      for (const [src, picture] of ready.pictures) stickerImageCache.set(src, picture);
-    });
-  }
-
-  // A template on, in place of the one there is: what the user put on the artboard stays.
-  function applyFramePreset(tpl) {
-    const component = isUserTemplate(tpl) ? componentFromUserTemplate(tpl) : componentFromBuiltin(tpl);
-    return frameCommand(
-      (doc, exif) => withTemplate(doc, component, { exif }),
-      (exif) => applyTemplate(component, { exif }),
-      { put: true },
-    );
-  }
-
-  // The template taken away, with its margins and background, at once: what still waits
-  // to change the frame is not wanted any more. What the user put on the artboard stays.
-  function clearFramePreset() {
-    dropFrameChanges();
-    changeFrame(() => removeFrame(), { put: true });
-  }
-
-  // The camera. Its display's corners, its exposure and its reflection move nothing: a
-  // slider shows them on its way (`live`), and is a step once it is let go of. Another
-  // camera, or another way of holding it, is laid out again, as a template is.
-  function changeMockup(patch, { live = false } = {}) {
-    if (!frameOf(editRef.current.doc)?.params.mockup) return;
-    if (Object.keys(patch).every((key) => key === "exposure" || key === "reflection" || key === "radius")) {
-      setMockup(patch, { live });
-      return;
-    }
-    frameCommand((doc, exif) => withMockup(doc, patch, { exif }), (exif) => setMockup(patch, { exif }));
-  }
+  const { deleteRows, layerMenuAction, treeEdits } = layerCommands;
 
   const {
     placePersonalLogo, placeCameraLogo, chooseCameraLogo, addFrameText, saveFrameTemplate, putPicture,
@@ -1513,8 +1256,8 @@ export default function EditorOverlay({
     stageRect, stageLattice: latticeOn ? { W: stageView.plan?.size?.w ?? null, H: stageView.plan?.size?.h ?? null, density: layerDensityOf(viewportSize, dpr), exact: !!stageRect?.exact, windowed: !!stageRect?.windowed, settled: stageSettled, width: stageW } : null,
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layoutEnv, blobs, transformedPreview,
     deleteLayer: (id) => deleteRows([id]), deleteLayers: deleteRows,
-    selectLayers, undo: handleUndo, redo: handleRedo, setLayerFields,
-    stepLayers: stepRows, groupLayers: treeEdits.group, attachLayers: treeEdits.attach, detachFrame: treeEdits.detachFrame,
+    selectLayers, undo: handleUndo, redo: handleRedo, setLayerFields: layerCommands.setLayerFields,
+    stepLayers: layerCommands.stepRows, groupLayers: treeEdits.group, attachLayers: treeEdits.attach, detachFrame: treeEdits.detachFrame,
     lutTool, stickerTool, sourcePath, roi, frames, planCanvasRef, planView: stageView,
     // What renderPreviewAt draws from, as the stage does; with `layers`, the stickers'
     // pictures and the depth field a save draws them with.
@@ -1587,122 +1330,18 @@ export default function EditorOverlay({
     },
   });
 
-  // Shortcut handlers are effect events: they read whatever state is current
-  // when a key arrives, while the listener itself is bound once per open.
-  const onEditorKeyDown = useEffectEvent((event) => {
-    if (event.defaultPrevented) return;
-    if (!ownsKeys(editorLayer)) return;
-    if (shouldIgnoreKey(event)) return;
-    // Space or Return on a button the keyboard focused presses that button:
-    // not Done, and no hand tool. Only a button in the editor: focus left
-    // behind it on the page is not where the user is.
-    if (keyPressesControl(event, editorRootRef.current)) return;
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
-      event.preventDefault();
-      if (event.shiftKey) handleRedo();
-      else handleUndo();
-      return;
-    }
-    // Export in Split is of the panels. Save and Save As always act on the full edit.
-    const shortcut = matchShortcut(event, ["editor", "global"])?.id;
-    if (shortcut === "app.export") {
-      event.preventDefault();
-      if (event.repeat) return;
-      if (mode === "split") {
-        if (splitCanExport) void splitExportRef.current?.();
-      } else {
-        void handleSaveAs();
-      }
-      return;
-    }
-    if (shortcut === "editor.save" || (shortcut === "editor.saveAs" && offersOverwrite)) {
-      event.preventDefault();
-      void (shortcut === "editor.save" ? handleSave : handleSaveAs)();
-      return;
-    }
-    // What is selected, in the layers panel or on the canvas, wherever the layers are not
-    // locked (docs/edit-document.md 8.11).
-    const onLayers = !layersLocked;
-    if (LAYER_SHORTCUTS[shortcut]) {
-      // Not the page's either (⌘[ is Back in a browser).
-      event.preventDefault();
-      const key = LAYER_SHORTCUTS[shortcut];
-      if (event.repeat && ONCE_A_PRESS.has(key)) return;
-      if (onLayers && selectedIds.size > 0) layerMenuAction(key, [...selectedIds]);
-      return;
-    }
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c" && onLayers && selectedIds.size > 0) {
-      event.preventDefault();
-      copySelection();
-      return;
-    }
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "v" && onLayers) {
-      event.preventDefault();
-      commitWhatIsLive();
-      pasteClipboard();
-      return;
-    }
-    if ((event.key === "Delete" || event.key === "Backspace") && onLayers && selectedIds.size > 0) {
-      event.preventDefault();
-      commitWhatIsLive();
-      deleteSelection();
-      return;
-    }
-    // What is selected moves a screen pixel, ten with Shift, as a drag of it would, where the
-    // canvas drags it (8.11). A row the keyboard walks has had its arrows already
-    // (layers/treeKeys.js).
-    const nudge = NUDGES[event.key];
-    if (nudge && inWindow && !event.metaKey && !event.ctrlKey && !event.altKey && !event.target?.closest?.(SLIDER)) {
-      const { ids, leaves } = stageSelection.moved;
-      if (!leaves.length || !screenOutputRect) return;
-      event.preventDefault();
-      const by = event.shiftKey ? 10 : 1;
-      const move = { dx: (nudge[0] * by) / screenOutputRect.width, dy: (nudge[1] * by) / screenOutputRect.height };
-      layerGestures.nudge(ids, move);
-      return;
-    }
-    if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
-      // Whatever the panel: a control the pointer left focused is not pressed.
-      event.preventDefault();
-      const action = enterAction(mode, event);
-      if (action === "done") card.back();
-      else if (action === "export" && splitCanExport) void splitExportRef.current?.();
-    }
-    if (event.key === " ") {
-      setSpacePressed(true);
-    }
+  const spacePressed = useEditorKeys({
+    open, layer: editorLayer, rootRef: editorRootRef, mode, onUndo: handleUndo, onRedo: handleRedo,
+    saves: { handleSave, handleSaveAs, offersOverwrite },
+    onExportPanels: splitCanExport ? () => void splitExportRef.current?.() : null,
+    layers: { selectedIds, isLocked: layersLocked, onAction: layerMenuAction, onCopy: copySelection },
+    stage: { isMovable: inWindow, moved: stageSelection.moved, rect: screenOutputRect, gestures: layerGestures },
+    onDone: () => card.back(),
   });
-  const onEditorKeyUp = useEffectEvent((event) => {
-    // An arrow let go of: what it nudged is a step, wherever the focus went meanwhile.
-    if (NUDGES[event.key]) layerGestures.endNudge();
-    if (shouldIgnoreKey(event)) return;
-    if (event.key === " ") {
-      setSpacePressed(false);
-    }
-  });
-  const onReleaseArrows = useEffectEvent(() => layerGestures.endNudge());
-  useEffect(() => {
-    if (!open) return undefined;
-    const handleKeyDown = (event) => onEditorKeyDown(event);
-    const handleKeyUp = (event) => onEditorKeyUp(event);
-    // Let go of in another window, or after the editor closed, Space says nothing:
-    // it would go on moving the view, and keep the pointer from the cut-out's box.
-    const releaseSpace = () => setSpacePressed(false);
-    // An arrow let go of in another window: the nudge it did is a step.
-    const releaseKeys = () => {
-      releaseSpace();
-      onReleaseArrows();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("keyup", handleKeyUp);
-    window.addEventListener("blur", releaseKeys);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("keyup", handleKeyUp);
-      window.removeEventListener("blur", releaseKeys);
-      releaseSpace();
-    };
-  }, [open]);
+  const photoCursor = !beginPan ? "default" : panning && !spacePressed ? "grabbing" : "grab";
+  // What the photo is taken hold of by where it is the stage itself (Crop, the cut-out and
+  // repaint pages): in the window view the window over it is.
+  const photoHit = { onPointerDown: beginPan, onDoubleClick: onPhotoDoubleClick, cursor: photoCursor };
 
   // As of the last render: a click beside the crop's box is over once its drag, if any, is.
   const leaveCropRef = useRef(null);
@@ -1762,29 +1401,12 @@ export default function EditorOverlay({
   // How the photo lies on the artboard: the artboard's panel, and a part of the frame's.
   const artboardProps = panel !== "frame" && panel !== "artboard" ? null : {
     size: boardOf(edit.doc).size,
-    // Live (no history) while dragging the slider: keeps it smooth.
-    onPad: (patch) => applyCanvasPad({ ...boardOf(editRef.current.doc).size.pad, ...patch }),
-    onPadCommit: () => commitCurrent(),
-    onAspect: (aspect) => recordCanvasInTurn((doc, { head }) => setRatio(doc, aspect, head)),
+    onPad: boardCommands.onPad,
+    onPadCommit: boardCommands.onPadCommit,
+    onAspect: boardCommands.onAspect,
     fill: boardOf(edit.doc).fill,
-    onFill: (fill, { live = false } = {}) => {
-      // A slider, or the colour picker, mid-drag: show it, record on release.
-      if (live) {
-        bgLiveRef.current = true;
-        applyState((doc, { head }) => setFill(doc, fill, head));
-        return;
-      }
-      // A margin, corners and a shadow come with a background made
-      // from the photo, as apply_frame gives them (setBackground).
-      recordCanvasInTurn((doc, { head }) => setBackground(doc, fill, head));
-    },
-    // The colour picker let go of: the background it has put on screen, as it is now. None
-    // (a press that chose nothing, the picker closed after a drag): no step.
-    onFillCommit: () => {
-      if (!bgLiveRef.current) return;
-      const { fill } = boardOf(editRef.current.doc);
-      recordCanvasInTurn((doc, { head }) => setBackground(doc, fill, head));
-    },
+    onFill: boardCommands.onFill,
+    onFillCommit: boardCommands.onFillCommit,
     palette: bgPalette,
     paletteNow: plain.palette.get,
     orientation,
@@ -1792,7 +1414,7 @@ export default function EditorOverlay({
   // The photo's corners, shadow and border.
   const photoProps = panel !== "photo" ? null : {
     style: photoOf(edit.doc).style,
-    onStyle: applyPhotoStyle,
+    onStyle: boardCommands.applyPhotoStyle,
     onStyleCommit: () => commitCurrent(),
     hasMargin: hasPad(editLayout.pad),
   };
@@ -1838,7 +1460,7 @@ export default function EditorOverlay({
       mockup: camera,
       rotation: contentDims ? mockupRotation(mockupAsset, camera, contentDims.width, contentDims.height) : 0,
       missing: frameTool.mockupMissing,
-      onChange: changeMockup,
+      onChange: frameCommands.changeMockup,
     } : null,
     artboard: artboardProps,
     onDone: closePanel,
@@ -1954,7 +1576,7 @@ export default function EditorOverlay({
           size: exportSize,
           edge: exportPixels ? Math.max(exportPixels.w, exportPixels.h) : null,
           limit: exportLimit,
-          onScale: chooseExportScale,
+          onScale: boardCommands.chooseExportScale,
         }}
         t={t}
       />
@@ -2250,9 +1872,9 @@ export default function EditorOverlay({
           photoThumb={photoThumb}
           frozen={layersLocked}
           onHover={hoverRow}
-          onShow={(id) => toggleRows(toggleShown, [id])}
-          onLock={(id) => toggleRows(toggleLocked, [id])}
-          onRename={(id, name) => layersCommand((doc) => renameNode(doc, id, name))}
+          onShow={(id) => layerCommands.toggleRowsShown([id])}
+          onLock={(id) => layerCommands.toggleRowsLocked([id])}
+          onRename={layerCommands.renameRow}
           onMove={treeEdits.move}
           allows={treeEdits.allows}
           actionsOf={treeEdits.actionsOf}
@@ -2301,23 +1923,13 @@ export default function EditorOverlay({
                     t={t}
                     aspectKey={cropped.geometry.aspect}
                     onCommitAspect={commitAspect}
-                    onTurn={(dir) => turnPhoto((now) => turnGeometry(now, dir))}
-                    onMirror={(axis) => turnPhoto((now) => mirrorGeometry(now, axis))}
+                    onTurn={(dir) => cropPanel.turnPhoto((now) => turnGeometry(now, dir))}
+                    onMirror={(axis) => cropPanel.turnPhoto((now) => mirrorGeometry(now, axis))}
                     imageZoom={cropped.view.zoom}
                     minZoom={turnedPhoto ? minZoomOf(editOf(cropped.geometry, cropped.view), cropped.turned ?? turnedPhoto) : 0}
-                    // Live while the slider drags, one undo step when it is let
-                    // go (or a key press ends): recording every step filled the
-                    // 80-step history in one drag.
-                    onZoomChange={(value) => {
-                      if (!placement) return;
-                      if (!zoomSliderFromRef.current) {
-                        flushWheelCommit?.(); // a pending wheel pan is its own step (F8)
-                        zoomSliderFromRef.current = editOf(cropped.geometryRef.current, cropped.viewRef.current);
-                      }
-                      updateZoom(value, zoomSliderFromRef.current);
-                    }}
-                    onZoomCommit={flushZoomSlider}
-                    onReset={handleReset}
+                    onZoomChange={cropPanel.changeZoom}
+                    onZoomCommit={cropPanel.flushZoomSlider}
+                    onReset={cropPanel.reset}
                     onDone={closePanel}
                     ready={loadState === "ready"}
                     canDone={editBegun}
