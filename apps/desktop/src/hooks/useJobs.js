@@ -101,6 +101,7 @@ export default function useJobs(bridgeRef) {
     // activity center) react to this.
     if (known !== knownActiveRef.current) return;
     if (["import", "preview", "watched_scan", "semantic"].includes(meta.jobType)) window.dispatchEvent(new Event("semantic:changed"));
+    window.dispatchEvent(new Event("analysis:changed"));
     const finished = { ...(final || {}), jobType: meta.jobType, jobId: meta.jobId, finishedAtMs: Date.now() };
     setFinishedJobs((queue) => [...queue, finished]);
   }
@@ -147,6 +148,8 @@ export default function useJobs(bridgeRef) {
         void handleJobFinished(meta, known);
       }
     }
+    // One the app or an agent started: Settings ▸ Photo Analysis follows it.
+    if (jobs.some((j) => !known.has(j.jobId))) window.dispatchEvent(new Event("analysis:changed"));
     for (const j of jobs) {
       const prev = knownActiveRef.current.get(j.jobId);
       knownActiveRef.current.set(j.jobId, { jobId: j.jobId, jobType: j.jobType, kind: j.kind || prev?.kind });

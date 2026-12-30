@@ -315,6 +315,41 @@ test("local OCR stores only the requested scope, launches by id, and resumes a p
   assert.deepEqual(launched[1], launched[0]);
 });
 
+test("text recognition of the library, and of what an import added, say so in the job", async () => {
+  const created = [];
+  const tasks = starters({
+    commands: {
+      latestJob: async () => null,
+      createJob: async (type, payload, options) => { created.push([payload, options]); return { job_id: "ocr", job_type: type, status: "queued", payload }; },
+    },
+  });
+  assert.equal((await tasks.startLocalOcrTask({ library: true, force: true })).redo, true);
+  assert.equal(tasks.formatJobStatus({ job_type: "local_ocr", status: "queued", payload: { asset_ids: ["a"], force: true } }).redo, false);
+  await tasks.startLocalOcrTask({ importJobIds: ["import-a"], auto: true });
+  assert.deepEqual(created, [
+    [{ library: true, force: true }, { priority: 1 }],
+    [{ import_job_ids: ["import-a"], force: false, auto: true }, { priority: 0 }],
+  ]);
+});
+
+test("a paused look-alike job is the answer to starting one, and its worker is launched again on resume", async () => {
+  const launched = [];
+  const job = { job_id: "look-1", job_type: "visual", status: "paused", progress: 0.5, payload: {} };
+  const tasks = starters({
+    commands: {
+      latestJob: async () => job,
+      getJob: async () => job,
+      createJob: async () => assert.fail("no second job"),
+      resumeJob: async () => ({ ...job, status: "queued" }),
+    },
+    launchSidecarJob: (argv) => launched.push(argv),
+  });
+  const status = await tasks.startVisualTask({ auto: true });
+  assert.deepEqual([status.jobId, status.paused, launched.length], ["look-1", true, 0]);
+  await tasks.resumeJob("look-1");
+  assert.deepEqual(launched, [["run-visual-job", "--job-id", "look-1"]]);
+});
+
 test("semantic launch covers the queued handoff, then tracks workers after a catalog switch", async () => {
   const { EventEmitter } = require("node:events");
   let catalog = "A";

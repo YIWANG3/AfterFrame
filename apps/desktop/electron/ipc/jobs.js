@@ -8,6 +8,8 @@ function register({
   ipcMain,
   catalog: { state: getCatalogState },
   commands,
+  readAppSettings,
+  updateAppSettings,
   services,
   tasks: {
     formatJobStatus, latestJobStatus,
@@ -64,6 +66,25 @@ function register({
     } catch { return formatJobStatus(null); }
   }));
   ipcMain.handle("workspace:visual-start", (_event, options) => startVisualTask(options || {}));
+
+  // Settings ▸ Photo Analysis: per analysis the photos done and to do, and its
+  // latest job. Search by description has its own (ipc/semantic.js).
+  ipcMain.handle("workspace:analysis-status", guarded(null, async () => {
+    const catalogPath = requireCatalogPath(getCatalogState);
+    const [counts, ...jobs] = await Promise.all([
+      commands.analysisStatus(services.people?.indexModels()),
+      ...["people_index", "local_ocr", "visual"].map(latestJobStatus),
+    ]);
+    if (catalogPath !== requireCatalogPath(getCatalogState)) return null;
+    const [people, text, visual] = [counts.people, counts.text, counts.visual].map((count, index) => ({ done: 0, total: 0, ...count, job: jobs[index] }));
+    return { catalogPath, people, visual, text: { ...text, auto: readAppSettings()?.textRecognition?.autoOnImport === true } };
+  }));
+  // Read when an import ends (../pipeline.js), as people's autoIndexOnImport.
+  ipcMain.handle("workspace:set-text-auto", async (_event, enabled) => {
+    await updateAppSettings((settings) => ({
+      ...settings, textRecognition: { ...(settings?.textRecognition || {}), autoOnImport: enabled === true },
+    }));
+  });
 
   // Reading the shape of older thumbnails (portrait / landscape).
   ipcMain.handle("workspace:orientation-status", status("orientation"));

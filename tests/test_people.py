@@ -585,6 +585,33 @@ class CandidateClusteringTest(unittest.TestCase):
         ).fetchone()
         return (row["group_id"], row["membership_state"]) if row else None
 
+    def test_photos_done_are_those_this_model_and_the_pet_model_read(self) -> None:
+        from media_workspace.db.analysis import analysis_status
+
+        def index(asset: str, model: str, status: str = "indexed", size: int | None = None) -> None:
+            self.connection.execute(
+                "INSERT INTO people_asset_index (asset_id, model_id, model_version, status, face_count, file_size) VALUES (?, ?, '1', ?, 0, ?)",
+                (asset, model, status, size),
+            )
+
+        for model in ("faces", "pets"):
+            upsert_face_model(self.connection, model_id=model, model_version="1", kind="arcface", manifest_hash="hash")
+        total = self.connection.execute("SELECT COUNT(*) FROM assets WHERE asset_type = 'image' AND exists_on_disk = 1").fetchone()[0]
+        for number in range(4):
+            self.connection.execute(
+                """INSERT INTO assets (asset_id, asset_type, canonical_path, stem, normalized_stem, stem_key, extension, fingerprint, file_size, modified_time)
+                   VALUES (?, 'image', ?, 's', 's', 's', '.jpg', 'f', 10, '2026')""", (f"count-{number}", f"/count/{number}.jpg"))
+        total += 4
+        index("count-0", "faces", size=10)
+        index("count-1", "faces", size=9)  # replaced by another file since
+        index("count-2", "faces", status="failed")
+        index("count-3", "faces")
+        index("count-0", "pets", size=10)
+        self.assertEqual(analysis_status(self.connection, model=("faces", "1"))["people"], {"done": 2, "total": total})
+        self.assertEqual(analysis_status(self.connection, model=("faces", "1"), pet=("pets", "1"))["people"], {"done": 1, "total": total})
+        self.assertEqual(analysis_status(self.connection, model=("faces", "2"))["people"], {"done": 0, "total": total})
+        self.assertIsNone(analysis_status(self.connection)["people"])
+
     def test_re_analysis_keeps_what_the_user_decided_about_each_face(self) -> None:
         ann, ben, dee, stranger = (self._unit({axis: 1.0}) for axis in range(4))
         left, middle, right = [0.05, 0.1, 0.2, 0.3], [0.4, 0.1, 0.2, 0.3], [0.75, 0.1, 0.2, 0.3]

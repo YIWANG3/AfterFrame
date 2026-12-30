@@ -59,7 +59,7 @@ function useDestinations({ ready, collections, folders, summary }) {
     rows.push({ kind: "action", id: "newSmart", name: t("sidebar.newSmart") });
     rows.push({ kind: "settings", id: "home", name: t("settings:title") });
     for (const tab of SETTINGS_TABS) {
-      if (api.can(tab.cap)) rows.push({ kind: "settings", id: tab.id, name: t(tab.labelKey ?? `settings:tabs.${tab.key}`) });
+      if (api.can(tab.cap)) rows.push({ kind: "settings", id: tab.id, name: t(tab.labelKey ?? `settings:tabs.${tab.key}`), aliases: tab.aliases?.map((key) => t(`settings:${key}`)) });
     }
     for (const row of collectionRows(collections)) rows.push(row);
     for (const { path, name } of folders) rows.push({ kind: "folder", id: path, name: name || folderName(path), path });

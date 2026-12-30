@@ -7,7 +7,7 @@
 // settings. It also asks the sidecar to launch resumable indexing jobs.
 //
 // Pets ride along with faces when enabled. Keep the original DINOv2 key
-// whether the model came from an older bundle or from Local Models.
+// whether the model came from an older bundle or was downloaded.
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -663,6 +663,7 @@ function register({
     const importing = await latestJobStatus("import");
     checkCatalog();
     const job = await createJob("people_index", {
+      ...(opts.force === true ? { force: true } : {}),
       scope: assetIds.length ? "selection" : "catalog",
       asset_count: assetIds.length || null,
       requested_asset_ids: assetIds,
@@ -696,6 +697,12 @@ function register({
     return Boolean(activeInternalRecord());
   }
 
+  // The models a scan would use now, whose photos count as done.
+  function indexModels() {
+    const model = (active) => active && { id: active.record.id, version: active.record.version };
+    return { face: model(activeInternalRecord()), pet: model(activePetRecord()) };
+  }
+
   async function resumePeopleIndexJob(jobId) {
     const job = await commands.getJob(jobId);
     if (!job || job.job_type !== "people_index") return job ? formatJobStatus(job) : null;
@@ -723,7 +730,7 @@ function register({
   ipcMain.handle("workspace:people-index-start", (_event, options) => startPeopleIndex(options));
   ipcMain.handle("workspace:people-index-status", jobStatusHandler({ getCatalogState, latestJobStatus, formatJobStatus }, "people_index"));
 
-  return { cancelTransfer: () => transfer?.controller.abort(), startPeopleIndex, resumePeopleIndexJob, recoverQueuedPeopleJobs, canIndex };
+  return { cancelTransfer: () => transfer?.controller.abort(), startPeopleIndex, resumePeopleIndexJob, recoverQueuedPeopleJobs, canIndex, indexModels };
 }
 
 module.exports = { register };

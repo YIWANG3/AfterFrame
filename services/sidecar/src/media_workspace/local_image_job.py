@@ -14,7 +14,10 @@ from .job_runner import JobCancelled, _check_cancel, _lower_priority, _ProgressG
 
 def run_local_image_job(connection: sqlite3.Connection, job_id: str, job_type: str,
                         targets: Callable[[sqlite3.Connection, dict], list[str]],
-                        process: Callable[[str, bool], str]) -> dict[str, Any]:
+                        process: Callable[[str, bool], str | tuple[str, ...]], *, phase: str | None = None) -> dict[str, Any]:
+    """`targets`: the photos to do, asked once. `process`: does one, and says
+    which of the result's counts it adds to. `phase`: what the job list calls
+    the work, when it isn't the job type."""
     # A fast pause/resume can leave two launches in flight. Only one can
     # claim a queued row, and a queued pause stays paused.
     with connection:
@@ -30,6 +33,10 @@ def run_local_image_job(connection: sqlite3.Connection, job_id: str, job_type: s
     result = dict(job["result"])
     space = JobSpace(connection, job_id, lambda: _check_cancel(connection, job_id))
     progress = float(job["progress"])
+    phase = phase or job_type
+    # What kind of run it is, said to the end: whether it is the library's or a
+    # selection's, every photo again, and started by the app itself.
+    kept: dict[str, Any] = {key: True for key in ("library", "force", "auto") if payload.get(key)}
     try:
         space.check_catalog()
         # Snapshot the scope once. Resuming must not silently add photos
@@ -38,7 +45,7 @@ def run_local_image_job(connection: sqlite3.Connection, job_id: str, job_type: s
         force = bool(payload.get("force"))
         # Don't serialize the entire selection with each progress poll.
         # It only needs to be persisted again if we pause and exit.
-        payload = {"phase": job_type, "phase_count": 1, "phase_index": 1}
+        payload = {**kept, "phase": phase, "phase_count": 1, "phase_index": 1}
         result["total"] = len(ids)
         update_job(connection, job_id, payload=payload, result=result)
         register_heif()
@@ -57,10 +64,11 @@ def run_local_image_job(connection: sqlite3.Connection, job_id: str, job_type: s
                 return result
             space.check_catalog()
             outcome = process(ids[index], force)
-            result[outcome] = result.get(outcome, 0) + 1
+            for key in (outcome,) if isinstance(outcome, str) else outcome:
+                result[key] = result.get(key, 0) + 1
             result["processed"] = index + 1
             progress = (index + 1) / len(ids)
-            result["current_phase"] = {"key": job_type, "result": {"total": len(ids), "processed": index + 1}}
+            result["current_phase"] = {"key": phase, "result": {"total": len(ids), "processed": index + 1}}
             if gate.due(result):
                 update_job(connection, job_id, result=result, progress=progress)
         _check_cancel(connection, job_id)
@@ -77,8 +85,8 @@ def run_local_image_job(connection: sqlite3.Connection, job_id: str, job_type: s
             error += f": {exc.name}"
         if code := getattr(exc, "winerror", None):
             error += f" (WinError {code})"
-        update_job(connection, job_id, status="failed", payload={}, result=result, error_text=error)
+        update_job(connection, job_id, status="failed", payload=kept, result=result, error_text=error)
         raise
     result.pop("current_phase", None)
-    update_job(connection, job_id, status=status, payload={}, result=result, progress=progress)
+    update_job(connection, job_id, status=status, payload=kept, result=result, progress=progress)
     return result

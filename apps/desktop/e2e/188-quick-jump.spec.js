@@ -162,7 +162,8 @@ test.describe("Jump within an isolated catalog", () => {
       await expect(w.getByTestId("shortcuts-settings")).toBeVisible();
       await w.keyboard.press("Escape");
       await find(w, "bendimoxing");
-      await expect(options(w).first()).toContainText("本地模型");
+      // The tab the models are on now, found by the name they had.
+      await expect(options(w).first()).toContainText("照片分析");
       await field(w).press("Enter");
       await expect(w.getByTestId("semantic-model")).toBeVisible();
       await w.keyboard.press("Escape");

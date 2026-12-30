@@ -137,9 +137,9 @@ module.exports = (ctx) => {
           }
           const needsSweep = asksForMissing({ status: args.status, filters });
           const model = await commands.semanticStatus(needsSweep);
-          if (!model.available || !model.installed) throw new Error("Set up local semantic search in Settings > Local Models first");
+          if (!model.available || !model.installed) throw new Error("Set up local semantic search in Settings > Photo Analysis first");
           checkCatalog();
-          if (needsSweep && model.indexed === 0) throw new Error("Index images in Settings > Local Models first");
+          if (needsSweep && model.indexed === 0) throw new Error("Index images in Settings > Photo Analysis first");
         }
         // A folder on disk is a place to search in, not a condition a smart
         // collection keeps, so it is search_assets' alone (db/folders.py).
@@ -164,7 +164,7 @@ module.exports = (ctx) => {
           const scoped = scope.status !== "all" || scope.search || Object.keys(filters).length > 0;
           const { ids, hasIndex } = await commands.semanticSearch(args.semantic, undefined, scoped ? scope : undefined);
           checkCatalog();
-          if (!ids.length && !hasIndex) throw new Error("Index images in Settings > Local Models first");
+          if (!ids.length && !hasIndex) throw new Error("Index images in Settings > Photo Analysis first");
           base = { visual_ids: ids };
         }
         const matches = await commands.browseImages({

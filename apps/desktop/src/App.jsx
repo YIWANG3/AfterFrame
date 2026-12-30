@@ -844,6 +844,7 @@ export default function App() {
     if (fin.jobType === "local_ocr") {
       void workspaceRef.current.reloadDetail();
       const r = fin.result || {};
+      if (fin.auto && fin.status !== "failed") return; // after an import, nobody asked just now
       if (fin.status === "cancelled") {
         pushToast({ title: tNav("ocr.cancelled"), ttl: 4000 });
       } else if (fin.status === "succeeded") {
@@ -2298,7 +2299,7 @@ export default function App() {
                     workspace.setFilters(filtersWith(workspace.filters, "tag", tag));
                     setShowFilters(true);
                   },
-                  onSetUp: () => openSettings("models"),
+                  onSetUp: () => openSettings("analysis"),
                   onActive: setSearchActive,
                   onImageOver: () => setDropActive(false),
                 }}

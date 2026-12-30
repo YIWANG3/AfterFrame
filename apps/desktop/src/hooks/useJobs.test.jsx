@@ -58,7 +58,8 @@ it("delivers Verify Files and both other completions once when React batches all
   expect(finished.map((job) => job.jobId)).toEqual(["v", "e", "p"]);
   expect(finished[0]).toMatchObject({ status: "succeeded", result: { checked: 14 } });
   expect(jobs.lastFinishedJob.jobId).toBe("p");
-  expect(window.dispatchEvent).toHaveBeenCalledTimes(1);
+  // The other one, "analysis:changed", goes out with every job that starts or ends.
+  expect(window.dispatchEvent.mock.calls.filter(([event]) => event.type === "semantic:changed")).toHaveLength(1);
   expect(window.dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "semantic:changed" }));
 });
 

@@ -112,14 +112,14 @@ test("the Inspector shows the palette; a swatch is a filter", async () => {
   await bar().getByRole("button", { name: /^Clear/ }).click();
 });
 
-test("Settings ▸ Library shows the count and can re-analyse everything", async () => {
+test("Settings ▸ Photo Analysis shows the count and can re-analyse everything", async () => {
   // The catch-up job must be over (its dock card says "Colour analysis" too,
   // and on a slow VM the dock can lag the job by seconds).
   await expect.poll(() => ctx.window.evaluate(() => window.mediaWorkspace.getColorsStatus()), { timeout: 30_000 })
     .toMatchObject({ running: false, analyzed: 13, missing: 0 });
   await expect(ctx.window.getByTestId("job-dock-card")).toHaveCount(0, { timeout: 15_000 });
   await ctx.window.keyboard.press("ControlOrMeta+,");
-  await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Library" }).click();
+  await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Photo Analysis" }).click();
   await expect(ctx.window.getByText(/13 photos have a palette, 0 do not/)).toBeVisible();
   await expect(ctx.window.getByRole("button", { name: "Analyse missing" })).toBeDisabled();
   await ctx.window.getByRole("button", { name: "Re-analyse all" }).click();

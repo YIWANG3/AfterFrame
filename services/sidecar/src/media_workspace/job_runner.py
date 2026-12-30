@@ -371,6 +371,10 @@ def run_people_index_job(
     photo): they are written under the pet model's id, each half keeps its
     own index record and skips on its own, and both are clustered at the end.
 
+    A job whose payload says `force` analyzes every photo again, also those
+    that haven't changed. What the user decided about a face goes on to the
+    new one in its place (db/people._carry_over_decisions).
+
     compiled_model_path (pet_compiled_model_path for the pet model) is where
     the workers keep the model compiled: the first compiles it there, the
     others and every later scan load it. Without one each worker compiles the
@@ -403,6 +407,7 @@ def run_people_index_job(
     space = JobSpace(connection, job_id, checkpoint)
     prior_payload = _as_dict(job.get("payload"))
     prior_result = _as_dict(job.get("result"))
+    force = bool(prior_payload.get("force"))
     stored_scope = prior_payload.get("resolved_asset_ids")
     requested_ids = [str(asset_id) for asset_id in asset_ids] if asset_ids is not None else None
     if isinstance(stored_scope, list):
@@ -593,8 +598,8 @@ def run_people_index_job(
             space.check_catalog()
             next_position += 1
             candidate = candidates[position]
-            known_hash = candidate.get("input_hash") if candidate.get("index_status") == "indexed" else None
-            known_pet_hash = candidate.get("pet_input_hash") if candidate.get("pet_index_status") == "indexed" else None
+            known_hash = candidate.get("input_hash") if candidate.get("index_status") == "indexed" and not force else None
+            known_pet_hash = candidate.get("pet_input_hash") if candidate.get("pet_index_status") == "indexed" and not force else None
             # Cheap pre-decode gate: an already-indexed file with unchanged
             # size+mtime skips without a worker round trip (no decode, no pixel
             # hash). Any stat difference falls through to the worker's
@@ -789,6 +794,17 @@ def run_people_index_job(
             _fraction(int(stats["processed"]), len(candidates)),
         )
     except JobCancelled:
+        if force and analyzed_since_cluster:
+            # The photos done again have new faces, out of the unnamed people
+            # they were in. Nothing else would group them: a later scan has
+            # no photo left to analyze that would say so.
+            rebuild_candidate_groups(connection, model_id=model_id, model_version=model_version, commit=False)
+            if pets:
+                rebuild_candidate_groups(
+                    connection, model_id=pet_id, model_version=pet_version,
+                    threshold=pet_threshold if pet_threshold is not None else PET_CLUSTER_THRESHOLD, commit=False,
+                )
+            connection.commit()
         final = _mark_cancelled(
             connection,
             job_id,
@@ -1513,42 +1529,50 @@ def run_visual_job(
     """Hash and feature print for every photo whose preview has none yet
     (db/visual.py), and the look-alike group each falls into. New previews
     bring theirs as they are rendered; this is the catch-up for a library
-    from before the index, and the retry for previews that could not be read."""
-    from .db.visual import VisualAnalyzer, list_assets_missing_visual
+    from before the index, and the retry for previews that could not be read.
+    Paused, it keeps its list and goes on from the next photo."""
+    from .db.visual import VisualAnalyzer, list_assets_missing_visual, visual_source
+    from .local_image_job import run_local_image_job
     from .visual import helper_path_from_env
 
     catalog = ensure_catalog(catalog_path)
-    helper_binary = helper_path_from_env(helper_path)
-    _lower_priority()
+    analyzer: VisualAnalyzer | None = None
 
-    def work(progress: ProgressCallback) -> dict[str, Any]:
-        analyzer = VisualAnalyzer(connection, helper_binary)
-        try:
-            rows = list_assets_missing_visual(connection, embedding_model=analyzer.embedding_model, limit=limit, force=force)
-            total = len(rows)
-            pacer = AnalysisPacer()
-            analyzed = failed = 0
-            reported_at = time.monotonic()
-            for index, row in enumerate(rows, start=1):
-                pacer.before_photo()
-                if analyzer.analyze(row["asset_id"], row["asset_type"], catalog.root / row["relative_path"]):
-                    analyzed += 1
-                else:
-                    failed += 1
-                # One asset per commit, as the colours job: a write held
-                # across a batch keeps the resident sidecar waiting.
-                connection.commit()
-                if index == total or time.monotonic() - reported_at >= 1.0:
-                    reported_at = time.monotonic()
-                    progress({"processed": index, "total": total})
-            return {"analyzed": analyzed, "embedded": analyzer.embedded, "grouped": analyzer.grouped, "failed": failed, "total": total}
-        finally:
+    def analysis() -> VisualAnalyzer:
+        nonlocal analyzer
+        if analyzer is None:
+            analyzer = VisualAnalyzer(connection, helper_path_from_env(helper_path))
+        return analyzer
+
+    def targets(_connection, payload: dict) -> list[str]:
+        if "asset_ids" in payload:
+            return payload["asset_ids"]
+        rows = list_assets_missing_visual(
+            connection, embedding_model=analysis().embedding_model, limit=limit, force=force or bool(payload.get("force"))
+        )
+        return [row["asset_id"] for row in rows]
+
+    def process(asset_id: str, _force: bool) -> str | tuple[str, ...]:
+        row = visual_source(connection, asset_id)
+        if row is None:
+            return "skipped"  # gone, or without its preview, since the list was made
+        current = analysis()
+        embedded, grouped = current.embedded, current.grouped
+        read = current.analyze(asset_id, row["asset_type"], catalog.root / row["relative_path"])
+        # One asset per commit, as the colours job: a write held across a
+        # batch keeps the resident sidecar waiting.
+        connection.commit()
+        if not read:
+            return "failed"
+        return ("analyzed", *(["embedded"] if current.embedded > embedded else []), *(["grouped"] if current.grouped > grouped else []))
+
+    try:
+        result = run_local_image_job(connection, job_id, "visual", targets, process, phase="analyze_visual")
+    finally:
+        if analyzer is not None:
             analyzer.close()
+    return {key: int(result.get(key, 0)) for key in ("analyzed", "embedded", "grouped", "failed", "total")}
 
-    return _run_single_phase_job(
-        connection, job_id, phase_key="analyze_visual", phase_label="Find Look-alikes", work=work,
-        payload_extra={"limit": limit, "force": force, "embedding": helper_binary is not None}, commit_on_cancel=True,
-    )
 
 def run_orientation_job(connection, catalog_path: Path, job_id: str) -> dict[str, Any]:
     """How each photo shows (portrait / landscape / square), read off the

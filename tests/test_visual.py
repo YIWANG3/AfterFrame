@@ -255,6 +255,40 @@ class VisualJobTest(unittest.TestCase):
         self.queue("job-2")
         self.assertEqual(run_visual_job(self.connection, self.catalog.root, "job-2", helper_path=None)["total"], 0)
 
+    def test_a_pause_keeps_the_list_and_the_rest_is_done_on_resume(self):
+        from media_workspace.db import analysis, get_job, request_job_pause, request_job_resume
+        from media_workspace.db.visual import VisualAnalyzer
+
+        self.render_previews()
+        self.connection.execute("INSERT INTO jobs (job_id, job_type, status, payload_json, result_json) VALUES ('again', 'visual', 'queued', '{\"force\": true}', '{}')")
+        self.connection.commit()
+        done = []
+        real = VisualAnalyzer.analyze
+
+        def analyze(analyzer, asset_id, *args):
+            done.append(asset_id)
+            if len(done) == 2:
+                request_job_pause(self.connection, "again")
+            return real(analyzer, asset_id, *args)
+
+        with patch.object(VisualAnalyzer, "analyze", analyze):
+            run_visual_job(self.connection, self.catalog.root, "again", helper_path=None)
+            job = get_job(self.connection, "again")
+            self.assertEqual((job["status"], job["progress"], job["payload"]["force"]), ("paused", 0.5, True))
+            # Paused, it stays paused: a second launch does nothing.
+            run_visual_job(self.connection, self.catalog.root, "again", helper_path=None)
+            self.assertEqual(len(done), 2)
+            request_job_resume(self.connection, "again")
+            result = run_visual_job(self.connection, self.catalog.root, "again", helper_path=None)
+        self.assertEqual((result["analyzed"], result["total"]), (4, 4))
+        self.assertEqual(len(set(done)), 4)
+        self.assertEqual(len(done), 4)
+        self.assertEqual(get_job(self.connection, "again")["status"], "succeeded")
+        self.assertEqual([sorted(g["asset_ids"]) for g in list_duplicate_groups(self.connection)], [["image_one", "image_one_again"]])
+        self.assertEqual(analysis.analysis_status(self.connection)["visual"], {"done": 4, "total": 4})
+        self.connection.execute("DELETE FROM asset_visual WHERE asset_id = 'image_two'")
+        self.assertEqual(analysis.analysis_status(self.connection)["visual"], {"done": 3, "total": 4})
+
     def test_external_reference_uses_the_index_without_inserting_a_query_asset(self):
         self.render_previews(analyze_visual=False)
         self.queue("ref")

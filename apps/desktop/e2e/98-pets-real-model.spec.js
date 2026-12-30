@@ -49,7 +49,7 @@ test.describe("pet recognition with the bundled pet model", () => {
     await expect(ctx.window.locator(`[data-gallery-item='true'][data-image-path='${path.join(dir, "mimi_01.jpg")}']`))
       .toBeVisible({ timeout: 60_000 });
     await expect.poll(() => ctx.window.evaluate(() => window.mediaWorkspace.getImportStatus().then((s) => !!s?.running)), { timeout: 60_000 }).toBe(false);
-    // Pets are off by default (Settings → People & Pets → Recognize pets).
+    // Pets are off by default (Settings → Photo Analysis → Pet recognition).
     await ctx.window.evaluate(() => window.mediaWorkspace.setPetsEnabled(true));
   });
 

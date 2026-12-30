@@ -140,7 +140,7 @@ export default function DepthSection({
           type="button"
           data-testid="depth-model-settings"
           title={isCustom ? depthModel.path : undefined}
-          onClick={() => window.dispatchEvent(new CustomEvent("afterframe:open-settings", { detail: { tab: "models" } }))}
+          onClick={() => window.dispatchEvent(new CustomEvent("afterframe:open-settings", { detail: { tab: "analysis" } }))}
           className="mt-1 flex h-7 w-full items-center gap-1 rounded-md text-[11px] text-muted transition-colors hover:text-text"
         >
           {t("settings:models.manage")}
