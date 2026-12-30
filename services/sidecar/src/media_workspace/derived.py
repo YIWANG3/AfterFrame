@@ -9,11 +9,9 @@
 """
 from __future__ import annotations
 
-import json
 import shutil
 import sys
 from pathlib import Path
-from uuid import uuid4
 
 from PIL import ExifTags, Image, ImageOps
 
@@ -21,7 +19,6 @@ from . import formats
 from .catalog import CatalogPaths
 from .config import Thresholds
 from .db import (
-    STALE_PREVIEW,
     attach_asset_to_resource_set,
     drop_edit_recipe,
     get_resource_set_for_asset,
@@ -34,6 +31,18 @@ from .db import (
     upsert_preview_entry,
     upsert_registry,
 )
+from .db.derived import (
+    add_collage_sources,
+    count_others_in_set,
+    drop_collage_sources,
+    drop_look_alike_measures,
+    has_stale_previews,
+    origin_at,
+    preview_source,
+    raw_link_at,
+    stem_and_path,
+)
+from .db.files import signature_at
 from .metadata import extract_image_candidate
 from .models import MatchDecision
 from .preview_service import PreviewService, preview_shape
@@ -105,7 +114,7 @@ def register_image_file(
         mark_previews_stale(connection, asset_id)
     connection.commit()
     # Or it was, and the process taking it in was stopped before its previews.
-    rewritten = rewritten or _has_stale_previews(connection, asset_id)
+    rewritten = rewritten or has_stale_previews(connection, asset_id)
     origin_asset_id = None
 
     match_status = "unmatched"
@@ -114,26 +123,10 @@ def register_image_file(
     origin_is_raw = False
     if origin_path:
         origin = str(origin_path.resolve())
-        origin_asset_row = connection.execute(
-            """
-            SELECT asset_files.asset_id, assets.asset_type
-            FROM asset_files JOIN assets ON assets.asset_id = asset_files.asset_id
-            WHERE asset_files.path = ?
-            """,
-            (origin,),
-        ).fetchone()
+        origin_asset_row = origin_at(connection, origin)
         origin_asset_id = str(origin_asset_row["asset_id"]) if origin_asset_row else None
-        origin_is_raw = bool(origin_asset_row) and origin_asset_row["asset_type"] == "raw"
-        origin_row = None if origin_is_raw else connection.execute(
-            """
-            SELECT registry.raw_asset_id, registry.score
-            FROM asset_files
-            JOIN image_lookup_registry AS registry ON registry.image_asset_id = asset_files.asset_id
-            WHERE asset_files.path = ?
-              AND registry.raw_asset_id IS NOT NULL
-            """,
-            (origin,),
-        ).fetchone()
+        origin_is_raw = origin_asset_row is not None and origin_asset_row["asset_type"] == "raw"
+        origin_row = None if origin_is_raw else raw_link_at(connection, origin)
         if origin_is_raw and not collage_source_ids:
             # Made from the RAW itself (the editor, a split, an AI repaint):
             # the RAW is its source, as a RAW is linked to an export —
@@ -200,15 +193,7 @@ def register_image_file(
     preview_service = PreviewService(catalog)
     if rewritten:
         _remake_previews(connection, preview_service, asset_id, image_path)
-    row = None if rewritten else connection.execute(
-        """
-        SELECT asset_id, asset_type, canonical_path, extension,
-               json_extract(metadata_json, '$.width') AS width,
-               json_extract(metadata_json, '$.height') AS height
-        FROM assets WHERE asset_id = ?
-        """,
-        (asset_id,),
-    ).fetchone()
+    row = None if rewritten else preview_source(connection, asset_id)
     if row:
         try:
             preview_result = preview_service.generate_for_row(row, kind="preview", force=False)
@@ -224,19 +209,8 @@ def register_image_file(
     if collage_source_ids:
         if known:
             # A batch collage's page written over: made of these photos now.
-            connection.execute(
-                "DELETE FROM asset_links WHERE parent_asset_id = ? AND relation_type = 'collage_source'",
-                (asset_id,),
-            )
-        for idx, source_id in enumerate(collage_source_ids):
-            connection.execute(
-                """
-                INSERT INTO asset_links (link_id, parent_asset_id, child_asset_id, relation_type, recipe_json, confidence)
-                VALUES (?, ?, ?, 'collage_source', ?, 1.0)
-                ON CONFLICT(parent_asset_id, child_asset_id, relation_type) DO NOTHING
-                """,
-                (str(uuid4()), asset_id, source_id, json.dumps({"sort_order": idx})),
-            )
+            drop_collage_sources(connection, asset_id)
+        add_collage_sources(connection, asset_id, collage_source_ids)
         connection.commit()
 
     return {
@@ -249,22 +223,9 @@ def register_image_file(
     }
 
 
-def _has_stale_previews(connection, asset_id: str) -> bool:
-    return connection.execute(
-        "SELECT 1 FROM preview_entries WHERE asset_id = ? AND status = ?", (asset_id, STALE_PREVIEW)
-    ).fetchone() is not None
-
-
 def _file_stats(connection, image_path: Path) -> tuple[int, str] | None:
     """The size and modified time the catalog has for the file at this path."""
-    row = connection.execute(
-        """
-        SELECT assets.file_size, assets.modified_time
-        FROM asset_files JOIN assets ON assets.asset_id = asset_files.asset_id
-        WHERE asset_files.path = ?
-        """,
-        (str(image_path),),
-    ).fetchone()
+    row = signature_at(connection, str(image_path))
     return None if row is None else (int(row["file_size"]), str(row["modified_time"]))
 
 
@@ -278,7 +239,7 @@ def _remake_previews(connection, preview_service: PreviewService, asset_id: str,
     interactive lane quick-register runs on, once for each file of a set
     written over. Without them it is a photo the look-alike pass has not
     measured yet (list_assets_missing_visual), as every new export is."""
-    connection.execute("DELETE FROM asset_visual WHERE asset_id = ?", (asset_id,))
+    drop_look_alike_measures(connection, asset_id)
     connection.commit()
     try:
         for kind in ("preview", "preview-hd"):
@@ -297,10 +258,7 @@ def _rejoin_origin(connection, asset_id: str, origin_asset_id: str, version_kind
     origin = get_resource_set_for_asset(connection, origin_asset_id)
     if current is None or (origin is not None and current["set_id"] == origin["set_id"]):
         return
-    others = connection.execute(
-        "SELECT COUNT(*) AS n FROM resource_set_items WHERE set_id = ? AND asset_id != ?",
-        (current["set_id"], asset_id),
-    ).fetchone()["n"]
+    others = count_others_in_set(connection, current["set_id"], asset_id)
     if current["role"] == "primary" and others:
         return
     reassign_asset_to_resource_set(
@@ -309,10 +267,7 @@ def _rejoin_origin(connection, asset_id: str, origin_asset_id: str, version_kind
 
 
 def _asset_canonical_path(connection, asset_id: str) -> tuple[str, Path]:
-    row = connection.execute(
-        "SELECT stem, canonical_path FROM assets WHERE asset_id = ?",
-        (asset_id,),
-    ).fetchone()
+    row = stem_and_path(connection, asset_id)
     if not row:
         raise ValueError(f"unknown asset: {asset_id}")
     path = Path(row["canonical_path"])

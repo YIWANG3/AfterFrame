@@ -38,6 +38,15 @@ from . import raw_decode, video
 from .ai_repaint import fetch_openai_model_ids
 from .annotation_gear import GearCheck
 from .annotation_location import asset_gps_location, effective_location, gps_location
+from .db.annotations import (
+    annotation_row,
+    fillable_groups,
+    forget_location_guess,
+    location_source,
+    metadata_json,
+    put_annotation,
+    replace_ai_tags,
+)
 from .db.tags import (  # noqa: F401 — the tag writes live in db/tags.py; re-exported for callers and tests
     TagResolver,
     add_asset_tag,
@@ -684,9 +693,9 @@ def save_annotation(connection: sqlite3.Connection, asset_id: str, result: Annot
     now = datetime.now(UTC).isoformat()
     # Use the catalog record at write time, even when the actual model input
     # was a downscaled preview without metadata.
-    row = connection.execute("SELECT metadata_json FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()
+    stored = metadata_json(connection, asset_id)
     try:
-        metadata = json.loads(row[0]) if row and row[0] else None
+        metadata = json.loads(stored) if stored else None
     except (ValueError, TypeError):
         metadata = None
     if not isinstance(metadata, dict):
@@ -695,7 +704,7 @@ def save_annotation(connection: sqlite3.Connection, asset_id: str, result: Annot
     # Each tag in the library's spelling, with a `tags` row. The model's
     # group only places a tag that has none yet, and only into a group the
     # model may fill (ai_fill); a vocabulary tag takes the vocabulary's group.
-    fillable = {row[0] for row in connection.execute("SELECT group_id FROM tag_groups WHERE ai_fill = 1")}
+    fillable = fillable_groups(connection)
     resolver = TagResolver(connection)
     merged_tags: list[str] = []
     for raw in result.tags:
@@ -711,49 +720,20 @@ def save_annotation(connection: sqlite3.Connection, asset_id: str, result: Annot
         merged_tags.append(resolved.tag)
     location = gps_location(metadata) or result.location
 
-    connection.execute(
-        """
-        INSERT INTO asset_ai_annotations
-            (asset_id, provider, model, schema_version, caption, tags_json,
-             location_json, detected_text, raw_response, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(asset_id) DO UPDATE SET
-            provider = excluded.provider,
-            model = excluded.model,
-            schema_version = excluded.schema_version,
-            caption = excluded.caption,
-            tags_json = excluded.tags_json,
-            location_json = excluded.location_json,
-            detected_text = excluded.detected_text,
-            raw_response = excluded.raw_response,
-            updated_at = excluded.updated_at
-        """,
-        (
-            asset_id,
-            result.provider,
-            result.model,
-            ANNOTATION_SCHEMA_VERSION,
-            result.caption,
-            json.dumps(merged_tags, ensure_ascii=False),
-            json.dumps(location, ensure_ascii=False) if location else None,
-            result.detected_text,
-            result.raw_response,
-            now,
-            now,
-        ),
+    put_annotation(
+        connection,
+        asset_id,
+        provider=result.provider,
+        model=result.model,
+        schema_version=ANNOTATION_SCHEMA_VERSION,
+        caption=result.caption,
+        tags_json=json.dumps(merged_tags, ensure_ascii=False),
+        location_json=json.dumps(location, ensure_ascii=False) if location else None,
+        detected_text=result.detected_text,
+        raw_response=result.raw_response,
+        now=now,
     )
-
-    # Replace AI-sourced tag rows for this asset (preserve user-source tags).
-    connection.execute(
-        """UPDATE asset_tags SET source='catalog' WHERE asset_id=? AND source='ai'
-           AND tag IN (SELECT tag FROM catalog_source_tags WHERE asset_id=?)""", (asset_id, asset_id),
-    )
-    connection.execute("DELETE FROM asset_tags WHERE asset_id = ? AND source = 'ai'", (asset_id,))
-    for tag in merged_tags:
-        connection.execute(
-            "INSERT OR IGNORE INTO asset_tags (asset_id, tag, source, created_at) VALUES (?, ?, 'ai', ?)",
-            (asset_id, tag, now),
-        )
+    replace_ai_tags(connection, asset_id, merged_tags, now)
 
     # Resolve the location guess to map coordinates (offline gazetteer) so the
     # asset appears on the map right after annotation — no separate backfill
@@ -784,10 +764,7 @@ def _sync_ai_location(connection: sqlite3.Connection, asset_id: str, location: d
             location=location, resolver_version=RESOLVER_VERSION,
         )
         return
-    existing = connection.execute(
-        "SELECT source FROM asset_locations WHERE asset_id = ?", (asset_id,)
-    ).fetchone()
-    if existing is not None and str(existing["source"]) == "ai":
+    if location_source(connection, asset_id) == "ai":
         delete_asset_location(connection, asset_id)
 
 
@@ -946,16 +923,7 @@ def annotate_batch(
 
 
 def get_annotation(connection: sqlite3.Connection, asset_id: str) -> dict[str, Any] | None:
-    row = connection.execute(
-        """
-        SELECT asset_id, provider, model, schema_version, caption, tags_json,
-               location_json, detected_text, created_at, updated_at,
-               (SELECT metadata_json FROM assets WHERE assets.asset_id = asset_ai_annotations.asset_id) AS metadata_json
-        FROM asset_ai_annotations
-        WHERE asset_id = ?
-        """,
-        (asset_id,),
-    ).fetchone()
+    row = annotation_row(connection, asset_id)
     if not row:
         return None
     return {
@@ -986,15 +954,9 @@ def clear_ai_location(connection: sqlite3.Connection, asset_id: str) -> dict[str
     """
     from .db.locations import delete_asset_location
 
-    row = connection.execute(
-        "SELECT source FROM asset_locations WHERE asset_id = ?", (asset_id,)
-    ).fetchone()
-    if row is not None and str(row["source"]) == "ai":
+    if location_source(connection, asset_id) == "ai":
         delete_asset_location(connection, asset_id)
-    connection.execute(
-        "UPDATE asset_ai_annotations SET location_json = NULL, updated_at = CURRENT_TIMESTAMP WHERE asset_id = ?",
-        (asset_id,),
-    )
+    forget_location_guess(connection, asset_id)
     connection.commit()
     return get_annotation(connection, asset_id)
 

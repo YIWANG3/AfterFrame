@@ -21,6 +21,7 @@ from typing import Any
 
 from .catalog import CatalogPaths
 from .db import STALE_PREVIEW, list_assets_for_preview, mark_previews_stale, store_edit_recipe, upsert_image_asset
+from .db.files import asset_id_at, known_paths, put_back_rating, record_at, removed_file, removed_paths
 from .file_types import is_ignored_path
 from .metadata import extract_image_candidate, read_metadata
 from .preview_service import PreviewService
@@ -41,8 +42,8 @@ def scan_new_media(
     folders done, total, files: the files listed so far}. A folder that isn't
     there, its drive not connected, is passed over and named in
     `unreachable`."""
-    known = {row["path"] for row in connection.execute("SELECT path FROM asset_files")}
-    tombstoned = {row["path"] for row in connection.execute("SELECT path FROM deleted_files")}
+    known = known_paths(connection)
+    tombstoned = removed_paths(connection)
     new_files: list[str] = []
     unreachable: list[str] = []
     seen: set[str] = set()  # nested watched dirs (a dir inside another) yield dupes
@@ -107,8 +108,8 @@ def changed_media(connection: sqlite3.Connection, paths: list[str]) -> dict[str,
             unchanged += 1
             present_asset_ids.append(asset_id)
             continue
-        known = connection.execute("SELECT 1 FROM asset_files WHERE path = ? LIMIT 1", (str(path),)).fetchone()
-        removed = connection.execute("SELECT file_size, mtime FROM deleted_files WHERE path = ?", (str(path),)).fetchone()
+        known = asset_id_at(connection, str(path))
+        removed = removed_file(connection, str(path))
         if known is None and removed is not None and (
             int(stat.st_size) == int(removed["file_size"]) and abs(stat.st_mtime - float(removed["mtime"])) < 2
         ):
@@ -177,7 +178,7 @@ def _catalogued_path(connection: sqlite3.Connection, path: Path) -> Path | None:
     """The name the catalog has this file under: the one given, also where a
     folder of it is a link by now, or the real one."""
     for name in dict.fromkeys((path, path.resolve())):
-        if connection.execute("SELECT 1 FROM asset_files WHERE path = ?", (str(name),)).fetchone():
+        if asset_id_at(connection, str(name)) is not None:
             return name
     return None
 
@@ -219,14 +220,7 @@ def refresh_overwritten(
     if catalogued is None:
         return {"status": "not_in_catalog", "asset_id": None}
     path = catalogued
-    row = connection.execute(
-        """
-        SELECT assets.asset_id, assets.asset_type, assets.app_rating, assets.metadata_json, assets.file_size
-        FROM asset_files JOIN assets ON assets.asset_id = asset_files.asset_id
-        WHERE asset_files.path = ?
-        """,
-        (str(path),),
-    ).fetchone()
+    row = record_at(connection, str(path))
     if row["asset_type"] != "image":
         raise ValueError(f"not a photo: {path}")
 
@@ -240,7 +234,7 @@ def refresh_overwritten(
             setattr(candidate, field, shot[field])
     upsert_image_asset(connection, candidate, commit=False)
     if candidate.rating is None:
-        connection.execute("UPDATE assets SET app_rating = ? WHERE asset_id = ?", (row["app_rating"], row["asset_id"]))
+        put_back_rating(connection, row["asset_id"], row["app_rating"])
     mark_previews_stale(connection, row["asset_id"])
     connection.commit()
     edit_recipe = store_edit_recipe(
