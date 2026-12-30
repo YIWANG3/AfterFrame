@@ -171,6 +171,8 @@ _OPEN_DATE = re.compile(
     r"(?:年|月|日|号|\d)\s*(?:之前|之后|以前|以后|以来|[至到~–—]\s*\d)|(?:年|月|日|号|\d{4})\s*-\s*\d{4}"
     r"|\b(?:before|after|since|until|between)\s+(?:last|this|\d)|\b\d{4}\b.*\b(?:to|through|until|and)\s+\d{4}\b", re.IGNORECASE)
 _QUOTED = re.compile(r'"[^"]+"|“[^”]+”')
+# A place on disk: /Volumes/Photos/2025-11-03, C:\Photos, \\nas\photos.
+_ON_DISK = re.compile(r"/[^/]+/|[A-Za-z]:[\\/]|\\\\")
 _RAW = re.compile(r"(?<![a-z0-9])raw(?![a-z0-9])(?:\s*(?:格式|原片|照片|图片|(?:photos?|images?|files?)\b))?", re.IGNORECASE)
 _SHAPES = (
     ("portrait", re.compile(r"竖(?:图|拍|幅|版|构图|屏)的?|\b(?:in\s+)?(?:portrait|vertical)\s+(?:orientation|format|mode)\b|\bvertical\s+(?:photos?|shots?|images?)\b", re.IGNORECASE)),
@@ -260,7 +262,9 @@ def _read(text: str, names: Vocabulary | None, ignore: frozenset[str], skip: fro
         left = f"{left[:start]} {left[end:]}"
 
     # Quotation marks ask for what is between them, letter by letter.
-    literal = bool(_QUOTED.search(left) or _NEGATIVE.search(left))
+    # A path is that too, and nothing in it is a date or to be seen.
+    on_disk = bool(_ON_DISK.match(left))
+    literal = bool(on_disk or _QUOTED.search(left) or _NEGATIVE.search(left))
     if not literal:
         _read_conditions(left, lambda: left, names, skip, today, take)
     remaining = left
@@ -274,7 +278,7 @@ def _read(text: str, names: Vocabulary | None, ignore: frozenset[str], skip: fro
     if not literal:
         remaining = _collapse(_TAKEN_AT.sub(r"\1 ", remaining)) or remaining
     words = remaining
-    scene = remaining
+    scene = "" if on_disk else remaining
     places: list[str] = []
     if not literal:
         # 东京塔 is a sight, not a tower in 东京.

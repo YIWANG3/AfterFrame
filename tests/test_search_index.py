@@ -120,6 +120,16 @@ class SearchWordsTest(SearchTestCase):
         name = Path(self.db.execute("SELECT canonical_path FROM assets WHERE asset_id = 'cat'").fetchone()[0]).name
         self.assertFinds({name: {"cat"}, name.upper(): {"cat"}, f"{name}x": set()})
 
+    def test_what_is_in_a_folder_is_found_by_its_path(self) -> None:
+        self.add_photo("windows", r"D:\Photos\2025_11\snow.jpg", {})
+        self.db.commit()
+        search_index.refresh(self.db)
+        self.assertFinds({
+            "/photos/2025 Japan/": {"tower"}, "/photos/2025 Japan/DSC07153.jpg": {"tower"}, "/photos/home/": {"cat"},
+            "photos/trips": {"church"}, "/PHOTOS/tri": {"church"}, "/photos/2025 Japan/cat": set(),
+            r"D:\Photos\2025_11": {"windows"}, r"d:\photos\2025_11\snow.jpg": {"windows"}, r"Photos\2025x11": set(),
+        })
+
     def test_a_word_is_a_word(self) -> None:
         # "cat" is neither Cathedral nor location; 京都 is not 东京都.
         self.assertFinds({"cat": {"cat"}, "cats": {"cat"}, "京都": {"church"}, "东京": {"tower"}, "東京": {"tower"}})

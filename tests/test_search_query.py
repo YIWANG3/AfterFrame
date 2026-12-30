@@ -59,6 +59,13 @@ class SearchQueryTests(unittest.TestCase):
                 self.assertEqual((asked(text).words, asked(text).scene), ("", ""))
                 self.assertTrue(asked(text).conditions)
 
+    def test_a_path_is_looked_up_as_it_is_written(self):
+        for text in ("/Volumes/My Disk/2025年11月 东京/", "/Users/a/Photos/2025-11-03/DSC_1.jpg", r"C:\Photos\2025\RAW\IMG_1.CR3", r"\\nas\portrait\5星"):
+            with self.subTest(text):
+                query = asked(text)
+                self.assertEqual((query.words, query.scene, query.places, query.conditions), (text, "", (), ()))
+        self.assertEqual(asked("/夜景 2025年").words, "/夜景")
+
     def test_dates_are_calendar_days(self):
         for text, first, last in (
             ("2024年2月的照片", "2024-02-01", "2024-02-29"), ("last month", "2025-12-01", "2025-12-31"), ("昨天", "2025-12-31", "2025-12-31"),

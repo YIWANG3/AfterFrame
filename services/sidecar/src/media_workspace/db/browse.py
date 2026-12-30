@@ -327,7 +327,7 @@ def _words_clause(search: str | None) -> tuple[str, list[object]]:
     """The photos the search box finds: every term is a word (or the start of
     one, for the last) in the text index, in any of its columns. A number is
     also found inside a file name, and punctuation, which is no word, only
-    there."""
+    there. What is written with a slash is also a part of the file's path."""
     if not search:
         return "", []
     terms = [match[1] or match[2] or match[0] for match in _SEARCH_TERM.finditer(search)]
@@ -360,6 +360,9 @@ def _words_clause(search: str | None) -> tuple[str, list[object]]:
             match = f"({match})"
         if any(char.isdigit() for char in term):
             match = f"({match} OR {named})"
+            params.append(literal_like(term))
+        if "/" in term or "\\" in term:
+            match = f"({match} OR docs.asset_id IN (SELECT asset_id FROM assets WHERE canonical_path LIKE ? ESCAPE '!'))"
             params.append(literal_like(term))
         clauses.append(match)
     rest = [query for _, query in queries[_WORDS_APART:] if query]

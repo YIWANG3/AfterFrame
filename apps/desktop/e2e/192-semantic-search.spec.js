@@ -97,7 +97,8 @@ test("a search has the best first until another order is picked, and the library
   try {
     await expect(galleryCards(w)).toHaveCount(14);
     const before = await stems(w);
-    const order = await sort(w).innerText();
+    // Not innerText: a narrow window has the button without its label.
+    const order = await sort(w).textContent();
     await box(w).fill("lighthouse");
     await expect(galleryCards(w)).toHaveCount(2);
     await expect(sort(w)).toContainText("Relevance");

@@ -70,6 +70,23 @@ test("the gallery and MCP agree on separate words, quoted phrases and filenames"
   }
 });
 
+test("a pasted path finds what is there, whatever it says", async () => {
+  await ctx.window.getByRole("button", { name: /^All Assets/ }).click();
+  const [file] = sqlite(path.join(ctx.catalogDir, "catalog.sqlite3"), "SELECT canonical_path FROM assets WHERE stem = '001-red'").split("\n");
+  await search().fill(file);
+  await shown("001-red");
+  const folder = path.dirname(file) + path.sep;
+  const there = sqlite(path.join(ctx.catalogDir, "catalog.sqlite3"),
+    `SELECT count(*) FROM image_lookup_registry WHERE image_path LIKE '${folder.replaceAll("'", "''")}%'`);
+  await search().fill(folder);
+  await expect(galleryCards(ctx.window)).toHaveCount(Number(there));
+  // In a path a date and stars are part of a name.
+  await search().fill(folder + "2025-11-03 5星");
+  await expect(ctx.window.getByTestId("gallery-empty-search")).toBeVisible();
+  await expect(ctx.window.locator("[data-search-condition]")).toHaveCount(0);
+  await search().fill("");
+});
+
 test("a search saves as words, and a saved one finds what the box finds, also while it is edited", async () => {
   await ctx.window.getByRole("button", { name: /^All Assets/ }).click();
   await search().fill("京都 夜景");
