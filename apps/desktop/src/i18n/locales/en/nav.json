@@ -1,24 +1,13 @@
 {
   "search": {
-    "submit": "Search text and pictures",
-    "words": "Text matches",
-    "pictures": "Similar pictures",
-    "prepared": "{{indexed}} / {{total}} photos ready",
-    "notSetUp": "Picture search isn’t set up",
-    "notPrepared": "No photos are ready for picture search",
+    "prepared": "{{indexed}} / {{total}} pictures ready",
+    "notSetUp": "Search by what photos show",
+    "notPrepared": "No pictures are ready to be searched",
     "setUp": "Set up",
     "asList_one": "Find {{count}} number",
     "asList_other": "Find {{count}} numbers or file names",
-    "showWords": "Show all {{count}}",
-    "inPictures": "Search the pictures",
-    "looking": "Searching the pictures for “{{query}}”…",
     "showWeaker_one": "Show {{count}} weaker match",
     "showWeaker_other": "Show {{count}} weaker matches",
-    "noStrong": "No strong matches",
-    "onlyWeak": "No strong matches. These are the closest.",
-    "none": "Nothing found in the text or the pictures.",
-    "failed": "Couldn’t search the pictures. Try again.",
-    "busy": "Searching the pictures… Click to cancel",
     "imageBusy": "Finding similar photos… Click to cancel",
     "cancel": "Cancel search",
     "byImage": "Search by image",
@@ -27,7 +16,13 @@
     "narrow": "Narrow down",
     "image": "The image searched for",
     "removeImage": "Remove image",
-    "dismiss": "Dismiss"
+    "dismiss": "Dismiss",
+    "showClosest_one": "Show the closest one",
+    "showClosest_other": "Show the {{count}} closest",
+    "dropCondition": "Don’t filter by “{{label}}”",
+    "failed": "This search couldn’t be read just now: only its words were looked up.",
+    "stale": "Photos have changed, and they couldn’t be searched again just now. This may be out of date.",
+    "retry": "Try Again"
   },
   "zoom": {
     "back": "Back to gallery",
@@ -90,14 +85,16 @@
     "inUse_other": "{{count}} are already in the library as other items",
     "failed": "Couldn't relink",
     "removeFailed": "Couldn't remove",
-    "allBack_one": "Its file is back on disk: nothing to remove",
-    "allBack_other": "Their files are back on disk: nothing to remove"
+    "allBack_one": "Its file is on disk: nothing to remove",
+    "allBack_other": "Their files are on disk: nothing to remove",
+    "unsure_one": "{{count}} photo left alone: its drive isn’t connected, or its folder can’t be read",
+    "unsure_other": "{{count}} photos left alone: their drive isn’t connected, or their folder can’t be read"
   },
   "toolbar": {
     "addMenu": "Import and library actions",
     "closeSearch": "Close search",
     "search": "Search",
-    "searchHint": "Paste several numbers or file names to find each of them. Separate words with spaces to match all of them, or use double quotes for a phrase.",
+    "searchHint": "Say what you’re looking for: “the sea last summer”, “portrait photos with 4 stars or more”. Paste several numbers or file names to find each of them, or use double quotes for a phrase.",
     "refresh": "Refresh",
     "filters": "Filters",
     "thumbnailSize": "Thumbnail size",
@@ -109,6 +106,7 @@
       "waterfall": "Waterfall"
     },
     "sort": {
+      "relevance": "Relevance",
       "imported-desc": "Imported ↓",
       "imported-asc": "Imported ↑",
       "captured-desc": "Captured ↓",
@@ -695,7 +693,7 @@
       "cancelled": "cancelled"
     },
     "phases": {
-      "semantic": "Semantic indexing",
+      "semantic": "Index what photos show",
       "local_ocr": "Local text recognition",
       "scan_sources": "Index Sources",
       "index_processed_media": "Index Images",
@@ -717,7 +715,7 @@
       "verify_files": "Check files"
     },
     "jobs": {
-      "semantic": "Semantic indexing",
+      "semantic": "Index what photos show",
       "local_ocr": "Local text recognition",
       "import": "Import",
       "preview": "Previews",
@@ -1161,7 +1159,9 @@
     "added_one": "Added {{count}} photo to “{{name}}”",
     "added_other": "Added {{count}} photos to “{{name}}”",
     "failed": "Couldn't add to the collection",
-    "addTo": "Add to Collection"
+    "addTo": "Add to Collection",
+    "aside": "Not used: {{what}}",
+    "asideSeparator": ", "
   },
   "diskFolders": {
     "thisMac": "This Mac",

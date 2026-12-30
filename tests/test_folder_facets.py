@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from media_workspace.db import connect, init_db, upsert_image_asset, upsert_registry
+from media_workspace.db import connect, init_db, search_index, upsert_image_asset, upsert_registry
 from media_workspace.db.browse import browse_collection, get_facet_values, search_facet_values
 from media_workspace.db.collections import add_collection_items, create_collection
 from media_workspace.models import ImageCandidate, MatchDecision
@@ -99,6 +99,8 @@ class FolderFacetTests(unittest.TestCase):
         self.assertEqual(self.counts(search_facet_values(self.connection, "tag", "c", filters={"camera": "CFV 100C"})), {"coast": 1})
 
     def test_search_text_status_and_folder_all_narrow_the_counts(self):
+        self.connection.commit()
+        search_index.refresh(self.connection)
         self.assertEqual(self.counts(get_facet_values(self.connection, search="canon")["tags"]), {"coast": 1, "city": 1})
         self.connection.execute("UPDATE assets SET app_rating = 5 WHERE asset_id = ?", (self.ids["a"],))
         self.assertEqual(self.counts(get_facet_values(self.connection, status="rated")["cameras"]), {"CFV 100C": 1})

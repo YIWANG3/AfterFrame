@@ -11,7 +11,7 @@ A file is one of:
   present  it answered a stat
   missing  its folder answered, it isn't there
   offline  its volume isn't there (unmounted, or the share isn't answering)
-  unknown  no answer within the budget
+  unknown  no answer within the budget, or it may not be read
 """
 from __future__ import annotations
 
@@ -106,14 +106,15 @@ def _e2e_stat_delay() -> float:
 
 
 def failed_stat_state(path: str, error: OSError, root_present=None) -> str:
-    """"offline" or "missing", for a file whose stat failed with `error`: a
-    file is missing only when its volume answered and it isn't there."""
+    """"offline", "missing" or "unknown", for a file whose stat failed with
+    `error`: a file is missing only when its volume answered and it isn't
+    there. In a folder that may not be read, there is no telling."""
     if error.errno in OFFLINE_ERRNOS:
         return "offline"
     root = volume_root(path)
     if root is not None and not (root_present or os.path.isdir)(root):
         return "offline"
-    return "missing"
+    return "missing" if isinstance(error, (FileNotFoundError, NotADirectoryError)) else "unknown"
 
 
 def folder_is_gone(folder: os.PathLike[str] | str) -> bool:
@@ -295,6 +296,7 @@ def verify_all(
 
 def gone(paths) -> set[str]:
     """Of these files, the ones gone for sure: their volume answered and they
-    aren't there. One on a drive that isn't connected, or that didn't answer
-    in time, is not gone: nothing may be done to its record on that basis."""
+    aren't there. One on a drive that isn't connected, that didn't answer in
+    time, or that may not be read, is not gone: nothing may be done to its
+    record on that basis."""
     return {path for path, (state, _) in probe(paths).items() if state == "missing"}

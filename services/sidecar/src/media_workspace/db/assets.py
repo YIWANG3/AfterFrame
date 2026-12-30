@@ -145,6 +145,22 @@ def _upsert_asset_row(
     )
 
 
+def name_after_path(connection: sqlite3.Connection, asset_id: str, path: str) -> None:
+    """A record that was given another file is called what that one is."""
+    from ..metadata import normalize_stem, stem_key
+
+    file = Path(path)
+    names = (file.stem, normalize_stem(file.stem), stem_key(file.stem))
+    connection.execute(
+        "UPDATE assets SET stem = ?, normalized_stem = ?, stem_key = ?, extension = ? WHERE asset_id = ?",
+        (*names, file.suffix.lower(), asset_id),
+    )
+    connection.execute(
+        "UPDATE raw_metadata_cache SET stem = ?, normalized_stem = ?, stem_key = ? WHERE raw_asset_id = ? AND path = ?",
+        (*names, asset_id, path),
+    )
+
+
 def upsert_raw_asset(
     connection: sqlite3.Connection, metadata: RawMetadata, commit: bool = True, register_source: bool = True,
 ) -> None:

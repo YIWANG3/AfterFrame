@@ -1,86 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { MAX_KEYWORDS, listedNames, looksLikePickList, onOneLine, parsePickList, pickStatus, pickedAssetIds } from "./pickList";
+import { listText, onOneLine, pickStatus, pickedAssetIds } from "./pickList";
 
-describe("parsePickList", () => {
-  it("reads the numbers whatever separates them", () => {
-    const picks = ["1723", "1746", "1754"];
-    for (const text of [
-      "1723 1746 1754",
-      "1723,1746,1754",
-      "1723，1746、1754",
-      "1723 | 1746 | 1754",
-      "1723|1746|1754",
-      "1723\n1746\r\n1754\n",
-      "1723;1746；1754。",
-      "1723/1746\\1754",
-      "1723和1746还有1754",
-      "1723-1746-1754",
-      "1723.1746.1754",
-      "  1723\t1746   1754  ",
-    ]) expect(parsePickList(text), JSON.stringify(text)).toEqual(picks);
-  });
-
-  it("reads them out of a sentence", () => {
-    expect(parsePickList("这几张：B0001723.3FR 1746 还有1754 谢谢~")).toEqual(["B0001723", "1746", "1754"]);
-    expect(parsePickList("要这些 👉 01442，01446，01454，谢谢老师🙏")).toEqual(["01442", "01446", "01454"]);
-    expect(parsePickList("Please send DSC01442 and DSC01446, thanks!")).toEqual(["DSC01442", "DSC01446"]);
-  });
-
-  it("takes the extension off a file name", () => {
-    expect(parsePickList("B0001723.3FR IMG_1754.jpeg DSC01442.ARW 0099.CR3 P1000123.RW2 clip_0042.mp4"))
-      .toEqual(["B0001723", "IMG_1754", "DSC01442", "0099", "P1000123", "clip_0042"]);
-    // A dot between two numbers separates them.
-    expect(parsePickList("1723.1746")).toEqual(["1723", "1746"]);
-  });
-
-  it("keeps the leading zeros and the case as written", () => {
-    expect(parsePickList("01442 dsc01446 DSC01454")).toEqual(["01442", "dsc01446", "DSC01454"]);
-  });
-
-  it("reads full-width digits and letters", () => {
-    expect(parsePickList("１７２３，ＤＳＣ０１４４２")).toEqual(["1723", "DSC01442"]);
-  });
-
-  it("leaves out what names no photo", () => {
-    // Words, a count, a timestamp's pieces, a lone prefix.
-    expect(parsePickList("共12张 14:32 IMG 谢谢 ok _ __")).toEqual([]);
-    expect(parsePickList("")).toEqual([]);
-    expect(parsePickList(null)).toEqual([]);
-  });
-
-  it("lists a keyword once, whatever its case", () => {
-    expect(parsePickList("1723 1723, dsc01442 DSC01442 1723")).toEqual(["1723", "dsc01442"]);
-  });
-
-  it("stops at a client's worth of keywords", () => {
-    const text = Array.from({ length: MAX_KEYWORDS + 40 }, (_, index) => String(10000 + index)).join(" ");
-    expect(parsePickList(text)).toHaveLength(MAX_KEYWORDS);
-  });
+it("puts a pasted column on one line", () => {
+  expect(onOneLine(" 1723\n1746\r\n\t1754 \n")).toBe("1723, 1746, 1754");
+  expect(onOneLine("snow  at night")).toBe("snow  at night");
 });
 
-describe("telling a list from words to search for", () => {
-  it("takes two numbers or file names, however they come", () => {
-    for (const text of [
-      "1723 1746", "1723，1746、1754", "002 003", "001-red 002", "IMG_0695 B0016108.JPG",
-      "这几张：B0016108.JPG 6707 | 0695，还有9999 和 001", "20240512_103355 20240512_103401",
-      // Numbers that could be years, among numbers and nothing else.
-      "1723 2024", "2001 2002 2003",
-    ]) expect(looksLikePickList(text), text).toBe(true);
-  });
-
-  it("leaves words, years, cameras and lenses to the search", () => {
-    for (const text of [
-      "", "red", "1723", "DSC_0012 夜景", "京都 Blue Moon DSC_0012 100%! --status",
-      "2024 2025", "2024年到2025年的照片", "summer of 2023, 2024 and 2025",
-      "Canon R5M2 2025", "Fixture X2D 2025", "R5M2 X2D", "2025年用哈苏拍的四星以上的蓝色夜空下的铁塔",
-      "100-400mm", "RF 100-400 2024", "sigma 150 - 600", "iPhone15 2024",
-    ]) expect(looksLikePickList(text), text).toBe(false);
-  });
-
-  it("puts a pasted column on one line", () => {
-    expect(onOneLine(" 1723\n1746\r\n\t1754 \n")).toBe("1723, 1746, 1754");
-    expect(onOneLine("snow  at night")).toBe("snow  at night");
-  });
+// Read back by the sidecar: tests/test_search_names.py.
+it("writes names so that they are read as the ones they are", () => {
+  expect(listText(["1723", "B0016108.JPG", "2025年猫.jpg", "IMG 1234 5678.jpg", "IMG_1234-5678", "cat"]))
+    .toBe('1723, B0016108.JPG, "2025年猫.jpg", "IMG 1234 5678.jpg", "IMG_1234-5678", "cat"');
 });
 
 describe("what a lookup found", () => {
@@ -100,11 +29,5 @@ describe("what a lookup found", () => {
 
   it("gathers each photo once, without the keywords that are too broad", () => {
     expect(pickedAssetIds(entries, 50)).toEqual(["a", "b", "c"]);
-  });
-
-  it("narrows the grid to the names that found photos, and to nothing when none did", () => {
-    expect(listedNames(entries, 50)).toEqual(["1723", "1746", "B0001723"]);
-    expect(listedNames(entries.slice(2, 4), 50)).toEqual(["1999", "100"]);
-    expect(listedNames([], 50)).toEqual([]);
   });
 });

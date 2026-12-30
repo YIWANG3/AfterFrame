@@ -15,7 +15,7 @@ const EXAMPLES = require("../../shared/fixtures/edit-document.json");
 const { findNode } = require("../../shared/editDocument.mjs");
 const { createRecipe } = require("../../shared/editRecipe.mjs");
 
-function harness() {
+function harness(options = {}) {
   const children = [];
   const transport = createSidecarTransport({
     rootDir: "/tmp", sidecarSrc: "/tmp", isPackaged: false,
@@ -30,9 +30,24 @@ function harness() {
       children.push(child);
       return child;
     },
+    ...options,
   });
   return { transport, children };
 }
+
+test("word of the text index comes between answers and answers nothing", async () => {
+  const indexed = [];
+  const { transport, children } = harness({ onIndexed: (catalogPath) => indexed.push(catalogPath) });
+  const pending = transport.callAsync(["list-collections"]);
+  children[0].stdout.write(`${JSON.stringify({ indexed: true })}\n${JSON.stringify({ id: 1, code: 0, stdout: "[]" })}\n`);
+  assert.equal(await pending, "[]");
+  assert.deepEqual(indexed, ["/sample.afcatalog"]);
+  transport.stopResident();
+  children[0].stdout.write(`${JSON.stringify({ indexed: true })}\n`);
+  await new Promise(setImmediate);
+  assert.equal(indexed.length, 1, "a process let go of has nothing to say");
+  children[0].emit("close");
+});
 
 test("reset waits for resident exit, blocks new requests, and never retries old requests", async () => {
   const { transport, children } = harness();
@@ -291,8 +306,9 @@ function laneHarness(options = {}) {
     rootDir: "/tmp", sidecarSrc: "/tmp", isPackaged: false,
     getCatalogPath: () => "/sample.afcatalog",
     setPriority: (pid, priority) => lowered.push([pid, priority]),
-    spawnProcess: () => {
+    spawnProcess: (_cmd, args) => {
       const child = new EventEmitter();
+      child.args = args;
       child.pid = 5000 + children.length;
       child.stdout = new PassThrough();
       child.stderr = new PassThrough();
@@ -425,6 +441,28 @@ test("a lane's process that dies fails only the request it was running", async (
   transport.stopResident();
 });
 
+test("one lane can be stopped, and is gone when that is said; the others stay", async () => {
+  const { transport, children } = laneHarness();
+  await transport.stopLane("search");
+  const find = transport.callAsync(["find", "--text=sea"]);
+  const page = transport.callAsync(["browse-images"]);
+  await tick();
+  const [search, interactive] = children;
+  search.answer(search.requests[0].id, "found");
+  assert.equal(await find, "found");
+  let stopped = false;
+  const stopping = transport.stopLane("search").then(() => { stopped = true; });
+  await tick();
+  assert.equal(search.killed, true);
+  assert.equal(stopped, false, "its files may still be open");
+  search.emit("close", 0);
+  await stopping;
+  assert.equal(interactive.killed, undefined);
+  interactive.answer(interactive.requests[0].id, "rows");
+  assert.equal(await page, "rows");
+  transport.stopResident();
+});
+
 test("the background lane goes away once idle, and comes back when needed", async () => {
   const { transport, children } = laneHarness({
     laneConfig: { interactive: { timeoutMs: 1000 }, background: { timeoutMs: 1000, belowNormal: true, idleExitMs: 20 } },
@@ -454,6 +492,22 @@ test("a one-shot fallback of a background command runs below normal priority", a
   children[1].stdout.end("{}");
   children[1].emit("close", 0);
   assert.equal(await pending, "{}");
+  transport.stopResident();
+});
+
+test("a search that found the whole library fits a one-shot fallback too: over its stdin, and not into the log", async () => {
+  const { transport, children } = laneHarness();
+  const found = JSON.stringify({ words: "海", ids: Array.from({ length: 50_000 }, (_, i) => `photo-${i}`) });
+  const pending = transport.callAsync(["browse-images", `--found=${found}`, "--sort", "relevance"]);
+  await tick();
+  assert.equal(children[0].requests[0].argv.includes(`--found=${found}`), true);
+  children[0].emit("exit", 1);
+  await tick();
+  assert.deepEqual(children[1].args.slice(-4), ["browse-images", "--found=-", "--sort", "relevance"]);
+  assert.deepEqual(children[1].requests, [JSON.parse(found)]);
+  children[1].stdout.end("[]");
+  children[1].emit("close", 0);
+  assert.equal(await pending, "[]");
   transport.stopResident();
 });
 

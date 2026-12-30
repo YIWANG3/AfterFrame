@@ -131,3 +131,15 @@ test("large clipboard bitmaps are bounded before PNG encoding", async () => {
   image.getSize = () => ({ width: 12000, height: 9000 });
   assert.deepEqual(await lookup(), { error: "tooLarge" });
 });
+
+test("the search box's question goes to the search as it is", async () => {
+  const handlers = new Map();
+  register({
+    ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
+    commands: { find: async (question) => ({ words: question.text }), warmFind: async () => ({ ready: true }) },
+    catalog: { state: () => ({ currentCatalogPath: "/lib.afcatalog", catalogHasDb: () => true }) },
+    heldOriginals: { isTakingIn: () => false },
+  });
+  assert.deepEqual(await handlers.get("workspace:find")({}, { text: "sea" }), { words: "sea" });
+  assert.deepEqual(await handlers.get("workspace:warm-find")({}), { ready: true });
+});

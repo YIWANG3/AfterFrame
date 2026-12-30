@@ -35,11 +35,15 @@ function isDerivedFile(filePath, catalogPath) {
 }
 
 // Removes the assets from the catalog, then trashes the files AfterFrame made
-// for the ones removed. Resolves the sidecar's rows, as a removal did before.
+// for the ones removed. `only`: "rejected" or "missing" ones, and `files`: the
+// files each is to have; a photo that isn't, or has others, is kept. Resolves
+// the sidecar's answer ({ removed, kept, unsure }: ./sidecar/commands.js).
 // A file that can't be trashed stays where it was, as every file used to.
-async function removeFromLibrary({ commands, assetIds, catalogPath, trashItem }) {
-  const rows = await commands.deleteImageAssets(assetIds);
-  for (const row of rows || []) {
+async function removeFromLibrary({ commands, assetIds, catalogPath, trashItem, only = null, files = null }) {
+  const answer = only === "missing"
+    ? await commands.removeMissing(assetIds)
+    : await commands.deleteImageAssets(assetIds, { onlyRejected: only === "rejected", files });
+  for (const row of answer.removed) {
     const file = row?.image_path;
     if (!isDerivedFile(file, catalogPath) || !fs.existsSync(file)) continue;
     try {
@@ -48,7 +52,7 @@ async function removeFromLibrary({ commands, assetIds, catalogPath, trashItem })
       console.warn("[derived] couldn't move to the Trash:", file, err?.message || err);
     }
   }
-  return rows;
+  return answer;
 }
 
 module.exports = { isDerivedFile, realOrResolved, removeFromLibrary };

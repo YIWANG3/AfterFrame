@@ -47,15 +47,27 @@ test("removing trashes the removed photos' derived files and nothing else", asyn
   ];
   const asked = [];
   const trashed = [];
-  const commands = { deleteImageAssets: async (ids) => { asked.push(ids); return rows; } };
+  const commands = { deleteImageAssets: async (ids) => { asked.push(ids); return { removed: rows, kept: [] }; } };
   const result = await removeFromLibrary({
     commands, assetIds: ["m", "o", "g"], catalogPath,
     trashItem: async (file) => { trashed.push(file); fs.rmSync(file); },
   });
   assert.deepEqual(asked, [["m", "o", "g"]]);
-  assert.equal(result, rows, "the sidecar's rows, as before");
+  assert.deepEqual(result, { removed: rows, kept: [] }, "the sidecar's answer");
   assert.deepEqual(trashed, [made]);
   assert.ok(fs.existsSync(original), "an imported original stays on disk");
+});
+
+test("what was asked about is passed on: rejected photos with their files, or missing ones, which are looked for again", async () => {
+  const asked = [];
+  const commands = {
+    deleteImageAssets: async (...args) => { asked.push(["delete", ...args]); return { removed: [], kept: ["a"] }; },
+    removeMissing: async (...args) => { asked.push(["missing", ...args]); return { removed: [], kept: ["a"], unsure: ["a"] }; },
+  };
+  const files = { a: ["/a.jpg"] };
+  const remove = (only) => removeFromLibrary({ commands, assetIds: ["a"], only, files, catalogPath: "/main.afcatalog" });
+  assert.deepEqual([await remove("rejected"), await remove("missing"), await remove()], [{ removed: [], kept: ["a"] }, { removed: [], kept: ["a"], unsure: ["a"] }, { removed: [], kept: ["a"] }]);
+  assert.deepEqual(asked, [["delete", ["a"], { onlyRejected: true, files }], ["missing", ["a"]], ["delete", ["a"], { onlyRejected: false, files }]]);
 });
 
 test("a file the Trash refuses stays, and the removal still succeeds", async (t) => {
@@ -63,10 +75,10 @@ test("a file the Trash refuses stays, and the removal still succeeds", async (t)
   const made = write("main.afcatalog", "derived", "a_text_1.jpg");
   const rows = [{ asset_id: "m", image_path: made }];
   const result = await removeFromLibrary({
-    commands: { deleteImageAssets: async () => rows },
+    commands: { deleteImageAssets: async () => ({ removed: rows, kept: [] }) },
     assetIds: ["m"], catalogPath,
     trashItem: async () => { throw new Error("no Trash on this volume"); },
   });
-  assert.equal(result, rows);
+  assert.deepEqual(result.removed, rows);
   assert.ok(fs.existsSync(made));
 });

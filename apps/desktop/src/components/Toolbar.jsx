@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import ActivityCenter from "./ActivityCenter";
 import SearchBox from "./SearchBox";
 import { LOCKED_HINT_KEY } from "./DesktopOnly";
-import { COLLECTION_SORTS, LIBRARY_SORTS } from "../hooks/workspaceLogic";
+import { COLLECTION_SORTS, LIBRARY_SORTS, RELEVANCE } from "../hooks/workspaceLogic";
 import { Button, cx, Z } from "../ui";
 import {
   CalendarDays,
@@ -136,8 +136,9 @@ function DisplayModeDropdown({ displayMode, setDisplayMode }) {
 }
 
 // "Added" only means something inside a folder, so it is only offered there.
-function SortDropdown({ sort, setSort, inFolder = false, compact = false }) {
-  const SORT_OPTIONS = inFolder ? [...COLLECTION_SORTS, ...LIBRARY_SORTS] : LIBRARY_SORTS;
+// `searching`: a search's photos, the best first until another order is picked.
+function SortDropdown({ sort, setSort, inFolder = false, searching = false, compact = false }) {
+  const SORT_OPTIONS = [...(searching ? [RELEVANCE] : []), ...(inFolder ? COLLECTION_SORTS : []), ...LIBRARY_SORTS];
   const { t } = useTranslation("nav");
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
@@ -169,7 +170,7 @@ function SortDropdown({ sort, setSort, inFolder = false, compact = false }) {
         <ArrowUpDown className="hidden h-4 w-4" aria-hidden="true" />
         <span className="flex items-center gap-1">
           {label}
-          {(!current || current === "rating-desc") && <ChevronDown aria-hidden="true" className="h-3 w-3 text-muted" />}
+          {(!current || current === "rating-desc" || current === RELEVANCE) && <ChevronDown aria-hidden="true" className="h-3 w-3 text-muted" />}
         </span>
       </button>}
       {open && (
@@ -208,9 +209,11 @@ export default function Toolbar({
   onReturnToSearch,
   // The search box's props (SearchBox.jsx), as App.jsx makes them.
   searchBox,
-  // What the grid shows is a search's answer (useWorkspace `reference`): in
-  // its own order, so there is nothing to sort by.
+  // The grid shows what looks like an image (useWorkspace `reference`): in
+  // that order, so there is nothing to sort by.
   reference,
+  // The grid shows a search: the best first is one more order.
+  searching = false,
   sort,
   setSort,
   inFolder = false,
@@ -420,13 +423,12 @@ export default function Toolbar({
           <FolderTree className="h-4 w-4" />
         </IconButton>
       )}
-      {/* Words and pictures have their own order, each under its own line. */}
-      {reference ? reference.query == null && (
+      {reference ? (
         <span data-testid="reference-ranking" className="compact-sort shrink-0 px-1.5 text-[11px] text-muted"
           title={t(reference.vision ? "reference.vision" : "reference.hash")}>
           {t("reference.order")}
         </span>
-      ) : <SortDropdown sort={sort} setSort={setSort} inFolder={inFolder} compact={compact} />}
+      ) : <SortDropdown sort={sort} setSort={setSort} inFolder={inFolder} searching={searching} compact={compact} />}
 
       <div className="relative">
         <IconButton

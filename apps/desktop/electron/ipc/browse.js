@@ -22,7 +22,8 @@ const SIDECAR_QUERIES = [
   ["workspace:browse-map-points", "browseMapPoints", []],
   ["workspace:year-thumbnails", "yearThumbnails", null],
   ["workspace:check-sources", "checkSources", {}, (options) => (options?.assetIds?.length ? [options] : null)],
-  ["workspace:find-by-keywords", "findByKeywords", { limit: 0, keywords: [] }, (options) => (options?.keywords?.length ? [options] : null)],
+  // The search box's text, one question at a time (useWorkspace).
+  ["workspace:find", "find", null],
   ["workspace:discover-collections", "discoverCollections", { places: [], memories: [] }, noArgs],
   ["workspace:catalog-stats", "catalogStats", null],
   ["workspace:get-asset-location", "getAssetLocation", null, idArg],
@@ -57,6 +58,8 @@ function register({ ipcMain, commands, clipboard, catalog: { state: getCatalogSt
   const guarded = (fallback, fn) => withCatalog(getCatalogState, fallback, fn);
 
   sidecarQueries(ipcMain, { commands, getCatalogState }, SIDECAR_QUERIES);
+
+  ipcMain.handle("workspace:warm-find", guarded(null, () => commands.warmFind()));
 
   // One transient comparison per window. Do not accept a filesystem path
   // from the renderer or let a late cancel stop a newer comparison.

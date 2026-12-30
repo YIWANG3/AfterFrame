@@ -6,7 +6,7 @@ import api from "../api";
 import { confirm } from "../components/confirm";
 import useAssetActions from "./useAssetActions";
 
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key, values) => (values ? `${key}:${values.count}` : key) }) }));
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key, values) => (values ? `${key}:${values.count ?? values.raw}` : key) }) }));
 vi.mock("../components/confirm", () => ({ confirm: vi.fn(async () => false) }));
 vi.mock("../api", () => ({ default: { has: vi.fn(), listEditOutputs: vi.fn() } }));
 
@@ -28,6 +28,14 @@ beforeEach(() => {
   renderToStaticMarkup(<Host />);
 });
 afterEach(() => vi.useRealTimers());
+
+it("counts the files that go to the Trash, a pair's RAW among them", async () => {
+  itemById.set("pair", { asset_id: "pair", image_path: "/photos/p.jpg", pair_raw_path: "/photos/p.dng" });
+  await actions.deleteFromDisk(["a", "b"]);
+  expect(confirm.mock.lastCall[0]).toMatchObject({ message: "diskDeleteMsg:2", detail: "diskDeleteDetail" });
+  await actions.deleteFromDisk(["pair", "b"]);
+  expect(confirm.mock.lastCall[0]).toMatchObject({ message: "diskDeleteMsg:3", detail: "diskDeleteDetailRaw:pairedRawFiles:1" });
+});
 
 describe.each([["deleteAssets", "deleteDetail"], ["deleteFromDisk", "diskDeleteDetail"]])("%s", (remove, detail) => {
   it("says how many versions lose their original, asked once for the whole selection", async () => {

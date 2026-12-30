@@ -4,7 +4,7 @@
 const fs = require("node:fs");
 const { readOnlyKind, readRecipe, sourceIdOf, viaOf } = require("../../../shared/editRecipe.mjs");
 const { withKnownWords } = require("../boundWords");
-const { asksForMissing, ANY_OF_ARG, EXCLUDE_ARG, ONE_OR_MANY, compactAsset, facetFiltersFrom, nearToBounds, sweepIfAskingForMissing, withLiveSources } = require("./shared");
+const { ANY_OF_ARG, EXCLUDE_ARG, ONE_OR_MANY, compactAsset, facetFiltersFrom, nearToBounds, sweepIfAskingForMissing, withLiveSources } = require("./shared");
 
 const VIEW_MAX_ASSETS = 8;
 const VIEW_EDGE_PX = 384;
@@ -13,6 +13,14 @@ const VIEW_TIME_BUDGET_MS = 20000;
 const STATS_SECTIONS = ["overview", "gear", "exposure", "orientation", "formats", "culling", "places", "rhythm", "storage"];
 // The sidecar reads at most this many keywords (db/browse.py FIND_KEYWORD_LIMIT).
 const FIND_KEYWORD_MAX = 500;
+// Why a described photo was looked for by its words alone (find.py `pictures`).
+const PICTURES_OFF = {
+  missing: "Words only: the picture model is not installed. The user can add it in Settings > Photo Analysis.",
+  empty: "Words only: no photo is indexed for picture search yet. The user can start it in Settings > Photo Analysis.",
+};
+
+// Something else was writing to the catalog all along (find.py `partial`).
+const PARTIAL = "Some photos that were just added or changed could not be looked up yet and may be missing. Search again in a moment.";
 
 module.exports = (ctx) => {
   const { deps, commands, port, requireCatalog, rememberPreview, resolvePreviewPaths, sharp } = ctx;
@@ -40,16 +48,16 @@ module.exports = (ctx) => {
       // flags and can fold a moved file's two catalog records into one.
       effect: "modify",
       description:
-        "Search photos, videos and audio in the catalog. Free-text `query` matches filename, path, track title, artist, camera, lens, AI caption, OCR text and tags. " +
+        "Search photos, videos and audio in the catalog. Free-text `query` matches people's names, tags and their aliases, places (country, city, sight, in English and Chinese), collection names, the date taken (2025-11-03, November 2025, 2025年11月), filename and folders, track title, artist, camera, lens, description, AI caption and OCR text. " +
         "All filters are AND-combined. Returns compact records including a `thumbnail_url` " +
         "(fetchable over local HTTP) — use view_assets to actually look at the images. " +
         "Results are paginated via limit/offset.",
       inputSchema: {
         type: "object",
         properties: {
-          semantic: { type: "string", maxLength: 512, description: "Describe a scene in Chinese or English. Approximate matches from the optional local Chinese-CLIP index. Rank up to 100 matches within your filters and keyword query. Ignores sort. Cannot combine with similar_to." },
+          semantic: { type: "string", maxLength: 512, description: "What a person would type in the app's search box, in Chinese or English: 'sunset over the sea last summer', '东京 雨夜 四星以上'. Dates, stars, RAW, orientation, people, cameras and lenses in it become conditions; the rest is looked up as words and compared with what the photos show (the optional local picture model; `pictures` in the answer says whether it took part). Best first, within your filters and keyword query; every match can be paged through. Approximate. Ignores sort. Cannot combine with similar_to." },
           similar_to: { type: "string", description: "An asset id: that photo first, then the ones that look like it, nearest first (the look-alike index; see find_similar). Sort is ignored." },
-          query: { type: "string", description: "Match all words across name, path, camera, lens, description, OCR text and tags. Double-quote a phrase. Underscores and % are literal." },
+          query: { type: "string", description: "Whole words, all of which have to match, each in any field; the last may be the start of a word. Double-quote a phrase. A number also matches inside a filename." },
           status: { type: "string", enum: ["all", "matched", "unmatched", "rated", "recent", "missing"], description: "Asset subset; 'recent' = imported in the last 7 days; 'missing' = originals moved or deleted on disk (checks the whole library first). Default all" },
           sort: { type: "string", enum: ["name-asc", "name-desc", "imported-desc", "imported-asc", "captured-desc", "captured-asc", "rating-desc"], description: "Default name-asc" },
           limit: { type: "number", description: "Max results, default 24" },
@@ -93,7 +101,7 @@ module.exports = (ctx) => {
           caption_contains: { type: "string", description: "Text the AI description must contain (that field only, unlike query)" },
           ocr_contains: { type: "string", description: "Text that must appear IN the picture (signs, labels), as read by local OCR or AI annotation" },
           path_contains: { type: "string", description: "Text the file's folder or name must contain" },
-          name_contains: { ...ONE_OR_MANY, description: "Text the file NAME must contain (the photo's, or its paired RAW's; not its folders): '1723' finds B0001723.3FR. A list means any of them, which is how a client's list of picks (file numbers) is looked up." },
+          name_contains: { ...ONE_OR_MANY, description: "Text the file NAME must contain (the photo's, or its paired RAW's; not its folders): '1723' finds B0001723.3FR. With an extension, all of the name: 'IMG_1234.jpg' finds IMG_1234.CR3 and not IMG_12345. A list means any of them, which is how a client's list of picks (file numbers) is looked up." },
           tag_match: { type: "string", enum: ["any", "all", "by_group"], description: "With several tags: any of them (default), all of them, or by_group: tags of the same group are alternatives while groups stack ((sunny OR cloudy) AND street)" },
           asset_type: { type: "string", enum: ["image", "video", "raw", "audio"], description: "Filter by media type, including standalone audio" },
           extension: { ...ONE_OR_MANY, description: "File format, as a family ('jpeg' = .jpg/.jpeg/.jfif…, 'heif' = .heic/.heif/.hif, 'tiff', 'png', 'mp4', 'cr3', 'arw'; the values get_facet_values lists) or one extension ('jpg', 'hif'). A list means any of them." },
@@ -129,17 +137,11 @@ module.exports = (ctx) => {
         const checkCatalog = () => {
           if (args.semantic !== undefined && requireCatalog() !== catalog) throw new Error("Catalog changed");
         };
-        let base;
         if (args.semantic !== undefined) {
           if (args.similar_to) throw new Error("Choose semantic or similar_to");
           if (typeof args.semantic !== "string" || !args.semantic.trim() || args.semantic.length > 512) {
             throw new Error("Invalid description");
           }
-          const needsSweep = asksForMissing({ status: args.status, filters });
-          const model = await commands.semanticStatus(needsSweep);
-          if (!model.available || !model.installed) throw new Error("Set up local semantic search in Settings > Photo Analysis first");
-          checkCatalog();
-          if (needsSweep && model.indexed === 0) throw new Error("Index images in Settings > Photo Analysis first");
         }
         // A folder on disk is a place to search in, not a condition a smart
         // collection keeps, so it is search_assets' alone (db/folders.py).
@@ -159,20 +161,36 @@ module.exports = (ctx) => {
         }
         await sweepIfAskingForMissing(commands, { status: args.status, filters });
         checkCatalog();
+        let read;
+        let search = args.query ? String(args.query) : undefined;
+        let base;
+        let sort = args.sort ? String(args.sort) : undefined;
         if (args.semantic !== undefined) {
-          const scope = { status: args.status || "all", search: args.query ? String(args.query) : undefined, filters };
-          const scoped = scope.status !== "all" || scope.search || Object.keys(filters).length > 0;
-          const { ids, hasIndex } = await commands.semanticSearch(args.semantic, undefined, scoped ? scope : undefined);
+          // Among the photos the query finds, or the best ones may all be others.
+          if (search) base = { status: "all", search };
+          const found = await commands.find({ text: args.semantic, place: { status: args.status || "all", filters, ...(base ? { base } : {}) } });
           checkCatalog();
-          if (!ids.length && !hasIndex) throw new Error("Index images in Settings > Photo Analysis first");
-          base = { visual_ids: ids };
+          // As the app's grid shows it: all of them, the best first. Nothing
+          // but conditions ("four stars, last year") has no best.
+          search = found;
+          if (found.words) sort = "relevance";
+          const notes = [PICTURES_OFF[found.pictures], found.partial && PARTIAL].filter(Boolean);
+          read = {
+            approximate: true, pictures: found.pictures,
+            understood: {
+              words: found.words, conditions: found.conditions.map(({ kind, label }) => ({ kind, label })),
+              // A list of files' names or numbers, each looked up on its own.
+              ...(found.list ? { names: found.list.keywords.map(({ keyword, count }) => ({ name: keyword, photos: count })) } : {}),
+            },
+            ...(notes.length ? { note: notes.join(" ") } : {}),
+          };
         }
         const matches = await commands.browseImages({
           status: args.status || "all",
           limit: args.limit || 24,
           offset: args.offset || 0,
-          search: args.query ? String(args.query) : undefined,
-          sort: args.sort ? String(args.sort) : undefined,
+          search,
+          sort,
           filters,
           ...(base ? { base } : {}),
           similarTo: args.similar_to ? String(args.similar_to) : undefined,
@@ -182,7 +200,7 @@ module.exports = (ctx) => {
         checkCatalog();
         for (const row of rows) rememberPreview(row.asset_id, row.preview_path, row.preview_hd_path);
         return {
-          ...(base ? { approximate: true } : {}),
+          ...read,
           count: rows.length,
           assets: rows.map((row) => compactAsset(row, port)),
         };
@@ -423,8 +441,9 @@ module.exports = (ctx) => {
       effect: "read",
       description:
         "Look up a client's list of picks (file numbers like 1723, or file names) the way the app's search box does: each " +
-        "keyword is matched on its own against file names (the photo's, or its paired RAW's), case-insensitively, and the " +
-        "answer says per keyword how many photos it found. `not_found` are the keywords no photo holds (typos, or photos " +
+        "keyword is matched on its own against file names (the photo's, or its paired RAW's), case-insensitively. Without an " +
+        "extension it may be any part of the name; with one (IMG_1234.jpg) it is the whole name, whatever type the photo's " +
+        "file is; with its folder too (/CARD/A/IMG_1234.jpg) it is that file. The answer says per keyword how many photos it found. `not_found` are the keywords no photo holds (typos, or photos " +
         "not in the library), `several` those naming more than one photo, `too_broad` those matching more than `limit` " +
         "photos (left out of asset_ids). `asset_ids` are the photos found, each once, in the list's order: pass them to " +
         "manage_collections add_items, update_assets or show_in_app. Split the client's message into its numbers yourself. " +

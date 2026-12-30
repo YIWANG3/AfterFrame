@@ -251,29 +251,31 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
     return await commands.scanNewMedia(ds) || { new_files: [], scanned: 0 };
   });
 
+  // Both deletes take what somebody was asked about: `catalogPath`, the
+  // library it was asked in; `files`, each photo's files then ({ assetId:
+  // [path, …] }); and `only`: "rejected", or "missing", if that is why they
+  // go. The question can stay open for long. A photo that is another now, or
+  // in another library, is kept, and the answer says so.
+  const isOpen = (catalogPath) => (catalogPath || null) === (getCatalogState().currentCatalogPath || null);
+
   // Remove from Library: the records go, the files stay, except the ones
   // AfterFrame made inside the catalog (../derivedFiles.js), which go to the Trash.
-  ipcMain.handle("workspace:delete-image-assets", async (_event, assetIds) => {
+  ipcMain.handle("workspace:delete-image-assets", async (_event, { assetIds, files, only, catalogPath } = {}) => {
     const ids = [...new Set((assetIds || []).filter(Boolean))];
-    if (!ids.length) return [];
-    return await removeFromLibrary({
-      commands, assetIds: ids,
-      catalogPath: getCatalogState().currentCatalogPath,
-      trashItem: (file) => shell.trashItem(file),
-    });
+    if (!ids.length || !isOpen(catalogPath)) return { removed: [], kept: ids };
+    return await removeFromLibrary({ commands, assetIds: ids, files, only, catalogPath, trashItem: (file) => shell.trashItem(file) });
   });
 
   // Delete from disk: the originals to the OS trash (recoverable), then the
   // photos out of the catalog; never a photo whose drive isn't connected, nor
   // one whose file the Trash refused (../deleteFromDisk.js). With `permanent:
   // true` (only after the renderer's second confirmation when a volume has no
-  // Trash, e.g. SMB/NAS), unlinks exactly the files that confirmation named
-  // (`files`: asset id → paths), and only those of the photos' own.
-  ipcMain.handle("workspace:delete-image-assets-from-disk", async (_event, payload) => deleteFromDisk({
-    commands,
-    assetIds: payload?.assetIds,
-    permanent: Boolean(payload?.permanent),
-    files: payload?.permanent ? payload?.files : null,
+  // Trash, e.g. SMB/NAS), unlinks exactly the files that confirmation named,
+  // `files` again.
+  ipcMain.handle("workspace:delete-image-assets-from-disk", async (_event, { assetIds, files, only, catalogPath, permanent } = {}) => deleteFromDisk({
+    commands, assetIds, files, only,
+    isCurrent: () => isOpen(catalogPath),
+    permanent: Boolean(permanent),
     trashItem: (file) => shell.trashItem(file),
   }));
   return { clearPhotoPreview: () => photos.clearPreview(), photos };

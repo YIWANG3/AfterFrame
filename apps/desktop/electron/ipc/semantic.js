@@ -1,10 +1,11 @@
 const { kindOf } = require("../../shared/formats.mjs");
-const model = require("../semanticModel");
+const model = require("../pictureModel");
 const { requireCatalogPath, withCatalog } = require("./guard");
 
 function register({ ipcMain, dialog, shell, getMainWindow, getUserDataPath, catalog: { state }, commands, tasks,
-  readCatalogSettings, updateCatalogSettings, services, agentBridge }, fetchFile) {
+  readCatalogSettings, updateCatalogSettings, services, agentBridge }, fetchFile, stopSearch) {
   const target = model.directory(getUserDataPath());
+  void model.removeOld(getUserDataPath());
   const current = () => requireCatalogPath(state);
   let transfer = null;
   let changing = false;
@@ -69,39 +70,12 @@ function register({ ipcMain, dialog, shell, getMainWindow, getUserDataPath, cata
     const job = counts ? await tasks.latestJobStatus("semantic") : null;
     if (catalogPath !== current()) return null;
     return { ...info, catalogPath, job, auto: counts && preference(catalogPath)?.enabled === true,
-      progress: transfer?.progress ?? null };
+      progress: transfer?.progress ?? null, begun: info.present || !info.files ? 0 : model.begun(target, info) };
   }));
-  ipcMain.handle("workspace:semantic-vocabulary", async (_event, catalogPath) => {
-    if (catalogPath !== current()) throw new Error("Catalog changed");
-    const vocabulary = await commands.semanticVocabulary();
-    if (catalogPath !== current()) throw new Error("Catalog changed");
-    return vocabulary;
-  });
   ipcMain.handle("workspace:semantic-job", withCatalog(state, null, async (_event, id) => {
     const job = await commands.getJob(id);
     return job?.job_type === "semantic" ? tasks.formatJobStatus(job) : null;
   }));
-  const active = new Map();
-  ipcMain.handle("workspace:cancel-semantic", ({ sender }, id) => {
-    const search = active.get(sender);
-    if (search?.id === id) search.controller.abort();
-  });
-  ipcMain.handle("workspace:semantic-search", async ({ sender }, { id, catalogPath, query, scope }) => {
-    if (!id || current() !== catalogPath) throw new Error("Catalog changed");
-    active.get(sender)?.controller.abort();
-    const controller = new AbortController();
-    const cancel = () => controller.abort();
-    active.set(sender, { id, controller });
-    sender.once("destroyed", cancel);
-    try {
-      const result = await commands.semanticSearch(query, controller.signal, scope);
-      if (controller.signal.aborted || current() !== catalogPath) throw new Error("Search cancelled");
-      return result;
-    } finally {
-      sender.removeListener("destroyed", cancel);
-      if (active.get(sender)?.controller === controller) active.delete(sender);
-    }
-  });
   ipcMain.handle("workspace:semantic-action", async (_event, { action, catalogPath, transferId, expectedTotal, jobId }) => {
     const check = () => {
       if (current() !== catalogPath) throw new Error("Catalog changed");
@@ -167,9 +141,13 @@ function register({ ipcMain, dialog, shell, getMainWindow, getUserDataPath, cata
         if (action === "remove-incomplete" && (manifest.installed || !manifest.present)) return;
         if ((await tasks.latestJobStatus("semantic")).active) throw new Error("Index in use");
         check();
-        if (tasks.semanticInUse() || commands.semanticSearchActive()) throw new Error("Model in use");
+        if (tasks.semanticInUse()) throw new Error("Model in use");
+        // The search's process has the files open, which Windows would not move.
+        await stopSearch?.();
+        check();
         return await model.remove(target, manifest);
       }
+      if (action === "discard") return await model.discard(target, manifest);
       if (manifest.present || !manifest.available || !["download", "import"].includes(action)) throw new Error("Unavailable");
       let folder;
       if (action === "import") {
@@ -181,7 +159,7 @@ function register({ ipcMain, dialog, shell, getMainWindow, getUserDataPath, cata
       const { controller } = transfer;
       try {
         await model.install({
-          target, folder, manifest, fetchFile, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30 * 60_000)]),
+          target, folder, manifest, fetchFile, signal: controller.signal,
           progress: (value) => { transfer.progress = value; },
         });
         return { installed: true };

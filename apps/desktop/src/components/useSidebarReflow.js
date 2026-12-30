@@ -64,11 +64,6 @@ export function useSidebarReflow({ containerRef, contentRef, layout, layoutAt, e
       card.style.setProperty("--img-h", `${height}px`);
       card.firstElementChild.style.height = `${height}px`;
     }
-    // The lines above and below a run of photos go with them.
-    for (const line of contentRef.current.querySelectorAll("[data-section-line]")) {
-      const [a, b] = [hidden, shown].map((end) => end.layout.lines?.[line.dataset.sectionLine]?.[line.dataset.sectionPart === "foot" ? "foot" : "top"]);
-      if (a != null && b != null) line.style.top = `${mix(a - hidden.scroll, b - shown.scroll, open) + at}px`;
-    }
   });
 
   const rest = useEffectEvent(() => {
@@ -86,10 +81,6 @@ export function useSidebarReflow({ containerRef, contentRef, layout, layoutAt, e
     for (const card of contentRef.current.querySelectorAll("[data-gallery-item]")) {
       const i = now.index.get(card.dataset.assetId);
       if (i !== undefined) card.parentElement.style.top = `${to.layout.positions[i].top}px`;
-    }
-    for (const line of contentRef.current.querySelectorAll("[data-section-line]")) {
-      const top = to.layout.lines?.[line.dataset.sectionLine]?.[line.dataset.sectionPart === "foot" ? "foot" : "top"];
-      if (top != null) line.style.top = `${top}px`;
     }
     node.scrollTop = to.scroll + moved;
     back.current = moved ? null : { at: node.scrollTop, layout: to.layout, there: from.scroll };

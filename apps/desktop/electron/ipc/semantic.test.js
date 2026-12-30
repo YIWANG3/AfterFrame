@@ -1,45 +1,18 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
-const { createSidecarCommands } = require("../sidecar/commands");
-const browse = require("../mcp/tools/browse");
 const { register } = require("./semantic");
 
-function setup(commands, tasks = {}) {
+function setup(commands, tasks = {}, stopSearch = undefined) {
   const handlers = {};
   const state = { currentCatalogPath: "A", catalogHasDb: () => true };
   register({
     commands, tasks, catalog: { state: () => state },
     getUserDataPath: () => "fake", ipcMain: { handle: (name, fn) => { handlers[name] = fn; } },
-  });
+  }, undefined, stopSearch);
   const sender = new EventEmitter();
   return { sender, state, call: (name, arg) => handlers["workspace:" + name]({ sender }, arg) };
 }
-
-test("descriptions use stdin, and a late cancel cannot kill a replacement search", async () => {
-  const calls = [];
-  const commands = createSidecarCommands(null, (argv, _timeout, { signal, input }) => {
-    calls.push({ argv, signal, input });
-    return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted"))));
-  });
-  const { call, sender } = setup(commands);
-  const query = "浮标上的海狮";
-  const scope = { filters: { country: "CH" }, search: "rain" };
-  const first = call("semantic-search", { id: "1", query, catalogPath: "A", scope });
-  assert.deepEqual(calls[0].argv, ["semantic-search", "--scoped"]);
-  assert.deepEqual(JSON.parse(calls[0].input.toString()), { query, scope });
-  const next = call("semantic-search", { id: "2", query, catalogPath: "A" });
-  await assert.rejects(first, /aborted/);
-  call("cancel-semantic", "1");
-  assert.deepEqual(calls[1].argv, ["semantic-search"]);
-  assert.equal(calls[1].input.toString(), query);
-  assert.equal(calls[1].signal.aborted, false);
-  assert.equal(commands.semanticSearchActive(), true);
-  commands.cancelSemanticQueries();
-  await assert.rejects(next, /aborted/);
-  assert.equal(commands.semanticSearchActive(), false);
-  assert.equal(sender.listenerCount("destroyed"), 0);
-});
 
 test("reject removal while another catalog uses the model, and discard status across a switch", async () => {
   const { call, state } = setup({ semanticStatus: async () => ({ present: true }) }, {
@@ -150,71 +123,6 @@ test("auto indexing records a completed handoff in the original catalog without 
   assert.equal(starts, 1);
 });
 
-test("MCP keeps the requested status and filters on ranked IDs, with no preview leak after switching", async () => {
-  let catalog = "A";
-  const requests = [];
-  const commands = {
-    semanticStatus: async () => ({ available: true, installed: true }),
-    semanticSearch: async (query, _signal, scope) => {
-      assert.equal(query, "tower");
-      assert.deepEqual(scope, { status: "rated", search: "night", filters: {} });
-      return { ids: ["b", "a"] };
-    },
-    browseImages: async (args) => { requests.push(args); return []; },
-  };
-  const tools = browse({ commands, requireCatalog: () => catalog, rememberPreview: () => assert.fail("preview leak") });
-  const search = tools.find((t) => t.name === "search_assets").handler;
-  const stats = tools.find((t) => t.name === "get_library_stats").handler;
-  const args = { semantic: "tower", query: "night", status: "rated" };
-  assert.equal((await search(args)).approximate, true);
-  assert.deepEqual(requests[0].base, { visual_ids: ["b", "a"] });
-  assert.equal(requests[0].status, "rated");
-  assert.equal(requests[0].search, "night");
-  await assert.rejects(search({ ...args, similar_to: "a" }), /Choose/);
-  await assert.rejects(stats({ filters: { semantic: "tower" } }), /cannot narrow/);
-  commands.browseImages = async () => { catalog = "B"; return [{ asset_id: "a" }]; };
-  await assert.rejects(search(args), /Catalog changed/);
-});
-
-test("an empty scoped search distinguishes a missing index from no eligible photos", async () => {
-  let indexed = 0;
-  const commands = {
-    semanticStatus: async (counts) => ({ available: true, installed: true, indexed: counts ? indexed : undefined }),
-    semanticSearch: async () => ({ ids: [], hasIndex: indexed > 0 }),
-    browseImages: async ({ base }) => { assert.deepEqual(base.visual_ids, []); return []; },
-  };
-  const search = browse({ commands, requireCatalog: () => "A" }).find((tool) => tool.name === "search_assets").handler;
-  let sweeps = 0;
-  commands.verifyAssets = async () => { sweeps++; };
-  await assert.rejects(search({ semantic: " ", status: "missing" }), /Invalid description/);
-  await assert.rejects(search({ semantic: "tower", status: "missing" }), /Index images/);
-  assert.equal(sweeps, 0);
-  const args = { semantic: "tower", query: "night" };
-  await assert.rejects(search(args), /Index images/);
-  indexed = 1;
-  assert.equal((await search(args)).count, 0);
-});
-
-test("description vocabulary cannot cross catalogs", async () => {
-  const { call, state } = setup({ semanticVocabulary: async () => {
-    state.currentCatalogPath = "B";
-    return { cameras: [{ value: "X2D" }] };
-  } });
-  await assert.rejects(call("semantic-vocabulary", "A"), /Catalog changed/);
-});
-
-test("a search inside a view sends it on stdin, refuses anything else and says how many matches are strong", async () => {
-  const commands = createSidecarCommands(null, async (argv, _timeout, { input }) => {
-    assert.deepEqual(argv, ["semantic-search", "--scoped"]);
-    assert.deepEqual(JSON.parse(input.toString()), { query: "cat", scope: { collectionId: "trip", filters: { rating_min: 4 } } });
-    return { ids: ["a", "b"], hasIndex: true, strong: 1 };
-  });
-  const { call } = setup(commands);
-  const search = (scope) => call("semantic-search", { id: "1", query: "cat", catalogPath: "A", scope });
-  for (const bad of [{ strongOnly: true }, { intent: {} }, [], "all"]) await assert.rejects(search(bad), /Invalid/);
-  assert.deepEqual(await search({ collectionId: "trip", filters: { rating_min: 4 } }), { ids: ["a", "b"], hasIndex: true, strong: 1 });
-});
-
 test("visual search cancellation during preflight is scoped to one transfer", async () => {
   let resolve;
   const { call } = setup({ semanticStatus: () => new Promise((done) => { resolve = done; }) });
@@ -258,4 +166,13 @@ test("stopping preparation never cancels another job or follows a catalog switch
   state.currentCatalogPath = "B";
   await assert.rejects(pending, /changed/);
   assert.deepEqual(stopped, ["current"]);
+});
+
+test("the model is removed only once the search has let go of its files", async () => {
+  const steps = [];
+  const { call } = setup({ semanticStatus: async () => ({ present: true, installed: true, files: [] }) },
+    { latestJobStatus: async () => ({}), semanticInUse: () => false }, async () => { steps.push("stopped"); });
+  // There is no such folder: what matters is that it was reached after the stop.
+  await assert.rejects(call("semantic-action", { action: "remove", catalogPath: "A" }), /ENOENT/);
+  assert.deepEqual(steps, ["stopped"]);
 });

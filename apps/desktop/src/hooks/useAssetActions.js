@@ -10,6 +10,7 @@ import api from "../api";
 import { confirm } from "../components/confirm";
 import { fileName } from "../utils/format";
 import { madeInCatalog } from "../utils/madeInCatalog";
+import { filesOfPhotos } from "./assetMutationLogic";
 
 // Missing thumbnails made in one background pass: a short wait for the first
 // of them to show, and few enough processes for a long list.
@@ -40,13 +41,20 @@ export default function useAssetActions({ workspaceRef, itemById, pushToast }) {
       onVersion && t("deleteDetailOnVersion", { count: onVersion }),
     ].filter(Boolean).join(" ");
   };
+  // The photos, of the grid or the Inspector (which can show one that isn't in
+  // the grid: a version the search leaves out).
+  const photosOf = (ids) => {
+    const shown = workspaceRef.current.detail;
+    return [...new Set(ids || [])].map((id) => itemById.get(id) || (shown?.asset_id === id ? shown : null)).filter(Boolean);
+  };
   const pathsOf = (ids) => [...new Set((ids || []).map((id) => itemById.get(id)?.image_path).filter(Boolean))];
 
   const deleteAssets = async (ids) => {
-    const list = [...new Set((ids || []).filter(Boolean))];
-    if (!list.length) return;
-    const catalogPath = workspaceRef.current?.info?.catalogPath;
-    const made = list.filter((id) => madeInCatalog(itemById.get(id)?.image_path, catalogPath)).length;
+    const photos = photosOf(ids);
+    if (!photos.length) return;
+    const list = photos.map((photo) => photo.asset_id);
+    const catalogPath = workspaceRef.current.info?.catalogPath;
+    const made = photos.filter((photo) => madeInCatalog(photo.image_path, catalogPath)).length;
     const ok = await confirm({
       title: t("deleteTitle"),
       message: t("deleteMsg", { count: list.length }),
@@ -56,23 +64,25 @@ export default function useAssetActions({ workspaceRef, itemById, pushToast }) {
       danger: true,
     });
     if (!ok) return;
-    await workspaceRef.current.deleteImageAssets(list);
+    await workspaceRef.current.deleteImageAssets(photos, { catalogPath });
   };
 
   const deleteFromDisk = async (ids) => {
-    const list = [...new Set((ids || []).filter(Boolean))];
-    if (!list.length) return;
+    const photos = photosOf(ids);
+    if (!photos.length) return;
+    const list = photos.map((photo) => photo.asset_id);
+    const { files, raw } = filesOfPhotos(photos);
+    const catalogPath = workspaceRef.current.info?.catalogPath;
     const ok = await confirm({
       title: t("diskDeleteTitle"),
-      message: t("diskDeleteMsg", { count: list.length }),
-      detail: await withVersions(t("diskDeleteDetail"), list),
+      message: t("diskDeleteMsg", { count: files }),
+      detail: await withVersions(raw ? t("diskDeleteDetailRaw", { raw: t("pairedRawFiles", { count: raw }) }) : t("diskDeleteDetail"), list),
       confirmLabel: t("diskDeleteConfirm"),
       cancelLabel: t("cancel"),
       danger: true,
     });
     if (!ok) return;
-    const paths = list.map((id) => itemById.get(id)?.image_path).filter(Boolean);
-    const result = await workspaceRef.current.deleteImageAssetsFromDisk(list, paths);
+    const result = await workspaceRef.current.deleteImageAssetsFromDisk(photos, { catalogPath });
     if (result?.failed?.length) {
       pushToast?.({
         title: t(result.permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: result.failed.length }),

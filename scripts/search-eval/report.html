@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>搜索评测</title>
+<style>
+:root { --bg: #060607; --panel: #111113; --raised: #1b1b1f; --line: #26262b; --text: #ececee; --dim: #9a9aa3; --good: #4cc38a; --also: #6e9fe0; --bad: #f0686c; --unknown: #62626b; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 -apple-system, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif; }
+body { display: flex; flex-direction: column; }
+button, input, select { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+:focus-visible { outline: 2px solid var(--also); outline-offset: 1px; }
+header { display: flex; align-items: center; gap: 20px; padding: 10px 20px; border-bottom: 1px solid var(--line); flex: none; }
+h1 { font-size: 14px; font-weight: 600; margin: 0; }
+nav { display: flex; gap: 4px; }
+nav button { padding: 4px 12px; border-radius: 6px; color: var(--dim); }
+nav button[aria-current="page"] { background: var(--raised); color: var(--text); }
+header .about { color: var(--dim); margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#again { padding: 4px 12px; border-radius: 6px; background: var(--also); color: #08111f; font-weight: 600; }
+main { flex: 1; min-height: 0; }
+.page { height: 100%; overflow: auto; }
+.page[hidden] { display: none; }
+#overview { padding: 20px; }
+h2 { font-size: 13px; font-weight: 600; margin: 28px 0 8px; }
+h2:first-child { margin-top: 0; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 5px 14px 5px 0; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+th { color: var(--dim); font-weight: 400; }
+th:first-child, td:first-child { text-align: left; }
+tr.sum td { font-weight: 600; border-bottom: 0; }
+td .to { color: var(--dim); padding: 0 5px; }
+.up { color: var(--good); } .down { color: var(--bad); } .none { color: var(--unknown); }
+td button:hover { text-decoration: underline; }
+.versions { display: grid; grid-template-columns: max-content max-content 1fr; gap: 2px 16px; color: var(--dim); }
+.versions b { color: var(--text); font-weight: 600; }
+.remark { color: #e6b450; }
+.split { display: grid; grid-template-columns: 330px 1fr; }
+.side { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px; border-bottom: 1px solid var(--line); }
+.tools input, .tools select { background: var(--raised); border: 0; border-radius: 6px; padding: 5px 8px; min-width: 0; }
+.tools input { flex: 1 1 100%; }
+.tools select { flex: 1; }
+.list { overflow: auto; flex: 1; }
+.list button { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; width: 100%; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+.list button[aria-current="true"] { background: var(--raised); }
+.list .q { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list small { color: var(--dim); font-size: 11px; }
+.more { padding: 10px 12px; color: var(--dim); }
+.detail { overflow: auto; padding: 16px 20px 40px; min-width: 0; }
+.detail .title { font-size: 18px; font-weight: 600; margin: 0 0 2px; user-select: text; }
+.detail .facts { color: var(--dim); }
+.columns { display: grid; gap: 24px; align-items: start; }
+.columns.two { grid-template-columns: 1fr 1fr; }
+.detail h3 { font-size: 13px; font-weight: 600; margin: 18px 0 6px; }
+.detail h3 span { color: var(--dim); font-weight: 400; margin-left: 8px; display: inline-block; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; }
+.marking .grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+.photo { position: relative; border-radius: 6px; background: var(--panel); overflow: hidden; border: 2px solid var(--unknown); }
+.photo.m2 { border-color: var(--good); } .photo.m1 { border-color: var(--also); } .photo.m0 { border-color: var(--bad); }
+.photo .show { display: block; width: 100%; aspect-ratio: 4 / 3; }
+.photo img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.photo .say { display: flex; border-top: 1px solid var(--line); }
+.photo .say button { flex: 1; text-align: center; padding: 3px 0; color: var(--dim); }
+.photo .say button:hover { background: var(--raised); color: var(--text); }
+.photo .say button.on.yes { background: var(--good); color: #06150d; } .photo .say button.on.no { background: var(--bad); color: #1c0506; }
+.rest { position: sticky; bottom: -40px; display: flex; gap: 8px; margin: 16px -20px -40px; padding: 12px 20px; background: var(--bg); border-top: 1px solid var(--line); }
+.rest button { padding: 6px 16px; border-radius: 6px; background: var(--raised); }
+.rest button:hover { background: var(--line); }
+.rest .next { margin-left: auto; }
+.photo .where { padding: 2px 6px; font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.legend { display: flex; gap: 14px; color: var(--dim); margin-top: 6px; }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
+dialog { border: 0; padding: 0; background: var(--panel); color: var(--text); border-radius: 8px; max-width: min(92vw, 900px); }
+dialog::backdrop { background: rgb(0 0 0 / .75); }
+dialog img { display: block; max-width: 100%; max-height: 78vh; margin: auto; }
+dialog p { margin: 0; padding: 10px 14px; user-select: text; }
+.empty { color: var(--dim); padding: 40px; }
+@media (max-width: 1000px) { .columns.two { grid-template-columns: 1fr; } .split { grid-template-columns: 240px 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>搜索评测</h1>
+  <nav>
+    <button data-page="overview">总览</button>
+    <button data-page="questions">题目</button>
+    <button data-page="marking">标注</button>
+  </nav>
+  <span class="about" id="about"></span>
+  <span class="down" id="unsaved" role="alert"></span>
+  <button id="again" hidden>重新算分</button>
+</header>
+<main>
+  <section class="page" id="overview"></section>
+  <section class="page split" id="questions" hidden>
+    <div class="side">
+      <div class="tools">
+        <input id="filter" type="search" placeholder="筛选题目" aria-label="筛选题目">
+        <select id="category" aria-label="类别"></select>
+        <select id="change" aria-label="变化"></select>
+      </div>
+      <div class="list" id="question-list"></div>
+    </div>
+    <div class="detail" id="question"></div>
+  </section>
+  <section class="page split marking" id="marking" hidden>
+    <div class="side"><div class="list" id="hand-list"></div></div>
+    <div class="detail" id="hand"></div>
+  </section>
+</main>
+<dialog id="large"></dialog>
+<script id="result" type="application/json">__RESULT__</script>
+<script>
+"use strict";
+const R = JSON.parse(document.getElementById("result").textContent);
+const live = location.protocol === "http:";
+const two = R.versions.length === 2;
+const names = Object.fromEntries(R.categories.map((c) => [c.key, c.name]));
+const $ = (id) => document.getElementById(id);
+const LIST = 400;
+
+// Text goes in as text: captions and file names are whatever they are.
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "class") node.className = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (value === true) node.setAttribute(key, "");
+    else if (value !== false && value != null) node.setAttribute(key, value);
+  }
+  node.append(...children.flat(Infinity).filter((child) => child != null && child !== false));
+  return node;
+}
+const percent = (value) => (value == null ? "·" : (100 * value).toFixed(0));
+const ms = (value) => (value == null ? "·" : value < 10 ? value.toFixed(1) : value.toFixed(0));
+
+function pair(values, format = percent, higherIsBetter = true) {
+  if (values.length < 2) return [format(values[0])];
+  const [a, b] = values;
+  const shift = a == null || b == null ? 0 : (b - a) * (higherIsBetter ? 1 : -1);
+  const seen = format(a) !== format(b);
+  return [el("span", { class: a == null ? "none" : "" }, format(a)), el("span", { class: "to" }, "→"),
+    el("span", { class: b == null ? "none" : !seen || !shift ? "" : shift > 0 ? "up" : "down" }, format(b))];
+}
+
+// ── overview ────────────────────────────────────────────────────────────
+const LOW = new Set(["blank", "hidden"]);  // the lower the better
+const MEASURES = [
+  ["recall", "查全", "该出现的照片里，直接显示了多少"],
+  ["precision", "查准", "直接显示的、有答案的照片里，多少是对的"],
+  ["first", "前 20 名", "NDCG@20：前 20 张有多好，对的越靠前越高，100 是不可能更好。没有答案的照片占着位置，不给分"],
+  ["rank", "第一个", "MRR：第一张对的照片排第几的倒数。第 1 张是 100，第 2 张是 50"],
+  ["total", "得分", "查全和查准的调和平均，再和前 20 名平均。应该没有结果：一张都没有得 100"],
+  ["blank", "落空", "有对的照片，却一张都没显示的题占多少。越低越好"],
+  ["hidden", "被挡住", "对的照片里，多少只在“再显示”后面。越低越好"],
+  ["unnoted", "无说明", "搜索框：说明和标签被拿掉、光靠词哪一版都找不到的对的照片，显示了多少。它们只能靠画面找到"],
+  ["known", "有答案", "前 20 张里，多少张有说明、能判断对错。越低，得分越只能参考：没判的可能是对的，也可能是错的"],
+];
+function overview() {
+  const page = $("overview");
+  const jump = (category, change, count, tone) => (count ? el("button", { class: tone, onclick: () => open(category, change) }, String(count)) : "0");
+  const row = (c) => el("tr", {},
+    el("td", {}, el("button", { onclick: () => open(c.key, "") }, c.name)),
+    el("td", {}, c.versions[0].scored === c.versions[0].questions ? String(c.versions[0].questions) : `${c.versions[0].scored} / ${c.versions[0].questions}`),
+    MEASURES.map(([key]) => el("td", {}, pair(c.versions.map((v) => v[key]), percent, !LOW.has(key)))),
+    two && [el("td", {}, jump(c.key, "better", c.changes.better, "up")), el("td", {}, jump(c.key, "worse", c.changes.worse, "down")),
+      el("td", {}, c.gained ? `${c.gained[0] < 0 ? "" : "+"}${(100 * c.gained[0]).toFixed(1)} ± ${(100 * c.gained[1]).toFixed(1)}` : "")]);
+  const time = (name, cells) => el("tr", {}, el("td", {}, name), cells.map((cell) => el("td", {}, cell)));
+  const timed = R.categories.filter((c) => R.versions.every((v) => v.times.categories[c.key]));
+  page.replaceChildren(
+    el("h2", {}, "得分"),
+    el("table", {},
+      el("thead", {}, el("tr", {}, ["类别", "题数"].map((name) => el("th", {}, name)), MEASURES.map(([, name, title]) => el("th", { title }, name)),
+        two && [el("th", {}, "变好"), el("th", {}, "变差"), el("th", { title: "同一道题两版得分的差，平均值 ± 1.96 个标准误。范围里有 0 就说不准" }, "得分差")])),
+      el("tbody", {}, R.categories.map(row),
+        [["文字题平均", R.overall], ["画面题平均", R.pictures], ["搜索框平均", R.box]].map(([name, values]) =>
+          el("tr", { class: "sum" }, el("td", { title: "每一类同样算数，不看题数。应该没有结果的题和手写查询不算在内" }, name), el("td", {}), MEASURES.map(([key]) => el("td", {}, pair(values.map((o) => o[key]), percent, !LOW.has(key)))),
+            two && [el("td", {}), el("td", {}), el("td", {})])))),
+    el("h2", {}, "耗时（毫秒）"),
+    el("table", {},
+      el("thead", {}, el("tr", {}, el("th", {}, "第一页 180 张"), el("th", {}, "一半在这以内"), el("th", {}, "95% 在这以内"))),
+      el("tbody", {},
+        time("只查词", [0, 1].map((at) => pair(R.versions.map((v) => v.times.all[at]), ms, false))),
+        R.versions[0].times.visual && time("词和画面一起（模型已载入）", [0, 1].map((at) => pair(R.versions.map((v) => v.times.visual?.[at]), ms, false))),
+        timed.map((c) => time("　" + c.name, [0, 1].map((at) => pair(R.versions.map((v) => v.times.categories[c.key][at]), ms, false)))))),
+    el("h2", {}, "这次跑的"),
+    el("div", { class: "versions" }, R.versions.map((v) => [
+      el("b", {}, v.name), el("span", {}, `${v.branch || "没有分支"} ${v.commit}${v.dirty ? " + 未提交的改动" : ""}`),
+      el("span", {}, `代码 ${v.digest}，schema ${v.prepared.schema}` + (v.prepared.photos ? `，建文字索引 ${ms(v.prepared.ms)} 毫秒（${v.prepared.photos} 张）` : "") + (v.loading ? `，载入画面模型 ${ms(v.loading)} 毫秒` : ""))])),
+    ...R.notes.map((note) => el("p", { class: "remark" }, note)));
+}
+
+// ── one question ────────────────────────────────────────────────────────
+const labels = R.labels;
+const wide = $("large");
+wide.addEventListener("click", () => wide.close());
+function thumb(photo) {
+  const relative = R.photos[photo]?.at(-1);
+  return live ? `/thumb/${photo}` : relative ? "file://" + encodeURI(`${R.catalog}/${relative}`).replace(/[?#]/g, encodeURIComponent) : "";
+}
+// Shown at once, and taken back if it could not be written down.
+async function save(text, wanted) {
+  const before = Object.fromEntries(Object.keys(wanted).map((photo) => [photo, labels[text]?.[photo] ?? null]));
+  const put = (marks) => {
+    labels[text] = Object.fromEntries(Object.entries({ ...labels[text], ...marks }).filter(([, ok]) => ok != null));
+    document.dispatchEvent(new CustomEvent("marked", { detail: text }));
+  };
+  put(wanted);
+  try {
+    const answer = await fetch("/label", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: text, marks: wanted }) });
+    if (!answer.ok) throw new Error(answer.statusText);
+    $("again").hidden = false;
+    $("unsaved").textContent = "";
+  } catch {
+    put(before);
+    $("unsaved").textContent = "没有保存，评测命令可能已经停了";
+  }
+}
+function photoCard(text, photo, mark) {
+  const [stem, caption, taken, place] = R.photos[photo] || ["", "", "", ""];
+  const marks = () => labels[text] || {};
+  const now = () => (marks()[photo] === true ? 2 : marks()[photo] === false ? 0 : mark);
+  const card = el("div", { class: "photo" });
+  const yes = el("button", { class: "yes", onclick: () => say(true) }, "对");
+  const no = el("button", { class: "no", onclick: () => say(false) }, "不对");
+  function paint() {
+    card.className = `photo m${now()}`;
+    for (const [button, value] of [[yes, true], [no, false]]) {
+      button.classList.toggle("on", marks()[photo] === value);
+      button.setAttribute("aria-pressed", marks()[photo] === value);
+    }
+  }
+  const say = (ok) => save(text, { [photo]: marks()[photo] === ok ? null : ok });
+  const listen = (event) => { if (!card.isConnected) document.removeEventListener("marked", listen); else if (event.detail === text) paint(); };
+  document.addEventListener("marked", listen);
+  const about = [stem, taken, place].filter(Boolean).join(" · ");
+  card.append(
+    el("button", { class: "show", title: `${about}\n${caption}`, onclick: () => { wide.replaceChildren(el("img", { src: thumb(photo), alt: "" }), el("p", {}, about, el("br"), caption)); wide.showModal(); } },
+      el("img", { src: thumb(photo), alt: caption || stem, loading: "lazy" })),
+    el("div", { class: "where" }, about),
+    live ? el("div", { class: "say" }, yes, no) : "");
+  paint();
+  return card;
+}
+const grid = (text, photos, mark) => el("div", { class: "grid" }, photos.map((photo) => (Array.isArray(photo) ? photoCard(text, ...photo) : photoCard(text, photo, mark))));
+const legend = () => el("div", { class: "legend" }, [["good", "该出现"], ["also", "也算对"], ["bad", "不对"], ["unknown", "没有答案"]]
+  .map(([tone, name]) => el("span", {}, el("i", { style: `background: var(--${tone})` }), name)));
+
+// The whole search is asked, which takes some texts for names and dates only.
+const looked = (v) => (v.pictures ? (v.pictures === "used" ? "，比了画面" : "，没比画面") : "");
+
+function questionView(q) {
+  const facts = q.nothing ? "应该没有结果" : `该出现 ${q.must} 张，也算对 ${q.right - q.must} 张`;
+  return [
+    el("p", { class: "title" }, q.t), el("div", { class: "facts" }, `${names[q.c]}　${facts}`), legend(),
+    el("div", { class: "columns" + (q.versions.length === 2 ? " two" : "") }, q.versions.map((v, at) => el("div", {},
+      el("h3", {}, R.versions[at].name, [`${v.count} 张${looked(v)}`, ...MEASURES.map(([key, name]) => `${name} ${percent(v[key])}`)].map((text) => el("span", {}, text))),
+      v.error && el("p", { class: "remark" }, v.error),
+      grid(q.marks, v.found),
+      v.weaker[0] > 0 && [el("h3", {}, "在“再显示”后面", el("span", {}, `${v.weaker[0]} 张`)), grid(q.marks, v.weaker[1])],
+      v.missed[0] > 0 && [el("h3", {}, "漏掉的", el("span", {}, `${v.missed[0]} 张`)), grid(q.marks, v.missed[1], 2)],
+      v.wrong[0] > 0 && [el("h3", {}, "20 名以后不对的", el("span", {}, `${v.wrong[0]} 张`)), grid(q.marks, v.wrong[1], 0)]))),
+  ];
+}
+
+// ── the list of questions ───────────────────────────────────────────────
+const changeNames = { better: "变好", worse: "变差", same: "没变", unknown: "没有分数" };
+let current = null;
+function listed() {
+  const text = $("filter").value.trim().toLowerCase(), category = $("category").value, change = $("change").value;
+  const found = R.questions.filter((q) => (!category || q.c === category) && (!change || q.change === change) && (!text || q.t.toLowerCase().includes(text)));
+  const total = (q, at) => q.versions[at]?.total ?? 0;
+  // The largest change first; with one version, the worst answer.
+  return found.sort((a, b) => (two ? Math.abs(total(b, 1) - total(b, 0)) - Math.abs(total(a, 1) - total(a, 0)) : total(a, 0) - total(b, 0)));
+}
+function listQuestions() {
+  const found = listed();
+  $("question-list").replaceChildren(...found.slice(0, LIST).map((q) => el("button", { onclick: () => show(q), "aria-current": q === current },
+    el("span", { class: "q" }, q.t), el("span", {}, pair(q.versions.map((v) => v.total))),
+    el("small", {}, names[q.c]), el("small", {}, q.versions.map((v) => v.count).join(" → ") + " 张"))),
+  found.length > LIST ? el("div", { class: "more" }, `还有 ${found.length - LIST} 道，用上面的条件缩小范围`) : found.length ? "" : el("div", { class: "empty" }, "没有符合的题目"));
+  if (!found.includes(current)) show(found[0]);
+}
+function show(q) {
+  current = q;
+  $("question").replaceChildren(...(q ? questionView(q) : []));
+  $("question").scrollTop = 0;
+  for (const button of $("question-list").children) button.setAttribute("aria-current", button.querySelector(".q")?.textContent === q?.t && button.querySelector("small")?.textContent === names[q?.c]);
+}
+function open(category, change) {
+  $("category").value = category;
+  $("change").value = change;
+  $("filter").value = "";
+  current = null;
+  go("questions");
+  listQuestions();
+}
+
+// ── marking the hand-written queries ────────────────────────────────────
+const byHand = new Map();
+for (const q of R.questions.filter((item) => item.c.startsWith("hand"))) byHand.set(q.marks, [...(byHand.get(q.marks) || []), q]);
+const handed = (key) => byHand.get(key)[0].t;
+const candidates = (text) => [...new Set(byHand.get(text).flatMap((q) => q.versions.flatMap((v) => [...v.found, ...v.weaker[1]].map(([photo]) => photo))))];
+let handText = [...byHand.keys()].find((text) => !Object.keys(labels[text] || {}).length) || [...byHand.keys()][0];
+function listHand() {
+  $("hand-list").replaceChildren(...[...byHand.keys()].map((text) => {
+    const all = candidates(text), done = all.filter((photo) => labels[text]?.[photo] != null).length;
+    return el("button", { onclick: () => showHand(text), "aria-current": text === handText }, el("span", { class: "q" }, handed(text)),
+      el("small", { class: done && done === all.length ? "up" : "" }, `${done} / ${all.length}`));
+  }), byHand.size ? "" : el("div", { class: "empty" }, "还没有手写的查询"));
+}
+function showHand(text) {
+  const texts = [...byHand.keys()];
+  const rest = (ok) => {
+    const open = candidates(text).filter((photo) => labels[text]?.[photo] == null);
+    if (open.length) save(text, Object.fromEntries(open.map((photo) => [photo, ok])));
+  };
+  handText = text;
+  listHand();
+  if (!text) return;
+  $("hand").replaceChildren(el("p", { class: "title" }, handed(text)),
+    el("div", { class: "facts" }, byHand.get(text).map((q) => q.versions.map((v, at) => `${R.versions[at].name} ${v.count} 张${looked(v)}`).join("，")).map((found, at) => `${names[byHand.get(text)[at].c].replace(/^.*（|）$/g, "")}：${found}`).join("　")),
+    el("h3", {}, "各种查法的前 20 名"), grid(text, candidates(text), -1),
+    live && el("div", { class: "rest" },
+      el("button", { onclick: () => rest(true) }, "其余都对"), el("button", { onclick: () => rest(false) }, "其余都不对"),
+      el("button", { class: "next", onclick: () => showHand(texts[(texts.indexOf(text) + 1) % texts.length]) }, "下一条")) || "");
+  $("hand").scrollTop = 0;
+}
+document.addEventListener("marked", () => listHand());
+
+// ── pages ───────────────────────────────────────────────────────────────
+function go(name) {
+  for (const page of document.querySelectorAll(".page")) page.hidden = page.id !== name;
+  for (const button of document.querySelectorAll("nav button")) button.toggleAttribute("aria-current", false), button.dataset.page === name && button.setAttribute("aria-current", "page");
+  history.replaceState(null, "", "#" + name);
+}
+document.querySelector("nav").addEventListener("click", (event) => event.target.dataset.page && go(event.target.dataset.page));
+$("again").addEventListener("click", () => location.reload());
+$("category").append(el("option", { value: "" }, "全部类别"), ...R.categories.map((c) => el("option", { value: c.key }, c.name)));
+$("change").append(el("option", { value: "" }, "全部"), ...(two ? Object.entries(changeNames) : []).map(([value, name]) => el("option", { value }, name)));
+for (const id of ["filter", "category", "change"]) $(id).addEventListener("input", listQuestions);
+$("about").textContent = `${R.made.replace("T", " ")}　${R.photoCount} 张照片　${R.questions.length} 道题`;
+overview();
+listQuestions();
+showHand(handText);
+go(["questions", "marking"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
+</script>
+</body>
+</html>

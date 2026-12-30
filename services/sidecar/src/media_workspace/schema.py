@@ -1,6 +1,6 @@
 # Catalog schema version. This is the only authoritative version declaration;
 # migration code and the public db package both import it from here.
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 19
 
 
 SCHEMA_STATEMENTS = [
@@ -267,9 +267,10 @@ SCHEMA_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS idx_collection_items_asset ON collection_items(asset_id)",
     """
     CREATE TABLE IF NOT EXISTS asset_semantic (
-        asset_id TEXT PRIMARY KEY REFERENCES assets(asset_id) ON DELETE CASCADE,
+        vector_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        asset_id TEXT NOT NULL UNIQUE REFERENCES assets(asset_id) ON DELETE CASCADE,
         model TEXT NOT NULL,
-        vector BLOB NOT NULL CHECK(length(vector) = 1024),
+        vector BLOB NOT NULL CHECK(length(vector) = 1536),
         fingerprint TEXT NOT NULL,
         file_size INTEGER NOT NULL,
         modified_time TEXT NOT NULL

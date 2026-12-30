@@ -50,7 +50,7 @@ export default function SemanticSettings({ catalogPath }) {
     }
   }
   const transfer = (present || available) && (
-    <TransferButton progress={progress} present={present} disabled={!!busy || job?.active}
+    <TransferButton progress={progress} present={present} begun={info.begun} disabled={!!busy || job?.active}
       onAction={(action) => {
         if (action !== "cancel") return run(action);
         api.semanticAction({ action, catalogPath }).then(refresh).catch(() => setError(t("error")));

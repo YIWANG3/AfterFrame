@@ -104,7 +104,7 @@ class FolderLifecycleTests(unittest.TestCase):
         self.assertEqual((contents["folders"], contents["total"], contents["shared"]), (2, 4, 1))
         self.assertEqual(sorted(photo["asset_id"] for photo in contents["photos"]),
                          sorted(self.ids[name] for name in ("wedding/a.jpg", "wedding/b.3fr", "wedding/day2/c.jpg")))
-        self.assertEqual({Path(photo["path"]).name for photo in contents["photos"]}, {"a.jpg", "b.3fr", "c.jpg"})
+        self.assertEqual({Path(photo["image_path"]).name for photo in contents["photos"]}, {"a.jpg", "b.3fr", "c.jpg"})
 
         # The subfolder alone: a.jpg is in its parent too, which stays.
         own = collection_contents(self.connection, [selects["collection_id"]])

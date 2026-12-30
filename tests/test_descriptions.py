@@ -12,7 +12,7 @@ from pathlib import Path
 from media_workspace import annotation as ann
 from media_workspace import cli
 from media_workspace.catalog import ensure_catalog
-from media_workspace.db import connect, init_db, list_image_assets, upsert_image_asset, upsert_registry
+from media_workspace.db import connect, init_db, list_image_assets, search_index, upsert_image_asset, upsert_registry
 from media_workspace.db.assets import list_assets_for_annotation
 from media_workspace.models import ImageCandidate, MatchDecision
 
@@ -71,6 +71,8 @@ class DescriptionTest(unittest.TestCase):
         return row["description"], row["description_source"]
 
     def stems(self, **query):
+        self.connection.commit()
+        search_index.refresh(self.connection)
         return sorted(row["stem"] for row in list_image_assets(self.connection, "all", **query))
 
     def test_nothing_until_someone_describes_it(self):

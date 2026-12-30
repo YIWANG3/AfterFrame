@@ -321,6 +321,50 @@ test("B adds the selection to the folder last made, and the folder keeps the key
   await expect.poll(countOf).toBe(4);
 });
 
+// Where the Flag filter hides them, it says that these are none of those shown.
+test("⌘⌫ says so if the Flag filter hides the rejected photos", async () => {
+  const w = ctx.window;
+  const before = await rows();
+  await showFacet(w, "flag");
+  const pick = w.locator("[data-facet-flag='true'] [data-flag-option='pick']");
+  const picked = before.filter((row) => row.app_flag === 1).length;
+  await pick.click();
+  await expect(cards()).toHaveCount(picked);
+  await w.keyboard.press("ControlOrMeta+Backspace");
+  await expect(w.getByText("3 rejected photos here, which the Flag filter hides.")).toBeVisible();
+  await w.keyboard.press("Escape");
+  await expect(w.getByText("3 rejected photos here, which the Flag filter hides.")).toHaveCount(0);
+  await pick.click();
+  await expect(cards()).toHaveCount(before.length);
+  expect((await rows()).length).toBe(before.length);
+});
+
+// The question can stay open for long. Here an agent keeps one of the photos
+// after all meanwhile: that one stays, and the others go.
+test("⌘⌫ keeps a photo that is kept after all while it asks", async () => {
+  const w = ctx.window;
+  const before = await rows();
+  const idsOf = (flag) => before.filter((row) => (row.app_flag || 0) === flag).map((row) => row.asset_id);
+  const rejectedIds = idsOf(-1);
+  expect(rejectedIds.length).toBe(3);
+  const flag = (ids, value) => w.evaluate(([ids, value]) => window.mediaWorkspace.setAssetFlag(ids, value), [ids, value]);
+  await cards().first().click();
+  await w.keyboard.press("ControlOrMeta+Backspace");
+  await expect(w.getByText("3 rejected photos in this view.")).toBeVisible();
+  await flag([rejectedIds[0]], "none");
+  await w.locator("[data-choice='library']").click();
+  await expect(w.getByText("1 photo was kept", { exact: true })).toBeVisible();
+  await expect(card(rejectedIds[0])).not.toHaveAttribute("data-flag", "reject");
+  const left = (await rows()).map((row) => row.asset_id);
+  expect(left.sort()).toEqual(before.map((row) => row.asset_id).filter((id) => !rejectedIds.slice(1).includes(id)).sort());
+
+  // Three again, for the next one, and the grid knows.
+  const again = [rejectedIds[0], ...idsOf(0).slice(0, 2)];
+  await flag(again, "reject");
+  await w.reload();
+  for (const id of again) await expect(card(id)).toHaveAttribute("data-flag", "reject", { timeout: 30_000 });
+});
+
 test("⌘⌫ deletes the rejected photos of the view from the library", async () => {
   const before = await rows();
   const rejectedIds = before.filter((row) => row.app_flag === -1).map((row) => row.asset_id);

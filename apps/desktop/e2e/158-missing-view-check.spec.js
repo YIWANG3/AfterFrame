@@ -126,4 +126,20 @@ test.describe("the Missing view on a slow network share", () => {
     const found = await callToolOk(ctx.mcpPort, "search_assets", { missing: true });
     expect(found.assets.map((asset) => asset.asset_id)).toEqual([ids[1]]);
   });
+
+  // The one that is gone was missing at the last check. With the share taken
+  // out there is no telling any more, and nothing is removed for what was.
+  test("Remove leaves a photo alone whose drive isn't connected", async () => {
+    await w().locator(".app-toolbar button[title='Refresh']").click();
+    await expect(card(files[2])).toHaveCount(0);
+    await expect(card(files[1])).toBeVisible();
+    await detachDiskImage(image, volume);
+    volume = null;
+    await expect(checking()).toHaveCount(0, { timeout: 15_000 });
+    await bar().getByRole("button", { name: "Remove All from Library…" }).click();
+    await expect(w().getByText(/left alone: (its|their) drive isn’t connected, or (its|their) folder can’t be read/)).toBeVisible({ timeout: 15_000 });
+    await expect(w().getByRole("button", { name: "Remove", exact: true })).toHaveCount(0);
+    const rows = await w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 60 }));
+    expect(rows.map((row) => row.asset_id)).toEqual(expect.arrayContaining(ids));
+  });
 });

@@ -13,13 +13,22 @@
 //     returned in `trashUnsupported` with the files the Trash refused, so the
 //     renderer can ask before deleting those for good;
 //   - with `permanent: true` (only after that second confirmation), exactly
-//     the files the renderer was told about (`files`: asset id → paths) are
-//     unlinked, never another, with the same offline/failure safeguards.
+//     the files the renderer was told about are unlinked, never another, with
+//     the same offline/failure safeguards.
 // A photo whose file is already gone just leaves the catalog, as before.
 //
+// What goes is what was agreed to: `files`, the files each photo had when it
+// was asked (asset id → paths), and `only`: "rejected" if that is why they go.
+// A question may stay open for long, and a photo may be kept after all
+// meanwhile, moved, paired with its RAW, or the library may not be the one
+// that is open any more (`isCurrent`). So a photo is asked about once more
+// right before its files go, and one that isn't as agreed is left alone as a
+// whole, in `changed`.
+//
 // Which files are a photo's, and whether they answer, the sidecar says
-// (check-sources); a merged RAW+JPG pair is one photo, and its RAW goes with
-// it. Without an answer for every file of a photo, leave the photo alone.
+// (photo-files, check-sources); a merged RAW+JPG pair is one photo, and its
+// RAW goes with it. Without an answer for every file of a photo, leave the
+// photo alone.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -93,40 +102,21 @@ async function fileExists(file) {
 // A drive can drop after check-sources. Check both halves before touching
 // either, including files already trashed in the first pass.
 async function stillMatches(own, exists) {
-  if (!own) return false;
   for (const { file, state } of own) {
+    if (state !== "present" && state !== "missing") return false;
     if ((await exists(file)) !== (state === "present")) return false;
   }
   return true;
 }
 
+// Of the photos in the catalog, the files and whether each is there.
 async function checkBatch(commands, ids) {
-  const pairs = await commands.rawPairFiles(ids);
-  const rawOf = new Map(pairs.map((pair) => [pair.asset_id, pair]));
-  const states = await commands.checkSources({ assetIds: [...ids, ...pairs.map((pair) => pair.raw_asset_id)] });
-  const files = new Map();
-  for (const id of ids) {
-    const raw = rawOf.get(id);
-    const own = [{ file: states[id]?.image_path, state: states[id]?.state, raw: false }];
-    if (raw) {
-      const source = states[raw.raw_asset_id];
-      if (!source || source.image_path !== raw.raw_path) continue;
-      own.push({ file: raw.raw_path, state: source.state, raw: true });
-    }
-    if (own.every(({ file, state }) => file && (state === "present" || state === "missing"))) {
-      files.set(id, own);
-    }
-  }
-  return files;
-}
-
-// The files the renderer was told about, per photo: { assetId: [path, …] }.
-function approvedFiles(files) {
-  const approved = new Map();
-  for (const [assetId, paths] of Object.entries(files || {})) {
-    if (Array.isArray(paths)) approved.set(String(assetId), new Set(paths.filter((file) => typeof file === "string" && file)));
-  }
-  return approved;
+  const photos = await commands.photoFiles(ids);
+  const asked = Object.values(photos).flatMap(({ files }) => files.map((file) => file.asset_id));
+  const states = asked.length ? await commands.checkSources({ assetIds: asked }) : {};
+  return new Map(Object.entries(photos).map(([id, { files }]) => [id, files.map(({ asset_id: owner, path: file, raw }) => (
+    { file, raw, state: states[owner]?.image_path === file ? states[owner].state : "unknown" }
+  ))]));
 }
 
 const EMPTY = Object.freeze({
@@ -135,16 +125,19 @@ const EMPTY = Object.freeze({
   permanentlyDeleted: 0,
   failed: [],
   offline: [],
+  changed: [],
   trashUnsupported: [],
 });
 
 async function deleteFromDisk({
   commands,
   assetIds,
+  files,
+  only = null,
+  isCurrent = () => true,
   trashItem,
   exists = fileExists,
   permanent = false,
-  files = null,
   unlinkFile = fs.promises.unlink,
   canUnlink = defaultCanUnlink,
   onNetworkVolume = defaultOnNetworkVolume,
@@ -186,22 +179,36 @@ async function deleteFromDisk({
     }
   };
 
-  const approved = permanent ? approvedFiles(files) : null;
+  // `now`: what the library says of the photo. (Of a pair that comes back for
+  // the permanent delete, one file may have gone to the Trash already.)
+  const isAsAgreed = (id, own, now) => now?.files.length === own.length
+    && files?.[id]?.every((agreed) => own.some(({ file }) => file === agreed))
+    && own.every(({ file, state }) => now.files.some((one) => one.path === file) && ((permanent && state === "missing") || files[id].includes(file)))
+    && (only !== "rejected" || now.rejected);
+
   const offline = []; // Includes files we could not check, as with an unknown source state.
+  const changed = [];
   const deleted = [];
   const trashUnsupported = [];
-  const removePhoto = async (id, own) => {
-    if (!(await stillMatches(own, exists))) {
-      offline.push(id);
+  const removePhoto = async (id, checked) => {
+    // It has left the library, or the library is another one.
+    if (!isCurrent() || (checked && !checked.has(id))) {
+      changed.push(id);
+      return false;
+    }
+    const own = checked?.get(id);
+    const now = own && await stillMatches(own, exists) && await commands.photoFiles([id]).catch(() => null);
+    if (!now) {
+      (isCurrent() ? offline : changed).push(id);
+      return false;
+    }
+    if (!isCurrent() || !isAsAgreed(id, own, now[id])) {
+      changed.push(id);
       return false;
     }
     const noTrash = [];
     for (const entry of own) {
       if (entry.state === "missing") continue;
-      if (permanent && !approved.get(id)?.has(entry.file)) {
-        failed.push({ path: entry.file, error: "Not among the files confirmed for permanent deletion" });
-        return false;
-      }
       const outcome = await removeFile(entry.file);
       if (outcome === "failed") return false;
       if (outcome === "no-trash") noTrash.push({ path: entry.file, raw: entry.raw });
@@ -215,11 +222,17 @@ async function deleteFromDisk({
     const checked = await checkBatch(commands, batch).catch(() => null);
     const going = [];
     for (const id of batch) {
-      if (await removePhoto(id, checked?.get(id))) going.push(id);
+      if (await removePhoto(id, checked)) going.push(id);
     }
-    if (going.length) deleted.push(...await commands.deleteImageAssets(going));
+    if (!going.length) continue;
+    // Its files are gone; not if it has been given another one since.
+    const answer = isCurrent()
+      ? await commands.deleteImageAssets(going, { files: Object.fromEntries(going.map((id) => [id, checked.get(id).map(({ file }) => file)])) })
+      : { removed: [], kept: going };
+    deleted.push(...answer.removed);
+    changed.push(...answer.kept);
   }
-  return { deleted, trashed, permanentlyDeleted, failed, offline, trashUnsupported };
+  return { deleted, trashed, permanentlyDeleted, failed, offline, changed, trashUnsupported };
 }
 
 module.exports = { deleteFromDisk, isTrashUnsupportedError };

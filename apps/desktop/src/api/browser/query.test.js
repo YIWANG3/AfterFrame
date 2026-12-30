@@ -16,15 +16,15 @@ it("reverses only capture times, keeping ties in stem and asset id order like SQ
   expect(ids("captured-desc")).toEqual(["6", "3", "4", "5", "1", "2"]);
 });
 
-it("matches words across web fields and preserves old smart collection phrases", () => {
+it("matches words across web fields, a smart collection's too", () => {
   const photo = { stem: "DSC_01", userDescription: "Blue moon", tags: ["京都", "夜景"] };
   expect(matchesSearch(photo, '夜景 "Blue moon"')).toBe(true);
   expect(matchesSearch(photo, "京都 夜景")).toBe(true);
   expect(matchesSearch(photo, "京都 夕阳")).toBe(false);
   expect(matchesSearch(photo, "“京都 夜景”")).toBe(false);
   expect(matchesSearch(photo, "DSC%01")).toBe(false);
-  expect(matchesRules(photo, { search: "京都 夜景" })).toBe(false);
-  expect(matchesRules(photo, { search: "京都 夜景", search_mode: "terms" })).toBe(true);
+  expect(matchesRules(photo, { search: "京都 夜景" })).toBe(true);
+  expect(matchesRules(photo, { search: "京都 夕阳" })).toBe(false);
 });
 
 it("applies displayed size, near aspect ratios and byte bounds to web smart collections", () => {

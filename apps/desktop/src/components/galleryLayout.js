@@ -128,31 +128,3 @@ export function buildWaterfallLayout(items, containerWidth, thumbSize, gained = 
   const totalHeight = Math.max(0, Math.max(...colHeights) - GAP);
   return { totalHeight, positions };
 }
-
-// Several runs of photos one under the other, each laid out by itself below a
-// line that says what it is: a search's words, then its pictures. `foot`: room
-// after the photos for one more line. The positions follow the items' order,
-// as they do in a single layout.
-export const SECTION_HEAD = 34;
-export const SECTION_FOOT = 48;
-const SECTION_GAP = 14;
-
-export function stackSections(sections, layoutOf) {
-  const positions = [];
-  const lines = [];
-  let top = 0;
-  for (const section of sections) {
-    if (lines.length) top += SECTION_GAP;
-    const line = { key: section.key, top };
-    top += SECTION_HEAD;
-    const part = section.items.length ? layoutOf(section.items) : null;
-    for (const entry of part?.positions || []) positions.push({ ...entry, top: entry.top + top });
-    top += part?.totalHeight ?? part?.containerHeight ?? 0;
-    if (section.foot) {
-      line.foot = top;
-      top += SECTION_FOOT;
-    }
-    lines.push(line);
-  }
-  return { totalHeight: top, positions, lines };
-}

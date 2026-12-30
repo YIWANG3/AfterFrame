@@ -3,12 +3,12 @@ const test = require("node:test");
 const { BACKGROUND_COMMANDS, SOURCES_COMMANDS, LANES, laneOf } = require("./lanes");
 
 test("what browsing waits on is interactive; the cards' check of their originals and the folder list have a lane of their own; scans, whole-library stats and remote calls are background", () => {
-  for (const command of ["browse-images", "asset-detail", "find-similar", "summary", "facet-values", "list-active-jobs", "set-asset-rating", "quick-register", "get-edit-recipe"]) {
+  for (const command of ["browse-images", "asset-detail", "find-similar", "summary", "facet-values", "list-active-jobs", "set-asset-rating", "photo-files", "delete-image-assets", "quick-register", "get-edit-recipe"]) {
     assert.equal(laneOf([command, "--x"]), "interactive", command);
   }
   assert.equal(laneOf(["check-sources", "--asset-ids", "[]"]), "sources");
   assert.equal(laneOf(["list-folders"]), "sources", "not behind the Missing view's check (B11)");
-  for (const command of ["scan-new-media", "verify-assets", "changed-media", "refresh-assets", "gc-edit-assets", "annotate-asset", "annotation-test-connection"]) {
+  for (const command of ["scan-new-media", "verify-assets", "remove-missing-assets", "changed-media", "refresh-assets", "gc-edit-assets", "annotate-asset", "annotation-test-connection"]) {
     assert.equal(laneOf([command, "--x"]), "background", command);
   }
   assert.equal(laneOf(["year-thumbnails"]), "thumbnails");
@@ -28,4 +28,10 @@ test("the sources lane answers at normal priority within the interactive limit, 
   assert.equal(LANES.sources.belowNormal, undefined, "its answers are on the cards");
   assert.ok(LANES.sources.idleExitMs > 0);
   for (const command of SOURCES_COMMANDS) assert.equal(BACKGROUND_COMMANDS.has(command), false, command);
+});
+
+test("the search has a process of its own, which gives its memory back when idle", () => {
+  assert.equal(laneOf(["find", "--text=sea"]), "search");
+  assert.equal(LANES.search.belowNormal, undefined);
+  assert.ok(LANES.search.idleExitMs >= 60_000);
 });

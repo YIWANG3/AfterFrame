@@ -41,7 +41,8 @@ export function ModelSource({ custom = false, system = false }) {
   return <span className="text-[11px] text-muted">{t(custom ? "models.custom" : system ? "models.system" : "people.builtIn")}</span>;
 }
 
-export function TransferButton({ progress, present, disabled, onAction }) {
+// `begun`: how much of a download that was stopped is there (0 to 1).
+export function TransferButton({ progress, present, begun = 0, disabled, onAction }) {
   const { t } = useTranslation("settings", { keyPrefix: "semantic" });
   if (progress != null) {
     return (
@@ -54,9 +55,17 @@ export function TransferButton({ progress, present, disabled, onAction }) {
   }
   if (present) return <SecondaryButton icon={Trash2} disabled={disabled} onClick={() => onAction("remove")}>{t("remove")}</SecondaryButton>;
   return (
-    <SecondaryButton icon={Download} disabled={disabled} onClick={() => onAction("download")}>
-      {t("download")}
-    </SecondaryButton>
+    <>
+      <SecondaryButton icon={Download} disabled={disabled} onClick={() => onAction("download")}>
+        {begun > 0 ? t("resume", { percent: Math.floor(begun * 100) }) : t("download")}
+      </SecondaryButton>
+      {begun > 0 && (
+        <button type="button" data-testid="discard-download" aria-label={t("discard")} title={t("discard")} disabled={disabled} onClick={() => onAction("discard")}
+          className="flex h-6 w-6 items-center justify-center rounded-md text-muted2 hover:text-text disabled:opacity-50">
+          <Trash2 className="h-4 w-4" />
+        </button>
+      )}
+    </>
   );
 }
 

@@ -5,8 +5,7 @@
 // races) is only covered by E2E, and two of the bugs in the 2026-09-16 review
 // lived in exactly this logic.
 
-import { matchesTerms, needsSearchMode, searchTerms } from "../../shared/searchTerms.mjs";
-import { looksLikePickList } from "../utils/pickList";
+import { matchesTerms, searchTerms } from "../../shared/searchTerms.mjs";
 
 export const browseScopeKey = ({ status, collectionId, includeDescendants, search, sort, filters, base, similarTo }) => JSON.stringify({
   status, collectionId: collectionId || null, search: search || "", sort, filters: filters || {}, base: base || null,
@@ -34,43 +33,31 @@ export const browseScopeKey = ({ status, collectionId, includeDescendants, searc
 // `editingRules`: the filter bar is showing that collection's OWN conditions
 // for editing, instead of a refinement on top of them; `base` is then only
 // the nested part of its rules, which the bar cannot show.
-// `asked`: text in the search box that this scope is already the answer to, by
-// other means than `query`: a list of file names (`list`, held in
-// filters.name_contains) or a search of words and pictures (`reference.query`,
-// held in base.visual_ids). Until the box says something else, it stays there
-// and searches for nothing more.
+// `found`: what the text in `query` came to (find.py): the conditions read out
+// of it, the words left to look up, and the photos it put first. It belongs to
+// one question (questionOf); until the scope's own is answered, the grid waits
+// for it. `ignore`: the conditions the user took off the text, by kind, a
+// person as "person:Mimi".
+// `searchSort`: another order for a search's photos than the best first.
+// `asList`: the user called the text a list of names, whatever it looks like.
 export const DEFAULT_SCOPE = Object.freeze({
   status: "all", collectionId: null, includeDescendants: true, smartCollectionId: null, base: null, editingRules: false, similarTo: null,
   folderPath: null,
   query: "", filters: {}, sort: "imported-desc",
-  asked: null, list: null,
+  found: null, ignore: [], searchSort: null, asList: false,
 });
 
-// The text the grid is searched for while `typed` is in the box. A list of
-// names is looked up before the grid moves: until then it keeps what it has,
-// where "1723 1746" as two words would empty it.
-export function searchedText(scope, typed) {
-  if (typed === scope.asked) return "";
-  return typed.trim() !== scope.query.trim() && looksLikePickList(typed) ? scope.query : typed;
-}
+// The scope's change when the box is emptied.
+export const NO_SEARCH = Object.freeze({ query: "", found: null, ignore: [], searchSort: null, asList: false });
 
-// The filter bar's conditions apart from the list in the search box.
-export function filtersBesideList(scope) {
-  if (!scope.list) return scope.filters || {};
-  const { name_contains: _names, ...others } = scope.filters || {};
-  return others;
+// The scope's change when the box says something else. What was taken off a text
+// stays off, and what was called a list is one, while it is written on or cut
+// back; another one is read anew.
+export function searchFor(scope, text) {
+  const [next, before] = [text.trim(), scope.query.trim()];
+  if (!next) return NO_SEARCH;
+  return { query: text, ...(before && (next.startsWith(before) || before.startsWith(next)) ? {} : { ignore: [], asList: false }) };
 }
-// The scope's change when the box goes on to say something else.
-export const leaveList = (scope) => (scope.list ? { asked: null, list: null, filters: filtersBesideList(scope) } : {});
-
-// Where a list's names are looked up: the place, inside the other conditions.
-export const listPlaceOf = (scope) => ({
-  status: scope.collectionId ? undefined : scope.status,
-  collectionId: scope.collectionId || undefined,
-  includeDescendants: scope.collectionId ? scope.includeDescendants !== false : undefined,
-  base: searchScopeOf(scope, "").base,
-  filters: filtersBesideList(scope),
-});
 
 // A folder on disk as a place (docs/collections-and-folders-design.md §5):
 // its photos, as the base set every browse, count and facet already takes
@@ -80,16 +67,9 @@ export const folderBase = (path, includeDescendants = true) => ({
   status: "all", search: "", filters: { in_folder: path, in_folder_descendants: includeDescendants !== false },
 });
 
-const usesOldSearch = (scope, query) => scope.editingRules && query && query === scope.legacySearch;
-
-// While editing an old search, let the original rule do the matching until
-// the user changes its text. Facets are still editable refinements. We put
-// back only the layer editScopeFromRules took off, never an extra level.
-export function searchScopeOf(scope, query = scope.query) {
-  const search = query.trim() || undefined;
-  if (usesOldSearch(scope, search)) {
-    return { search: undefined, base: { status: scope.status, search, base: scope.base } };
-  }
+// `search` is text, or what a search of it came to: { words, ids, filters, alike }.
+export function searchScopeOf(scope) {
+  const search = isAnswered(scope) ? foundSearch(scope.found) : scope.query.trim() || undefined;
   // A nested base carries its own status. While editing its parent the
   // parent's status must still hold, including after changing the query.
   if (scope.editingRules && scope.base && scope.status !== "all") {
@@ -98,12 +78,58 @@ export function searchScopeOf(scope, query = scope.query) {
   return { search, base: scope.collectionId ? undefined : scope.base || undefined };
 }
 
+// ── the search box's question ─────────────────────────────────────────────
+// Text in the box is asked of the search (find.py) in the place on screen. A
+// smart collection's own is words, as they are saved: there only a list is
+// looked for, and not in the text it came with.
+const isAsked = (scope) => !!scope.query.trim() && !(scope.editingRules && scope.query.trim() === scope.savedText);
+
+export const findPlaceOf = (scope) => {
+  const { search: _search, ...place } = facetScopeOf({ ...scope, query: "", found: null });
+  return JSON.parse(JSON.stringify({ ...place, similarTo: scope.similarTo || undefined }));
+};
+// The scope's question, or null.
+export const questionOf = (scope) => (isAsked(scope) ? {
+  text: scope.query.trim(), place: findPlaceOf(scope), ignore: scope.ignore || [], asList: !!scope.asList, asWritten: !!scope.editingRules,
+} : null);
+export const questionKey = (scope) => (isAsked(scope) ? JSON.stringify(questionOf(scope)) : null);
+
+// What the scope holds is the answer to what it asks, and to nothing else: an
+// answer from another place, or for a text since changed, is none.
+export const isAnswered = (scope) => !!scope.found && scope.found.key === questionKey(scope);
+
+// The answer as the scope holds it. Without one (`answer` null: it failed) the
+// text is looked up as words. `asOf`: which changes of the library it knows of.
+// `stale`: it was asked again since, and that failed. `none`: it is after
+// nothing there is.
+export const foundFor = (scope, answer, asOf = null) => ({
+  key: questionKey(scope), asOf, failed: !answer, stale: false,
+  words: scope.query.trim(), filters: [], conditions: [], ids: [], alike: [], weaker: [], none: false, pictures: "unused", list: null, names: 0,
+  ...answer, showWeaker: false,
+});
+
+// What narrows the view for it: words alone are a text like any other. `alike`
+// are found for what they show; the rest of `ids`, which is an order, only for
+// as long as they have the words.
+function foundSearch({ words, filters, ids, alike, weaker, none, showWeaker }) {
+  if (none) return { words, filters, ids: [], alike: [], none };
+  const more = showWeaker ? weaker : [];
+  const ranked = [...ids, ...more];
+  return filters.length || ranked.length ? { words, filters, ids: ranked, alike: [...alike, ...more] } : words;
+}
+
+// The order the grid is in: a search puts the best first, unless told otherwise.
+// A list has none, nor does one that only looks words up (the web's: `plain`).
+export const RELEVANCE = "relevance";
+export const isSearch = (scope) => !!scope.found && isAsked(scope) && !scope.editingRules && !scope.found.list && !scope.found.plain;
+export const sortOf = (scope) => (isSearch(scope) ? scope.searchSort || RELEVANCE : scope.sort);
+
 export const scopeKeyOf = (scope) => browseScopeKey({
   status: scope.status,
   collectionId: scope.collectionId,
   includeDescendants: scope.includeDescendants,
   ...searchScopeOf(scope),
-  sort: scope.sort,
+  sort: sortOf(scope),
   filters: scope.filters,
   similarTo: scope.similarTo,
 });
@@ -170,15 +196,34 @@ const savableFilters = (filters) => {
 //   a smart collection → the refinement ON its rules: {…, base: rules}. Nested,
 //                        not merged: both layers may hold the same key.
 //   editing one        → the bar IS its top layer: {status, search, filters, base?}
-// null when there is nothing to save (no refinement, or the plain library).
-export function rulesFromScope(scope, { hasSubfolders = false } = {}) {
+// null when there is nothing to save (no refinement, the plain library, or a
+// list with nothing in it but names too broad for one).
+// A search saves its words and the conditions read out of it. What the photos
+// show is not a rule: which of them come closest changes with every import.
+export function rulesFromScope(scope, options) {
+  const found = scope && isAnswered(scope) ? scope.found : null;
+  if (!found) return savedRules(scope, options);
+  if (found.none) return null;
+  const filters = { ...scope.filters };
+  const clashing = [];
+  for (const condition of found.filters) {
+    // Both have to hold: one of them goes underneath, not over the other.
+    if (Object.keys(condition).some((key) => !isEmptyValue(filters[key]) || listOf(filters.exclude).includes(key))) clashing.push(condition);
+    else Object.assign(filters, condition);
+  }
+  const rules = savedRules({ ...scope, query: found.words, filters }, options);
+  return rules && clashing.reduce((outer, condition) => ({
+    ...outer, status: "all", base: { status: outer.status, search: "", filters: condition, ...(outer.base && { base: outer.base }) },
+  }), rules);
+}
+
+function savedRules(scope, { hasSubfolders = false } = {}) {
   if (!scope) return null;
   // A folder on disk is not a condition a smart collection keeps (§6 of
   // docs/collections-and-folders-design.md): nothing to save from inside one.
   // Reference rankings are a one-time snapshot, never a saved rule.
   if (scope.folderPath || scope.base?.visual_ids) return null;
   const search = (scope.query || "").trim();
-  const text = needsSearchMode(search) && !usesOldSearch(scope, search) ? { search, search_mode: "terms" } : { search };
   const filters = savableFilters(scope.filters);
   const refined = !!search || activeFilterCount(filters) > 0;
   if (scope.collectionId) {
@@ -189,14 +234,14 @@ export function rulesFromScope(scope, { hasSubfolders = false } = {}) {
     // folder goes underneath instead of into the same key, which would
     // overwrite it or, excluded, flip it.
     if (filters.in_collection !== undefined || listOf(filters.exclude).includes("in_collection")) {
-      return { status: "all", ...text, filters, base: { status: "all", search: "", filters: folder } };
+      return { status: "all", search, filters, base: { status: "all", search: "", filters: folder } };
     }
-    return { status: "all", ...text, filters: { ...filters, ...folder } };
+    return { status: "all", search, filters: { ...filters, ...folder } };
   }
   if (scope.base && !scope.editingRules) {
-    return refined ? { status: "all", ...text, filters, base: scope.base } : null;
+    return refined ? { status: "all", search, filters, base: scope.base } : null;
   }
-  const rules = { status: scope.status || "all", ...text, filters };
+  const rules = { status: scope.status || "all", search, filters };
   if (scope.base) rules.base = scope.base;
   if (rules.status === "all" && !refined && !rules.base) return null;
   return rules;
@@ -215,6 +260,7 @@ const rulesUseRating = (rules) => !!rules && (
 );
 export const scopeSelectsByRating = (scope) => !!scope && (
   (!scope.collectionId && scope.status === "rated") || filtersUseRating(scope.filters) || rulesUseRating(scope.base)
+  || (scope.found?.filters || []).some(filtersUseRating)
 );
 
 // The same question for the flag, tags and the location: setting one in a view
@@ -232,14 +278,24 @@ const rulesNaming = (filtersName) => {
 const scopeNaming = (keys) => {
   const filtersName = filtersNaming(keys);
   const rulesName = rulesNaming(filtersName);
-  return (scope) => !!scope && (filtersName(scope.filters) || rulesName(scope.base));
+  return (scope) => !!scope && (filtersName(scope.filters) || rulesName(scope.base) || (scope.found?.filters || []).some(filtersName));
 };
 export const scopeSelectsByFlag = scopeNaming(["flag"]);
+const hasCaptionFilter = scopeNaming(["caption_contains"]);
 const hasTagFilter = scopeNaming(["tag", "tag_group"]);
 export const scopeSelectsByLocation = scopeNaming(["location_source", "country", "city", "geo"]);
 const rulesSearch = (rules) => !!rules && (!!rules.search || rulesSearch(rules.base));
 export const scopeSearchesText = (scope) => !!scope && (!!scope.query?.trim() || rulesSearch(scope.base));
 export const scopeSelectsByTag = (scope) => hasTagFilter(scope) || scopeSearchesText(scope);
+
+// What is written to photos, and whether it can move them in or out of a view.
+export const GOES_BY = {
+  rating: (scope) => sortOf(scope) === "rating-desc" || scopeSelectsByRating(scope),
+  flag: scopeSelectsByFlag,
+  description: (scope) => scopeSearchesText(scope) || hasCaptionFilter(scope),
+  tags: scopeSelectsByTag,
+  location: scopeSelectsByLocation,
+};
 
 // Whether a view holds only photos whose original is missing on disk, which
 // is when the relink / remove bar (MissingFilesBar) may act on all of it: the
@@ -284,6 +340,9 @@ export function filtersWith(filters, key, value) {
 // The filters that find the rejected photos of a view: the view's own, with
 // the flag condition replaced by "rejected".
 export const rejectedFilters = (filters) => filtersWith(filters, "flag", "reject");
+// Whether the view shows them itself: not while it is narrowed to other flags.
+export const showsRejected = (filters) => !filters?.flag
+  || (listOf(filters.flag).includes("reject") && !listOf(filters.exclude).includes("flag"));
 
 // Opening a smart collection: its rules become the base set, and the filter
 // bar starts EMPTY — picking a format in there narrows the collection, it does
@@ -310,7 +369,7 @@ export function editScopeFromRules(collection, currentSort) {
     base: rules.base || null,
     editingRules: true,
     query: rules.search || "",
-    legacySearch: rules.search_mode !== "terms" && needsSearchMode(rules.search) ? rules.search : null,
+    savedText: (rules.search || "").trim(),
     filters: { ...(rules.filters || {}) },
     sort: sortOutsideFolder(currentSort || DEFAULT_SCOPE.sort),
   };
@@ -323,7 +382,6 @@ const stable = (value) => JSON.stringify(value, (_key, v) => {
 });
 const comparable = (rules) => (rules ? {
   status: rules.status || "all", search: rules.search || "", filters: savableFilters(rules.filters), base: rules.base ? comparable(rules.base) : null,
-  search_mode: needsSearchMode(rules.search) ? rules.search_mode : undefined,
 } : null);
 
 // While editing: do the bar's conditions differ from what is saved?

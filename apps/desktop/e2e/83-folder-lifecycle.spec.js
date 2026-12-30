@@ -196,6 +196,44 @@ test("…out of the library: only the photos no other folder holds, and the file
   }
 });
 
+// One of its files is locked: the photo stays, and so does the collection it
+// is in, with the one inside. (The Trash is a stub that refuses.)
+test("…or into the Trash, which refuses a file: the collection stays, and says why", async () => {
+  test.setTimeout(120_000);
+  const folder = path.join(work.root, "Pairs");
+  fs.mkdirSync(folder);
+  for (const type of ["JPG", "dng"]) fs.copyFileSync(path.join(__dirname, "fixtures", "raw", `luna-morning.${type.toLowerCase()}`), path.join(folder, `DSC_0001.${type}`));
+  await dropFromFinder([folder], section());
+  await expect.poll(() => namesIn("Pairs"), { timeout: 90_000 }).toEqual(["DSC_0001.JPG"]);
+  await expect.poll(() => w().evaluate(() => window.mediaWorkspace.getImportStatus().then((s) => !!s?.running)), { timeout: 60_000 }).toBe(false);
+  await ctx.app.evaluate(({ shell }) => {
+    globalThis.realTrashItem = shell.trashItem;
+    shell.trashItem = async () => { throw new Error("“DSC_0001.JPG” couldn’t be moved to the trash because you don’t have permission to access it."); };
+  });
+  const remove = async () => {
+    await row("Pairs").click({ button: "right" });
+    await w().locator("[data-menu-item='delete']").click();
+    // One photo, two files.
+    await expect(w().getByText("It holds 1 photo.")).toBeVisible();
+    await expect(w().getByText("The files for the Trash include 1 paired RAW file.")).toBeVisible();
+    await w().locator("[data-choice='trash']", { hasText: "Also Move 2 Files to Trash" }).click();
+  };
+  try {
+    await remove();
+    await expect(w().getByText("Couldn't trash 1 file")).toBeVisible({ timeout: 15_000 });
+  } finally {
+    await ctx.app.evaluate(({ shell }) => { shell.trashItem = globalThis.realTrashItem; });
+  }
+  expect(await namesIn("Pairs")).toEqual(["DSC_0001.JPG"]);
+  expect(await rowNames()).toContain("0:Pairs");
+  expect(fs.readdirSync(folder).sort()).toEqual(["DSC_0001.JPG", "DSC_0001.dng"]);
+
+  await remove();
+  await expect(w().getByText("Collection deleted, 2 files moved to the Trash")).toBeVisible({ timeout: 15_000 });
+  await expect(row("Pairs")).toHaveCount(0);
+  expect(fs.readdirSync(folder)).toEqual([]);
+});
+
 test("…or into the Trash: the files go with the records", async () => {
   test.setTimeout(120_000);
   await dropFromFinder([work.scraps], section());

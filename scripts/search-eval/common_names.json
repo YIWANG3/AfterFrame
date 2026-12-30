@@ -1,0 +1,62 @@
+{
+  "_comment": "What people call things, where the catalog may only have the other name. Public vocabulary, nothing from anybody's library. concepts: [Chinese, tags that mean it, whether a picture search is asked for it too].",
+  "countries": {
+    "US": ["美国", "USA", "United States"], "CN": ["中国", "China"], "JP": ["日本", "Japan"], "KR": ["韩国", "Korea", "South Korea"],
+    "TW": ["台湾", "Taiwan"], "HK": ["香港", "Hong Kong"], "MO": ["澳门", "Macau"], "SG": ["新加坡", "Singapore"], "TH": ["泰国", "Thailand"],
+    "VN": ["越南", "Vietnam"], "MY": ["马来西亚", "Malaysia"], "ID": ["印度尼西亚", "Indonesia"], "PH": ["菲律宾", "Philippines"],
+    "IN": ["印度", "India"], "NP": ["尼泊尔", "Nepal"], "LK": ["斯里兰卡", "Sri Lanka"], "MV": ["马尔代夫", "Maldives"],
+    "UZ": ["乌兹别克斯坦", "Uzbekistan"], "KZ": ["哈萨克斯坦", "Kazakhstan"], "MN": ["蒙古", "Mongolia"], "AE": ["阿联酋", "United Arab Emirates"],
+    "TR": ["土耳其", "Turkey"], "IL": ["以色列", "Israel"], "JO": ["约旦", "Jordan"], "EG": ["埃及", "Egypt"], "MA": ["摩洛哥", "Morocco"],
+    "KE": ["肯尼亚", "Kenya"], "TZ": ["坦桑尼亚", "Tanzania"], "ZA": ["南非", "South Africa"], "GB": ["英国", "UK", "United Kingdom"],
+    "IE": ["爱尔兰", "Ireland"], "FR": ["法国", "France"], "DE": ["德国", "Germany"], "IT": ["意大利", "Italy"], "VA": ["梵蒂冈", "Vatican City"],
+    "ES": ["西班牙", "Spain"], "PT": ["葡萄牙", "Portugal"], "CH": ["瑞士", "Switzerland"], "AT": ["奥地利", "Austria"], "BE": ["比利时", "Belgium"],
+    "NL": ["荷兰", "Netherlands"], "LU": ["卢森堡", "Luxembourg"], "DK": ["丹麦", "Denmark"], "SE": ["瑞典", "Sweden"], "NO": ["挪威", "Norway"],
+    "FI": ["芬兰", "Finland"], "IS": ["冰岛", "Iceland"], "PL": ["波兰", "Poland"], "CZ": ["捷克", "Czech Republic"], "SK": ["斯洛伐克", "Slovakia"],
+    "HU": ["匈牙利", "Hungary"], "SI": ["斯洛文尼亚", "Slovenia"], "HR": ["克罗地亚", "Croatia"], "GR": ["希腊", "Greece"], "MT": ["马耳他", "Malta"],
+    "LT": ["立陶宛", "Lithuania"], "LV": ["拉脱维亚", "Latvia"], "EE": ["爱沙尼亚", "Estonia"], "RU": ["俄罗斯", "Russia"], "UA": ["乌克兰", "Ukraine"],
+    "CA": ["加拿大", "Canada"], "MX": ["墨西哥", "Mexico"], "CU": ["古巴", "Cuba"], "BR": ["巴西", "Brazil"], "AR": ["阿根廷", "Argentina"],
+    "CL": ["智利", "Chile"], "PE": ["秘鲁", "Peru"], "BO": ["玻利维亚", "Bolivia"], "AU": ["澳大利亚", "Australia"], "NZ": ["新西兰", "New Zealand"], "FJ": ["斐济", "Fiji"]
+  },
+  "landmarks": {
+    "Times Square": ["时代广场"], "Golden Gate Bridge": ["金门大桥"], "Eiffel Tower": ["埃菲尔铁塔"], "Tokyo Tower": ["东京塔"], "Tokyo Skytree": ["晴空塔", "天空树"],
+    "Brooklyn Bridge": ["布鲁克林大桥"], "Manhattan Bridge": ["曼哈顿大桥"], "Empire State Building": ["帝国大厦"], "Chrysler Building": ["克莱斯勒大厦"],
+    "Flatiron Building": ["熨斗大厦"], "One World Trade Center": ["世贸中心一号楼", "世贸一号楼"], "Statue of Liberty": ["自由女神像"], "Central Park": ["中央公园"],
+    "Grand Central Terminal": ["大中央车站", "中央车站"], "Transamerica Pyramid": ["泛美金字塔"], "Salesforce Tower": ["赛富时大厦"], "Bay Bridge": ["海湾大桥"],
+    "Palace of Fine Arts": ["艺术宫"], "Painted Ladies": ["彩绘女士"], "Lombard Street": ["九曲花街"], "Fisherman's Wharf": ["渔人码头"], "Alcatraz Island": ["恶魔岛"],
+    "Twin Peaks": ["双子峰"], "Lands End": ["兰兹角"], "Bixby Creek Bridge": ["比克斯比大桥"], "Yosemite Valley": ["优胜美地山谷"], "Half Dome": ["半圆顶"],
+    "Horseshoe Bend": ["马蹄湾"], "Grand Canyon": ["大峡谷"], "Antelope Canyon": ["羚羊谷"], "Hollywood Sign": ["好莱坞标志"], "Griffith Observatory": ["格里菲斯天文台"],
+    "Space Needle": ["太空针塔"], "Louvre Museum": ["卢浮宫"], "Louvre": ["卢浮宫"], "Louvre Pyramid": ["卢浮宫金字塔"], "Notre-Dame Cathedral": ["巴黎圣母院"],
+    "Arc de Triomphe": ["凯旋门"], "Sacré-Cœur": ["圣心堂"], "Musée d'Orsay": ["奥赛博物馆"], "Palace of Versailles": ["凡尔赛宫"], "Champs-Élysées": ["香榭丽舍大街"],
+    "Matterhorn": ["马特洪峰"], "Mount Fuji": ["富士山"], "Shibuya Crossing": ["涩谷十字路口"], "Kabukicho": ["歌舞伎町"], "Senso-ji": ["浅草寺"], "Meiji Shrine": ["明治神宫"],
+    "Fushimi Inari Taisha": ["伏见稻荷大社"], "Kinkaku-ji": ["金阁寺"], "Kiyomizu-dera": ["清水寺"], "Dotonbori": ["道顿堀"], "Osaka Castle": ["大阪城"], "Tsutenkaku Tower": ["通天阁"],
+    "N Seoul Tower": ["南山塔", "首尔塔"], "Gyeongbokgung": ["景福宫"], "Victoria Harbour": ["维多利亚港"], "Victoria Peak": ["太平山顶"], "Taipei 101": ["台北101"],
+    "Big Ben": ["大本钟"], "Tower Bridge": ["伦敦塔桥"], "London Eye": ["伦敦眼"], "Buckingham Palace": ["白金汉宫"], "Colosseum": ["斗兽场"], "Trevi Fountain": ["特雷维喷泉", "许愿池"],
+    "St. Peter's Basilica": ["圣彼得大教堂"], "Sagrada Família": ["圣家堂"], "Brandenburg Gate": ["勃兰登堡门"], "Schönbrunn Palace": ["美泉宫"], "Sydney Opera House": ["悉尼歌剧院"],
+    "Forbidden City": ["故宫"], "Great Wall of China": ["长城"], "The Bund": ["外滩"], "Oriental Pearl Tower": ["东方明珠"], "West Lake": ["西湖"], "Potala Palace": ["布达拉宫"]
+  },
+  "makes": {
+    "Canon": ["佳能"], "Hasselblad": ["哈苏"], "Nikon": ["尼康"], "Sony": ["索尼"], "Fujifilm": ["富士"], "Leica": ["徕卡"], "Panasonic": ["松下"], "DJI": ["大疆"],
+    "Olympus": ["奥林巴斯"], "Ricoh": ["理光"], "Pentax": ["宾得"], "Sigma": ["适马"], "Apple": ["苹果"], "Xiaomi": ["小米"], "Huawei": ["华为"], "Phase One": ["飞思"],
+    "Insta360": ["影石"], "GoPro": [], "OPPO": [], "vivo": [], "HONOR": ["荣耀"], "OnePlus": ["一加"], "Samsung": ["三星"], "Google": ["谷歌"]
+  },
+  "concepts": [
+    ["夜景", ["night", "nightscape", "night photography"], true], ["海边", ["beach", "coast", "coastal", "coastline", "seaside"], true], ["下雨", ["rain", "rainy"], true],
+    ["雪山", ["alpine", "snowy mountains", "peaks"], true], ["山峰", ["peaks", "mountain", "mountains"], false], ["高楼", ["skyscraper", "skyscrapers", "high-rise"], true],
+    ["摩天大楼", ["skyscraper", "skyscrapers", "high-rise"], true], ["日出", ["sunrise"], true], ["夕阳", ["sunset"], true], ["晚霞", ["sunset", "dusk"], true],
+    ["灯塔", ["lighthouse"], true], ["摩天轮", ["ferris wheel"], true], ["游乐园", ["amusement park"], true], ["帆船", ["sailboat", "sailboats"], true], ["船", ["boats", "boat", "ferry", "sailboat"], true],
+    ["渡轮", ["ferry"], true], ["码头", ["pier", "dock", "marina", "wharf"], true], ["悬崖", ["cliffs", "cliff"], true], ["海浪", ["waves"], true], ["浪花", ["waves"], false],
+    ["礁石", ["rocks", "sea stacks"], true], ["沙滩", ["beach", "sand"], true], ["沙丘", ["dunes"], true], ["峡谷", ["canyon", "valley"], true], ["草地", ["meadow", "grassland", "grass"], true],
+    ["树", ["trees", "tree"], true], ["树林", ["forest", "woodland", "trees"], true], ["棕榈树", ["palm trees"], true], ["花", ["flowers", "flower", "wildflowers"], true], ["秋叶", ["autumn", "foliage"], true],
+    ["红叶", ["autumn", "foliage"], true], ["老爷车", ["classic car"], true], ["电车", ["tram", "trams"], true], ["有轨电车", ["tram", "trams"], true], ["缆车", ["cable car", "tram"], false],
+    ["公交车", ["bus", "buses"], true], ["斑马线", ["crosswalk"], true], ["路灯", ["street lamp", "street lamps"], true], ["灯笼", ["lanterns", "red lanterns"], true], ["灯光", ["lights", "city lights"], false],
+    ["航拍", ["aerial view", "aerial", "drone"], true], ["鸟瞰", ["aerial view"], true], ["俯瞰", ["aerial view", "overlook"], false], ["唐人街", ["chinatown"], true], ["城堡", ["castle"], true],
+    ["大教堂", ["cathedral"], true], ["壁画", ["mural"], true], ["油画", ["painting"], true], ["雕像", ["sculpture", "statue"], true], ["吊灯", ["chandelier"], true], ["天窗", ["skylight"], true],
+    ["石板路", ["cobblestone"], true], ["小木屋", ["cabin", "chalet"], true], ["谷仓", ["barn"], true], ["高尔夫球场", ["golf", "golf course"], true], ["停机坪", ["tarmac", "apron"], true],
+    ["客机", ["airplane", "aircraft"], true], ["铁路", ["railroad", "railway"], true], ["帐篷", ["tent", "camping"], true], ["海鸥", ["seagulls", "seagull"], true], ["鲸鱼", ["whale"], true],
+    ["水母", ["jellyfish"], true], ["鱼", ["fish"], true], ["水族馆", ["aquarium"], true], ["水下", ["underwater"], true], ["野生动物", ["wildlife"], true], ["海狮", ["sea lion", "sea lions"], true],
+    ["湿地", ["wetland", "wetlands", "marsh"], true], ["乡下", ["rural", "countryside"], false], ["游客", ["tourists", "tourist"], true], ["行人", ["pedestrians", "pedestrian"], true], ["堵车", ["traffic"], false],
+    ["车流", ["traffic", "light trails"], true], ["老建筑", ["historic", "historic building"], true], ["历史", ["historic", "history"], false], ["室外用餐", ["outdoor dining"], true], ["庭院", ["courtyard"], true],
+    ["甲板", ["deck", "wooden deck"], false], ["木头", ["wood", "wooden"], false], ["玻璃", ["glass"], true], ["石头", ["stone", "rocks", "rocky"], false], ["几何", ["geometric"], true], ["庆祝", ["celebration"], false],
+    ["小路", ["path", "trail"], true], ["山坡", ["hillside", "hills"], true], ["海湾", ["bay"], false], ["湿漉漉的街道", ["wet"], true], ["寒冷", ["cold"], false], ["广告牌", ["billboard", "billboards"], true]
+  ]
+}

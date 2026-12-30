@@ -8,11 +8,15 @@ import json
 import os
 import re
 import sqlite3
+import unicodedata
 from collections import Counter
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 
 # The facet filters (what the filter bar sends) live in facets.py: one registry
 # that the WHERE builder, the rules validation and the option counts all read.
 from .. import formats
+from . import file_names, search_index
 from .collection_scope import members_join, members_subquery, scope_collection_ids
 from .facets import (
     _LOCATION_OWNER,
@@ -138,18 +142,6 @@ _BROWSE_SHARED_JOINS = f"""\
             ON anno.asset_id = assets.asset_id"""
 
 
-# What a view's WHERE needs besides `registry` and `assets` (search and facets
-# read the annotation). The ids_only browse joins only this.
-_VIEW_JOINS = """\
-        LEFT JOIN asset_ai_annotations AS anno
-            ON anno.asset_id = assets.asset_id"""
-
-
-def _uses_anno(where: str) -> bool:
-    """Whether a WHERE fragment references the `anno` alias (search text)."""
-    return "anno." in where
-
-
 def _sqlite_sort_key(value: object) -> tuple[int, float | str | bytes]:
     """Mirror SQLite's storage-class order (numeric < text < blob) so Python
     min/max matches SQLite even if metadata_json holds mixed types."""
@@ -235,7 +227,7 @@ _MAX_BASE_DEPTH = 4
 
 def _base_clause(base: dict | None, depth: int = 0) -> tuple[str, list[object]]:
     """"AND …" fragment + params for a smart collection's rules. Requires the
-    `registry`, `assets` and `anno` aliases, like _search_clause."""
+    `registry` and `assets` aliases."""
     if not base:
         return "", []
     if "visual_ids" in base:
@@ -244,7 +236,7 @@ def _base_clause(base: dict | None, depth: int = 0) -> tuple[str, list[object]]:
         return "AND assets.asset_id IN (SELECT value FROM json_each(?))", [json.dumps(base["visual_ids"])]
     if depth >= _MAX_BASE_DEPTH:
         raise ValueError("Smart collection rules are nested too deeply")
-    search_clause, params = _search_clause(base.get("search") or None, legacy=base.get("search_mode") != "terms")
+    search_clause, params = _search_clause(base.get("search") or None)
     facet_clause, facet_params = _facet_clauses(base.get("filters"))
     nested_clause, nested_params = _base_clause(base.get("base"), depth + 1)
     clause = f"AND ({_status_clause(base.get('status') or 'all')}) {search_clause} {facet_clause} {nested_clause}"
@@ -285,67 +277,141 @@ def _status_only_clause(status: str) -> str:
 # Use Unicode White_Space plus the BOM. Python alone also treats the
 # four ASCII separators U+001C..U+001F as whitespace.
 _SEARCH_TERM = re.compile(r'"([^"]+)"|“([^”]+)”|(?:[^\s\ufeff]|[\x1c-\x1f])+')
-_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+# That many words go into one expression: what FTS5's parser can take.
+_WORDS_AT_ONCE = 32
 
 
-def _matches_term(pattern: str, alias: str) -> str:
-    """SQL fragments only. The patterns themselves always travel as parameters."""
-    return (
-        f"(assets.stem LIKE {pattern} OR registry.image_path LIKE {pattern} "
-        f"OR assets.meta_camera_model LIKE {pattern} OR assets.meta_lens_model LIKE {pattern} "
-        f"OR assets.user_description LIKE {pattern} "
-        f"OR (assets.asset_type = 'audio' AND (json_extract(assets.metadata_json, '$.title') LIKE {pattern} "
-        f"OR json_extract(assets.metadata_json, '$.artist') LIKE {pattern})) "
-        f"OR anno.caption LIKE {pattern} OR anno.detected_text LIKE {pattern} OR {LOCAL_TEXT_SQL} LIKE {pattern} "
-        f"OR EXISTS (SELECT 1 FROM asset_tags st WHERE st.asset_id = assets.asset_id AND st.tag LIKE {pattern}) "
-        # Aliases are stored in lower case, including non-ASCII letters.
-        "OR EXISTS (SELECT 1 FROM asset_tags st JOIN tag_aliases al ON al.tag = st.tag "
-        f"WHERE st.asset_id = assets.asset_id AND al.alias LIKE {alias}))"
-    )
+@dataclass(frozen=True)
+class Found:
+    """What a search came to (find.py): the words still to be looked up, the
+    photos to put first, in that order, the conditions it read out of the
+    text, and the photos that are found for what they show, whatever words
+    they have; or that it is after nothing there is (`none`). Takes the place
+    of a search's text wherever a view is narrowed."""
+
+    words: str = ""
+    ids: tuple[str, ...] = ()
+    filters: tuple[dict, ...] = ()
+    alike: tuple[str, ...] = ()
+    none: bool = False
+
+    @classmethod
+    def read(cls, text: str) -> Found:
+        given = json.loads(text)
+        return cls(str(given.get("words") or ""), tuple(map(str, given.get("ids") or ())), tuple(given.get("filters") or ()),
+                   tuple(map(str, given.get("alike") or ())), bool(given.get("none")))
 
 
-def _search_clause(search: str | None, *, legacy: bool = False) -> tuple[str, list[object]]:
-    """All terms must match the same asset, possibly across fields or tags.
-    Old smart collections retain their single LIKE pattern, wildcards included."""
-    if not search:
+def _search_clause(search: str | Found | None) -> tuple[str, list[object]]:
+    """"AND …" fragment + params for what a view is narrowed by."""
+    if not isinstance(search, Found):
+        search = Found(search or "")
+    if search.none:
+        return "AND 0", []
+    has_words, params = words_condition(search.words)
+    ways = [has_words] if has_words else []
+    if search.alike:
+        ways.append("assets.asset_id IN (SELECT value FROM json_each(?))")
+        params = [*params, json.dumps(search.alike)]
+    clause = f"AND ({' OR '.join(ways)})" if ways else ""
+    for filters in search.filters:
+        facet_clause, facet_params = _facet_clauses(filters)
+        clause += f" {facet_clause}"
+        params = [*params, *facet_params]
+    return clause, params
+
+
+def _found_order(connection: sqlite3.Connection, search: str | Found | None, sort: str | None) -> tuple[str | None, str]:
+    """(the sort, what comes before it): "relevance" is the search's own order,
+    with the newest first after it. Any other sort is as it is."""
+    if sort != "relevance":
+        return sort, ""
+    if not isinstance(search, Found) or not search.ids:
+        return "captured-desc", ""
+    connection.create_function("found_rank", 1, {asset_id: rank for rank, asset_id in enumerate(search.ids)}.get)
+    return "captured-desc", f"COALESCE(found_rank(assets.asset_id), {len(search.ids)}), "
+
+
+def search_terms(search: str) -> list[str]:
+    """What there is to look up. Punctuation between words says nothing, as in
+    cats & dogs, unless it is quoted or all there is."""
+    found = [(match[1] or match[2], match[0]) for match in _SEARCH_TERM.finditer(search)]
+    terms = [quoted or term for quoted, term in found if quoted or file_names.ON_DISK.match(term) or not _is_punctuation(term)]
+    return terms or [term for _, term in found]
+
+
+def _is_punctuation(term: str) -> bool:
+    return all(kind[0] == "P" or kind == "Sm" for kind in map(unicodedata.category, term))
+
+
+def words_condition(search: str) -> tuple[str, list[object]]:
+    """The photos the search box finds: every term is a word (or the start of
+    one, for the last) in the text index, in any of its columns. A number is
+    also found inside a file name, and what is no word, 🌙 or "&", only there.
+    What is written with a slash is also a part of the file's path; a place on
+    disk is nothing else, and a whole file's name that file's (file_names.py).
+    "" where there is nothing to look up."""
+    terms = search_terms(search)
+    if not terms:
         return "", []
-    if legacy:
-        params: list[object] = [f"%{search}%"] * 11
-        params.append(f"%{search.lower()}%")
-        return "AND " + _matches_term("?", "?"), params
+    last = terms[-1] if search.endswith(terms[-1]) else ""  # it may not be typed to its end
+    plain: list[str] = []  # words of the index and nothing else, looked up together
+    clauses: list[str] = []
+    params: list[object] = []
+    for term in dict.fromkeys(terms):
+        query = search_index.term_query(term)
+        # A number, a path and a file's name are looked for in the files' names too.
+        if query and term != last and not any(char.isdigit() or char in "/\\." for char in term):
+            plain.append(query)
+            continue
+        clause, given = _term_clause(term, query, typing=term == last)
+        clauses.append(clause)
+        params += given
+    for start in range(0, len(plain), _WORDS_AT_ONCE):
+        clauses.append(_IN_INDEX)
+        params.append(" AND ".join(plain[start:start + _WORDS_AT_ONCE]))
+    # In pieces: SQLite takes no more than a thousand conditions one after another.
+    parts = [f"({' AND '.join(clauses[start:start + _WORDS_AT_ONCE])})" for start in range(0, len(clauses), _WORDS_AT_ONCE)]
+    return f"assets.asset_id IN (SELECT docs.asset_id FROM search_docs AS docs WHERE {' AND '.join(parts)})", params
 
-    patterns = {}
-    for match in _SEARCH_TERM.finditer(search):
-        term = match[1] or match[2] or match[0]
-        # SQLite LIKE folds ASCII. Alias keys additionally fold Unicode.
-        pattern = literal_like(term.translate(_ASCII_LOWER))
-        patterns[pattern] = pattern.lower()
-    if not patterns:
-        return "", []
-    # Simple ANDs avoid parsing JSON once per candidate for ordinary
-    # searches. Cap the expansion at 48 binds per layer (four nested
-    # collections plus a refinement can all contribute search conditions).
-    if len(patterns) <= 4:
-        like = "? ESCAPE '!'"
-        hit = _matches_term(like, like)
-        params = []
-        for pattern, alias in patterns.items():
-            params.extend([pattern] * 11)
-            params.append(alias)
-        return "AND " + " AND ".join([hit] * len(patterns)), params
 
-    # One JSON object (pattern → alias pattern) keeps statement size and the
-    # parameter count fixed even for pasted lists. NULL fields yield NULL for
-    # a miss, which must reject the row just as a false comparison does.
-    hit = _matches_term("term.key ESCAPE '!'", "term.value ESCAPE '!'")
-    # Materialize once, not on every candidate row in the correlated query.
-    clause = ("AND NOT EXISTS (WITH words AS MATERIALIZED (SELECT key, value FROM json_each(?)) "
-              f"SELECT 1 FROM words AS term WHERE {hit} IS NOT TRUE)")
-    return clause, [json.dumps(patterns, ensure_ascii=False)]
+_IN_INDEX = "docs.doc_id IN (SELECT rowid FROM search_index WHERE search_index MATCH ?)"
+
+
+def _term_clause(term: str, query: str | None, *, typing: bool) -> tuple[str, list[object]]:
+    on_disk = file_names.ON_DISK.match(term)
+    if file_names.stem_of(term) and (on_disk or term.startswith("/") or not file_names.is_path(term)):
+        photos, given = file_names.photos_named([term])
+        return f"docs.asset_id IN ({photos})", given
+    in_path, given = file_names.in_folder(term)
+    if on_disk:  # from its start on. Where there is none, anywhere
+        there, params = file_names.in_folder(term, starts=True)
+        return f"(docs.asset_id IN ({there}) OR (NOT EXISTS ({there}) AND docs.asset_id IN ({in_path})))", [*params, *params, *given]
+    if query is None:
+        in_stem, params = file_names.in_stem(term)
+        return f"docs.asset_id IN ({in_stem})", params
+    clause = _IN_INDEX
+    params = [query]
+    if typing:
+        # The start of a word only if it is none, or "cat" would be Cathedral.
+        unknown = "NOT EXISTS (SELECT 1 FROM search_index WHERE search_index MATCH ?)"
+        if starts := search_index.starts_query(term):
+            clause += f" OR ({unknown} AND {_IN_INDEX})"
+            params += [query, starts]
+        if stem_starts := search_index.stem_starts_query(term):
+            text = " || ' ' || ".join(search_index.COLUMNS)
+            clause += f" OR ({unknown} AND {_IN_INDEX[:-1]} AND {text} LIKE ?))"
+            params += [query, stem_starts, f"%{term}%"]
+    if any(char.isdigit() for char in term):
+        in_stem, named = file_names.in_stem(term)
+        clause, params = f"{clause} OR docs.asset_id IN ({in_stem})", [*params, *named]
+    if "/" in term or "\\" in term:
+        clause, params = f"{clause} OR docs.asset_id IN ({in_path})", [*params, *given]
+    return f"({clause})", params
 
 
 def _view_where(
-    status: str, search: str | None, filters: dict | None, base: dict | None,
+    status: str, search: str | Found | None, filters: dict | None, base: dict | None,
 ) -> tuple[str, list[object]]:
     """WHERE (without the keyword) + params for a non-folder view: the base
     set — a status, or a smart collection's rules, which carry their own
@@ -369,7 +435,7 @@ def list_image_assets(
     status: str,
     limit: int = 120,
     offset: int = 0,
-    search: str | None = None,
+    search: str | Found | None = None,
     sort: str | None = None,
     filters: dict | None = None,
     base: dict | None = None,
@@ -389,7 +455,8 @@ def list_image_assets(
     only_clause, only_params = _only_ids_clause(asset_ids)
     where += f" {only_clause}"
     params.extend(only_params)
-    order = _browse_order_clause(sort)
+    sort, first = _found_order(connection, search, sort)
+    order = first + _browse_order_clause(sort)
     if base and "visual_ids" in base:
         order = _REFERENCE_ORDER
         params.append(json.dumps(base["visual_ids"]))
@@ -402,7 +469,6 @@ def list_image_assets(
         order = "CASE assets.asset_id " + " ".join(f"WHEN ? THEN {rank}" for rank in range(len(ranked))) + " END"
         params.extend(ranked)
     params.extend([limit, offset])
-    anno_join = _VIEW_JOINS if _uses_anno(where) else ""
     if ids_only or gallery_index:
         columns = _INDEX_COLUMNS if gallery_index else "assets.asset_id"
         return connection.execute(
@@ -411,7 +477,6 @@ def list_image_assets(
             FROM image_lookup_registry AS registry
             JOIN assets
                 ON assets.asset_id = registry.image_asset_id
-{anno_join}
             WHERE {where}
             ORDER BY {order}
             LIMIT ? OFFSET ?
@@ -432,7 +497,6 @@ def list_image_assets(
                 FROM image_lookup_registry AS registry
                 JOIN assets
                     ON assets.asset_id = registry.image_asset_id
-{anno_join}
                 WHERE {where}
                 ORDER BY {order}
                 LIMIT ? OFFSET ?
@@ -455,7 +519,7 @@ def list_image_assets(
 def count_image_assets(
     connection: sqlite3.Connection,
     status: str,
-    search: str | None = None,
+    search: str | Found | None = None,
     filters: dict | None = None,
     base: dict | None = None,
 ) -> int:
@@ -463,14 +527,12 @@ def count_image_assets(
     the preview / version-stack joins — the sidebar asks this per smart
     collection."""
     where, params = _view_where(status, search, filters, base)
-    anno_join = _VIEW_JOINS if _uses_anno(where) else ""
     row = connection.execute(
         f"""
         SELECT COUNT(*)
         FROM image_lookup_registry AS registry
         JOIN assets
             ON assets.asset_id = registry.image_asset_id
-{anno_join}
         WHERE {where}
         """,
         params,
@@ -505,25 +567,26 @@ def count_summary_views(connection: sqlite3.Connection) -> dict[str, int]:
 
 
 def locate_image_asset(connection: sqlite3.Connection, asset_id: str, *,
-                       status: str = "all", search: str | None = None,
+                       status: str = "all", search: str | Found | None = None,
                        sort: str | None = None, filters: dict | None = None,
                        collection_id: str | None = None, base: dict | None = None,
                        include_descendants: bool = False) -> int | None:
     """Zero-based gallery position, without hydrating metadata or statting files."""
+    sort, first = _found_order(connection, search, sort)
     if collection_id:
         # A folder narrows by membership; search and facets narrow it further,
         # exactly as browse_collection does, in the same order.
         members_sql, members_params = members_join(scope_collection_ids(connection, collection_id, include_descendants))
-        joins = f"{members_sql} LEFT JOIN asset_ai_annotations AS anno ON anno.asset_id = assets.asset_id"
+        joins = members_sql
         search_clause, search_params = _search_clause(search)
         facet_clause, facet_params = _facet_clauses(filters)
         where = f"assets.asset_type IN ('image', 'video', 'raw', 'audio') {search_clause} {facet_clause}"
         params: list[object] = [*members_params, *search_params, *facet_params]
-        order = _collection_order_clause(sort)
+        order = first + _collection_order_clause(sort)
     else:
-        joins = "LEFT JOIN asset_ai_annotations AS anno ON anno.asset_id = assets.asset_id"
+        joins = ""
         where, params = _view_where(status, search, filters, base)
-        order = _browse_order_clause(sort)
+        order = first + _browse_order_clause(sort)
         if base and "visual_ids" in base:
             order = _REFERENCE_ORDER
             params.insert(0, json.dumps(base["visual_ids"]))  # window precedes WHERE
@@ -541,13 +604,13 @@ def locate_image_asset(connection: sqlite3.Connection, asset_id: str, *,
 
 # ── find by list ────────────────────────────────────────────────────────────
 # A client picks from the JPEGs they were sent and answers with numbers:
-# "1723, 1746, 1754" for B0001723.3FR and its neighbours. Each keyword is
-# looked up on its own, so the dialog can say which one found nothing (a typo)
-# and which found several.
+# "1723, 1746, 1754" for B0001723.3FR and its neighbours. Each is looked up on
+# its own, so that the answer can say which one found nothing (a typo) and
+# which found several.
 #
-# How many photos one keyword may name. Past this it is not a pick but a
-# stray number ("12" out of "12 photos in total"): the count still comes back,
-# with the first matches, and the dialog leaves that keyword out.
+# How many photos one name may be of. Past this it is not a pick but a stray
+# number ("12" out of "12 photos in total"): the count still comes back, with
+# the first matches, and the list leaves that name out.
 FIND_MATCH_LIMIT = 50
 FIND_KEYWORD_LIMIT = 500
 
@@ -562,26 +625,9 @@ def find_by_keywords(
     base: dict | None = None,
     filters: dict | None = None,
 ) -> dict:
-    """Per keyword, the photos whose file name contains it, inside one place:
-    a status view, a smart collection (`base`) or a folder, narrowed by the
-    filter bar's other conditions (`filters`) when given. A keyword matches the
-    photo's own file name or its RAW's, case-insensitively, as the search box
-    matches a name; nothing else (a caption or a folder on disk holding the
-    same digits is not what the client meant)."""
-    needles: list[tuple[str, str]] = []
-    seen: set[str] = set()
-    for keyword in keywords:
-        text = str(keyword or "").strip()
-        folded = text.casefold()
-        if not folded or folded in seen:
-            continue
-        seen.add(folded)
-        needles.append((text, folded))
-    needles = needles[:FIND_KEYWORD_LIMIT]
-    found: list[dict] = [{"keyword": text, "count": 0, "matches": []} for text, _ in needles]
-    if not needles:
-        return {"limit": FIND_MATCH_LIMIT, "keywords": found}
-
+    """Per keyword, the photos it is the name of (file_names.py), inside one
+    place: a status view, a smart collection (`base`) or a folder, narrowed by
+    the filter bar's other conditions (`filters`) when given."""
     if collection_id:
         members_sql, params = members_join(scope_collection_ids(connection, collection_id, include_descendants))
         facet_clause, facet_params = _facet_clauses(filters)
@@ -590,43 +636,38 @@ def find_by_keywords(
             FROM assets
             {members_sql}
             JOIN image_lookup_registry AS registry ON registry.image_asset_id = assets.asset_id
-            LEFT JOIN assets AS raw_assets ON raw_assets.asset_id = registry.raw_asset_id
-            LEFT JOIN asset_ai_annotations AS anno ON anno.asset_id = assets.asset_id
             WHERE assets.asset_type IN ('image', 'video', 'raw', 'audio') {facet_clause}"""
     else:
         where, params = _view_where(status, None, filters, base)
         source = f"""
             FROM image_lookup_registry AS registry
             JOIN assets ON assets.asset_id = registry.image_asset_id
-            LEFT JOIN assets AS raw_assets ON raw_assets.asset_id = registry.raw_asset_id
-            LEFT JOIN asset_ai_annotations AS anno ON anno.asset_id = assets.asset_id
             WHERE {where}"""
-    rows = connection.execute(
-        f"""
-        SELECT assets.asset_id, assets.stem, registry.image_path, raw_assets.stem AS raw_stem
-        {source}
-        ORDER BY assets.stem, assets.asset_id
-        """,
-        params,
-    ).fetchall()
+    return match_names(connection, source, params, keywords)
 
-    # One pass over the place's names. Most hold none of the keywords, and the
-    # alternation says so without asking each keyword in turn.
-    any_keyword = re.compile("|".join(re.escape(folded) for _, folded in needles))
-    for row in rows:
-        names = f"{row['stem'] or ''}\n{row['raw_stem'] or ''}".casefold()
-        if not any_keyword.search(names):
-            continue
-        for entry, (_, folded) in zip(found, needles, strict=True):
-            if folded not in names:
-                continue
-            entry["count"] += 1
-            if len(entry["matches"]) < FIND_MATCH_LIMIT:
-                entry["matches"].append({
-                    "asset_id": row["asset_id"],
-                    "file_name": os.path.basename(row["image_path"] or "") or row["stem"],
-                })
-    return {"limit": FIND_MATCH_LIMIT, "keywords": found}
+
+def match_names(connection: sqlite3.Connection, source: str, params: Sequence[object], keywords: Iterable[str]) -> dict:
+    """What find_by_keywords says of the photos of `source` (a FROM … WHERE)."""
+    once: dict[tuple, str] = {}
+    for keyword in keywords:
+        if text := str(keyword or "").strip():
+            once.setdefault(file_names.meaning(text), text)
+    names = list(once.values())[:FIND_KEYWORD_LIMIT]
+    named, given = file_names.photos_named(names)
+    rows = connection.execute(f"""
+        SELECT assets.asset_id, assets.stem, assets.canonical_path AS path, registry.image_path,
+               raw_file.stem AS raw_stem, raw_file.canonical_path AS raw_path,
+               pair_file.stem AS pair_stem, pair_file.canonical_path AS pair_path
+        FROM (SELECT assets.asset_id, registry.image_path, registry.raw_asset_id {source} AND assets.asset_id IN ({named})) AS registry
+        JOIN assets ON assets.asset_id = registry.asset_id
+        LEFT JOIN assets AS raw_file ON raw_file.asset_id = registry.raw_asset_id
+        LEFT JOIN assets AS pair_file ON pair_file.asset_id = {MERGED_RAW_ID_SQL}
+        ORDER BY assets.stem, assets.asset_id""", [*params, *given])
+    found = file_names.by_name(connection, names, (
+        ({"asset_id": row["asset_id"], "file_name": os.path.basename(row["image_path"] or "") or row["stem"]},
+         [(row[f"{of}stem"], row[f"{of}path"]) for of in ("", "raw_", "pair_") if row[f"{of}stem"]]) for row in rows))
+    return {"limit": FIND_MATCH_LIMIT, "keywords": [
+        {"keyword": name, "count": len(photos), "matches": photos[:FIND_MATCH_LIMIT]} for name, photos in zip(names, found, strict=True)]}
 
 
 # ── facet options (the filter bar's dropdowns and sliders) ──────────────────
@@ -640,8 +681,7 @@ _EXTENSION_SQL = "LOWER(TRIM(assets.extension, '.'))"
 
 _FACET_FROM = (
     "FROM image_lookup_registry AS registry "
-    "JOIN assets ON assets.asset_id = registry.image_asset_id "
-    "LEFT JOIN asset_ai_annotations AS anno ON anno.asset_id = assets.asset_id"
+    "JOIN assets ON assets.asset_id = registry.image_asset_id"
 )
 
 
@@ -650,7 +690,7 @@ def _facet_scope(
     *,
     collection_id: str | None,
     status: str,
-    search: str | None,
+    search: str | Found | None,
     filters: dict | None,
     base: dict | None = None,
     collection_ids: list[str] | None = None,
@@ -676,7 +716,7 @@ def get_facet_values(
     collection_id: str | None = None,
     *,
     status: str = "all",
-    search: str | None = None,
+    search: str | Found | None = None,
     filters: dict | None = None,
     base: dict | None = None,
     include_descendants: bool = False,
@@ -713,14 +753,12 @@ def get_facet_values(
     group_asset_counts: dict[str, int] = {}
     if has_tags:
         tag_where, tag_params = scope_for("tag")
-        tag_anno = _VIEW_JOINS if _uses_anno(tag_where) else ""
         tag_rows = connection.execute(
             f"""
             SELECT t.tag AS v, COUNT(*) AS c, tg.group_id AS group_id, COALESCE(tg.pinned, 0) AS pinned
             FROM asset_tags AS t
             JOIN image_lookup_registry AS registry ON registry.image_asset_id = t.asset_id
             JOIN assets ON assets.asset_id = registry.image_asset_id
-            {tag_anno}
             LEFT JOIN tags AS tg ON tg.tag = t.tag
             WHERE {tag_where}
             GROUP BY t.tag
@@ -734,7 +772,6 @@ def get_facet_values(
             if len(bucket) < TAGS_PER_GROUP or row["v"] in picked_tags or row["pinned"]:
                 bucket.append({"value": row["v"], "count": row["c"], "group_id": row["group_id"], "pinned": bool(row["pinned"])})
         group_where, group_params = scope_for("tag_group")
-        group_anno = _VIEW_JOINS if _uses_anno(group_where) else ""
         group_asset_counts = {
             row["group_id"]: row["c"]
             for row in connection.execute(
@@ -744,7 +781,6 @@ def get_facet_values(
                 JOIN tags AS tg ON tg.tag = t.tag
                 JOIN image_lookup_registry AS registry ON registry.image_asset_id = t.asset_id
                 JOIN assets ON assets.asset_id = registry.image_asset_id
-                {group_anno}
                 WHERE {group_where} AND tg.group_id IS NOT NULL
                 GROUP BY tg.group_id
                 """,
@@ -816,8 +852,6 @@ def get_facet_values(
             "FROM image_lookup_registry AS registry "
             "JOIN assets ON assets.asset_id = registry.image_asset_id"
         )
-        if _uses_anno(where):
-            from_sql += " LEFT JOIN asset_ai_annotations AS anno ON anno.asset_id = assets.asset_id"
         need_loc = has_locations and bool(facet_set & {"location_source", "country", "city"})
         if need_loc:
             from_sql += f" LEFT JOIN asset_locations AS loc ON loc.asset_id = {_LOCATION_OWNER}"
@@ -1002,7 +1036,7 @@ def search_facet_values(
     collection_id: str | None = None,
     *,
     status: str = "all",
-    search: str | None = None,
+    search: str | Found | None = None,
     filters: dict | None = None,
     base: dict | None = None,
     group: str | None = None,
@@ -1035,7 +1069,6 @@ def search_facet_values(
             FROM asset_tags AS t
             JOIN image_lookup_registry AS registry ON registry.image_asset_id = t.asset_id
             JOIN assets ON assets.asset_id = registry.image_asset_id
-            LEFT JOIN asset_ai_annotations AS anno ON anno.asset_id = assets.asset_id
             LEFT JOIN tags AS tg ON tg.tag = t.tag
             WHERE {where} {group_clause}
               AND (t.tag LIKE ? ESCAPE '!' OR EXISTS (SELECT 1 FROM tag_aliases al WHERE al.tag = t.tag AND al.alias LIKE ? ESCAPE '!'))
@@ -1185,7 +1218,7 @@ def browse_collection(
     collection_id: str,
     limit: int = 120,
     offset: int = 0,
-    search: str | None = None,
+    search: str | Found | None = None,
     filters: dict | None = None,
     sort: str | None = None,
     include_descendants: bool = False,
@@ -1204,8 +1237,8 @@ def browse_collection(
     facet_clause, facet_params = _facet_clauses(filters)
     only_clause, only_params = _only_ids_clause(asset_ids)
     where = f"assets.asset_type IN ('image', 'video', 'raw', 'audio') {search_clause} {facet_clause} {only_clause}"
-    anno_join = _VIEW_JOINS if _uses_anno(where) else ""
-    order = _collection_order_clause(sort)
+    sort, first = _found_order(connection, search, sort)
+    order = first + _collection_order_clause(sort)
     params = [*members_params, *search_params, *facet_params, *only_params, limit, offset]
     if ids_only or gallery_index:
         columns = _INDEX_COLUMNS + ", ci.added_at" if gallery_index else "assets.asset_id"
@@ -1216,7 +1249,6 @@ def browse_collection(
             {members_sql}
             JOIN image_lookup_registry AS registry
                 ON registry.image_asset_id = assets.asset_id
-{anno_join}
             WHERE {where}
             ORDER BY {order}
             LIMIT ? OFFSET ?
@@ -1235,7 +1267,6 @@ def browse_collection(
                 {members_sql}
                 JOIN image_lookup_registry AS registry
                     ON registry.image_asset_id = assets.asset_id
-{anno_join}
                 WHERE {where}
                 ORDER BY {order}
                 LIMIT ? OFFSET ?
