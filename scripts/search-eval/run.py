@@ -4,11 +4,13 @@ computer; see README.md."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -20,14 +22,12 @@ sys.path.insert(0, str(HERE))
 
 from evaluate import evaluate, load_run, pack, save_run, table  # noqa: E402
 from library import Library  # noqa: E402
-from questions import VISUAL_KEYS, Maker, hand_questions, visual_questions  # noqa: E402
+from questions import BOX_KEYS, VISUAL_KEYS, Maker, hand_questions, others, visual_questions  # noqa: E402
 from serve import Labels, make_server, serve  # noqa: E402
 from snapshot import SnapshotError, clone, snapshot  # noqa: E402
 
 SOURCE = Path("services/sidecar/src")
 MODEL = Path("~/Library/Application Support/afterframe/models/siglip2-base-patch16-224")
-# What decides the pictures' answers.
-PICTURE_CODE = ("find.py", "picture_model.py", "search_query.py", "data/scene_words.json", "data/picture_common.f16")
 WORKERS = 4  # processes at once, for both versions together
 BATCH = 180  # queries a process is started for
 PICTURE_WORKERS = 3  # each runs the model on four threads
@@ -92,14 +92,10 @@ def find_python(given: str | None) -> tuple[str, bool]:
 
 def source_digest(checkout: Path) -> str:
     digest = hashlib.sha1()
-    for path in sorted((checkout / SOURCE).rglob("*.py")):
-        digest.update(path.read_bytes())
+    for path in sorted((checkout / SOURCE).rglob("*")):  # the data too: words and names decide answers
+        if path.is_file() and path.suffix != ".pyc":
+            digest.update(f"{path.relative_to(checkout)}\0".encode() + path.read_bytes())
     return digest.hexdigest()
-
-
-def picture_code(checkout: Path) -> bytes:
-    files = (checkout / SOURCE / "media_workspace" / name for name in PICTURE_CODE)
-    return b"\0".join(path.read_bytes() if path.exists() else b"" for path in files)
 
 
 def describe(checkout: Path, name: str) -> dict:
@@ -115,13 +111,14 @@ class Version:
     def __init__(self, checkout: Path, python: str, work: Path, number: int, model: Path) -> None:
         self.checkout, self.python, self.work, self.number, self.model = checkout, python, work, number, model
         self.database = work / f"version{number}.afcatalog" / "catalog.sqlite3"
+        self.half = work / f"version{number}-half.afcatalog" / "catalog.sqlite3"
 
-    def ask(self, action: str, queries: list[str] = (), part: int = 0):  # type: ignore[assignment]
+    def ask(self, action: str, queries: list[str] = (), part: int = 0, database: Path | None = None):  # type: ignore[assignment]
         if action != "prepare" and not queries:
             return []
-        name = f"version{self.number}-{action}{part}"
+        name = f"version{self.number}-{action}{part}{'-half' if database else ''}"
         job, answer = self.work / f"{name}.json", self.work / f"{name}-answer.json"
-        job.write_text(json.dumps({"database": str(self.database), "photos": str(self.work / "photos.json"), "queries": list(queries),
+        job.write_text(json.dumps({"database": str(database or self.database), "photos": str(self.work / "photos.json"), "queries": list(queries),
                                    "answer": str(answer)}))
         # Their directories are left as they were: no __pycache__.
         environment = {**os.environ, "PYTHONPATH": str(self.checkout / SOURCE), "PYTHONDONTWRITEBYTECODE": "1", "AFTERFRAME_SEMANTIC_DIR": str(self.model)}
@@ -151,17 +148,37 @@ def search_all(versions: list[Version], queries: list[str]) -> list[dict]:
     return found
 
 
-def look_for(version: Version, queries: list[str]) -> dict:
-    """What the picture search answers, by query."""
+def forget(database: Path, library: Library) -> None:
+    """Takes the notes off every other photo, as if nobody had made any yet."""
+    with contextlib.closing(sqlite3.connect(database)) as db, db:
+        db.execute("CREATE TEMP TABLE forgotten (asset_id TEXT PRIMARY KEY)")
+        db.executemany("INSERT INTO forgotten VALUES (?)", (
+            (asset_id,) for asset_id in (library.photos[number].asset_id for number in library.annotated)
+            if hashlib.sha1(asset_id.encode()).digest()[0] % 2))
+        for what in ("asset_ai_annotations WHERE", "asset_tags WHERE", "asset_locations WHERE source = 'ai' AND"):
+            db.execute(f"DELETE FROM {what} asset_id IN (SELECT asset_id FROM forgotten)")
+
+
+def split_up(version: Version, action: str, queries: list[str], database: Path | None = None) -> list:
+    """Asks with the model, in as many processes as the computer can take."""
     parts = [queries[at::PICTURE_WORKERS] for at in range(PICTURE_WORKERS)]
     with ThreadPoolExecutor(PICTURE_WORKERS) as pool:
-        answers = pool.map(lambda part: version.ask("visual", *part), [(part, number) for number, part in enumerate(parts) if part])
-        return {query: found for part, answer in zip(parts, answers, strict=False) for query, found in zip(part, answer["found"], strict=True)}
+        return list(zip(parts, pool.map(lambda part: version.ask(action, part[1], part[0], database), enumerate(parts)), strict=True))
+
+
+def look_for(version: Version, queries: list[str]) -> dict:
+    """What the picture search answers, by query."""
+    return {query: found for part, answer in split_up(version, "visual", queries) if part for query, found in zip(part, answer["found"], strict=True)}
+
+
+def look_up(version: Version, queries: list[str], database: Path | None = None) -> dict:
+    """What the search box answers, by query."""
+    return {query: found for part, answer in split_up(version, "whole", queries, database) for query, found in zip(part, answer, strict=True)}
 
 
 def timed_sample(questions: list) -> list[tuple[str, str]]:
     found = []
-    for category in dict.fromkeys(question.category for question in questions if question.category not in VISUAL_KEYS):
+    for category in dict.fromkeys(question.category for question in questions if question.category not in VISUAL_KEYS | BOX_KEYS):
         found += [(category, question.text) for question in questions if question.category == category][:TIMED]
     return found
 
@@ -169,7 +186,7 @@ def timed_sample(questions: list) -> list[tuple[str, str]]:
 def work_directory(data: Path) -> Path:
     """Copies of the catalog live here, for as long as a run takes."""
     work = data / "work"
-    owner = work / "pid"
+    owner, made_here = work / "pid", work / ".search-eval"
     if owner.exists():
         try:
             os.kill(int(owner.read_text()), 0)
@@ -178,8 +195,11 @@ def work_directory(data: Path) -> Path:
         else:
             raise Problem(f"另一次评测还在跑（进程 {owner.read_text()}）。等它结束，或先停掉它。")
     if work.exists():
+        if not made_here.exists():
+            raise Problem(f"{work} 不是评测建的，评测要在这里放图库副本。请把它移走，或用 --data 换一个目录。")
         shutil.rmtree(work)
     work.mkdir(mode=0o700)
+    made_here.touch()
     owner.write_text(str(os.getpid()))
     return work
 
@@ -191,6 +211,8 @@ def run(options: argparse.Namespace, data: Path) -> dict:
     for checkout in options.checkouts:
         if not (checkout / SOURCE / "media_workspace").is_dir():
             raise Problem(f"这里没有 sidecar 代码：{checkout / SOURCE}")
+        if not (checkout / SOURCE / "media_workspace" / "find.py").is_file():
+            raise Problem(f"{checkout} 的代码比统一搜索（find.py）早，这个评测问不了它。")
     need = 5 * database.stat().st_size + 300_000_000
     if (free := shutil.disk_usage(data).free) < need:
         raise Problem(f"磁盘只剩 {free / 1e9:.1f} GB，评测需要约 {need / 1e9:.1f} GB 临时空间。")
@@ -227,37 +249,55 @@ def run(options: argparse.Namespace, data: Path) -> dict:
         with ThreadPoolExecutor(4) as pool:
             opened = [pool.submit(version.ask, "prepare") for version in versions]
             library = Library(source)
-            questions = Maker(library).questions()
-            by_hand = hand_questions(written(data / "queries.json"))
-            questions += [question for question in by_hand if question.category == "hand"]
-            if pictures:
-                questions += visual_questions(library, written(data / "sentences.json")) + [question for question in by_hand if question.category != "hand"]
+            translated, by_hand = written(data / "sentences.json"), hand_questions(written(data / "queries.json"))
+
+            def made() -> list:
+                return Maker(library).questions() + (visual_questions(library, translated) if pictures else [])
+
+            questions = others(made, options.others) if options.others else made()
+            questions += [question for question in by_hand if pictures or question.category == "hand"]
             (work / "photos.json").write_text(json.dumps([photo.asset_id for photo in library.photos]))
             prepared = [future.result() for future in opened]
         for name, state in zip(names, prepared, strict=True):
             if state.get("left"):
-                remarks.append(f"{name}的文字索引还有 {state['left']} 张没有建好，这些照片按旧办法查。")
+                remarks.append(f"{name}的文字索引还有 {state['left']} 张没有建好，搜不到这些照片。")
 
-        text = list(dict.fromkeys(question.text for question in questions if question.category not in VISUAL_KEYS))
+        for name, state in zip(names, prepared, strict=True):
+            if pictures and state["pictured"] < 0.95 * state["picturable"]:
+                remarks.append(f"{name}只有 {state['pictured']} / {state['picturable']} 张照片建好了画面索引，画面和搜索框的分会偏低。")
+        if pictures and not all(state["pictured"] for state in prepared):
+            # Without a vector nothing is ever found, which is no right answer.
+            pictures = False
+            questions = [question for question in questions if question.category not in VISUAL_KEYS | BOX_KEYS]
+            remarks.append("没有算画面和搜索框的分：图库里没有画面索引。先在 App 里建好。")
+
+        text = list(dict.fromkeys(question.text for question in questions if question.category not in VISUAL_KEYS | BOX_KEYS | {"hand"}))
         visual = list(dict.fromkeys(question.text for question in questions if question.category in VISUAL_KEYS))
         say(f"文字搜索：{len(questions)} 道题，{len(text)} 个不同的词")
         for version, found in zip(described, search_all(versions, text), strict=True):
             version["text"] = found
 
-        # The user's own queries as the box answers them, pictures and all.
-        if pictures and (own := [question.text for question in questions if question.category == "hand"]):
-            for version, about in zip(versions, described, strict=True):
-                about["text"].update(zip(own, version.ask("whole", own), strict=True))
-
         # The same code on the same catalog finds the same photos.
-        same = len(versions) == 2 and len({picture_code(version.checkout) for version in versions}) == 1
+        same = len(set(digests)) < len(digests)
         for number, version in enumerate(versions):
             if number and same:
                 described[number]["visual"] = described[0]["visual"]
                 continue
             if visual:
                 say(f"按画面找：{len(visual)} 个描述（{'两版代码相同，只跑一次' if same else names[number]}）")
-            described[number]["visual"] = look_for(version, visual)
+            described[number]["visual"] = look_for(version, visual) if visual else {}
+
+        own = [question.text for question in questions if question.category == "hand"]
+        box = [question.text for question in questions if question.category in BOX_KEYS]
+        for version, about, name in zip(versions, described, names, strict=True):
+            say(f"完整搜索框：{len(own) + len(box)} 个查询（{name}）")
+            about["hand"] = look_up(version, own)
+            about["box"] = {}
+            if box:
+                clone(source, version.half)
+                forget(version.half, library)
+                version.ask("prepare", database=version.half)
+                about["box"] = look_up(version, box, version.half)
 
         say("计时（一次只跑一个）")
         timed = timed_sample(questions)
@@ -273,7 +313,7 @@ def run(options: argparse.Namespace, data: Path) -> dict:
             if source_digest(version.checkout) != digest:
                 remarks.append(f"评测期间{name}的代码被改过，这次的结果可能混了两份代码。")
         for about, name in zip(described, names, strict=True):
-            errors = [answer["error"] for kind in ("text", "visual") for answer in about[kind].values() if isinstance(answer, dict) and "error" in answer]
+            errors = [answer["error"] for kind in ("text", "hand", "visual", "box") for answer in about[kind].values() if isinstance(answer, dict) and "error" in answer]
             if errors:
                 remarks.append(f"{name}有 {len(errors)} 个查询报错，按没找到算。第一个：{errors[0]}")
         result = {
@@ -326,6 +366,7 @@ def main() -> int:
     parser.add_argument("--python", help="带 sidecar 依赖的 Python（会记住；不写就自动找）")
     parser.add_argument("--model", help="画面模型的文件夹（会记住；不写就用 App 装的那个）")
     parser.add_argument("--data", help="题目、标注和结果放在哪里（默认主工作树的 data/search-eval）")
+    parser.add_argument("--others", type=int, nargs="?", const=1, metavar="第几批", help="换一批题：平时调规则用不到的，看分数是不是只对常用的那批题好。每一批都和前面的不重复")
     parser.add_argument("--report", action="store_true", help="不重新搜，打开上一次的报告")
     parser.add_argument("--no-serve", action="store_true", help="只算分，不打开报告")
     parser.add_argument("--no-browser", action="store_true", help="不自动打开浏览器")
@@ -335,6 +376,8 @@ def main() -> int:
     if len(arguments.checkouts) > 2:
         parser.error("最多两个检出目录：旧版、新版")
     try:
+        if sys.platform == "win32":  # where asking for a process (work_directory) is a Ctrl+C
+            raise Problem("评测只能在 macOS 和 Linux 上跑。")
         data = data_directory(arguments.data)
         labels = Labels(data / "labels.json")
         if arguments.report:

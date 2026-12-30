@@ -465,6 +465,7 @@ class VersionedUpgradeTest(unittest.TestCase):
             ("terms", {"version": 2, "status": "all", "search": "a b", "search_mode": "terms", "filters": {}, "base": {"version": 1, "search": "c"}}),
             ("under", {"version": 1, "status": "all", "filters": {"tag": "x"}, "base": {"version": 2, "search": "c", "search_mode": "terms"}}),
             ("plain", {"version": 1, "status": "all", "search": "a_b", "filters": {}}),
+            ("phrase", {"version": 1, "status": "all", "search": "red  fox", "filters": {}, "base": {"version": 1, "search": "a c"}}),
         ):
             connection.execute("INSERT INTO collections (collection_id, name, kind, rules_json) VALUES (?, ?, 'smart', ?)", (name, name, json.dumps(rules)))
 
@@ -481,6 +482,8 @@ class VersionedUpgradeTest(unittest.TestCase):
         self.assertEqual((kept["terms"]["search"], kept["terms"]["base"]["search"]), ("a b", "c"))
         self.assertEqual((kept["under"]["filters"], kept["under"]["base"]["search"]), ({"tag": "x"}, "c"))
         self.assertEqual(kept["plain"]["search"], "a_b")
+        # Before search_mode the words of a search had to stand side by side.
+        self.assertEqual((kept["phrase"]["search"], kept["phrase"]["base"]["search"]), ('"red fox"', '"a c"'))
 
     def _prepare_v15_faces_and_groups(self, connection: sqlite3.Connection) -> None:
         # Pets (v16) added a subject to face rows and groups. All existing

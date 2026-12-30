@@ -164,6 +164,17 @@ async function sweep(parent, manifest, current) {
   }
 }
 
+// What is left of the model before this one, which nothing reads any more:
+// 200 MB the settings no longer show.
+const OLD = /^(?:chinese-clip-b16-u8|\.clip-(?:[A-Za-z0-9]{6}|retired-[0-9a-f-]{36}))$/;
+const OLD_FILES = { files: [["model_uint8.onnx"], ["tokenizer.json"]] };
+async function removeOld(userData) {
+  const parent = path.dirname(directory(userData));
+  for (const name of await fs.promises.readdir(parent).catch(() => [])) {
+    if (OLD.test(name)) await clean(path.join(parent, name), OLD_FILES).catch(() => {});
+  }
+}
+
 async function remove(target, manifest) {
   // Detach atomically before yielding. Existing users are checked by
   // the caller immediately before this rename. Keep non-directory
@@ -173,4 +184,4 @@ async function remove(target, manifest) {
   await clean(retired, manifest);
 }
 
-module.exports = { begun, directory, discard, install, remove, source };
+module.exports = { begun, directory, discard, install, remove, removeOld, source };

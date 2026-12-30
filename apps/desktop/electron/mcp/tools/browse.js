@@ -52,7 +52,7 @@ module.exports = (ctx) => {
       inputSchema: {
         type: "object",
         properties: {
-          semantic: { type: "string", maxLength: 512, description: "What a person would type in the app's search box, in Chinese or English: 'sunset over the sea last summer', '东京 雨夜 四星以上'. Dates, stars, RAW, orientation, people, cameras and lenses in it become conditions; the rest is looked up as words and compared with what the photos show (the optional local picture model; `pictures` in the answer says whether it took part). Up to 400 photos, best first, within your filters and keyword query. Approximate. Ignores sort. Cannot combine with similar_to." },
+          semantic: { type: "string", maxLength: 512, description: "What a person would type in the app's search box, in Chinese or English: 'sunset over the sea last summer', '东京 雨夜 四星以上'. Dates, stars, RAW, orientation, people, cameras and lenses in it become conditions; the rest is looked up as words and compared with what the photos show (the optional local picture model; `pictures` in the answer says whether it took part). Best first, within your filters and keyword query. Approximate. Ignores sort. Cannot combine with similar_to." },
           similar_to: { type: "string", description: "An asset id: that photo first, then the ones that look like it, nearest first (the look-alike index; see find_similar). Sort is ignored." },
           query: { type: "string", description: "Whole words, all of which have to match, each in any field; the last may be the start of a word. Double-quote a phrase. A number also matches inside a filename." },
           status: { type: "string", enum: ["all", "matched", "unmatched", "rated", "recent", "missing"], description: "Asset subset; 'recent' = imported in the last 7 days; 'missing' = originals moved or deleted on disk (checks the whole library first). Default all" },
@@ -162,8 +162,10 @@ module.exports = (ctx) => {
         let read;
         let search = args.query ? String(args.query) : undefined;
         if (args.semantic !== undefined) {
+          // Among the photos the query finds, or the best ones may all be others.
+          const place = { status: args.status || "all", filters };
           const { ids, words, conditions, filters: understood, pictures } = await commands.find({
-            text: args.semantic, place: { status: args.status || "all", filters },
+            text: args.semantic, place: search ? { base: { ...place, search } } : place,
           });
           checkCatalog();
           // Nothing but conditions ("four stars, last year"): what meets them.

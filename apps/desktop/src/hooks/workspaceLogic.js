@@ -37,7 +37,8 @@ export const browseScopeKey = ({ status, collectionId, includeDescendants, searc
 // `found`: what the text in `query` came to (find.py): the conditions read out
 // of it, the words left to look up, and the photos it put first. It belongs to
 // one question (questionOf); until the scope's own is answered, the grid waits
-// for it. `ignore`: the kinds of condition the user took off the text.
+// for it. `ignore`: the conditions the user took off the text, by kind, a
+// person as "person:Mimi".
 // `searchSort`: another order for a search's photos than the best first.
 // `asked`: text in the search box that this scope is already the answer to, by
 // other means than `query`: a list of file names (`list`, held in
@@ -96,7 +97,7 @@ export const folderBase = (path, includeDescendants = true) => ({
   status: "all", search: "", filters: { in_folder: path, in_folder_descendants: includeDescendants !== false },
 });
 
-// `search` is text, or what a search of it came to: { words, ids, filters }.
+// `search` is text, or what a search of it came to: { words, ids, filters, alike }.
 export function searchScopeOf(scope, query = scope.query) {
   const text = query.trim() || undefined;
   const search = scope.found?.text === text && isAsked(scope) ? foundSearch(scope.found) : text;
@@ -126,14 +127,17 @@ export const questionKey = (scope) => (isAsked(scope) ? JSON.stringify(questionO
 // here, or it failed) the text is looked up as words.
 export const foundFor = (scope, answer) => ({
   text: scope.query.trim(), key: questionKey(scope),
-  words: scope.query.trim(), filters: [], conditions: [], ids: [], weaker: [], pictures: "unused",
+  words: scope.query.trim(), filters: [], conditions: [], ids: [], alike: [], weaker: [], pictures: "unused",
   ...answer, showWeaker: false,
 });
 
-// What narrows the view for it: words alone are a text like any other.
-function foundSearch({ words, filters, ids, weaker, showWeaker }) {
-  const ranked = showWeaker ? [...ids, ...weaker] : ids;
-  return filters.length || ranked.length ? { words, filters, ids: ranked } : words;
+// What narrows the view for it: words alone are a text like any other. `alike`
+// are found for what they show; the rest of `ids`, which is an order, only for
+// as long as they have the words.
+function foundSearch({ words, filters, ids, alike, weaker, showWeaker }) {
+  const more = showWeaker ? weaker : [];
+  const ranked = [...ids, ...more];
+  return filters.length || ranked.length ? { words, filters, ids: ranked, alike: [...alike, ...more] } : words;
 }
 
 // The order the grid is in: a search puts the best first, unless told otherwise.

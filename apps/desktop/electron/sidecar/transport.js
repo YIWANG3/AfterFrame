@@ -26,7 +26,7 @@ function devPython(platform, env = process.env) {
   return env.AFTERFRAME_PYTHON || (platform === "win32" ? "python" : "python3");
 }
 
-function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, resourcesPath, getCatalogPath, spawnProcess = spawn, platform = process.platform, setPriority = os.setPriority, laneConfig = LANES }) {
+function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, resourcesPath, getCatalogPath, onIndexed = () => {}, spawnProcess = spawn, platform = process.platform, setPriority = os.setPriority, laneConfig = LANES }) {
   const processes = new Set();
   const pausedCatalogs = new Set();
   const catalogGenerations = new Map();
@@ -169,6 +169,10 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
       try { msg = JSON.parse(line); } catch { return; }
       if (msg.ready) {
         console.log(`[sidecar:resident] ${state.name} lane ready for`, state.catalogPath);
+        return;
+      }
+      if (msg.indexed) {
+        if (current()) onIndexed(state.catalogPath);
         return;
       }
       const entry = state.running;

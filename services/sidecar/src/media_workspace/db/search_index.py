@@ -27,7 +27,7 @@ from functools import lru_cache
 from pathlib import Path
 
 # Raise it when documents or tokenizing change: every row is then rebuilt.
-INDEX_VERSION = 1
+INDEX_VERSION = 2
 _VERSION_KEY = "search_index_version"
 COLUMNS = ("who", "tag", "place", "album", "seen", "caption", "file", "gear", "taken")
 
@@ -53,6 +53,12 @@ def _own(table: str, *events: str) -> list[tuple[str, str, str, str]]:
              f"SELECT {'old' if event == 'DELETE' else 'new'}.asset_id AS asset_id") for event in events]
 
 
+def _located(asset_ids: str) -> str:
+    """The photos that are where a location says: its own, and its RAW's JPEG."""
+    return (f"SELECT asset_id FROM assets WHERE asset_id IN ({asset_ids}) "
+            f"UNION SELECT image_asset_id FROM image_lookup_registry WHERE raw_asset_id IN ({asset_ids})")
+
+
 _OF_FACE = "SELECT asset_id FROM asset_faces WHERE face_id"
 _OF_TAG = "SELECT asset_id FROM asset_tags WHERE tag"
 # (name, event, table, the photos it touches). A cascade deletes the rows below
@@ -63,7 +69,12 @@ _TRIGGERS = (
     *_own("asset_tags", "INSERT", "UPDATE", "DELETE"),
     *_own("asset_ai_annotations", "INSERT", "UPDATE OF caption, detected_text", "DELETE"),
     *_own("asset_local_text", "INSERT", "UPDATE", "DELETE"),
-    *_own("asset_locations", "INSERT", "UPDATE", "DELETE"),
+    ("asset_locations_insert", "INSERT", "asset_locations", _located("new.asset_id")),
+    ("asset_locations_update", "UPDATE", "asset_locations", _located("old.asset_id, new.asset_id")),
+    ("asset_locations_delete", "DELETE", "asset_locations", _located("old.asset_id")),
+    ("raw_insert", "INSERT", "image_lookup_registry", "SELECT new.image_asset_id AS asset_id WHERE new.raw_asset_id IS NOT NULL"),
+    ("raw_update", "UPDATE OF raw_asset_id", "image_lookup_registry",
+     "SELECT new.image_asset_id AS asset_id WHERE new.raw_asset_id IS NOT old.raw_asset_id"),
     *_own("collection_items", "INSERT", "DELETE"),
     *_own("asset_faces", "DELETE"),
     ("person_group_faces_insert", "INSERT", "person_group_faces", f"{_OF_FACE} = new.face_id"),
@@ -172,15 +183,25 @@ def _anywhere(text: str) -> str | None:
 _ONE_CHARACTER = "{who tag seen caption}"
 
 
+@lru_cache(maxsize=1)
+def scene_words() -> dict[str, str]:
+    """What photos show, and the app's own tags: Chinese name → English one."""
+    data = Path(__file__).parents[1] / "data"
+    words = json.loads((data / "scene_words.json").read_text(encoding="utf-8"))["words"]
+    concepts = json.loads((data / "tag_vocabulary.json").read_text(encoding="utf-8"))["concepts"]
+    return words | {concept["zh"]: concept["en"] for concept in concepts}
+
+
 def term_query(term: str) -> str | None:
     """The FTS5 expression for one term; None when it holds no word at all."""
     whole = _anywhere(term)
     if whole is None:
         return None
-    if len(term) == 1 and _CJK_CHAR.match(term):
-        char = spaced(term).strip()
-        return f'({_ONE_CHARACTER} : {whole} OR "{char}{_ALONE_MARK}")'
     ways = [whole]
+    if len(term) == 1 and _CJK_CHAR.match(term):
+        ways = [f"{_ONE_CHARACTER} : {whole}", f'"{spaced(term).strip()}{_ALONE_MARK}"']
+    if english := scene_words().get(term):  # tags and captions are often in English: 灯笼, a lantern
+        ways.append(f"{{tag caption}} : {_phrase(english)}")
     if date := _WRITTEN_DATE.fullmatch(term):
         ways.append(f"taken : {_phrase('-'.join(part.zfill(2) for part in date.groups() if part))}")
     elif _DATE.search(term):  # one date, not a number and a word
@@ -308,7 +329,7 @@ def _taken(stamp: str | None) -> str:
 def _documents(connection: sqlite3.Connection, asset_ids: list[str]) -> list[tuple[str, tuple[str, ...]]]:
     """(asset_id, a text for each of COLUMNS) of the photos that are in the
     catalog; one deleted since has none."""
-    from .facets import LOCAL_TEXT_SQL
+    from .facets import _LOCATION_OWNER, LOCAL_TEXT_SQL
 
     wanted = json.dumps(asset_ids)
     among = "IN (SELECT value FROM json_each(?))"
@@ -332,8 +353,8 @@ def _documents(connection: sqlite3.Connection, asset_ids: list[str]) -> list[tup
         JOIN collections c ON c.collection_id = ci.collection_id WHERE ci.asset_id {among}""")
     places: dict[str, list[str | None]] = defaultdict(list)
     for asset_id, city_en, city_zh, admin, locality, landmark, code, place_id in connection.execute(f"""
-        SELECT asset_id, city_en, city_zh, admin1, locality, landmark, country_code, place_id
-        FROM asset_locations WHERE asset_id {among}""", (wanted,)):
+        SELECT assets.asset_id, loc.city_en, loc.city_zh, loc.admin1, loc.locality, loc.landmark, loc.country_code, loc.place_id
+        FROM assets JOIN asset_locations AS loc ON loc.asset_id = {_LOCATION_OWNER} WHERE assets.asset_id {among}""", (wanted,)):
         places[asset_id] += [*city_names(city_en, city_zh), admin, locality, landmark, *country_names(code)]
         if landmark:
             places[asset_id] += _sight_names(place_id, landmark)
@@ -427,23 +448,42 @@ def refresh(connection: sqlite3.Connection, *, limit: int | None = None, wait_ms
     return done
 
 
-def catch_up(connection: sqlite3.Connection) -> None:
+# Something was looked up in this process while many photos were not taken in.
+_fell_short = threading.Event()
+
+
+def catch_up(connection: sqlite3.Connection, *, everything: bool = False) -> None:
     """Before the grid is read: take in what somebody just changed by hand, so
     that a name given a moment ago is found. More than that (an import, a
-    catalog just upgraded) is find()'s and the Keeper's: the grid doesn't wait."""
-    waiting = connection.execute("SELECT count(*) FROM (SELECT 1 FROM search_dirty LIMIT ?)", (AT_ONCE + 1,)).fetchone()[0]
-    if 0 < waiting <= AT_ONCE:
-        refresh(connection, wait_ms=0)
+    catalog just upgraded) is find()'s (`everything`) and the Keeper's: the
+    grid doesn't wait, and is read again when they are done. So it is when
+    something else wrote to the catalog all along."""
+    if everything or not connection.execute("SELECT 1 FROM search_dirty LIMIT 1 OFFSET ?", (AT_ONCE,)).fetchone():
+        refresh(connection, wait_ms=1000 if everything else 0)
+    if connection.execute("SELECT 1 FROM search_dirty LIMIT 1").fetchone():
+        _fell_short.set()
+
+
+def complete(connection: sqlite3.Connection) -> None:
+    """Before an answer that is acted on once and for all: files copied, a
+    folder made of what a smart collection finds. It waits, or fails as
+    anything does that the catalog stays locked for."""
+    refresh(connection, wait_ms=5000)
+    if connection.execute("SELECT 1 FROM search_dirty LIMIT 1").fetchone():
+        raise sqlite3.OperationalError("database is locked: the text index is not complete")
 
 
 class Keeper:
     """Keeps the index current from the resident sidecar, on a thread of its
-    own: once no command has come for a moment, and only until the next one."""
+    own: once no command has come for a moment, and only until the next one.
+    `caught_up` is called once every photo is in, if a command had to answer
+    before (catch_up): asked again, it finds more."""
 
     QUIET = 0.5
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(self, db_path: Path, caught_up: Callable[[], None] = lambda: None) -> None:
         self._db_path = db_path
+        self._caught_up = caught_up
         self._idle = threading.Event()
         self._asked = threading.Event()
         threading.Thread(target=self._run, name="search-index", daemon=True).start()
@@ -475,5 +515,14 @@ class Keeper:
             return
         # Closed again at once: Windows can't move a file somebody has open.
         with closing(connect(self._db_path)) as connection:
-            if connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'search_dirty'").fetchone():
-                refresh(connection, go_on=lambda: not self._asked.is_set())
+            if not connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'search_dirty'").fetchone():
+                return
+            while connection.execute("SELECT 1 FROM search_dirty LIMIT 1").fetchone():
+                # None taken in: something else writes, an import or the
+                # keeper of another process.
+                done = refresh(connection, go_on=lambda: not self._asked.is_set())
+                if self._asked.wait(0 if done else self.QUIET):
+                    return
+        if _fell_short.is_set():
+            _fell_short.clear()
+            self._caught_up()

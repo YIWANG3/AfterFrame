@@ -127,6 +127,7 @@ class SearchWordsTest(SearchTestCase):
         self.assertFinds({
             "/photos/2025 Japan/": {"tower"}, "/photos/2025 Japan/DSC07153.jpg": {"tower"}, "/photos/home/": {"cat"},
             "photos/trips": {"church"}, "/PHOTOS/tri": {"church"}, "/photos/2025 Japan/cat": set(),
+            '"/photos/2025 Japan/DSC07153.jpg"': {"tower"}, '"/photos/home Japan/DSC07153.jpg"': set(),
             r"D:\Photos\2025_11": {"windows"}, r"d:\photos\2025_11\snow.jpg": {"windows"}, r"Photos\2025x11": set(),
         })
 
@@ -180,6 +181,14 @@ class SearchWordsTest(SearchTestCase):
             add_collection_items(self.db, create_collection(self.db, name)["collection_id"], [asset_id])
         search_index.refresh(self.db)
         self.assertFinds({"3 黑白 24 张": {"cat"}, "张": {"cat"}, "張": {"cat"}, "张家": {"church"}, "山": set(), "24张": {"cat"}})
+
+    def test_chinese_finds_what_is_written_in_english(self) -> None:
+        self.db.execute("UPDATE assets SET user_description = 'A red lantern on a bridge' WHERE asset_id = 'cat'")
+        self.db.execute("UPDATE assets SET stem = 'lantern', canonical_path = '/lantern.jpg' WHERE asset_id = 'church'")
+        self.db.commit()
+        search_index.refresh(self.db)
+        # What a photo shows, not what its file is called; and words, not letters.
+        self.assertFinds({"灯笼": {"cat"}, "桥": {"cat"}, "灯笼 桥": {"cat"}, "灯笼 夜景": set(), "lantern": {"cat", "church"}, "火箭": set()})
 
     def test_a_name_is_not_an_inflected_word(self) -> None:
         self.db.execute("UPDATE assets SET metadata_json = json_set(metadata_json, '$.capture_time', '2025-03-09T10:00:00') WHERE asset_id = 'cat'")
@@ -283,6 +292,23 @@ class SearchFollowsTest(SearchTestCase):
                             "ON CONFLICT(asset_id, tag) DO UPDATE SET source = excluded.source")
         self.assertEqual(self.db.execute("SELECT count(*) FROM search_dirty").fetchone()[0], 1)
 
+    def test_a_photo_is_where_its_raw_was_taken(self) -> None:
+        self.add_photo("raw", "/photos/raw/IMG_0012.CR3", {})
+        self.db.execute("DELETE FROM image_lookup_registry WHERE image_asset_id = 'raw'")
+        self.db.commit()
+        search_index.refresh(self.db)
+        self.after(lambda: self.db.execute("UPDATE image_lookup_registry SET raw_asset_id = 'raw', match_status = 'auto_bound' WHERE image_asset_id = 'cat'"), noted={"cat"})
+        self.after(lambda: self.place("raw", city_en="Osaka", city_zh="大阪市"), noted={"cat", "raw"})
+        self.assertFinds({"大阪": {"cat"}, "osaka": {"cat"}})
+        # Unless somebody put the photo somewhere else by hand (facets._LOCATION_OWNER).
+        self.after(lambda: self.place("cat", city_en="Nara", city_zh="奈良市"), noted={"cat"})
+        self.assertFinds({"大阪": set(), "奈良": {"cat"}})
+        self.after(lambda: self.db.execute("DELETE FROM asset_locations WHERE asset_id = 'cat'"), noted={"cat"})
+        self.after(lambda: self.db.execute("UPDATE asset_locations SET city_en = 'Kobe', city_zh = '神户市' WHERE asset_id = 'raw'"), noted={"cat", "raw"})
+        self.assertFinds({"大阪": set(), "神户": {"cat"}})
+        self.after(lambda: self.db.execute("UPDATE image_lookup_registry SET raw_asset_id = NULL WHERE image_asset_id = 'cat'"), noted={"cat"})
+        self.assertFinds({"神户": set()})
+
     def test_refresh_leaves_the_catalog_to_whoever_is_writing(self) -> None:
         self.tags("cat", "indoors")
         self.db.commit()
@@ -301,6 +327,20 @@ class SearchFollowsTest(SearchTestCase):
         self.assertEqual(self.found("ann"), set())
         search_index.catch_up(self.db)
         self.assertEqual(self.found("ann"), {"church"})
+
+    def test_what_could_not_be_taken_in_is_asked_for_again(self) -> None:
+        self.addCleanup(search_index._fell_short.clear)
+        for everything in (False, True):
+            search_index._fell_short.clear()
+            self.tags("cat", f"indoors{everything}")
+            self.db.commit()
+            with closing(connect(self.path)) as other, mock.patch.object(search_index, "refresh", lambda *_, **__: 0):
+                other.execute("BEGIN IMMEDIATE")
+                search_index.catch_up(self.db, everything=everything)
+            self.assertTrue(search_index._fell_short.is_set())
+            search_index._fell_short.clear()
+            search_index.catch_up(self.db, everything=everything)
+            self.assertFalse(search_index._fell_short.is_set())
 
     def test_another_version_of_the_index_is_built_anew(self) -> None:
         self.db.execute("UPDATE app_settings SET value_json = '0' WHERE setting_key = 'search_index_version'")
@@ -330,6 +370,30 @@ class SavedSearchTest(SearchTestCase):
         node, = run("collection-files", "--tree", "--collection-id", saved)
         self.assertEqual(len(node["photos"]), 2)
 
+    def test_what_is_written_down_waits_for_every_photo(self) -> None:
+        saved = create_collection(self.db, "Indoors", "smart", json.dumps({"search": "indoors"}))["collection_id"]
+        for photo in PHOTOS:
+            self.tags(photo, "indoors")
+        self.db.commit()
+
+        def run(*arguments: str) -> list:
+            out = io.StringIO()
+            with mock.patch.object(sys, "stdout", out), mock.patch.object(search_index, "AT_ONCE", 1):
+                self.assertEqual(cli.main(["--catalog", str(self.path.parent), *arguments]), 0)
+            return json.loads(out.getvalue())
+
+        browse = ("browse-images", "--status", "all", "--base", '{"search": "indoors"}')
+        self.assertEqual(run(*browse), [])  # the grid doesn't wait
+        with closing(connect(self.path)) as other, mock.patch.object(search_index, "_refresh_batch", return_value=0):
+            other.execute("BEGIN IMMEDIATE")
+            with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                run(*browse, "--complete")
+        self.assertEqual(len(run(*browse, "--complete")), 3)
+        self.db.execute("UPDATE asset_tags SET source = 'ai'")
+        self.db.commit()
+        node, = run("collection-files", "--tree", "--collection-id", saved)
+        self.assertEqual(len(node["photos"]), 3)
+
 
 class ResidentSidecarTest(SearchTestCase):
     def test_it_takes_photos_in_once_it_is_idle(self) -> None:
@@ -350,6 +414,38 @@ class ResidentSidecarTest(SearchTestCase):
             cli._serve_loop(Namespace(catalog=self.path.parent))
         self.assertEqual(self.db.execute("SELECT count(*) FROM search_dirty").fetchone()[0], 0)
         self.assertFinds({"indoors": {"cat"}})
+
+    def test_it_says_when_an_answer_that_fell_short_can_be_asked_for_again(self) -> None:
+        create_collection(self.db, "Indoors", "smart", json.dumps({"search": "indoors"}))
+        out = io.StringIO()
+
+        def lines():
+            return [json.loads(line) for line in out.getvalue().splitlines()]
+
+        def requests(count):
+            for number in range(count):
+                yield json.dumps({"id": number, "argv": ["list-collections"]}) + "\n"
+                deadline = time.monotonic() + 20
+                while time.monotonic() < deadline and not self.db.execute("SELECT NOT EXISTS (SELECT 1 FROM search_dirty)").fetchone()[0]:
+                    time.sleep(0.02)
+                time.sleep(0.1)
+
+        def serve(count):
+            out.truncate(0)
+            out.seek(0)
+            with mock.patch.object(search_index.Keeper, "QUIET", 0.01), mock.patch.object(sys, "stdin", requests(count)), mock.patch.object(sys, "stdout", out):
+                cli._serve_loop(Namespace(catalog=self.path.parent))
+            return [("indexed" if "indexed" in line else [row["item_count"] for row in json.loads(line["stdout"]) if row["name"] == "Indoors"])
+                    for line in lines() if "ready" not in line]
+
+        self.tags("cat", "indoors")
+        self.db.commit()
+        with mock.patch.object(search_index, "AT_ONCE", 0):
+            self.assertEqual(serve(2), [[0], "indexed", [1]])
+        # A few changes are taken in before the answer: nothing to say.
+        self.tags("church", "indoors")
+        self.db.commit()
+        self.assertEqual(serve(1), [[2]])
 
 
 if __name__ == "__main__":

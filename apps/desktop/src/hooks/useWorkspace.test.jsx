@@ -31,6 +31,7 @@ let workspace;
 let library; // how many photos the catalog holds
 const reads = [];
 const pushToast = vi.fn();
+let catalogChanged; // main's word that the catalog changed
 function Host({ dense = false }) {
   workspace = useWorkspace({ dense, pushToast });
   return null;
@@ -56,11 +57,13 @@ function hold(method) {
 beforeEach(async () => {
   vi.useFakeTimers();
   const events = { addEventListener() {}, removeEventListener() {} };
+  const heard = new EventTarget();
   const documentElement = { dataset: {}, style: { setProperty() {} } };
   const document = { ...events, nodeType: 9, hidden: false, documentElement };
   vi.stubGlobal("document", document);
   vi.stubGlobal("window", {
-    ...events, document, dispatchEvent: vi.fn(), HTMLIFrameElement: class {}, matchMedia: () => ({ ...events, matches: true }),
+    addEventListener: (type, listener) => heard.addEventListener(type, listener), removeEventListener: (type, listener) => heard.removeEventListener(type, listener),
+    document, dispatchEvent: vi.fn((event) => heard.dispatchEvent(event)), HTMLIFrameElement: class {}, matchMedia: () => ({ ...events, matches: true }),
     setTimeout: (...args) => setTimeout(...args),
   });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -68,6 +71,7 @@ beforeEach(async () => {
   reads.length = 0;
   pushToast.mockClear();
   vi.spyOn(api, "getSummary").mockImplementation(async () => ({ browse_assets: library }));
+  vi.spyOn(api, "onCatalogChanged").mockImplementation((listener) => { catalogChanged = listener; return () => {}; });
   vi.spyOn(api, "browseImages").mockImplementation(async ({ offset = 0, limit, ids }) => {
     reads.push({ offset, limit, ids });
     const all = Array.from({ length: library }, (_, index) => ({ asset_id: `photo-${library - index}` }));
@@ -255,7 +259,7 @@ describe("opening a catalog the user picks", () => {
 describe("searching", () => {
   let questions; // [{ text, place, ignore, answer, fail }]
   let browses;
-  const EMPTY = { filters: [], conditions: [], ids: [], weaker: [], pictures: "used" };
+  const EMPTY = { filters: [], conditions: [], ids: [], alike: [], weaker: [], pictures: "used" };
   const asked = () => questions.map(({ text }) => text);
   const type = async (text, wait = 250) => { act(() => workspace.setQuery(text)); await settle(wait); };
   const answer = async (index, patch) => { await act(async () => questions.at(index).answer({ words: questions.at(index).text, ...EMPTY, ...patch })); await settle(); };
@@ -272,7 +276,7 @@ describe("searching", () => {
     await act(() => workspace.refreshAll());
     browses.length = 0;
   });
-  afterEach(() => { delete api.find; });
+  afterEach(() => { for (const name of ["find", "createCollection", "collectionAddItems"]) delete api[name]; });
 
   it("draws the grid once for a question, when it is answered, the best first", async () => {
     await type("sea 2025");
@@ -307,7 +311,7 @@ describe("searching", () => {
     await settle();
     expect(questions).toHaveLength(1);
     expect(browses.at(-1).sort).toBe("captured-asc");
-    act(() => workspace.dropCondition("date"));
+    act(() => workspace.dropCondition({ kind: "date", label: "2025" }));
     await settle();
     expect(questions[1]).toMatchObject({ text: "sea 2025", ignore: ["date"] });
     await answer(1, { ids: ["c"] });
@@ -320,6 +324,92 @@ describe("searching", () => {
     await settle();
     expect(workspace).toMatchObject({ found: null, sort: "imported-desc", searching: false });
     expect(browses.at(-1)).toMatchObject({ search: undefined, sort: "imported-desc" });
+  });
+
+  it("asks again when new photos were compared, and lands only what is different", async () => {
+    const compared = async () => { act(() => { window.dispatchEvent(new Event("semantic:changed")); }); await settle(); };
+    await type("sea");
+    await answer(0, { ids: ["a"], alike: ["a"], weaker: ["c"] });
+    act(() => workspace.showWeaker());
+    await settle();
+    const before = browses.length;
+    await compared();
+    await answer(1, { ids: ["a"], alike: ["a"], weaker: ["c"] });
+    expect(browses).toHaveLength(before);
+    await compared();
+    await answer(2, { ids: ["a", "b"], alike: ["a", "b"], weaker: ["c"] });
+    expect(browses.at(-1).search.ids).toEqual(["a", "b", "c"]);
+    // Failed, it leaves what is there; and words alone have nothing to do with it.
+    await compared();
+    await act(async () => questions[3].fail(new Error("busy")));
+    await settle();
+    expect(browses).toHaveLength(before + 1);
+    await type("DSC_1");
+    await answer(4, { pictures: "unused" });
+    await compared();
+    expect(questions).toHaveLength(5);
+  });
+
+  it("trusts the photos of a question put in other words", async () => {
+    await type("sea");
+    await answer(0, { ids: ["b", "a"] });
+    expect(browses).toHaveLength(1);
+    await type("find sea");
+    await answer(1, { words: "sea", ids: ["b", "a"] });
+    // Nothing to browse again; and "find" is no word a card has to have.
+    expect(browses).toHaveLength(1);
+    expect(cards()).toBe(2);
+    expect(workspace).toMatchObject({ searchPending: false, searchSettled: true });
+  });
+
+  it("takes one of two people off", async () => {
+    await type("Ann and Mimi");
+    await answer(0, { words: "", conditions: [{ kind: "person", label: "Ann" }, { kind: "person", label: "Mimi" }] });
+    act(() => workspace.dropCondition({ kind: "person", label: "Mimi" }));
+    await settle();
+    expect(questions[1]).toMatchObject({ text: "Ann and Mimi", ignore: ["person:Mimi"] });
+  });
+
+  it("makes a folder of a smart collection from the whole library, however many photos wait for the text index", async () => {
+    api.createCollection = async () => ({ collection_id: "f" });
+    api.collectionAddItems = vi.fn(async () => ({}));
+    const rules = { version: 1, search: "sea" };
+    await act(() => workspace.snapshotSmartCollection({ rules }, "Sea"));
+    expect(browses[0]).toMatchObject({ base: rules, complete: true });
+    expect(api.collectionAddItems).toHaveBeenCalledWith("f", ["b", "a"]);
+  });
+
+  it("reads the counts again once the text index is complete, and the photos if words narrow them", async () => {
+    const collections = vi.spyOn(api, "listCollections");
+    await act(async () => catalogChanged({ scope: "search", reason: "indexed" }));
+    await settle();
+    expect(collections).toHaveBeenCalledTimes(1);
+    expect(browses).toEqual([]);
+    await type("sea");
+    await answer(0, { words: "sea", ids: ["b"], alike: [] });
+    browses.length = 0;
+    await act(async () => catalogChanged({ scope: "search", reason: "indexed" }));
+    await settle();
+    expect(browses).toHaveLength(1);
+    expect(browses[0].search).toMatchObject({ words: "sea", ids: ["b"], alike: [] });
+    expect(questions).toHaveLength(1);
+  });
+
+  it("saves a slow search as what it is read as, not as its text", async () => {
+    const saved = vi.fn(async () => ({ collection_id: "s" }));
+    api.createCollection = saved;
+    vi.spyOn(api, "listCollections").mockResolvedValue([{ collection_id: "s", kind: "smart", rules: { status: "all", search: "sea" } }]);
+    await type("sea 2025");
+    await settle(1500);
+    expect(browses[0].search).toBe("sea 2025");
+    let saving;
+    act(() => { saving = workspace.saveSmartCollection("Sea"); });
+    await settle();
+    expect(saved).not.toHaveBeenCalled();
+    await answer(1, { words: "sea", filters: [{ date_from: "2025-01-01" }] });
+    await act(() => saving);
+    expect(saved).toHaveBeenCalledWith("Sea", "smart", { status: "all", search: "sea", filters: { date_from: "2025-01-01" } });
+    delete api.createCollection;
   });
 
   it("shows the weaker ones too when asked", async () => {

@@ -5,6 +5,7 @@ const { requireCatalogPath, withCatalog } = require("./guard");
 function register({ ipcMain, dialog, shell, getMainWindow, getUserDataPath, catalog: { state }, commands, tasks,
   readCatalogSettings, updateCatalogSettings, services, agentBridge }, fetchFile, stopSearch) {
   const target = model.directory(getUserDataPath());
+  void model.removeOld(getUserDataPath());
   const current = () => requireCatalogPath(state);
   let transfer = null;
   let changing = false;

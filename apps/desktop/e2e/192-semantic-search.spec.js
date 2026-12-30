@@ -92,6 +92,55 @@ test("what a text says of date, rating and camera narrows the photos as it is ty
   }
 });
 
+const FACE = (stem, person) => `
+  INSERT INTO asset_faces (face_id, asset_id, model_id, model_version, bbox_json, landmarks_json, quality, detection_confidence, embedding_blob)
+    SELECT '${person}-' || stem, asset_id, 'm', '1', '[0,0,1,1]', '[]', 'standard', 0.9, x'00' FROM assets WHERE stem = '${stem}';
+  INSERT INTO person_group_faces (group_id, face_id) VALUES ('${person}', '${person}-${stem}');`;
+const PEOPLE = (dir) => sqlite(path.join(dir, "catalog.sqlite3"), `
+  INSERT INTO face_models (model_id, model_version, kind, manifest_hash) VALUES ('m', '1', 'arcface', 'h');
+  INSERT INTO person_groups (group_id, model_id, model_version, name, state) VALUES ('ann', 'm', '1', 'Ann', 'confirmed'), ('mimi', 'm', '1', 'Mimi', 'confirmed');
+  ${FACE("001-red", "ann")} ${FACE("001-red", "mimi")} ${FACE("002-orange", "ann")}
+  UPDATE assets SET app_flag = 1 WHERE stem = '003-yellow';
+  UPDATE assets SET user_description = 'lighthouse at dusk' WHERE stem IN ('001-red', '002-orange', '004-green');
+  INSERT INTO assets (asset_id, asset_type, canonical_path, stem, normalized_stem, stem_key, extension, fingerprint, file_size, modified_time, metadata_json)
+    SELECT 'its-raw', 'raw', canonical_path || '.nef', stem, normalized_stem, stem_key, '.nef', 'raw', 1, modified_time, '{}' FROM assets WHERE stem = '005-teal';
+  UPDATE image_lookup_registry SET raw_asset_id = 'its-raw' WHERE image_asset_id = (SELECT asset_id FROM assets WHERE stem = '005-teal' AND asset_type = 'image');
+  INSERT INTO asset_locations (asset_id, latitude, longitude, min_latitude, max_latitude, min_longitude, max_longitude, source, precision_level, city_en, city_zh, country_code)
+    VALUES ('its-raw', 34.7, 135.5, 34.7, 34.7, 135.5, 135.5, 'exif', 'exact', 'Osaka', '大阪市', 'JP');`);
+
+test("people, picked photos and where a RAW was taken are read out of the text", async () => {
+  const { app, window: w, userDataDir } = await launchApp({ testName: "search-people", prepareCatalog: PEOPLE });
+  const shown = (...names) => expect.poll(async () => (await stems(w)).map((name) => name.replace(/\.\w+$/, "")).sort()).toEqual(names);
+  try {
+    await expect(galleryCards(w)).toHaveCount(14);
+    await box(w).fill("Ann和Mimi的照片");
+    await expect(chips(w)).toHaveCount(2);
+    await shown("001-red");
+    await chips(w).filter({ hasText: "Mimi" }).click();
+    await expect(chips(w)).toHaveText(["Ann"]);
+    await shown("001-red", "002-orange");
+
+    await box(w).fill("留用的照片");
+    await expect(chips(w)).toHaveText(["留用"]);
+    await shown("003-yellow");
+
+    // The same search in other words: "find" is nothing a photo has to have.
+    await box(w).fill("lighthouse");
+    await shown("001-red", "002-orange", "004-green");
+    await box(w).fill("find lighthouse");
+    await expect(w.getByTestId("gallery-empty-search")).toHaveCount(0);
+    await w.waitForTimeout(1000); // past the pause in typing and the answer
+    await shown("001-red", "002-orange", "004-green");
+
+    for (const city of ["Osaka", "大阪"]) {
+      await box(w).fill(city);
+      await shown("005-teal");
+    }
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
 test("a search has the best first until another order is picked, and the library keeps its own", async () => {
   const { app, window: w, userDataDir } = await launchApp({ testName: "search-order", prepareCatalog: HASSELBLAD });
   try {
@@ -315,7 +364,7 @@ test("the place on screen is searched, however much comes closer elsewhere, with
   try {
     await expect(galleryCards(w).first()).toBeVisible();
     await indexed(app, w);
-    // 450 copies of a painting: more than a search answers with.
+    // 450 copies of a painting, all of them as close.
     const { cloneAssets } = require("./helpers/clone-assets");
     cloneAssets(catalogDir, Array.from({ length: 450 }, (_, i) => "copy" + i), { source: "B0016108" });
     sqlite(path.join(catalogDir, "catalog.sqlite3"), `
@@ -371,7 +420,8 @@ async function stubSearch(app, w, catalogPath, answers) {
       state.calls.push({ text, place, ignore });
       if (state.hold) await new Promise((resolve) => { state.held[text] = resolve; });
       if (state.fail) throw new Error("no");
-      return { words: text, filters: [], conditions: [], ids: [], weaker: [], pictures: "used", ...state.answers[text] };
+      const answer = { words: text, filters: [], conditions: [], ids: [], weaker: [], pictures: "used", ...state.answers[text] };
+      return { alike: answer.ids, ...answer }; // all of them for what they show
     });
   }, { catalogPath, answers });
   await w.evaluate(() => window.dispatchEvent(new Event("semantic:changed")));

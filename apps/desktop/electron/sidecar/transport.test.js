@@ -14,7 +14,7 @@ const EXAMPLES = require("../../shared/fixtures/edit-document.json");
 const { findNode } = require("../../shared/editDocument.mjs");
 const { createRecipe } = require("../../shared/editRecipe.mjs");
 
-function harness() {
+function harness(options = {}) {
   const children = [];
   const transport = createSidecarTransport({
     rootDir: "/tmp", sidecarSrc: "/tmp", isPackaged: false,
@@ -29,9 +29,24 @@ function harness() {
       children.push(child);
       return child;
     },
+    ...options,
   });
   return { transport, children };
 }
+
+test("word of the text index comes between answers and answers nothing", async () => {
+  const indexed = [];
+  const { transport, children } = harness({ onIndexed: (catalogPath) => indexed.push(catalogPath) });
+  const pending = transport.callAsync(["list-collections"]);
+  children[0].stdout.write(`${JSON.stringify({ indexed: true })}\n${JSON.stringify({ id: 1, code: 0, stdout: "[]" })}\n`);
+  assert.equal(await pending, "[]");
+  assert.deepEqual(indexed, ["/sample.afcatalog"]);
+  transport.stopResident();
+  children[0].stdout.write(`${JSON.stringify({ indexed: true })}\n`);
+  await new Promise(setImmediate);
+  assert.equal(indexed.length, 1, "a process let go of has nothing to say");
+  children[0].emit("close");
+});
 
 test("reset waits for resident exit, blocks new requests, and never retries old requests", async () => {
   const { transport, children } = harness();

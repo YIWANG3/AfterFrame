@@ -614,7 +614,7 @@ describe("a search's question and answer", () => {
   const scope = (patch) => ({ ...DEFAULT_SCOPE, query: " sea last year ", ...patch });
   const found = (patch, over) => {
     const asked = scope(over);
-    return { ...asked, found: foundFor(asked, { words: "sea", filters: [], conditions: [], ids: [], weaker: [], pictures: "used", ...patch }) };
+    return { ...asked, found: foundFor(asked, { words: "sea", filters: [], conditions: [], ids: [], alike: [], weaker: [], pictures: "used", ...patch }) };
   };
 
   it("asks the text in the place on screen, with what the user took off it", () => {
@@ -631,11 +631,11 @@ describe("a search's question and answer", () => {
   });
 
   it("narrows every view by its answer, and only by its own", () => {
-    const answered = found({ filters: [{ date_from: "2025-01-01" }], ids: ["b", "a"], weaker: ["c"] });
-    const search = { words: "sea", filters: [{ date_from: "2025-01-01" }], ids: ["b", "a"] };
+    const answered = found({ filters: [{ date_from: "2025-01-01" }], ids: ["b", "a"], alike: ["a"], weaker: ["c"] });
+    const search = { words: "sea", filters: [{ date_from: "2025-01-01" }], ids: ["b", "a"], alike: ["a"] };
     expect(searchScopeOf(answered).search).toEqual(search);
     expect(facetScopeOf(answered).search).toEqual(search);
-    expect(searchScopeOf({ ...answered, found: { ...answered.found, showWeaker: true } }).search.ids).toEqual(["b", "a", "c"]);
+    expect(searchScopeOf({ ...answered, found: { ...answered.found, showWeaker: true } }).search).toEqual({ ...search, ids: ["b", "a", "c"], alike: ["a", "c"] });
     // Another text, not yet answered: its words.
     expect(searchScopeOf(answered, "sun").search).toBe("sun");
     expect(searchScopeOf({ ...answered, query: "sun" }).search).toBe("sun");

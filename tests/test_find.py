@@ -88,7 +88,7 @@ class FindTests(unittest.TestCase):
         return finder.find(self.db, text, **options)
 
     def shown(self, answer, sort="relevance", **view):
-        found = Found(answer["words"], tuple(answer["ids"]), tuple(answer["filters"]))
+        found = Found.read(json.dumps(answer))
         return [row["asset_id"] for row in list_image_assets(self.db, "all", search=found, sort=sort, **view)]
 
     def test_words_and_pictures_are_one_list(self):
@@ -124,7 +124,7 @@ class FindTests(unittest.TestCase):
         by_size = [by_chance(count) for count in (1, 13, 100, 1000, 6000, 10_000)]
         self.assertEqual(by_size, sorted(by_size))
         self.assertGreater(by_size[0], 0)
-        self.assertAlmostEqual(by_size[4], 0.067, places=3)
+        self.assertAlmostEqual(by_size[4], 0.073, places=3)
         self.assertEqual(by_chance(1_000_000), by_size[-1])
 
     def test_what_is_near_is_measured_by_the_library_not_by_the_place(self):
@@ -135,7 +135,22 @@ class FindTests(unittest.TestCase):
                                  INSERT INTO collection_items (collection_id, asset_id) VALUES ('trip', 'dull');""")
         answer = self.find("cat", place={"collectionId": "trip"})
         self.assertEqual((answer["ids"], answer["weaker"]), ([], ["dull"]))
-        self.assertEqual(self.find("cat 2024年5月")["ids"], [])
+
+    def test_what_else_is_asked_for_is_measured_by_those_photos(self):
+        for number in range(6):
+            self.photo(f"cat{number}", seen={"cat": 0.13})
+        self.photo("dull", seen={"cat": 0.07}, taken="2024-05-01T10:00:00", camera_model="X2D", camera_make="Hasselblad", at=(47.37, 8.54))
+        self.photo("duller", seen={"cat": 0.06}, taken="2023-05-01T10:00:00")
+        self.db.execute("UPDATE asset_locations SET city_en = 'Zurich', city_zh = '苏黎世'")
+        self.db.commit()
+        search_index.refresh(self.db)
+        self.assertNotIn("dull", self.find("cat")["ids"])
+        # The nearest there is with that date, that camera, or there.
+        for text in ("cat 2024年5月", "哈苏 cat", "X2D cat", "苏黎世 cat"):
+            self.assertIn("dull", self.find(text)["ids"], text)
+        # But not whatever there is.
+        answer = self.find("cat 2023年5月")
+        self.assertEqual((answer["ids"], answer["weaker"]), ([], ["duller"]))
 
     def test_conditions_hold_for_every_photo(self):
         self.photo("wanted", taken="2025-07-01T10:00:00", seen={"sunset": 0.13}, camera_model="X2D", camera_make="Hasselblad")
@@ -183,6 +198,10 @@ class FindTests(unittest.TestCase):
         self.photo("open", caption="OPEN")
         for text in ("DSCF1234", "哈苏", "OPEN", "1234"):
             self.assertEqual(self.find(text)["pictures"], "unused", text)
+        # A number is found inside a file's name, also next to what is seen.
+        for text in ("1234 cat", "DSCF1234 cat"):
+            self.assertEqual(self.find(text)["ids"], ["DSCF1234"], text)
+        self.assertEqual(self.find("9234 cat")["ids"], [])
         # The camera has to be the one; the picture says the rest.
         self.photo("phone", camera_model="Pixel", seen={"sunset": 0.13})
         self.assertEqual(self.find("哈苏 日落")["ids"], ["shot"])
@@ -193,6 +212,25 @@ class FindTests(unittest.TestCase):
         self.assertIn("Golden Gate Bridge", Model.asked)
         self.find("猫")
         self.assertEqual(Model.asked[-2:], ["猫", "cat"])
+
+    def test_a_name_next_to_a_thing_changes_nothing_about_the_thing(self):
+        self.photo("shot", camera_model="Canon EOS 5D Mark IV", seen={"cat": 0.02})
+        self.photo("phone", caption="a cat", camera_model="Pixel", seen={"cat": 0.021})
+        # The camera is one name, 猫 is asked in English too, and there are
+        # cats in this library: "a cat" says so, if not of this photo.
+        self.assertEqual(self.find("5D Mark IV 猫")["ids"], ["shot"])
+        self.assertEqual(Model.asked[-2:], ["猫", "cat"])
+        self.assertEqual(self.find("猫")["ids"], ["phone", "shot"])
+
+    def test_a_sight_is_found_by_the_english_on_its_photos(self):
+        self.installed.return_value = False
+        self.photo("tower", at=(35.6586, 139.7454))
+        self.photo("street", at=(35.6595, 139.7005), caption="a street")
+        self.db.execute("UPDATE asset_locations SET city_en = 'Tokyo', city_zh = '东京都', landmark = CASE asset_id WHEN 'tower' THEN 'Tokyo Tower' END")
+        self.db.commit()
+        for text in ("东京塔", "东京塔的照片"):
+            answer = self.find(text)
+            self.assertEqual((answer["ids"], self.shown(answer)), (["tower"], ["tower"]), text)
 
     def test_vectors_follow_the_library(self):
         self.photo("a", seen={"cat": 0.13})
@@ -207,6 +245,13 @@ class FindTests(unittest.TestCase):
         # An edited file is not what its vector was made of.
         self.db.execute("UPDATE assets SET fingerprint = 'new' WHERE asset_id = 'c'")
         self.assertEqual(self.find("cat")["ids"], ["b"])
+        # Nor does it say how near a photo of a cat comes: b is as near as any.
+        self.see("b", cat=0.06)
+        self.assertEqual(self.find("cat")["ids"], ["b"])
+        # Put back as it was, it is there again.
+        self.db.execute("UPDATE assets SET fingerprint = 'f' WHERE asset_id = 'c'")
+        self.assertEqual(self.find("cat")["ids"], ["c"])
+        self.db.execute("UPDATE assets SET fingerprint = 'new' WHERE asset_id = 'c'")
         self.see("b", cat=float("nan"))
         self.assertEqual(self.find("cat")["ids"], [])
         # The text was read once.
@@ -219,7 +264,7 @@ class FindTests(unittest.TestCase):
         self.db.executescript("""INSERT INTO collections (collection_id, name, kind) VALUES ('trip', 'Trip', 'manual');
                                  INSERT INTO collection_items (collection_id, asset_id) VALUES ('trip', 'a'), ('trip', 'c'), ('trip', 'd');""")
         answer = self.find("cat")
-        found = Found(answer["words"], tuple(answer["ids"]), tuple(answer["filters"]))
+        found = Found.read(json.dumps(answer))
         self.assertEqual(self.shown(answer), ["b", "a", "c"])
         self.assertEqual([locate_image_asset(self.db, key, search=found, sort="relevance") for key in "bacd"], [0, 1, 2, None])
         self.assertEqual(count_image_assets(self.db, "all", search=found), 3)
@@ -231,6 +276,39 @@ class FindTests(unittest.TestCase):
         self.photo("e", tags=["cat"])
         search_index.refresh(self.db)
         self.assertEqual(self.shown(answer), ["b", "a", "c", "e"])
+
+    def test_a_photo_that_lost_the_word_is_gone_from_the_same_answer(self):
+        self.photo("tagged", tags=["cat"], seen={"beach": 0.12})
+        self.photo("both", tags=["cat"], seen={"cat": 0.12})
+        self.photo("seen", seen={"cat": 0.13})
+        answer = self.find("cat")
+        self.assertEqual((answer["ids"], answer["alike"]), (["both", "tagged", "seen"], ["both", "seen"]))
+        self.db.execute("DELETE FROM asset_tags")
+        self.db.commit()
+        search_index.refresh(self.db)
+        self.assertEqual(self.shown(answer), ["both", "seen"])
+        self.assertEqual(count_image_assets(self.db, "all", search=Found.read(json.dumps(answer))), 2)
+
+    def test_what_a_photo_is_called_outweighs_pictures_that_say_nothing(self):
+        self.photo("tagged", tags=["cat"], seen={"cat": 0.0001})
+        self.photo("captioned", caption="a cat", seen={"cat": 0.001})
+        self.assertEqual(self.find("cat")["ids"], ["tagged", "captioned"])
+
+    def test_every_photo_that_shows_it_is_there(self):
+        for number in range(4):
+            self.photo(f"p{number}", seen={"cat": 0.13})
+        with patch.object(finder, "RANKED_MAX", 2):
+            self.assertEqual(len(self.shown(self.find("cat"))), 2)
+        self.assertEqual(len(self.shown(self.find("cat"))), 4)
+        self.assertGreaterEqual(finder.RANKED_MAX, 5000)
+
+    def test_the_start_of_a_word_says_nothing_about_the_pictures(self):
+        self.photo("church", caption="a cathedral", seen={"beach": 0.12})
+        self.photo("dim", seen={"cat": 0.022})
+        # Being typed, it may become the cathedral; but no photo here is called a cat.
+        self.assertEqual(self.find("cat")["ids"], ["church"])
+        self.photo("named", caption="a cat", seen={"cat": 0.01})
+        self.assertEqual(self.find("cat")["ids"], ["named", "dim"])
 
     def test_from_the_command_line(self):
         from contextlib import redirect_stdout

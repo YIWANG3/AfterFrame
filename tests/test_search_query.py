@@ -60,10 +60,14 @@ class SearchQueryTests(unittest.TestCase):
                 self.assertTrue(asked(text).conditions)
 
     def test_a_path_is_looked_up_as_it_is_written(self):
-        for text in ("/Volumes/My Disk/2025年11月 东京/", "/Users/a/Photos/2025-11-03/DSC_1.jpg", r"C:\Photos\2025\RAW\IMG_1.CR3", r"\\nas\portrait\5星"):
+        for text in ("/Users/a/Photos/2025-11-03/DSC_1.jpg", r"C:\Photos\2025\RAW\IMG_1.CR3", r"\\nas\portrait\5星"):
             with self.subTest(text):
                 query = asked(text)
                 self.assertEqual((query.words, query.scene, query.places, query.conditions), (text, "", (), ()))
+        for text in ("/Volumes/My Disk/2025年11月 东京/", r"D:\My Photos\Tokyo\IMG_1.jpg"):  # one path, not the words in it
+            with self.subTest(text):
+                query = asked(text)
+                self.assertEqual((query.words, query.scene, query.places, query.conditions), (f'"{text}"', "", (), ()))
         self.assertEqual(asked("/夜景 2025年").words, "/夜景")
 
     def test_dates_are_calendar_days(self):
@@ -80,6 +84,21 @@ class SearchQueryTests(unittest.TestCase):
                      "2024年到2025年的雪山", "from 2024 to 2025 sunset", "2024年之前拍的", "2024年以后拍的", "before 2024-05-01",
                      "海上月亮", "天上月亮", "湖上月光", "水上月影"):
             self.assertEqual(filters(text), {}, text)
+
+    def test_a_date_in_a_file_name_is_part_of_the_name(self):
+        for text in ("IMG_2025-01-02.jpg", "2025-01-02.jpg", "IMG_2025-01-02", "2025-01-02_12"):
+            self.assertEqual((asked(text).words, filters(text)), (text, {}), text)
+        for text in ("2025-01-02", "雪 2025-01-02", "2025-01-02的雪", "from 2025-01-02."):
+            self.assertEqual(filters(text), {"date_from": "2025-01-02", "date_to": "2025-01-02"}, text)
+
+    def test_picked_and_rejected(self):
+        for text, flag, scene in (("留用的照片", "pick", ""), ("去年留用的猫", "pick", "猫"), ("picked photos of cats", "pick", "cats"), ("my picks", "pick", ""),
+                                  ("排除的照片", "reject", ""), ("rejected photos", "reject", ""), ("无旗标的照片", "none", ""), ("无旗标的猫", "none", "猫"),
+                                  ("unflagged photos of cats", "none", "cats"), ("unflagged", "none", "")):
+            with self.subTest(text):
+                self.assertEqual((filters(text).get("flag"), asked(text).scene), (flag, scene))
+        for text in ("排除猫的照片", "排除的猫", "留用率", "a handpicked flower", "man picking apples", "rejected"):
+            self.assertNotIn("flag", filters(text), text)
 
     def test_ratings_keep_their_bounds(self):
         for text, bounds in (
@@ -123,6 +142,16 @@ class SearchQueryTests(unittest.TestCase):
         self.assertEqual(filters("Rose garden"), {"person_group": "p3"})
         for text in ("rose garden", "mimicry"):  # a word the photos use, and one that only begins like a name
             self.assertEqual(filters(text), {}, text)
+
+    def test_what_joins_a_name_to_the_rest_goes_with_it(self):
+        for text, people, words in (
+            ("小明和Mimi的照片", {"p1", "p2"}, ""), ("小明、Mimi 海边", {"p1", "p2"}, "海边"), ("Mimi and 小明 in the snow", {"p1", "p2"}, "snow"),
+            ("小明和狗", {"p1"}, "狗"), ("狗和小明", {"p1"}, "狗"), ("Mimi and a dog", {"p2"}, "dog"), ("小明和服", {"p1"}, "和服"),
+        ):
+            with self.subTest(text):
+                query = asked(text)
+                self.assertEqual({condition.filters["person_group"] for condition in query.conditions}, people)
+                self.assertEqual(query.words, words)
 
     def test_gear_where_the_text_says_it_took_the_photo(self):
         for text, camera, scene in (
@@ -200,6 +229,13 @@ class SearchQueryTests(unittest.TestCase):
         # Nothing else was written: it may have been meant as words.
         self.assertEqual((asked("五星", ignore=["rating"]).words, asked("五星", ignore=["rating"]).conditions), ("五星", ()))
         self.assertEqual(filters("四星 去年的雪", ignore=["date"]), {"rating_min": 4, "rating_max": 4})
+
+    def test_one_of_two_people_taken_off_leaves_the_other(self):
+        query = asked("小明和Mimi 海边", ignore=["person:Mimi"])
+        self.assertEqual((query.words, [condition.label for condition in query.conditions]), ("海边", ["小明"]))
+        self.assertEqual(asked("小明和Mimi 海边", ignore=["person:Mimi", "person:小明"]).conditions, ())
+        query = asked("小明和Mimi的照片", ignore=["person:Mimi"])
+        self.assertEqual((query.words, [condition.label for condition in query.conditions]), ("", ["小明"]))
 
 
 if __name__ == "__main__":

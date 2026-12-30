@@ -14,6 +14,7 @@ it.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections.abc import Callable
 
@@ -614,15 +615,18 @@ def _migrate_to_19(connection: sqlite3.Connection) -> None:
     """One search. The picture model is another, so the old one's vectors go
     and are made again from the photos once it is installed. A smart
     collection's search is words like the box's, no longer one of three ways of
-    matching text, so its rules don't say which."""
+    matching text, so its rules don't say which. Several words that had to
+    stand side by side, as before search_mode, are in quotation marks now."""
     connection.execute("DROP TABLE IF EXISTS asset_semantic")
     if not _table_exists(connection, "collections"):
         return
     for collection_id, stored in connection.execute(
-            "SELECT collection_id, rules_json FROM collections WHERE kind = 'smart' AND rules_json LIKE '%search!_mode%' ESCAPE '!'").fetchall():
+            "SELECT collection_id, rules_json FROM collections WHERE kind = 'smart' AND json_valid(rules_json) AND rules_json LIKE '%\"search\"%'").fetchall():
         rules = layer = json.loads(stored)
         while layer:
-            layer.pop("search_mode", None)
+            search = str(layer.get("search") or "")
+            if layer.pop("search_mode", None) != "terms" and len(search.split()) > 1:
+                layer["search"] = '"' + " ".join(re.sub('["“”]', " ", search).split()) + '"'
             layer["version"] = 1
             layer = layer.get("base")
         connection.execute("UPDATE collections SET rules_json = ? WHERE collection_id = ?", (json.dumps(rules, ensure_ascii=False), collection_id))

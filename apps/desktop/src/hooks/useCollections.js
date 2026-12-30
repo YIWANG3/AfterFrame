@@ -4,7 +4,8 @@
 // every render so a call that lands after an await sees the current state:
 //   t, pushToast                  the failure toasts
 //   scopeRef                      the view on screen (rules are saved from it)
-//   updateScope(patch), goTo(next), openSmartCollection(collection)
+//   updateScope(patch), goTo(next), openSmartCollection(collection),
+//   scopeToSave()
 //   bumpCatalogRevision()         membership changes move the map's points
 //   refreshBrowse(ids)               re-browse the folder on screen
 //   dropLoadedItems(ids)          rows taken out of the folder on screen
@@ -159,15 +160,16 @@ export default function useCollections(bridgeRef, catalogKey = null) {
   // the place, which also empties the filter bar: what was a refinement is now
   // its rules.
   // Inside a folder with folders under it (and them showing), the saved rule
-  // follows the whole subtree.
-  const rulesOnScreen = () => {
-    const scope = bridgeRef.current.scopeRef.current;
+  // follows the whole subtree. A search is saved as what it was read as, so
+  // its answer is waited for.
+  const rulesOnScreen = async () => {
+    const scope = await bridgeRef.current.scopeToSave();
     return rulesFromScope(scope, { hasSubfolders: !!scope.collectionId && descendantIds(collections, scope.collectionId).length > 0 });
   };
 
   async function saveSmartCollection(name) {
     const bridge = bridgeRef.current;
-    const rules = rulesOnScreen();
+    const rules = await rulesOnScreen();
     if (!rules) return null;
     const col = await api.createCollection(name, "smart", rules);
     const saved = (await loadCollections()).find((c) => c.collection_id === col.collection_id);
@@ -190,7 +192,7 @@ export default function useCollections(bridgeRef, catalogKey = null) {
   //   editing                → the bar's conditions replace its top layer
   async function updateSmartCollectionRules(collectionId) {
     const bridge = bridgeRef.current;
-    const rules = rulesOnScreen();
+    const rules = await rulesOnScreen();
     if (!rules) return;
     await api.updateCollection(collectionId, { rules });
     const saved = (await loadCollections()).find((c) => c.collection_id === collectionId);
@@ -203,7 +205,7 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     if (!rules) return null;
     const ids = [];
     for (let offset = 0; ; offset += 500) {
-      const page = await api.browseImages({ status: "all", base: rules, limit: 500, offset });
+      const page = await api.browseImages({ status: "all", base: rules, limit: 500, offset, complete: true });
       ids.push(...(page || []).map((row) => row.asset_id));
       if (!page || page.length < 500) break;
     }

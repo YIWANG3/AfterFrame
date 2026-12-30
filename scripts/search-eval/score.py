@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 FIRST = 20
+MEASURES = ("recall", "precision", "first", "total", "blank", "hidden", "known")
 SAME = 0.02  # a smaller difference between two scores is none
-VISUAL_LIMIT = 100  # the picture search never answers with more
 
 
 @dataclass
@@ -16,13 +16,22 @@ class Score:
     """`recall`: of the photos that must be found, the share that was.
     `precision`: of the photos found, the share that is right. `first`: how
     good the first 20 are (1: nothing better could stand there). None: there
-    is nothing to say. `total` sums it up."""
+    is nothing to say. `total` sums it up. Of the pictures also `hidden`: the
+    share of the right photos that is only among the weaker matches, and
+    `known`: the share of the first 20 that anything is known about."""
 
     recall: float | None
     precision: float | None
     first: float | None
     total: float | None
     count: int
+    hidden: float | None = None
+    known: float | None = None
+
+    @property
+    def blank(self) -> float | None:
+        """1: there are right photos, and none of them is shown."""
+        return None if self.recall is None else float(self.recall == 0)
 
 
 def first_page(found: Sequence[int], must: set[int], right: set[int], size: int = FIRST) -> float | None:
@@ -61,19 +70,17 @@ def score_text(found: Sequence[int], must: set[int], right: set[int], *, nothing
 
 
 def score_visual(found: Sequence[int], strong: int, must: set[int], right: set[int], judged: set[int]) -> Score:
-    """The picture search ranks; it doesn't decide. So its first 20 are the
-    score. `recall` is of the 100 it may answer with, `precision` of the ones
-    it calls a strong match."""
-    known = [photo for photo in found if photo in judged]
-    if not judged or not right:
-        return Score(None, None, None, None if not judged else 0.0, strong)
-    sure = [photo for photo in found[:strong] if photo in judged]
-    recall = sum(photo in right for photo in known) / min(VISUAL_LIMIT, len(right))
-    precision = sum(photo in right for photo in sure) / len(sure) if sure else None
+    """The first `strong` of them are shown, the others are "weaker matches",
+    a click away. What is shown is scored, the way words are: a right photo
+    that is not is a miss."""
     # What the notes say outright and what they mention is told apart for
     # words, not for a picture: either shows it.
-    first = first_page(known, right, right)
-    return Score(min(1.0, recall), precision, first, first, strong)
+    score = score_text(found[:strong], right, right, judged=judged)
+    if not right:
+        return replace(score, count=strong)
+    page = found[:min(strong, FIRST)]
+    return replace(score, count=strong, hidden=len(right.intersection(found[strong:])) / len(right),
+                   known=sum(photo in judged for photo in page) / len(page) if page else None)
 
 
 def score_original(found: Sequence[int], must: set[int]) -> Score:
@@ -111,7 +118,7 @@ def change(old: Score, new: Score) -> str:
 def summary(scores: Sequence[Score]) -> dict:
     return {
         "questions": len(scores), "scored": sum(score.total is not None for score in scores),
-        **{name: mean(getattr(score, name) for score in scores) for name in ("recall", "precision", "first", "total")},
+        **{name: mean(getattr(score, name) for score in scores) for name in MEASURES},
         "empty": sum(score.count == 0 for score in scores),
     }
 

@@ -104,8 +104,8 @@ from .scanner import enrich_raw_assets, scan_raw_directory
 from .source_presence import is_local_path
 from .watched import changed_media, refresh_overwritten, refresh_paths, scan_new_media
 
-# Without a search of their own, they evaluate the ones smart collections keep.
-_LOOKS_WORDS_UP = {"list-collections", "collection-files"}
+# Without a search of its own, it evaluates the ones smart collections keep.
+_LOOKS_WORDS_UP = {"list-collections"}
 # run-import-job, run-preview-job, … : the detached background job runners.
 JOB_RUNNER_COMMAND = re.compile(r"^run-[a-z-]+-job$")
 JOB_BUSY_TIMEOUT_MS = 60_000
@@ -128,6 +128,7 @@ def _serve_loop(args) -> int:
     Protocol (line-delimited JSON on stdio):
       request  {"id": <any>, "argv": ["browse-images", "--status", "all", ...]}
       response {"id": <any>, "code": <int>, "stdout": <str>, "error": <str|null>}
+      notice   {"indexed": true}, on its own: words find photos now that earlier answers missed (search_index.Keeper)
 
     Each request re-enters main() with a fresh parse and DB connection — the
     savings come from skipping process spawn + module imports (~150ms), not
@@ -136,12 +137,20 @@ def _serve_loop(args) -> int:
     import contextlib
     import io
     import sys
+    import threading
     import traceback
 
+    # The keeper's thread speaks too, also while a command has sys.stdout.
+    stdout, speaking = sys.stdout, threading.Lock()
+
+    def say(message: dict) -> None:
+        with speaking:
+            stdout.write(json.dumps(message, ensure_ascii=False) + "\n")
+            stdout.flush()
+
     catalog_arg = str(args.catalog)
-    sys.stdout.write(json.dumps({"ready": True, "catalog": catalog_arg}) + "\n")
-    sys.stdout.flush()
-    keeper = search_index.Keeper(resolve_catalog(args.catalog).db_path)
+    say({"ready": True, "catalog": catalog_arg})
+    keeper = search_index.Keeper(resolve_catalog(args.catalog).db_path, lambda: say({"indexed": True}))
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -166,9 +175,7 @@ def _serve_loop(args) -> int:
             error = traceback.format_exc(limit=8)
         if code != 0 and not error and errbuf.getvalue():
             error = _clip_error(errbuf.getvalue())
-        response = {"id": request.get("id"), "code": code, "stdout": buf.getvalue(), "error": error}
-        sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
-        sys.stdout.flush()
+        say({"id": request.get("id"), "code": code, "stdout": buf.getvalue(), "error": error})
         keeper.idle()
     return 0
 
@@ -201,7 +208,8 @@ def _annotation_from_row(row) -> dict | None:
 
 def _add_search_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--search", default=None)
-    parser.add_argument("--found", default=None, help="JSON of what a search came to (find): words, ids, filters. Instead of --search")
+    parser.add_argument("--found", default=None, help="JSON of what a search came to (find): words, ids, filters, alike. Instead of --search")
+    parser.add_argument("--complete", action="store_true", help="Wait until the text index has every photo: the answer is copied or written down")
 
 
 # The grid's refresh while an import runs (useWorkspace.js, live): it needs
@@ -749,7 +757,7 @@ def build_parser() -> argparse.ArgumentParser:
     find = subparsers.add_parser("find", parents=[common])
     find.add_argument("--text", default="")
     find.add_argument("--place", default=None, help="JSON of the view to search in: status, collectionId, includeDescendants, base, similarTo, filters")
-    find.add_argument("--ignore", default=None, help="JSON array of the kinds of condition to read as plain text")
+    find.add_argument("--ignore", default=None, help="JSON array of the conditions taken off: kinds, or person:NAME")
     find.add_argument("--warm", action="store_true")
 
     ocr = subparsers.add_parser("run-local-ocr-job", parents=[common])
@@ -1192,7 +1200,9 @@ def main(argv: list[str] | None = None) -> int:
     if fresh_db:
         set_catalog_path(connection, catalog.root)
     try:
-        if args.command in _LOOKS_WORDS_UP or any(getattr(args, given, None) for given in ("search", "found", "base")):
+        if args.command == "collection-files" or getattr(args, "complete", False):
+            search_index.complete(connection)
+        elif args.command in _LOOKS_WORDS_UP or any(getattr(args, given, None) for given in ("search", "found", "base")):
             search_index.catch_up(connection)
         return _dispatch(parser, args, catalog, connection)
     finally:

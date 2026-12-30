@@ -12,20 +12,18 @@ text: exclusions, open ranges, a five star hotel. Dates are calendar days.
 """
 from __future__ import annotations
 
-import json
 import re
 import sqlite3
 from calendar import monthrange
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from functools import cache, lru_cache
-from pathlib import Path
+from functools import cache
 
 MAX_LENGTH = 512
 
 # What the box's own search names each of them with.
-KINDS = ("date", "rating", "raw", "shape", "person", "camera", "lens")
+KINDS = ("date", "rating", "flag", "raw", "shape", "person", "camera", "lens")
 
 
 @dataclass(frozen=True)
@@ -75,7 +73,7 @@ _DATE = re.compile(rf"""{_BEFORE}(?:
   | \b(?P<en_season>spring|summer|autumn|fall|winter)\s+(?:of\s+|in\s+)?(?P<season_year>{_YEAR})\b
   | \b(?P<relative>last|this)\s+(?P<relative_season>year|spring|summer|autumn|fall|winter)\b
   | \b(?P<month_name>{_MONTH_NAME})\.?\s+(?:of\s+)?(?P<month_year>{_YEAR})\b
-  | (?<![a-z0-9.\-])(?P<iso>{_YEAR}(?:-\d{{2}}(?:-\d{{2}})?(?![-\d])|\b(?![-.\d])))
+  | (?<![a-z0-9._\-])(?P<iso>{_YEAR}(?:-\d{{2}}(?:-\d{{2}})?(?![-_\d]|\.[a-z0-9])|\b(?![-.\d])))  # not in a file name
 )""", re.IGNORECASE | re.VERBOSE)
 
 
@@ -165,7 +163,7 @@ def _rating_label(bounds: dict) -> str:
 # ── the rest of the grammar ─────────────────────────────────────────────────
 # What these say must never be turned into its opposite.
 _NEGATIVE = re.compile(
-    r"不(?!低于|超过)|并非|非(?!洲)|没在|没用|没有|未|别用|去掉|除去|除开|剔除|排除|除了"
+    r"不(?!低于|超过)|并非|非(?!洲)|没在|没用|没有|未|别用|去掉|除去|除开|剔除|排除(?!的(?:照片|相片|图片|\s|$))|除了"
     r"|\b(?:no|not|non|never|neither|nor|except|without|exclud(?:e[ds]?|ing))\b|n['’]t\b", re.IGNORECASE)
 _OPEN_DATE = re.compile(
     r"(?:年|月|日|号|\d)\s*(?:之前|之后|以前|以后|以来|[至到~–—]\s*\d)|(?:年|月|日|号|\d{4})\s*-\s*\d{4}"
@@ -177,6 +175,12 @@ _RAW = re.compile(r"(?<![a-z0-9])raw(?![a-z0-9])(?:\s*(?:格式|原片|照片|�
 _SHAPES = (
     ("portrait", re.compile(r"竖(?:图|拍|幅|版|构图|屏)的?|\b(?:in\s+)?(?:portrait|vertical)\s+(?:orientation|format|mode)\b|\bvertical\s+(?:photos?|shots?|images?)\b", re.IGNORECASE)),
     ("landscape", re.compile(r"横(?:图|拍|幅|版|构图|屏)的?|\b(?:in\s+)?(?:landscape|horizontal)\s+(?:orientation|format|mode)\b|\bhorizontal\s+(?:photos?|shots?|images?)\b", re.IGNORECASE)),
+)
+_OF_PHOTOS = r"(?=\s+(?:photos?|images?|pictures?|shots?)\b)"
+_FLAGS = (  # as the filter bar calls them
+    ("pick", re.compile(rf"已?留用(?!率)的?|(?<![\w-])picked{_OF_PHOTOS}|^\s*(?:my\s+)?picks\s*$", re.IGNORECASE)),
+    ("reject", re.compile(rf"已?排除的|(?<![\w-])rejected{_OF_PHOTOS}|^\s*(?:my\s+)?rejects\s*$", re.IGNORECASE)),
+    ("none", re.compile(rf"无旗标的?|(?<![\w-])unflagged(?:{_OF_PHOTOS}|\s*$)", re.IGNORECASE)),
 )
 MAKES = {
     "哈苏": "Hasselblad", "佳能": "Canon", "尼康": "Nikon", "索尼": "Sony", "富士": "Fujifilm", "徕卡": "Leica", "松下": "Panasonic",
@@ -198,6 +202,9 @@ _REQUEST_ZH = re.compile(
     r"(?:(?:所有|全部)(?:的|(?!\s*[人物权制者]))|一张(?!张)|几张)?\s*")
 _PHOTOS_EN = re.compile(r"\b(?:me\s+)?(?:(?:all|some|a|the)\s+)?(?:(?:of\s+)?my\s+)?(?:photos?|images?|pictures?)\b(?:\s+(?:of|from|that|with|in)\b)?|\btaken\b", re.IGNORECASE)
 _PHOTOS_ZH = re.compile(r"拍摄的?|拍的|的?(?:照片|相片|图片)")
+# 小明和Mimi, 狗和小明, Mimi and a dog: what joins a name to the rest goes with it.
+_JOINED_AFTER = re.compile(r"\s*(?:[和与跟及](?![服平尚室风牛])|[、&]|and\b)\s*", re.IGNORECASE)
+_JOINED_BEFORE = re.compile(r"\s*(?:[和与跟及、&]|\band)\s*$", re.IGNORECASE)
 _EDGES = re.compile(r"^(?:的\s*|(?:and|with|in|at|from|on)(?:\s+|$))+|(?:\s*的|\s+(?:and|with|in|at|from|on|the))+$", re.IGNORECASE)
 _PLACE_CUE = re.compile(r"(?:我?在|位于|摄于|拍自|\b(?:in|at|from|near)\s+(?:the\s+)?)$", re.IGNORECASE)
 _TAKEN_AT = re.compile(r"(?:^|(?<=\s))我?在([^\s的]+?)拍摄?的?")  # 在海边拍的猫: 海边, 猫
@@ -235,9 +242,9 @@ def _longest(text: str, names: Iterable[str], accept: Callable[[int, int], bool]
 
 
 def read(text: str, names: Vocabulary | None = None, *, ignore: Iterable[str] = (), today: date | None = None) -> Query:
-    """`ignore`: kinds of condition the user has taken off. What was written
-    for one is left out with it; a text of nothing else is looked up as it is
-    written."""
+    """`ignore`: the conditions the user has taken off, by their kind, a person
+    as "person:Mimi". What was written for one is left out with it; a text of
+    nothing else is looked up as it is written."""
     off = frozenset(ignore)
     query = _read(text, names, off, frozenset(), today)
     if off and not query.words and not query.conditions:
@@ -246,7 +253,7 @@ def read(text: str, names: Vocabulary | None = None, *, ignore: Iterable[str] = 
 
 
 def _read(text: str, names: Vocabulary | None, ignore: frozenset[str], skip: frozenset[str], today: date | None) -> Query:
-    """`skip`: kinds of condition that are not looked for."""
+    """`skip`: conditions that are not looked for."""
     names = names or Vocabulary()
     today = today or date.today()
     typed = text.strip()
@@ -257,7 +264,7 @@ def _read(text: str, names: Vocabulary | None, ignore: frozenset[str], skip: fro
     def take(kind: str, label: str, filters: dict, start: int, end: int) -> None:
         nonlocal left
         taken.add(kind)
-        if kind not in ignore:
+        if kind not in ignore and f"{kind}:{label}" not in ignore:
             conditions.append(Condition(kind, label, filters))
         left = f"{left[:start]} {left[end:]}"
 
@@ -268,7 +275,7 @@ def _read(text: str, names: Vocabulary | None, ignore: frozenset[str], skip: fro
     if not literal:
         _read_conditions(left, lambda: left, names, skip, today, take)
     remaining = left
-    if taken == {"person"} and len(conditions) == 1 and not _subject(left):
+    if taken == {"person"} and len(conditions) == 1 and not ignore and not _subject(left):
         # A name and nothing else is looked up: it may be a collection's too.
         remaining = conditions.pop().label
     if taken or _REQUEST_EN.match(remaining) or _is_request(remaining):
@@ -277,6 +284,8 @@ def _read(text: str, names: Vocabulary | None, ignore: frozenset[str], skip: fro
         remaining = _tidy(re.sub(r"的(?:照片|相片|图片)$", "", remaining)) or remaining
     if not literal:
         remaining = _collapse(_TAKEN_AT.sub(r"\1 ", remaining)) or remaining
+    if on_disk and " " in remaining and '"' not in remaining:
+        remaining = f'"{remaining}"'  # one path, spaces and all
     words = remaining
     scene = "" if on_disk else remaining
     places: list[str] = []
@@ -301,9 +310,8 @@ def _read(text: str, names: Vocabulary | None, ignore: frozenset[str], skip: fro
             scene, words = _strip_edges(_tidy(scene)), _strip_edges(_PLACE_WORDS.sub(" ", words))
         words = _terms(words, names)
     scene = _collapse(scene)
-    sight = None if literal else names.sight(scene)
-    english = None if literal else sight or _in_english(scene, names)
-    return Query(typed, _collapse(words), scene, english, sight is not None, tuple(places), tuple(conditions))
+    english, sight = (None, False) if literal else in_english(scene, names)
+    return Query(typed, _collapse(words), scene, english, sight, tuple(places), tuple(conditions))
 
 
 def _term_around(text: str, at: int, end: int) -> str:
@@ -351,8 +359,15 @@ def _terms(words: str, names: Vocabulary) -> str:
     return " ".join(asked or found)
 
 
+def in_english(scene: str, names: Vocabulary) -> tuple[str | None, bool]:
+    """The scene in English, as Query has it, and whether it is a sight. The
+    picture model reads both, and knows sights by their English name."""
+    if sight := names.sight(scene):
+        return sight, True
+    return _in_english(scene, names), False
+
+
 def _in_english(scene: str, names: Vocabulary) -> str | None:
-    """The picture model reads both, and knows sights by their English name."""
     if not _HAN.search(scene):
         return None
     found: list[str] = []
@@ -413,6 +428,11 @@ def _read_conditions(typed: str, left: Callable[[], str], names: Vocabulary, ski
             break
     if "rating" not in skip and not _RATING_RANGE.search(typed) and (stars := _RATING.search(left())) and (bounds := _rating(stars)):
         take("rating", _rating_label(bounds), bounds, *stars.span())
+    if "flag" not in skip:
+        for flag, pattern in _FLAGS:
+            if held := pattern.search(left()):
+                take("flag", held[0].strip().removesuffix("的"), {"flag": flag}, *held.span())
+                break
     if "raw" not in skip:
         for match in _RAW.finditer(left()):
             if len(match[0]) == 3 and match[0] != "RAW" and left().strip().lower() != "raw":
@@ -426,17 +446,17 @@ def _read_conditions(typed: str, left: Callable[[], str], names: Vocabulary, ski
                 take("shape", held[0].strip().removesuffix("的"), {"orientation": shape}, *held.span())
                 break
     if "person" not in skip:
-        _read_people(left, names, take)
+        _read_people(left, names, skip, take)
     if "camera" not in skip:
         _read_camera(left, names, take)
     if "lens" not in skip:
         _read_lens(left, names, take)
 
 
-def _read_people(left: Callable[[], str], names: Vocabulary, take: Callable[[str, str, dict, int, int], None]) -> None:
+def _read_people(left: Callable[[], str], names: Vocabulary, skip: frozenset[str], take: Callable[[str, str, dict, int, int], None]) -> None:
     groups: dict[str, list[str]] = {}
     for name, group in names.people:
-        if len(name) > 1:
+        if len(name) > 1 and f"person:{name}" not in skip:
             groups.setdefault(name, []).append(group)
     seen: set[str] = set()
     while found := _longest(left(), (name for name in groups if name not in seen)):
@@ -447,7 +467,12 @@ def _read_people(left: Callable[[], str], names: Vocabulary, take: Callable[[str
         # photos' tags and captions use is that word.
         if written != name and name.isascii() and names.is_word(written):
             continue
-        take("person", name, {"person_group": groups[name] if len(groups[name]) > 1 else groups[name][0]}, at, at + len(name))
+        end = at + len(name)
+        if joined := _JOINED_AFTER.match(left(), end):
+            end = joined.end()
+        elif joined := _JOINED_BEFORE.search(left()[:at]):
+            at = joined.start()
+        take("person", name, {"person_group": _one_or_all(groups[name])}, at, end)
 
 
 def _one_or_all(values: list[str]) -> str | list[str]:
@@ -514,15 +539,6 @@ def _read_lens(left: Callable[[], str], names: Vocabulary, take: Callable[[str, 
 
 # ── the library's names ─────────────────────────────────────────────────────
 
-@lru_cache(maxsize=1)
-def _scene_words() -> dict[str, str]:
-    """What photos show, and the app's own tags: Chinese name → English one."""
-    data = Path(__file__).parent / "data"
-    words = json.loads((data / "scene_words.json").read_text(encoding="utf-8"))["words"]
-    concepts = json.loads((data / "tag_vocabulary.json").read_text(encoding="utf-8"))["concepts"]
-    return words | {concept["zh"]: concept["en"] for concept in concepts}
-
-
 def _sight(text: str) -> str | None:
     """The English name of a sight, not of a town called Sunset."""
     from .place_search import fold, load_place_names
@@ -535,7 +551,7 @@ def _sight(text: str) -> str | None:
 
 
 def vocabulary(connection: sqlite3.Connection) -> Vocabulary:
-    from .db.search_index import city_names, country_names
+    from .db.search_index import city_names, country_names, scene_words
 
     people = connection.execute(
         "SELECT name, group_id FROM person_groups WHERE name IS NOT NULL AND TRIM(name) != '' AND state != 'ignored'").fetchall()
@@ -553,7 +569,7 @@ def vocabulary(connection: sqlite3.Connection) -> Vocabulary:
                     places[name] = city_en
     # A tag of the user's own may have a Chinese name for one in English.
     tags = {name: "" for name, in connection.execute("SELECT DISTINCT tag FROM asset_tags")}
-    kinds = _scene_words()
+    kinds = scene_words()
     tags |= kinds | {alias: tag for alias, tag in connection.execute("SELECT alias, tag FROM tag_aliases") if tag.isascii()}
 
     def is_word(word: str) -> bool:

@@ -118,6 +118,34 @@ test("a search saves as words, and a saved one finds what the box finds, also wh
   await shown("001-red");
 });
 
+test("a photo whose tag is taken off leaves the search that found it by that", async () => {
+  const [id] = sqlite(path.join(ctx.catalogDir, "catalog.sqlite3"), "SELECT asset_id FROM assets WHERE stem = '002-orange'").split("\n");
+  await callToolOk(ctx.mcpPort, "update_assets", { asset_ids: [id], add_tags: ["夜景"] });
+  await ctx.window.getByRole("button", { name: /^All Assets/ }).click();
+  await search().fill("夜景");
+  await shown("001-red", "002-orange", "003-yellow");
+  await callToolOk(ctx.mcpPort, "update_assets", { asset_ids: [id], remove_tags: ["夜景"] });
+  await shown("001-red", "003-yellow");
+  await expect(search()).toHaveValue("夜景");
+  await search().fill("");
+});
+
+test("a smart collection counts anew once a large change is in the text index", async () => {
+  await expect(smart("File name")).toContainText("1");
+  // More than a command takes in itself before it answers, as after an import
+  // or an upgrade: the ids are of no photo, so nothing else changes.
+  sqlite(path.join(ctx.catalogDir, "catalog.sqlite3"), `
+    WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 600)
+      INSERT INTO search_dirty (asset_id) SELECT 'gone-' || n FROM numbers;
+    INSERT INTO asset_tags (asset_id, tag, source) SELECT asset_id, 'DSC_0012', 'user' FROM assets WHERE stem = '003-yellow';
+  `);
+  await ctx.window.reload();
+  await expect(smart("File name")).toContainText("2");
+  await smart("File name").click();
+  await shown("001-red", "003-yellow");
+  sqlite(path.join(ctx.catalogDir, "catalog.sqlite3"), "DELETE FROM asset_tags WHERE tag = 'DSC_0012'");
+});
+
 test("tag suggestions handle literal underscores and leading dashes", async () => {
   await ctx.window.getByRole("button", { name: /^All Assets/ }).click();
   await search().click();

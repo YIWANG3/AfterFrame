@@ -199,12 +199,15 @@ class TextEncoder:
 
         self._model = _session(TEXT)
         self._tokenizer = Tokenizer.from_file(str(directory() / TOKENIZER))
+        self._tokenizer.no_padding()
 
     def __call__(self, text: str) -> np.ndarray:
         import numpy as np
 
-        tokens = self._tokenizer.encode(text.lower()).ids[:_TOKENS]
-        if len(tokens) == _TOKENS:
-            tokens[-1] = _END
+        # The vector is read off the last of the 64 places. It was learned with
+        # nothing there after a short text: the text's own end comes before.
+        tokens = self._tokenizer.encode(text.lower()).ids
+        if len(tokens) > _TOKENS:
+            tokens = [*tokens[:_TOKENS - 1], _END]
         padded = np.array([tokens + [0] * (_TOKENS - len(tokens))], dtype=np.int64)
         return _unit(self._model.run(["pooler_output"], {"input_ids": padded})[0][0])

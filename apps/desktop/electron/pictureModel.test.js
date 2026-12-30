@@ -4,7 +4,7 @@ const { createHash } = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { begun, directory, discard, install, remove, source } = require("./pictureModel");
+const { begun, directory, discard, install, remove, removeOld, source } = require("./pictureModel");
 
 const REVISION = "1234567890abcdef";
 const NAMES = ["onnx/text_model.onnx", "tokenizer.json"];
@@ -142,6 +142,26 @@ test("a wrong file, cancelled import, oversized response and low space publish n
   assert.equal(asked, 1);
   assert.equal(begun(target, options.manifest), 0);
   assert.equal(fs.existsSync(target), false);
+});
+
+test("the model before this one goes, and nothing else does", async (t) => {
+  const { target, options, beside } = setup(t);
+  const userData = path.dirname(path.dirname(target));
+  await removeOld(userData); // no models at all
+  await install(options);
+  const put = (folder, ...names) => {
+    fs.mkdirSync(path.join(target, "..", folder), { recursive: true });
+    for (const name of names) fs.writeFileSync(path.join(target, "..", folder, name), name);
+  };
+  put("chinese-clip-b16-u8", "model_uint8.onnx", "tokenizer.json");
+  put(".clip-a1B2c3", "model_uint8.onnx");
+  put("other-model", "tokenizer.json");
+  await removeOld(userData);
+  assert.deepEqual(beside().sort(), ["other-model", path.basename(target)].sort());
+  put("chinese-clip-b16-u8", "tokenizer.json", "mine.txt");
+  await removeOld(userData);
+  assert.deepEqual(fs.readdirSync(path.join(target, "..", "chinese-clip-b16-u8")), ["mine.txt"]);
+  assert.equal(fs.existsSync(path.join(target, "tokenizer.json")), true);
 });
 
 test("unrelated files and a non-directory cannot trap the user in a remove loop", async (t) => {

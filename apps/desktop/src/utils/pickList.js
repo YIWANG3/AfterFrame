@@ -47,9 +47,13 @@ export function parsePickList(text) {
 // digits or more make a list. A year counts only among numbers and nothing
 // else ("1723 2024"), the name of a camera never.
 const YEAR = /^(?:19|20)\d\d$/;
+// D:\DCIM\100CANON\IMG_1234.JPG: one file by its path, not two numbers. Several are a list.
+const ON_DISK = /(?<![^\s,;"“])(?:\/[^/\s]+\/|[a-z]:[\\/]|\\\\)/gi;
 const NOT_A_NAME = /(?<![\w-])[1-9]\d{1,2}\s?-\s?[1-9]\d{2}(?:mm)?(?![\w-])|\d+\s?%/gi;
 
 export function looksLikePickList(text) {
+  const paths = [...String(text || "").trim().matchAll(ON_DISK)];
+  if (paths.length === 1 && paths[0].index <= 1) return false;
   const plain = String(text || "").normalize("NFKC").replace(EXTENSION, " ").replace(NOT_A_NAME, " ");
   const keywords = parsePickList(plain);
   const years = keywords.filter((keyword) => YEAR.test(keyword)).length;

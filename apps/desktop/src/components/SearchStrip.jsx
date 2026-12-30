@@ -14,7 +14,7 @@ export default function SearchStrip({ found, prepared, onDrop, onShowWeaker, onS
       {found.conditions.length > 0 && (
         <span className="flex min-w-0 flex-wrap gap-1">
           {found.conditions.map(({ kind, label }) => (
-            <button key={kind + label} type="button" data-search-condition={kind} onClick={() => onDrop(kind)}
+            <button key={kind + label} type="button" data-search-condition={kind} onClick={() => onDrop({ kind, label })}
               aria-label={t("search.dropCondition", { label })} title={t("search.dropCondition", { label })}
               className="group inline-flex items-center gap-1 rounded-md border border-accent/40 bg-accent/10 px-1.5 py-px text-[11px] text-text">
               {label}

@@ -48,6 +48,15 @@ describe("parsePickList", () => {
     expect(parsePickList(null)).toEqual([]);
   });
 
+  it("takes one path for a path and several for a list", () => {
+    for (const path of ["D:\\DCIM\\100CANON\\IMG_1234.JPG", "/Volumes/CARD 1/DCIM/100CANON/IMG_1234.JPG", "\\\\nas\\2025\\101MSDCF\\DSC01234.ARW", "\"D:\\100CANON\\IMG_1234.JPG\""]) {
+      expect(looksLikePickList(path), path).toBe(false);
+    }
+    expect(looksLikePickList("D:\\DCIM\\IMG_1234.JPG, D:\\DCIM\\IMG_1240.JPG")).toBe(true);
+    expect(looksLikePickList("1723 / 1746 / 1754")).toBe(true);
+    expect(looksLikePickList("1723/1746/1754")).toBe(true);
+  });
+
   it("lists a keyword once, whatever its case", () => {
     expect(parsePickList("1723 1723, dsc01442 DSC01442 1723")).toEqual(["1723", "dsc01442"]);
   });

@@ -252,6 +252,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     t, pushToast, scopeRef, updateScope,
     goTo: (next) => goTo(next),
     openSmartCollection: (collection) => openSmartCollection(collection),
+    scopeToSave: () => answered(scopeRef.current, { fully: true }),
     bumpCatalogRevision,
     refreshBrowse: (ids) => refreshBrowse(ids),
     dropLoadedItems,
@@ -375,10 +376,12 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     });
     return answer === null && box ? null : foundFor(asked, answer);
   }
-  // A scope that is about to be read by something else than the grid.
-  async function answered(asked) {
+  // A scope that is about to be read by something else than the grid. `fully`:
+  // also when the grid has the words alone so far.
+  async function answered(asked, { fully = false } = {}) {
     const key = api.has("find") ? questionKey(asked) : null;
-    return key == null || asked.found?.key === key ? asked : { ...asked, found: await answerFor(asked) };
+    const known = key == null || (asked.found?.key === key && !(fully && asked.found.waiting));
+    return known ? asked : { ...asked, found: await answerFor(asked) };
   }
   // What it brings is another scope to browse: a reveal in flight, which asks
   // for itself, is let finish first. It may leave the search.
@@ -389,7 +392,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   const askQuestion = useEffectEvent((isCurrent) => {
     const asked = scope;
     const land = (found) => { if (found) void landAnswer(found, isCurrent); };
-    const waited = setTimeout(() => land(foundFor(asked, null)), FIND_PATIENCE_MS);
+    const waited = setTimeout(() => land({ ...foundFor(asked, null), waiting: true }), FIND_PATIENCE_MS);
     void answerFor(asked, { box: true }).then((found) => {
       clearTimeout(waited);
       land(found);
@@ -402,13 +405,15 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     const stop = askQuestion(() => current);
     return () => { current = false; stop(); };
   }, [question]);
-  // The photos were compared with nothing: there is a model now, or its first
-  // photos.
+  // There is a model now, or photos it had not seen: a search that looks at
+  // the pictures is asked again, and lands if that makes a difference.
   useEffect(() => {
     const askAgain = () => {
       const { found } = scopeRef.current;
-      if (["missing", "empty"].includes(found?.pictures)) void answerFor(scopeRef.current).then((next) => {
-        if (next.pictures !== found.pictures) return landAnswer(next);
+      if (!found || found.pictures === "unused") return;
+      const said = ({ pictures, ids, weaker }) => JSON.stringify([pictures, ids, weaker]);
+      void answerFor(scopeRef.current).then((next) => {
+        if (next.pictures !== "unused" && said(next) !== said(found)) return landAnswer({ ...next, showWeaker: found.showWeaker });
       });
     };
     window.addEventListener("semantic:changed", askAgain);
@@ -453,6 +458,10 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       return;
     }
     if (scopeKey === loadedScopeRef.current) {
+      // The same photos asked for in other words: "cat", then "find cat".
+      const loaded = loadedRowsRef.current;
+      const query = scopeRef.current.query.trim();
+      if (loaded && loaded.query !== query) noteLoadedBrowse(scopeKey, query, loaded.rows, loaded.offset);
       // All there was may be loaded, and a refresh that began before the zoom
       // still bring a first page of more.
       const pageComing = pageRequestRef.current && pageRequestRef.current === browserRequestIdRef.current;
@@ -862,6 +871,14 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     if (scope_ === "collections") {
       void loadCollections();
       if (scopeRef.current.collectionId && !revealRef.current) void refreshBrowse();
+      return;
+    }
+    if (scope_ === "search") {
+      // Words find photos that were not in the text index yet: smart
+      // collections, and the view if it is narrowed by any.
+      void loadCollections();
+      const { search, base } = searchScopeOf(scopeRef.current);
+      if ((search || base) && !revealRef.current) void refreshBrowse();
       return;
     }
     if (scope_ === "tags") {
@@ -1530,7 +1547,10 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     // What the search came to, and what can be asked of it (SearchStrip.jsx).
     found: awaitingFind || !isSearch(scope) ? null : scope.found,
     searchNow: searchTyped,
-    dropCondition: (kind) => updateScope({ ignore: [...new Set([...(scopeRef.current.ignore || []), kind])] }),
+    // One person is taken off by name: another may stay.
+    dropCondition: ({ kind, label }) => updateScope({
+      ignore: [...new Set([...(scopeRef.current.ignore || []), kind === "person" ? `person:${label}` : kind])],
+    }),
     showWeaker: () => updateScope({ found: { ...scopeRef.current.found, showWeaker: true } }),
     // The list of names the box holds: { keywords, limit } as looked up.
     list: scope.list,

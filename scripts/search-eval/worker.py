@@ -4,7 +4,7 @@ imports nothing else from this directory. Reads and answers JSON files.
 
     worker.py prepare JOB   open the copy as that version does, build its index
     worker.py text JOB      every photo each query finds by its words, in order
-    worker.py whole JOB     the same with the pictures, as the search box does
+    worker.py whole JOB     what the search box answers, pictures and all
     worker.py timing JOB    how long the first page of each query takes
     worker.py visual JOB    what the pictures alone say"""
 from __future__ import annotations
@@ -17,17 +17,20 @@ import time
 from pathlib import Path
 
 EVERYTHING = 1_000_000
-PAGE = 120  # what the grid asks for first
-PICTURES = 100  # more of them say nothing about the order
+PAGE = 180  # what the grid asks for first
+WEAKER = 100  # of the pictures that are not shown
 
 
 def prepare(job: dict, connection) -> dict:
+    from media_workspace import semantic
     from media_workspace.db import search_index
 
     started = time.perf_counter()
     done = search_index.refresh(connection)
+    took = 1000 * (time.perf_counter() - started)
     left = connection.execute("SELECT count(*) FROM search_dirty").fetchone()[0]
-    return {"photos": done, "left": left, "ms": 1000 * (time.perf_counter() - started)}
+    seen = semantic.status(connection, counts=True)
+    return {"photos": done, "left": left, "ms": took, "pictured": seen["indexed"], "picturable": seen["total"]}
 
 
 def _numbers(job: dict) -> dict[str, int]:
@@ -35,36 +38,39 @@ def _numbers(job: dict) -> dict[str, int]:
 
 
 def _searcher(connection, *, pictures: bool):
-    """search(query, limit): the photos the gallery shows for a text."""
+    """search(query, limit): the photos the gallery shows for a text, and the
+    weaker matches it offers."""
     from media_workspace import find
     from media_workspace.db import browse
 
     if not pictures:
-        os.environ.pop("AFTERFRAME_SEMANTIC_DIR", None)
+        os.environ.pop("AFTERFRAME_SEMANTIC_DIR", None)  # as without the model
     find.warm(connection)
 
-    def search(query: str, limit: int, **options) -> list:
+    def search(query: str, limit: int, **options) -> tuple[list, list]:
         answer = find.find(connection, query)
-        found = browse.Found(answer["words"], tuple(answer["ids"]), tuple(answer["filters"]))
-        return browse.list_image_assets(connection, "all", limit=limit, search=found, sort="relevance", **options)
+        found = browse.Found.read(json.dumps(answer))
+        return browse.list_image_assets(connection, "all", limit=limit, search=found, sort="relevance", **options), answer["weaker"]
 
     return search
 
 
-def text(job: dict, connection, *, pictures: bool = False) -> list:
-    search = _searcher(connection, pictures=pictures)
+def text(job: dict, connection, *, whole: bool = False) -> list:
+    search = _searcher(connection, pictures=whole)
     numbers = _numbers(job)
     found = []
     for query in job["queries"]:
         try:
-            found.append([numbers.get(row["asset_id"], -1) for row in search(query, EVERYTHING, ids_only=True)])
+            rows, weaker = search(query, EVERYTHING, ids_only=True)
+            shown = [numbers.get(row["asset_id"], -1) for row in rows]
+            found.append({"photos": shown + [numbers.get(asset_id, -1) for asset_id in weaker], "strong": len(shown)} if whole else shown)
         except Exception as error:  # noqa: BLE001 - a query that fails is a result
             found.append({"error": f"{type(error).__name__}: {error}"[:300]})
     return found
 
 
 def whole(job: dict, connection) -> list:
-    return text(job, connection, pictures=True)
+    return text(job, connection, whole=True)
 
 
 def timing(job: dict, connection) -> list:
@@ -94,12 +100,14 @@ def visual(job: dict, connection) -> dict:
     for text in job["queries"]:
         try:
             started = time.perf_counter()
-            query = search_query.read(text, search_query.vocabulary(connection))
-            scene, _names = find._to_see(connection, query.scene)
-            near, _state = find._pictures(connection, scene, query, known=find._in_a_photo(connection, query.words))
-            ranked = sorted(near, key=lambda asset_id: -near[asset_id][0])[:PICTURES]
+            names = search_query.vocabulary(connection)
+            near, state, *_ = find.look(connection, search_query.read(text, names), names)
             took = 1000 * (time.perf_counter() - started)
-            found.append({"photos": [numbers.get(asset_id, -1) for asset_id in ranked], "strong": sum(near[asset_id][1] for asset_id in ranked), "ms": took})
+            if state in ("missing", "empty"):  # nothing was compared, which is not the answer that there is none
+                raise RuntimeError(f"the pictures took no part ({state})")
+            strong = sum(is_like for _, is_like in near.values())
+            ranked = sorted(near, key=lambda asset_id: -near[asset_id][0])[:strong + WEAKER]
+            found.append({"photos": [numbers.get(asset_id, -1) for asset_id in ranked], "strong": strong, "ms": took})
         except Exception as error:  # noqa: BLE001
             found.append({"error": f"{type(error).__name__}: {error}"[:300]})
     return {"loading": loading, "found": found}

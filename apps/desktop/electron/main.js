@@ -227,6 +227,10 @@ const sidecarTransport = createSidecarTransport({
   isPackaged,
   resourcesPath: process.resourcesPath,
   getCatalogPath: catalog.path,
+  // Words find what an import or an upgrade had not indexed yet.
+  onIndexed: (catalogPath) => {
+    if (catalogPath === catalog.path()) agentBridge.broadcastCatalogChanged("search", { reason: "indexed" });
+  },
 });
 // Only the JSON entry point is bound here, and only to feed the verb layer
 // below — nothing in main.js or the ipc/mcp modules assembles sidecar argv by

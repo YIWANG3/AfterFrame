@@ -1,10 +1,12 @@
 """The picture model's files, read where they are (picture_model.py)."""
 import os
 import struct
+import sys
 import tempfile
 import unittest
 from importlib.util import find_spec
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -84,6 +86,39 @@ class PictureModelTests(unittest.TestCase):
         with patch.dict(os.environ):
             del os.environ["AFTERFRAME_SEMANTIC_DIR"]
             self.assertFalse(picture_model.installed())
+
+    def test_a_text_ends_where_it_ends(self):
+        given = []
+
+        class Tokenizer:
+            """As the published file has it: an end after every text, and 64 places filled up."""
+            filled = True
+
+            @classmethod
+            def from_file(cls, _path):
+                return cls()
+
+            def no_padding(self):
+                self.filled = False
+
+            def encode(self, text):
+                ids = [*range(10, 10 + len(text.split())), 1]
+                return SimpleNamespace(ids=ids + [0] * (64 - len(ids)) * self.filled)
+
+        def run(_names, inputs):
+            given.append(inputs["input_ids"])
+            return [np.ones((1, picture_model.DIMENSIONS), np.float32)]
+
+        with (patch.dict(sys.modules, tokenizers=SimpleNamespace(Tokenizer=Tokenizer)),
+              patch.object(picture_model, "_session", return_value=SimpleNamespace(run=run))):
+            encoder = picture_model.TextEncoder()
+            for words in (2, 63, 64, 200):
+                encoder("a " * words)
+        short, full, over, far_over = (ids[0].tolist() for ids in given)
+        self.assertEqual(short, [10, 11, 1] + [0] * 61)  # and no second end in the last place
+        self.assertEqual(full, [*range(10, 73), 1])
+        self.assertEqual((over, far_over), (full, full))
+        self.assertTrue(all(ids.shape == (1, 64) and ids.dtype == np.int64 for ids in given))
 
     def test_the_common_vector_belongs_to_the_model(self):
         size = picture_model.COMMON_PATH.stat().st_size

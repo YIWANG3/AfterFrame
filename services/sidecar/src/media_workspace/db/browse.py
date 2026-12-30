@@ -284,27 +284,30 @@ _WORDS_AT_ONCE = 32
 @dataclass(frozen=True)
 class Found:
     """What a search came to (find.py): the words still to be looked up, the
-    photos it put first, in that order, and the conditions it read out of the
-    text. Takes the place of a search's text wherever a view is narrowed."""
+    photos to put first, in that order, the conditions it read out of the
+    text, and the photos that are found for what they show, whatever words
+    they have. Takes the place of a search's text wherever a view is narrowed."""
 
     words: str = ""
     ids: tuple[str, ...] = ()
     filters: tuple[dict, ...] = ()
+    alike: tuple[str, ...] = ()
 
     @classmethod
     def read(cls, text: str) -> Found:
         given = json.loads(text)
-        return cls(str(given.get("words") or ""), tuple(map(str, given.get("ids") or ())), tuple(given.get("filters") or ()))
+        return cls(str(given.get("words") or ""), tuple(map(str, given.get("ids") or ())), tuple(given.get("filters") or ()),
+                   tuple(map(str, given.get("alike") or ())))
 
 
 def _search_clause(search: str | Found | None) -> tuple[str, list[object]]:
     if not isinstance(search, Found):
         return _words_clause(search)
     clause, params = _words_clause(search.words)
-    if search.ids:
-        ranked = "assets.asset_id IN (SELECT value FROM json_each(?))"
-        clause = f"AND ({clause[4:]} OR {ranked})" if clause else f"AND {ranked}"
-        params = [*params, json.dumps(search.ids)]
+    if search.alike:
+        shown = "assets.asset_id IN (SELECT value FROM json_each(?))"
+        clause = f"AND ({clause[4:]} OR {shown})" if clause else f"AND {shown}"
+        params = [*params, json.dumps(search.alike)]
     for filters in search.filters:
         facet_clause, facet_params = _facet_clauses(filters)
         clause += f" {facet_clause}"

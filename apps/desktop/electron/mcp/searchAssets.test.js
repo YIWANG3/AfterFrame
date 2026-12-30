@@ -19,7 +19,8 @@ function tools(answer, { catalog = () => "A", browseImages } = {}) {
 test("a description is asked within the status and filters, and its photos come in their order, narrowed by the query", async () => {
   const { requests, questions, search } = tools({ words: "tower", ids: ["b", "a"], conditions: [{ kind: "rating", label: "4 stars" }], filters: [{ rating_min: 4 }] });
   const found = await search({ semantic: "tower, 4 stars", query: "night", status: "rated", has_raw: true });
-  assert.deepEqual(questions, [{ text: "tower, 4 stars", place: { status: "rated", filters: { has_raw: true } } }]);
+  // The photos with the query are what is looked through: the best of all might have none of them.
+  assert.deepEqual(questions, [{ text: "tower, 4 stars", place: { base: { status: "rated", filters: { has_raw: true }, search: "night" } } }]);
   assert.deepEqual(requests[0].base, { visual_ids: ["b", "a"] });
   assert.equal(requests[0].status, "rated");
   assert.equal(requests[0].search, "night");

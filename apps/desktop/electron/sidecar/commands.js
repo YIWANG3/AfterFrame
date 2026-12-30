@@ -22,8 +22,8 @@ const UPGRADE_TIMEOUT_MS = 10 * 60_000;
 function searchArgv(search) {
   if (!search) return [];
   if (typeof search === "string") return [`--search=${search}`];
-  const { words = "", ids = [], filters = [] } = search;
-  return [`--found=${JSON.stringify({ words, ids, filters })}`];
+  const { words = "", ids = [], filters = [], alike = [] } = search;
+  return [`--found=${JSON.stringify({ words, ids, filters, alike })}`];
 }
 
 // argv for the view a facet query is counted inside; shared by facet-values
@@ -112,7 +112,9 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
     },
     // `fullWindow` { start, count } and `ids`: the grid's refresh while an
     // import runs (liveRefreshArgv below).
-    browseImages({ status = "all", limit = 120, offset = 0, search, sort, filters, base, similarTo, fullWindow, ids, galleryIndex, packedIndex } = {}) {
+    // `complete`: the photos are written down, not just shown. It waits for
+    // the text index to have all of them.
+    browseImages({ status = "all", limit = 120, offset = 0, search, sort, filters, base, similarTo, fullWindow, ids, galleryIndex, packedIndex, complete } = {}) {
       const argv = [
         "browse-images",
         "--status", String(status),
@@ -124,6 +126,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       if (base) argv.push("--base", JSON.stringify(base));
       if (similarTo) argv.push("--similar-to", String(similarTo));
+      if (complete) argv.push("--complete");
       return gallery(argv, { fullWindow, ids, galleryIndex, packedIndex });
     },
     // Whether the originals of these photos are there now:
@@ -952,8 +955,8 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
     },
 
     // ── The search box (find.py) ─────────────────────────────────────────
-    // `place`: the view to search in. `ignore`: the kinds of condition the
-    // user took off. → { words, conditions, filters, ids, weaker, pictures }.
+    // `place`: the view to search in. `ignore`: the conditions the user
+    // took off, by kind, a person as "person:Mimi". → { words, conditions, filters, ids, alike, weaker, pictures }.
     find({ text = "", place, ignore } = {}) {
       const argv = ["find", `--text=${text}`];
       if (place && Object.keys(place).length) argv.push("--place", JSON.stringify(place));
