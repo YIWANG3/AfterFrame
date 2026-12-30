@@ -48,6 +48,44 @@ test("boots into a browser welcome page with locked desktop entries", async ({ p
   await expect(page.getByRole("button", { name: /Try the desktop app/ })).toBeVisible();
 });
 
+// The hint under the title once wrapped to a second line in a row of a fixed
+// height, and the title was squeezed to its top few pixels.
+for (const [lang, title] of [["en", "Browser Library"], ["zh-CN", "浏览器图库"]]) {
+  test(`the sidebar's title and hint are whole on the welcome page (${lang})`, async ({ page }) => {
+    const head = page.locator(".sidebar-head");
+    // Each line's own height, and how much of its text lies outside it.
+    const lines = () => head.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return [...el.children].map((line) => {
+        const range = document.createRange();
+        range.selectNodeContents(line);
+        const own = line.getBoundingClientRect();
+        return {
+          rows: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size,
+          cut: line.scrollHeight - Math.ceil(own.height) > 1 || line.scrollWidth > Math.ceil(own.width),
+          outside: own.top < box.top - 1 || own.bottom > box.bottom + 1,
+        };
+      });
+    });
+    const whole = { cut: false, outside: false };
+
+    await page.goto(`/web.html?lang=${lang}`);
+    await expect(head).toContainText(title);
+    // At the width it opens with, one line each.
+    await expect.poll(lines).toEqual([{ ...whole, rows: 1 }, { ...whole, rows: 1 }]);
+
+    // At the narrowest it can be dragged to, the hint may wrap: the row grows.
+    const handle = page.locator(".sidebar-resize");
+    const from = await handle.boundingBox();
+    await page.mouse.move(from.x + from.width / 2, 400);
+    await page.mouse.down();
+    await page.mouse.move(100, 400, { steps: 8 });
+    await page.mouse.up();
+    await expect(handle).toHaveAttribute("data-value", "200");
+    await expect.poll(lines).toEqual([expect.objectContaining({ ...whole, rows: 1 }), expect.objectContaining(whole)]);
+  });
+}
+
 test("the lightbox returns to the card at the browser's CSS zoom", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.evaluate(() => localStorage.setItem("afterframe.uiScale", "1.25"));

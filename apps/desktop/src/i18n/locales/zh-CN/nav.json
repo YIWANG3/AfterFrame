@@ -274,7 +274,7 @@
       "all": "全部…"
     },
     "webLibrary": "浏览器图库",
-    "webWelcomeHint": "浏览示例照片，或拖入自己的照片",
+    "webWelcomeHint": "浏览示例，或拖入照片",
     "smartCollections": "智能合集",
     "snapshotToFolder": "把当前照片复制到一个合集",
     "smartUnreadable": "由更新版本的 AfterFrame 保存",
