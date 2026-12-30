@@ -42,7 +42,7 @@ from .db.derived import (
     raw_link_at,
     stem_and_path,
 )
-from .db.files import signature_at
+from .db.files import size_and_time_at
 from .metadata import extract_image_candidate
 from .models import MatchDecision
 from .preview_service import PreviewService, preview_shape
@@ -225,7 +225,7 @@ def register_image_file(
 
 def _file_stats(connection, image_path: Path) -> tuple[int, str] | None:
     """The size and modified time the catalog has for the file at this path."""
-    row = signature_at(connection, str(image_path))
+    row = size_and_time_at(connection, str(image_path))
     return None if row is None else (int(row["file_size"]), str(row["modified_time"]))
 
 

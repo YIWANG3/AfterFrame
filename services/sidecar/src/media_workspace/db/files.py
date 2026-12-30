@@ -20,6 +20,10 @@ def asset_id_at(connection: sqlite3.Connection, path: str) -> str | None:
     return None if row is None else row[0]
 
 
+def is_known_path(connection: sqlite3.Connection, path: str) -> bool:
+    return connection.execute("SELECT 1 FROM asset_files WHERE path = ?", (path,)).fetchone() is not None
+
+
 def asset_exists(connection: sqlite3.Connection, asset_id: str) -> bool:
     return connection.execute("SELECT 1 FROM assets WHERE asset_id = ?", (asset_id,)).fetchone() is not None
 
@@ -36,6 +40,18 @@ def signature_at(connection: sqlite3.Connection, path: str) -> sqlite3.Row | Non
         SELECT assets.fingerprint, assets.file_size, assets.modified_time
         FROM asset_files
         JOIN assets ON assets.asset_id = asset_files.asset_id
+        WHERE asset_files.path = ?
+        LIMIT 1
+        """,
+        (path,),
+    ).fetchone()
+
+
+def size_and_time_at(connection: sqlite3.Connection, path: str) -> sqlite3.Row | None:
+    return connection.execute(
+        """
+        SELECT assets.file_size, assets.modified_time
+        FROM asset_files JOIN assets ON assets.asset_id = asset_files.asset_id
         WHERE asset_files.path = ?
         """,
         (path,),
@@ -122,6 +138,10 @@ def removed_files(connection: sqlite3.Connection) -> dict[str, tuple[int, float]
 
 def removed_file(connection: sqlite3.Connection, path: str) -> sqlite3.Row | None:
     return connection.execute("SELECT file_size, mtime FROM deleted_files WHERE path = ?", (path,)).fetchone()
+
+
+def was_removed(connection: sqlite3.Connection, path: str) -> bool:
+    return connection.execute("SELECT 1 FROM deleted_files WHERE path = ?", (path,)).fetchone() is not None
 
 
 def forget_removal(connection: sqlite3.Connection, path: str) -> None:

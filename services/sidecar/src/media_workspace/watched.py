@@ -21,7 +21,7 @@ from typing import Any
 
 from .catalog import CatalogPaths
 from .db import STALE_PREVIEW, list_assets_for_preview, mark_previews_stale, store_edit_recipe, upsert_image_asset
-from .db.files import asset_id_at, known_paths, put_back_rating, record_at, removed_file, removed_paths
+from .db.files import is_known_path, known_paths, put_back_rating, record_at, removed_file, removed_paths
 from .file_types import is_ignored_path
 from .metadata import extract_image_candidate, read_metadata
 from .preview_service import PreviewService
@@ -108,9 +108,9 @@ def changed_media(connection: sqlite3.Connection, paths: list[str]) -> dict[str,
             unchanged += 1
             present_asset_ids.append(asset_id)
             continue
-        known = asset_id_at(connection, str(path))
+        known = is_known_path(connection, str(path))
         removed = removed_file(connection, str(path))
-        if known is None and removed is not None and (
+        if not known and removed is not None and (
             int(stat.st_size) == int(removed["file_size"]) and abs(stat.st_mtime - float(removed["mtime"])) < 2
         ):
             unchanged += 1
@@ -178,7 +178,7 @@ def _catalogued_path(connection: sqlite3.Connection, path: Path) -> Path | None:
     """The name the catalog has this file under: the one given, also where a
     folder of it is a link by now, or the real one."""
     for name in dict.fromkeys((path, path.resolve())):
-        if asset_id_at(connection, str(name)) is not None:
+        if is_known_path(connection, str(name)):
             return name
     return None
 

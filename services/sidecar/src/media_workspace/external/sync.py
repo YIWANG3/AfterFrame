@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from ..catalog import CatalogPaths
 from ..db import catalog_sources
-from ..db.files import asset_exists, asset_id_at, canonical_path_of, removed_file
+from ..db.files import asset_exists, asset_id_at, canonical_path_of, was_removed
 from ..db.jobs import create_job, get_job
 from ..db.maintenance import relink_asset
 from ..formats import IMPORTABLE_HERE
@@ -118,7 +118,7 @@ def _plan(db: sqlite3.Connection, catalog: CatalogPaths, data: Snapshot, previou
                 stats["conflicts"] += 1
                 continue
             asset, move = prior, True
-        if not asset and removed_file(db, str(path)) is not None:
+        if not asset and was_removed(db, str(path)):
             stats["skipped"] += 1
             continue
         versions = [asdict(v) for v in photo.versions]
