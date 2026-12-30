@@ -29,6 +29,7 @@
 | [card-ingest.md](card-ingest.md) | [#746](https://github.com/YIWANG3/AfterFrame/issues/746) 存储卡长期保留旧片时，如何识别新片、沿用年份目录、校验拷贝并交给 Lightroom |
 | [multiple-photo-sources.md](multiple-photo-sources.md) | [#756](https://github.com/YIWANG3/AfterFrame/issues/756) 一次搜遍文件夹、Lightroom Classic 和 Capture One，保留所选版本，处理离线与预览缺失 |
 | [photo-source-survey.md](photo-source-survey.md) | [#756](https://github.com/YIWANG3/AfterFrame/issues/756) 的调研附件（2026-12-30）：每种图库怎么读、要什么权限、工作量；两个真实 Lightroom 目录的解析结果；离线照片不建条目是最大缺口 |
+| [photo-sources-offline-and-ui.md](photo-sources-offline-and-ui.md) | [#756](https://github.com/YIWANG3/AfterFrame/issues/756) 的设计稿（2026-12-30，待评审）：硬盘没接的照片怎么建条目和补全；来源怎么进侧栏、怎么添加、怎么自动更新；六件要拍板的事 |
 | [catalog-history-sync.md](catalog-history-sync.md) | 历史图库切换，Lightroom Classic 和 Capture One 导入与单向同步 |
 | [tags-redesign.md](tags-redesign.md) | 标签分组 / 同义归并 / 标签页：设计与实现备注（2026-11-09，schema 14，feat/tag-groups） |
 | [geo-map-design.md](geo-map-design.md) | Phase 1（GPS）+ Phase 2（AI 地名离线解析）已实现；有网时的街道底图（第 14 节）已实现；Phase 3 未开始 |
