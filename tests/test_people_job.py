@@ -400,6 +400,7 @@ for line in sys.stdin:
             root = Path(temp_dir)
             connection, _ = self._seed_catalog(root, assets=3)
             worker = self._slow_first_worker(root)
+            (root / "asset-1-may-finish").touch()
             self._index(connection, worker, create_job(connection, "people_index")["job_id"])
             old = {row["asset_id"]: row["face_id"] for row in connection.execute("SELECT asset_id, face_id FROM asset_faces")}
             (group_id,) = connection.execute("SELECT group_id FROM person_groups").fetchone()
@@ -441,6 +442,7 @@ for line in sys.stdin:
             root = Path(temp_dir)
             connection, _ = self._seed_catalog(root, assets=3)
             worker = self._slow_first_worker(root)
+            (root / "asset-1-may-finish").touch()
             self._index(connection, worker, create_job(connection, "people_index")["job_id"])
             job = create_job(connection, "people_index", payload={"force": True})
             with patch("media_workspace.job_runner._check_pause", side_effect=[None, None, JobCancelled()]):
