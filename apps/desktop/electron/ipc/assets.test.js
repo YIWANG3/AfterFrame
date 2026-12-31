@@ -28,3 +28,31 @@ test("a saved file is registered with what it is made of, and with its recipe, n
   assert.deepEqual(new Set(allowed), new Set([path.dirname(file)]));
   assert.equal(await call(null), null);
 });
+
+test("a file picked for a photo is linked in the library it was picked in, or not at all", async () => {
+  const handlers = new Map();
+  const linked = [];
+  const library = { currentCatalogPath: "/one.afcatalog", catalogHasDb: () => true };
+  let whilePicking = () => {};
+  register({
+    ipcMain: { handle: (channel, fn) => handlers.set(channel, fn), on() {} },
+    services: {}, t: () => (key) => key, BrowserWindow: { getFocusedWindow: () => null },
+    dialog: { showOpenDialog: async () => { whilePicking(); return { canceled: false, filePaths: ["/new/a.jpg"] }; } },
+    commands: { relinkAsset: async (options) => { linked.push([library.currentCatalogPath, options]); return { status: "relinked", new_path: options.newPath }; } },
+    media: { addAllowedMediaDir() {} }, catalog: { state: () => library }, getUserDataPath: () => "/data",
+  });
+  const relink = (options) => handlers.get("workspace:relink-asset")({}, options);
+
+  assert.equal((await relink({ assetId: "a" })).status, "relinked");
+  assert.deepEqual(linked.splice(0), [["/one.afcatalog", { assetId: "a", newPath: "/new/a.jpg", force: false }]]);
+
+  whilePicking = () => { library.currentCatalogPath = "/two.afcatalog"; };
+  assert.deepEqual(await relink({ assetId: "a" }), { status: "cancelled" });
+  assert.deepEqual(linked, []);
+
+  // No library open: nothing is asked, nothing linked.
+  library.currentCatalogPath = null;
+  whilePicking = () => assert.fail("asked for a file");
+  assert.equal(await relink({ assetId: "a" }), null);
+  assert.deepEqual(linked, []);
+});
