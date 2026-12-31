@@ -16,7 +16,8 @@
     "refused": "error from the provider ({{status}})",
     "offline": "the provider can't be reached",
     "noList": "the answer isn't a list of models",
-    "none": "the provider listed no image models"
+    "none": "the provider listed no image models",
+    "notSaved": "the new list couldn't be saved"
   },
   "prompt": "Prompt",
   "promptColon": "Prompt:",

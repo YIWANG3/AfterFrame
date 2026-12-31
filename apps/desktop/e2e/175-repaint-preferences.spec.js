@@ -264,6 +264,7 @@ test("a compatible service is asked for its models once it is added, and takes o
       await settings.getByTitle("Edit name / credentials").nth(0).click();
       const field = w.getByRole("textbox", { name: "Model" });
       await expect(field).toHaveValue(from);
+      await expect(w.getByPlaceholder("API Key", { exact: true })).not.toHaveValue(""); // the saved key is in
       await field.fill(to);
       await w.getByRole("button", { name: "Save", exact: true }).click();
       await expect.poll(provider.listings).toBe(asked + 1);
@@ -291,7 +292,12 @@ test("a compatible service is asked for its models once it is added, and takes o
     await w.keyboard.press("Escape");
     await expect(settings).toHaveCount(0);
 
-    // Handwriting has it too, and a choice of its own.
+    // Handwriting has it too, and a choice of its own. In a list saved by an older version, its name can be another model's.
+    await w.evaluate(async () => {
+      const { providers } = await window.mediaWorkspace.getAiPreferences();
+      const { id } = providers.find(({ name }) => name === "Typed");
+      await window.mediaWorkspace.updateAiPreferences({ kind: "models", id, models: [{ id: "z-image", name: "my/own-model" }] });
+    });
     await openPhoto(w);
     await insertText(w);
     await w.getByTestId("text-handwriting").click();

@@ -114,7 +114,7 @@ export async function refreshModels({ id, type }) {
   // A newer refresh, a key change or a deletion supersedes this request.
   if (modelRequests.get(id) !== request) return;
   let failure = null;
-  if (answer.length) await update({ kind: "models", id, models: answer, selectedAtStart }).catch(() => { failure = {}; });
+  if (answer.length) await update({ kind: "models", id, models: answer, selectedAtStart }).catch(() => { failure = { reason: "notSaved" }; });
   else failure = answer.error || { reason: "none" };
   if (modelRequests.get(id) !== request) return;
   modelRequests.delete(id);

@@ -49,7 +49,7 @@ it("has done asking for the models however that ends", async () => {
   // The list came, and couldn't be saved.
   api.listAiModels = async () => [{ id: "listed", name: "Listed" }];
   await refreshModels(provider).catch(() => {});
-  expect(listing()).toEqual({});
+  expect(listing()).toEqual({ reason: "notSaved" });
 
   // A new key, or the provider's removal, couldn't be saved while it was asked. The answer to the old key is dropped.
   for (const change of [() => saveProvider(provider, "new", "edit"), () => removeProvider(provider.id)]) {
