@@ -64,6 +64,12 @@ test("a drag brings up the four used last; Undo takes out only what the drop put
 
   await send("dragover", pocket("City"));
   await expect(pocket("City")).toHaveAttribute("data-over", "true");
+  // Back over the photos, a card no longer says it is the one.
+  await overGrid();
+  await expect(pocket("City")).toHaveAttribute("data-over", "false");
+  await expect(pockets()).toHaveAttribute("data-up", "true");
+  await send("dragover", pocket("City"));
+  await expect(pocket("City")).toHaveAttribute("data-over", "true");
   await send("drop", pocket("City"));
   // One of the two was in it already.
   await expect(toast("Added 1 photo to “City”")).toBeVisible();
@@ -122,6 +128,35 @@ test("a drag that leaves the window takes the pockets with it", async () => {
   await pickUp([assets[0]]);
   await overGrid();
   await expect(pockets()).toHaveAttribute("data-up", "true");
+  await send("dragleave", w().locator("body"));
+  await expect(pockets()).toHaveCount(0);
+  await w().evaluate(() => { window.__mediaWorkspaceDraggingAssetIds = null; window.__mediaWorkspaceDraggingAssetId = null; });
+});
+
+test("a card shows a collection the way the collections page does, with its name in full under the cover", async () => {
+  const name = "Half Moon Bay Pier Sunset";
+  ids[name] = (await callTool("manage_collections", { action: "create", name })).collection_id;
+  await callTool("manage_collections", { action: "add_items", collection_id: ids[name], asset_ids: assets.map((asset) => asset.asset_id) });
+  await expect(w().getByTestId("sidebar-folder-scroll").locator(`[data-collection-id="${ids[name]}"]`)).toContainText("4", { timeout: 15_000 });
+  await pickUp([assets[0]]);
+  await overGrid();
+  const card = pocket(name);
+  const cover = card.locator("[data-cover-count]");
+  await expect(cover).toHaveAttribute("data-cover-count", "4");
+  await expect(cover.locator("img")).toHaveCount(4);
+  await expect(card).toContainText("4 items");
+  const label = card.getByText(name, { exact: true });
+  expect(await label.evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true);
+
+  // The photo in the hand covers what is level with the pointer: the card
+  // aimed at is one solid colour, and its name is clear of the cover.
+  const plain = await card.evaluate((el) => getComputedStyle(el).backgroundColor);
+  await send("dragover", card);
+  await expect(card).toHaveAttribute("data-over", "true");
+  await expect.poll(() => card.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(plain);
+  const [coverBox, labelBox] = [await cover.boundingBox(), await label.boundingBox()];
+  expect(labelBox.y).toBeGreaterThanOrEqual(coverBox.y + coverBox.height);
+
   await send("dragleave", w().locator("body"));
   await expect(pockets()).toHaveCount(0);
   await w().evaluate(() => { window.__mediaWorkspaceDraggingAssetIds = null; window.__mediaWorkspaceDraggingAssetId = null; });
