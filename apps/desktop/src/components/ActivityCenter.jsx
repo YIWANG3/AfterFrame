@@ -123,7 +123,7 @@ export default function ActivityCenter({ jobs, lastFinishedJob, onCancel, onPaus
             </span>
             <button
               type="button"
-              className="rounded p-0.5 text-muted2 hover:bg-hover hover:text-text"
+              className="rounded-full p-0.5 text-muted2 hover:bg-hover hover:text-text"
               onClick={() => setOpen(false)}
             >
               <X className="h-3 w-3" />
@@ -153,7 +153,7 @@ export default function ActivityCenter({ jobs, lastFinishedJob, onCancel, onPaus
                           type="button"
                           title={paused ? t("activity.resume") : t("activity.pause")}
                           onClick={() => (paused ? onResume?.(job.jobId) : onPause?.(job.jobId))}
-                          className="shrink-0 rounded p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
+                          className="shrink-0 rounded-full p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
                         >
                           {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
                         </button>
@@ -165,7 +165,7 @@ export default function ActivityCenter({ jobs, lastFinishedJob, onCancel, onPaus
                           disabled={cancelling}
                           onClick={() => onCancel?.(job.jobId)}
                           className={cx(
-                            "shrink-0 rounded p-0.5 transition-colors",
+                            "shrink-0 rounded-full p-0.5 transition-colors",
                             cancelling ? "cursor-default text-muted2 opacity-50" : "text-muted2 hover:bg-hover hover:text-red-400",
                           )}
                         >

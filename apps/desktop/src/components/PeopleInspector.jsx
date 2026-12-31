@@ -152,7 +152,7 @@ export default function PeopleInspector({ people, onOpenGroup, onCreateAlbum, pu
             onClick={(e) => setNaming(e.currentTarget.getBoundingClientRect())}
             title={named ? t("peoplePanel.rename") : t("people.addName")}
             className={cx(
-              "mt-3 flex max-w-full items-center gap-1.5 truncate rounded-md px-2 py-1 transition hover:bg-hover",
+              "mt-3 flex max-w-full items-center gap-1.5 truncate rounded-full px-2.5 py-1 transition hover:bg-hover",
               named ? "text-[14px] font-semibold text-text" : "text-[12px] text-muted2 hover:text-text",
             )}
           >
@@ -171,35 +171,34 @@ export default function PeopleInspector({ people, onOpenGroup, onCreateAlbum, pu
           </div>
 
           <div className="mt-4 flex w-full flex-col gap-2">
-            <button
-              type="button"
+            <Button
               onClick={() => onOpenGroup(selectedGroup)}
-              className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md bg-accent px-3 text-[12px] font-medium text-app transition hover:bg-accent/90"
+              variant="primary"
+              className="w-full gap-1.5"
             >
               <Images className="h-4 w-4" />
               {t("peoplePanel.viewPhotos")}
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
               disabled={albumBusy}
               onClick={() => {
                 setAlbumBusy(true);
                 Promise.resolve(onCreateAlbum?.(selectedGroup)).finally(() => setAlbumBusy(false));
               }}
-              className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-border/65 px-3 text-[12px] text-muted transition hover:bg-hover hover:text-text disabled:cursor-wait disabled:opacity-55"
+              className="w-full gap-1.5"
             >
               <FolderPlus className="h-4 w-4" />
               {t("peoplePanel.createAlbum")}
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
               disabled={deleteBusy}
               onClick={() => void confirmDeleteGroup()}
-              className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-red-500/25 px-3 text-[12px] text-red-400 transition hover:border-red-500/40 hover:bg-red-500/10 disabled:cursor-wait disabled:opacity-55"
+              variant="danger"
+              className="w-full gap-1.5"
             >
               {deleteBusy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
               {navT("people.deleteGroup")}
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -265,16 +264,16 @@ export default function PeopleInspector({ people, onOpenGroup, onCreateAlbum, pu
             </div>
           )}
           {!loading && detail && detail.faces.length < Number(detail.face_count) && (
-            <button
-              type="button"
+            <Button
               disabled={loadingMoreFaces}
               onClick={() => void loadMoreFaces()}
-              className="mt-2 flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-border/60 text-[11px] text-muted transition hover:bg-hover hover:text-text disabled:cursor-wait disabled:opacity-55"
+              size="sm"
+              className="mt-2 w-full gap-1.5"
             >
               {loadingMoreFaces
                 ? <LoaderCircle className="h-4 w-4 animate-spin" />
                 : t("peoplePanel.showMoreFaces", { count: Number(detail.face_count) - detail.faces.length })}
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -285,24 +284,24 @@ export default function PeopleInspector({ people, onOpenGroup, onCreateAlbum, pu
           <span className="min-w-0 flex-1 truncate text-[11px] text-muted">
             {t("peoplePanel.selectedCount", { count: selectedFaces.size })}
           </span>
-          <button
-            type="button"
+          <Button
             title={t("people.reassign")}
             onClick={(e) => setPicking({ faceIds: [...selectedFaces], anchorRect: e.currentTarget.getBoundingClientRect() })}
-            className="flex h-7 items-center gap-1.5 rounded-md border border-border/65 px-2 text-[11px] text-muted transition hover:bg-hover hover:text-text"
+            size="sm"
+            className="gap-1.5"
           >
             <UserRoundPen className="h-4 w-4" />
             {t("peoplePanel.reassignShort")}
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
             title={t("people.removeFromGroup")}
             onClick={() => removeFaces([...selectedFaces])}
-            className="flex h-7 items-center gap-1.5 rounded-md border border-border/65 px-2 text-[11px] text-muted transition hover:bg-hover hover:text-text"
+            size="sm"
+            className="gap-1.5"
           >
             <UserRoundX className="h-4 w-4" />
             {t("peoplePanel.removeShort")}
-          </button>
+          </Button>
           <Button
             variant="icon"
             size="sm"

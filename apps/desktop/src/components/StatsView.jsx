@@ -117,7 +117,7 @@ export default function StatsView({ catalogRevision, onOpenGallery }) {
         title={t("stats.title")}
         count={t("stats.photoCount", { count, formatted: count.toLocaleString(i18n.language) })}
         actions={(
-          <div className="mr-1 flex h-8 shrink-0 items-center gap-0.5 rounded-full border border-border/70 bg-app p-0.5" role="radiogroup" aria-label={t("stats.range.label")}>
+          <div className="toolbar-group mr-1 flex shrink-0 items-center rounded-full" role="radiogroup" aria-label={t("stats.range.label")}>
             {STATS_RANGES.map((value) => (
               <button
                 key={value}
@@ -127,8 +127,8 @@ export default function StatsView({ catalogRevision, onOpenGallery }) {
                 data-stats-range={value}
                 onClick={() => setRange(value)}
                 className={cx(
-                  "h-[26px] rounded-full px-3 text-[12px] transition-colors",
-                  range === value ? "bg-[var(--fill-2)] text-text" : "text-muted hover:text-text",
+                  "rounded-full text-[12px] transition-colors",
+                  range === value ? "bg-[var(--fill-3)] text-text" : "text-muted hover:text-text",
                 )}
               >
                 {t(`stats.range.${value}`)}
@@ -471,7 +471,7 @@ function StatsBody({ stats, open }) {
                     type="button"
                     data-stats-year={y}
                     onClick={() => setCalendarYear(y)}
-                    className={cx("h-6 rounded px-2 text-[11px] tabular-nums", y === shownYear ? "bg-[var(--fill-2)] text-text" : "text-muted hover:text-text")}
+                    className={cx("h-6 rounded-full px-2.5 text-[11px] tabular-nums", y === shownYear ? "bg-[var(--fill-2)] text-text" : "text-muted hover:text-text")}
                   >
                     {y}
                   </button>

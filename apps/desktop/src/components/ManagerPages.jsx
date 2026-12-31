@@ -120,7 +120,7 @@ export function SmartCollectionsPage({ collections, tab, onTab, counts, onOpen, 
               <div key={c.collection_id} data-manager-smart={c.collection_id} className="group/card relative cursor-pointer select-none" onClick={() => open(c)} onContextMenu={(event) => { event.preventDefault(); setMenu({ item: c, x: event.clientX, y: event.clientY }); }}>
                 <div className="relative aspect-square overflow-hidden rounded-xl border border-border/40 group-hover/card:border-accent/40">
                   <Cover path={coverOf(c)} icon={Funnel} />
-                  <button type="button" aria-label={t("manager.more")} onClick={(event) => { event.stopPropagation(); setMenu({ item: c, x: event.clientX, y: event.clientY }); }} className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded bg-black/45 text-white opacity-0 transition group-hover/card:opacity-100">
+                  <button type="button" aria-label={t("manager.more")} onClick={(event) => { event.stopPropagation(); setMenu({ item: c, x: event.clientX, y: event.clientY }); }} className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/45 text-white opacity-0 transition group-hover/card:opacity-100">
                     <MoreHorizontal className="h-4 w-4" />
                   </button>
                 </div>

@@ -20,6 +20,7 @@ import NamePersonPopover from "./NamePersonPopover";
 import PersonPickerPopover from "./PersonPickerPopover";
 import EditedFrom from "./inspector/EditedFrom";
 import { DetailRow, Section } from "./inspector/InspectorPrimitives";
+import { Button } from "../ui";
 import { folderName } from "./diskFolderTree";
 
 function StarRating({ value = 0, onChange }) {
@@ -66,7 +67,7 @@ function FlagControl({ value, onChange }) {
             data-flag-button={flag}
             title={keys ? `${t(`flag.${flag}`)} (${keys})` : t(`flag.${flag}`)}
             onClick={() => onChange?.(active ? "none" : flag)}
-            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition-colors ${active ? on : "text-muted2 hover:bg-hover hover:text-text"}`}
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] transition-colors ${active ? on : "text-muted2 hover:bg-hover hover:text-text"}`}
           >
             <Icon className={`h-3 w-3 ${active && flag === "pick" ? "fill-current" : ""}`} />
             {t(`flag.${flag}`)}
@@ -487,7 +488,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
             {detail.raw_in_library && detail.raw_asset_id ? (
               <button
                 type="button"
-                className="mt-px shrink-0 rounded p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
+                className="mt-px shrink-0 rounded-full p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
                 onClick={() => onSelectAsset?.(detail.raw_asset_id)}
                 title={t("rows.showRaw")}
                 aria-label={t("rows.showRaw")}
@@ -500,7 +501,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
             {rawLinks && detail.raw_linked && detail.match_status !== "pending_confirmation" ? (
               <button
                 type="button"
-                className="mt-px shrink-0 rounded p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
+                className="mt-px shrink-0 rounded-full p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
                 onClick={() => void rawLinks.unlink([detail.asset_id])}
                 title={t("rawSource.unlink")}
                 aria-label={t("rawSource.unlink")}
@@ -516,7 +517,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
             {rawLinks && detail.raw_ruled_out ? (
               <button
                 type="button"
-                className="mt-px shrink-0 rounded p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
+                className="mt-px shrink-0 rounded-full p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
                 onClick={() => void rawLinks.rematch([detail.asset_id])}
                 title={t("rawSource.rematch")}
                 aria-label={t("rawSource.rematch")}
@@ -532,24 +533,23 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
       {detail.raw_path && detail.match_status === "pending_confirmation" ? (
         <div className="flex items-center justify-end gap-1.5 pb-[3px]" data-testid="inspector-raw-source-pending">
           <span className="mr-auto shrink-0 rounded bg-[rgba(239,159,39,0.14)] px-1.5 py-px text-[10.5px] text-[#EF9F27]">{t("rawSource.pending")}</span>
-          <button
-            type="button"
+          <Button
             disabled={decidingSource}
             onClick={() => void decideRawSource(false)}
-            className="rounded-md px-1.5 py-0.5 text-[11px] text-muted2 transition-colors hover:bg-hover hover:text-text disabled:opacity-60"
+            size="xs"
             data-testid="inspector-raw-source-reject"
           >
             {t("rawSource.reject")}
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
             disabled={decidingSource}
             onClick={() => void decideRawSource(true)}
-            className="rounded-md bg-accent px-2 py-0.5 text-[11px] font-medium text-accentInk transition-opacity hover:opacity-90 disabled:opacity-60"
+            variant="primary"
+            size="xs"
             data-testid="inspector-raw-source-confirm"
           >
             {t("rawSource.confirm")}
-          </button>
+          </Button>
         </div>
       ) : null}
       {imageMeta.software ? <DetailRow label={t("rows.lastEditedBy")}>{imageMeta.software}</DetailRow> : null}
@@ -599,7 +599,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
   const locationAction = (Icon, label, testId, onClick) => (
     <button
       type="button"
-      className="shrink-0 rounded p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
+      className="shrink-0 rounded-full p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
       title={label}
       aria-label={label}
       onClick={onClick}
@@ -703,7 +703,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
                   type="button"
                   disabled={relinking}
                   onClick={() => void handleRelink(detail.asset_id)}
-                  className="mt-2 inline-flex items-center gap-1 rounded-md bg-[#EF9F27] px-2.5 py-1 text-[11px] font-medium text-[#412402] transition-opacity hover:opacity-90 disabled:opacity-60"
+                  className="mt-2 inline-flex h-6 items-center gap-1 rounded-full bg-[#EF9F27] px-2.5 text-[11px] font-medium text-[#412402] transition-opacity hover:opacity-90 disabled:opacity-60"
                 >
                   <Link2 className="h-3 w-3" />
                   {relinking ? t("missing.relinking") : t("missing.relink")}

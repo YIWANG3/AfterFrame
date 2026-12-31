@@ -6,6 +6,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { TextArea } from "../ui";
 import { Section } from "./AnnotationsSection";
 import { blurLeftWindow, useRefocusOnWindowReturn } from "../hooks/useWindowSwitch";
 
@@ -60,10 +61,10 @@ export default function DescriptionSection({ assetId, description, source, aiCap
       <div data-testid="inspector-description" data-source={source || "none"}>
         {editing ? (
           <>
-            <textarea
+            <TextArea
               ref={areaRef}
               value={draft}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={setDraft}
               onBlur={(event) => {
                 // Switching to another app keeps the draft open, unsaved.
                 if (blurLeftWindow(event)) return;
@@ -84,7 +85,7 @@ export default function DescriptionSection({ assetId, description, source, aiCap
               }}
               placeholder={t("description.placeholder")}
               data-testid="description-input"
-              className="w-full resize-none rounded-md border border-accent/50 bg-app px-2 py-1.5 text-[12px] leading-relaxed text-text outline-none placeholder:text-muted2 [field-sizing:content]"
+              className="[field-sizing:content]"
             />
             <div className="mt-1 text-[10px] leading-snug text-muted2">{t("description.keys")}</div>
           </>

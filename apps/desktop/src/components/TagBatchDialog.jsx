@@ -8,7 +8,8 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Pin, Tag, X } from "lucide-react";
 import api from "../api";
-import Modal from "../ui/Modal";
+import { Button, Modal } from "../ui";
+import { FIELD_CHROME } from "../ui/fields";
 import { TOP_LAYER_ATTR } from "../utils/topLayer";
 import { groupLabel, tagLabel, useTagGroups } from "./annotation/tagStore";
 
@@ -88,7 +89,7 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
       data-tag-batch-mode={value}
       aria-pressed={mode === value}
       onClick={() => switchMode(value)}
-      className={["h-6 rounded px-2.5 text-[11px] transition-colors", mode === value ? "bg-selected text-text" : "text-muted2 hover:text-text"].join(" ")}
+      className={["h-6 rounded-full px-2.5 text-[11px] transition-colors", mode === value ? "bg-[var(--fill-3)] text-text" : "text-muted2 hover:text-text"].join(" ")}
     >
       {label}
     </button>
@@ -102,7 +103,7 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
             <Tag className="h-4 w-4 text-accent" />
             {mode === "add" ? t("batch.title", { count }) : t("batch.removeTitle", { count })}
           </div>
-          <div className="flex gap-0.5 rounded-md bg-app p-0.5">
+          <div className="flex gap-0.5 rounded-full bg-[var(--fill)] p-0.5">
             {segment("add", t("batch.mode.add"))}
             {segment("remove", t("batch.mode.remove"))}
           </div>
@@ -111,9 +112,11 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
 
         {mode === "add" ? (
           <>
-            <div className="mt-3 flex min-h-[34px] flex-wrap items-center gap-1 rounded-lg border border-border bg-app px-2 py-1 focus-within:border-accent/50">
+            {/* A field (ui/fields.jsx) that grows by a line as tags fill it: half of one line's
+                height for its corners, so one line is a pill. */}
+            <div className={`mt-3 flex min-h-8 flex-wrap items-center gap-1 rounded-[16px] px-1.5 py-1 ${FIELD_CHROME}`}>
               {tags.map((tag) => (
-                <span key={tag} className="inline-flex items-center gap-1 rounded-md bg-accent/15 px-1.5 py-[2px] text-[11px] text-accent" data-batch-tag={tag}>
+                <span key={tag} className="inline-flex h-6 items-center gap-1 rounded-full bg-accent/15 px-2 text-[11px] text-accent" data-batch-tag={tag}>
                   {labelOf(tag)}
                   <button
                     type="button"
@@ -146,7 +149,7 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
                   }
                 }}
                 placeholder={tags.length ? "" : t("batch.placeholder")}
-                className="min-w-[120px] flex-1 bg-transparent py-0.5 text-[12px] text-text outline-none placeholder:text-muted2"
+                className="h-6 min-w-[120px] flex-1 bg-transparent px-1.5 text-[12px] text-text outline-none placeholder:text-muted2/60"
                 data-testid="tag-batch-input"
               />
             </div>
@@ -160,7 +163,7 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
                       key={entry.value}
                       type="button"
                       onClick={() => addTag(entry.value)}
-                      className="inline-flex items-center gap-1 rounded-md border border-border/60 px-1.5 py-[2px] text-[11px] text-muted transition-colors hover:border-border hover:text-text"
+                      className="inline-flex h-6 items-center gap-1 rounded-full bg-[var(--fill)] px-2 text-[11px] text-muted transition-colors hover:bg-[var(--fill-2)] hover:text-text"
                       data-tag-suggestion={entry.value}
                     >
                       {entry.pinned && <Pin className="h-3 w-3 text-muted2" />}
@@ -187,8 +190,8 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
                   onClick={() => toggleRemove(entry.tag)}
                   data-batch-present-tag={entry.tag}
                   className={[
-                    "inline-flex items-center gap-1 rounded-md border px-1.5 py-[2px] text-[11px] transition-colors",
-                    on ? "border-red-400/60 bg-red-400/10 text-text" : "border-border/60 text-muted hover:border-border hover:text-text",
+                    "inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px] transition-colors",
+                    on ? "bg-red-500/[0.14] text-text" : "bg-[var(--fill)] text-muted hover:bg-[var(--fill-2)] hover:text-text",
                   ].join(" ")}
                 >
                   {on && <Check className="h-2.5 w-2.5 text-red-400 stroke-[1.5]" />}
@@ -202,25 +205,19 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
         )}
 
         <div className="mt-4 flex justify-end gap-2">
-          <button
-            type="button"
+          <Button
             onClick={onClose}
-            className="rounded-lg border border-border px-3 py-1.5 text-[12.5px] font-medium text-text transition-colors hover:bg-hover"
           >
             {t("batch.cancel")}
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
             disabled={!canApply}
             onClick={() => void apply()}
-            className={[
-              "rounded-lg px-3 py-1.5 text-[12.5px] font-semibold transition-colors disabled:cursor-default disabled:opacity-40",
-              mode === "add" ? "bg-accent text-app hover:bg-accent/90" : "bg-red-500/90 text-white hover:bg-red-500",
-            ].join(" ")}
+            variant={mode === "add" ? "primary" : "destroy"}
             data-testid="tag-batch-apply"
           >
             {mode === "add" ? t("batch.apply", { count }) : t("batch.removeApply", { count: tags.length })}
-          </button>
+          </Button>
         </div>
       </div>
     </Modal>
