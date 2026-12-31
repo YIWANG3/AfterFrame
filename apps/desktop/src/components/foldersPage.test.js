@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   FOLDER_PAGE_SORTS,
   coverLayout,
@@ -14,6 +14,8 @@ import {
 
 // 2026-10-15 noon UTC.
 const NOW = Date.UTC(2026, 9, 15, 12, 0, 0);
+
+afterEach(() => vi.unstubAllEnvs());
 
 const folder = (name, extra = {}) => ({
   collection_id: `id-${name}`,
@@ -81,6 +83,17 @@ describe("visibleFolderCards", () => {
     expect(names(visibleFolderCards(LIBRARY, { filters: { date_within_days: 365 }, now: NOW }))).toEqual(["Cats"]);
     // A folder without capture times never matches a date facet.
     expect(names(visibleFolderCards(LIBRARY, { filters: { date_from: "2000-01-01" }, now: NOW }))).not.toContain("Empty one");
+  });
+
+  it("counts the last days back on the calendar here, in a week the clocks change", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const found = (now, days) => names(visibleFolderCards(
+      days.map((day) => folder(day, { captured_from: `${day}T12:00:00`, captured_to: `${day}T12:00:00` })),
+      { filters: { date_within_days: 7 }, now: Date.parse(now) },
+    )).sort();
+    // Half past midnight on March 12, after the clocks went ahead; half past eleven at night on November 3, after they went back.
+    expect(found("2026-03-12T07:30:00Z", ["2026-03-04", "2026-03-05"])).toEqual(["2026-03-05"]);
+    expect(found("2026-11-04T07:30:00Z", ["2026-10-26", "2026-10-27"])).toEqual(["2026-10-27"]);
   });
 
   it("counts active facets like the filter bar's badge", () => {

@@ -162,10 +162,11 @@ def _capture_time(filters: dict) -> list[Clause]:
         out.append(("date(assets.meta_capture_time) >= date(?)", [filters["date_from"]]))
     if filters.get("date_to"):
         out.append(("date(assets.meta_capture_time) <= date(?)", [filters["date_to"]]))
-    # Relative to today, so a saved filter keeps moving with the calendar.
+    # Relative to today, so a saved filter keeps moving with the calendar. The day it is here:
+    # the capture time is a clock's here too, and in UTC it is another day for hours.
     within_days = filters.get("date_within_days")
     if within_days is not None and int(within_days) > 0:
-        out.append(("date(assets.meta_capture_time) >= date('now', ?)", [f"-{int(within_days)} days"]))
+        out.append(("date(assets.meta_capture_time) >= date('now', 'localtime', ?)", [f"-{int(within_days)} days"]))
     return out
 
 

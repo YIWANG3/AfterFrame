@@ -1,9 +1,12 @@
 """Smart collections: a saved filter evaluated by the ordinary browse path."""
 import json
+import os
 import tempfile
+import time
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from media_workspace.db import connect, init_db, list_image_assets, search_index, upsert_image_asset, upsert_registry
 from media_workspace.db.browse import count_image_assets
@@ -79,6 +82,20 @@ class SmartCollectionTests(unittest.TestCase):
         self.assertEqual(self.stems(self.smart()["rules"]), ["recent_five"])
         self.assertEqual(count_image_assets(self.connection, "all", None, {"date_within_days": 7}), 1)
         self.assertEqual(count_image_assets(self.connection, "all", None, {"date_within_days": 0}), 3)
+
+    @unittest.skipUnless(hasattr(time, "tzset"), "needs tzset")
+    def test_the_last_days_are_counted_from_the_day_it_is_here(self):
+        self.addCleanup(time.tzset)
+        # Twelve hours behind UTC and fourteen ahead: at any hour one of them is on another day.
+        for zone in ("Etc/GMT+12", "Etc/GMT-14"):
+            with self.subTest(zone=zone), patch.dict(os.environ, {"TZ": zone}):
+                time.tzset()
+                for stem, days in (("recent_five", 7), ("recent_two", 8)):
+                    shot = f"{date.today() - timedelta(days=days)}T12:00:00"
+                    self.connection.execute(
+                        "UPDATE assets SET metadata_json = json_set(metadata_json, '$.capture_time', ?) WHERE stem = ?", (shot, stem))
+                self.assertEqual(self.stems({"status": "all", "search": None, "filters": {"date_within_days": 7}}), ["recent_five"])
+                self.assertEqual(self.stems({"status": "all", "search": None, "filters": {"date_within_days": 8}}), ["recent_five", "recent_two"])
 
     def test_search_text_and_status_are_part_of_the_rules(self):
         search_index.refresh(self.connection)

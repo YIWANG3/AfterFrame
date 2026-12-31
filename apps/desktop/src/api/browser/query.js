@@ -2,6 +2,7 @@
 // search clause, facet filters and smart-collection rules (db/browse.py,
 // db/facets.py), as predicates over asset records.
 
+import { dayBefore } from "../../utils/dates";
 import { parseRatio, SIZE_KEYS } from "../../utils/sizeFilters";
 import { aspectSides } from "../../../shared/aspectRatios.mjs";
 import { matchesTerms, searchTerms } from "../../../shared/searchTerms.mjs";
@@ -116,10 +117,8 @@ function matchesFacetConditions(asset, filters) {
   const day = meta.capture_time ? String(meta.capture_time).slice(0, 10) : null;
   if (filters.date_from && !(day && day >= String(filters.date_from).slice(0, 10))) return false;
   if (filters.date_to && !(day && day <= String(filters.date_to).slice(0, 10))) return false;
-  if (Number(filters.date_within_days) > 0) {
-    const since = new Date(Date.now() - Number(filters.date_within_days) * 86_400_000).toISOString().slice(0, 10);
-    if (!(day && day >= since)) return false;
-  }
+  const within = Number(filters.date_within_days);
+  if (within > 0 && !(day && day >= dayBefore(within))) return false;
   if (filters.rating_min != null && !(asset.app_rating >= filters.rating_min)) return false;
   // Unrated is 0 stars: rating_max 0 means "not rated yet".
   if (filters.rating_max != null && !((asset.app_rating || 0) <= filters.rating_max)) return false;

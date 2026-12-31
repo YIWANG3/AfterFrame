@@ -2,8 +2,17 @@
 // into toasts), for a drop and for the picker; what it takes is
 // utils/webImport.test.js.
 
+import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fileMethods } from "./files";
+import { fileMethods, ingestFile } from "./files";
+import { matchesFacetFilters } from "./query";
+import { assets } from "./state";
+
+// The real reader, given the bytes: Node has no FileReader for it to read a File with.
+vi.mock("exifr", async (original) => {
+  const { default: exifr } = await original();
+  return { default: { parse: async (file, options) => exifr.parse(await file.arrayBuffer(), options) } };
+});
 
 const noReport = { desktop_only: 0, skipped_unsupported: { count: 0, by_extension: {} } };
 const decodes = async () => ({ width: 64, height: 48, close() {} });
@@ -113,5 +122,51 @@ describe("a picture chosen for the editor", () => {
   it("is none when the picker is cancelled", async () => {
     answered(null);
     expect(await fileMethods.pickLayerImage()).toBeNull();
+  });
+});
+
+describe("the time a photo was shot", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    assets.length = 0;
+  });
+
+  const shot = async (exif) => {
+    vi.stubGlobal("createImageBitmap", decodes);
+    const bytes = await sharp({ create: { width: 64, height: 48, channels: 3, background: "#405568" } })
+      .withExif({ IFD0: { Model: "Canon EOS R5" }, IFD2: exif }).jpeg().toBuffer();
+    return ingestFile(new File([bytes], "shot.jpg", { type: "image/jpeg" }), "user");
+  };
+  const ZONES = ["Asia/Shanghai", "America/Los_Angeles", "Asia/Kolkata", "UTC"];
+
+  it("is what the camera's clock said, wherever the photo is opened and whatever zone it names", async () => {
+    const times = { morning: "2026:06:02 00:30:00", evening: "2026:06:02 23:30:00" };
+    for (const zone of ZONES) {
+      vi.stubEnv("TZ", zone);
+      for (const offset of [null, "+09:00", "-07:00"]) {
+        const named = offset ? { OffsetTimeOriginal: offset } : {};
+        const morning = await shot({ DateTimeOriginal: times.morning, ...named });
+        const evening = await shot({ DateTimeOriginal: times.evening, ...named });
+        expect([morning, evening].map((photo) => photo.image_metadata.capture_time), `${zone} ${offset}`)
+          .toEqual(["2026-06-02T00:30:00", "2026-06-02T23:30:00"]);
+        const on = (day) => [morning, evening].filter((photo) => matchesFacetFilters(photo, { date_from: day, date_to: day })).length;
+        expect(["2026-06-01", "2026-06-02", "2026-06-03"].map(on), `${zone} ${offset}`).toEqual([0, 2, 0]);
+      }
+    }
+  });
+
+  it("is still that in the hour the clocks skip here in spring", async () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    expect((await shot({ DateTimeOriginal: "2026:03:08 02:30:00" })).image_metadata.capture_time).toBe("2026-03-08T02:30:00");
+  });
+
+  it("is when it was digitized where it has no other, and none from a clock never set", async () => {
+    const unset = "0000:00:00 00:00:00";
+    const digitized = "2026:06:02 06:30:00";
+    expect((await shot({ DateTimeDigitized: digitized })).image_metadata.capture_time).toBe("2026-06-02T06:30:00");
+    expect((await shot({ DateTimeOriginal: unset, DateTimeDigitized: digitized })).image_metadata.capture_time).toBe("2026-06-02T06:30:00");
+    const none = await shot({ DateTimeOriginal: unset });
+    expect(none.image_metadata).toMatchObject({ capture_time: null, camera_model: "Canon EOS R5" });
   });
 });
