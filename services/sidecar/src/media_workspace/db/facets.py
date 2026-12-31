@@ -381,7 +381,7 @@ def _annotated(filters: dict) -> list[Clause]:
 # A photo with its RAW file bound to it: the export Add RAW Sources matched
 # (or one confirmed by hand), or the JPG of a merged RAW+JPG pair. The sidebar used to offer this as a place of its own
 # ("With Raw", status "matched"); now it is a condition like any other.
-_HAS_RAW = (
+HAS_RAW_SQL = (
     "(EXISTS (SELECT 1 FROM image_lookup_registry AS reg WHERE reg.image_asset_id = assets.asset_id"
     " AND reg.match_status IN ('auto_bound', 'manual_confirmed'))"
     f" OR {MERGED_RAW_ID_SQL} IS NOT NULL)"
@@ -409,7 +409,7 @@ def _has_raw(filters: dict) -> list[Clause]:
     wanted = {has_raw_value(value) for value in values} - {None}
     if len(wanted) != 1:  # none given, or both: no condition
         return []
-    return [(_HAS_RAW if True in wanted else f"NOT {_HAS_RAW}", [])]
+    return [(HAS_RAW_SQL if True in wanted else f"NOT {HAS_RAW_SQL}", [])]
 
 
 # The original file is gone from disk (moved or deleted in Finder), as the

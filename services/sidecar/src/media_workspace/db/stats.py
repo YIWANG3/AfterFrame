@@ -51,7 +51,7 @@ _ISO_LOW, _ISO_HIGH = -1, 7  # ISO 50 … 12800
 # 35 mm equivalent focal lengths, the ones lenses are named after.
 FOCAL_STOPS = (10, 12, 14, 16, 18, 20, 24, 28, 35, 40, 50, 60, 70, 85, 105, 135, 200, 300, 400, 600)
 
-# A paired RAW, as the RAW facet (facets._HAS_RAW) reads it: a confirmed
+# A paired RAW, as the RAW facet (facets.HAS_RAW_SQL) reads it: a confirmed
 # match, not a candidate still waiting for one.
 _PAIRED = "registry.match_status IN ('auto_bound', 'manual_confirmed')"
 
