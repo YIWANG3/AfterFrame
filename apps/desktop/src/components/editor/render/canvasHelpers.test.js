@@ -80,6 +80,15 @@ describe("a gradient's stop", () => {
     for (const opacity of [NaN, "oops"]) expect(given(refused, 0, "#112233", opacity)).toEqual([[0, "rgba(17,34,51,1)"]]);
     expect(() => given(["rgba"], 0, "#112233", 1)).toThrow(SyntaxError);
   });
+  it("is opaque in a wash or a ground whose opacity the canvas refuses, the other stop as it says", () => {
+    const tried = [];
+    const ctx = { createLinearGradient: () => ({ addColorStop: (pos, color) => {
+      tried.push([pos, color]);
+      if (color.includes("oops")) throw new SyntaxError("not a colour");
+    } }) };
+    angledLinearGradient(ctx, { from: "#112233", fromOpacity: "oops", to: "#445566", toOpacity: 0.3 }, 100, 50);
+    expect(tried).toEqual([[0, "rgba(17,34,51,oops)"], [0, "rgba(17,34,51,1)"], [1, "rgba(68,85,102,0.3)"]]);
+  });
   it("is every gradient's, on the canvas and in CSS", () => {
     const colors = [];
     const ctx = { createLinearGradient: () => ({ addColorStop: (_pos, color) => colors.push(color) }) };
