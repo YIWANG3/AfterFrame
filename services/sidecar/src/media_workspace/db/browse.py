@@ -17,6 +17,7 @@ from dataclasses import dataclass
 # that the WHERE builder, the rules validation and the option counts all read.
 from .. import formats
 from . import file_names, search_index
+from .capture_time import shot_here
 from .collection_scope import members_join, members_subquery, scope_collection_ids
 from .facets import (
     _LOCATION_OWNER,
@@ -196,20 +197,13 @@ def _browse_sort_clause(sort: str | None) -> str:
     if sort == "imported-asc":
         return "assets.created_at ASC, assets.stem"
     if sort in ("captured-desc", "captured-asc"):
-        # Camera EXIF is wall time, but video timestamps ending in Z are UTC.
-        # Order both in the clock used for the gallery's day/month headings.
+        # By the clock used for the gallery's day/month headings.
         direction = "DESC" if sort == "captured-desc" else "ASC"
         # '+0 days' normalises e.g. Feb 29 in a non-leap year even on
         # older SQLite. Sort impossible dates with the other undated rows.
-        # Convert only whole seconds to avoid rounding subsecond values up.
         stamp = "assets.meta_capture_time"
         day = f"substr({stamp}, 1, 10)"
-        return f"""CASE WHEN date({day}, '+0 days') = {day} THEN
-                       CASE WHEN substr({stamp}, -1) = 'Z'
-                            THEN strftime('%Y-%m-%dT%H:%M:%S', substr({stamp}, 1, 19), 'localtime')
-                                 || rtrim(substr({stamp}, 20), 'Z')
-                            ELSE {stamp} END
-                   END {direction}, assets.stem"""
+        return f"CASE WHEN date({day}, '+0 days') = {day} THEN {shot_here(stamp)} END {direction}, assets.stem"
     if sort == "rating-desc":
         return "CASE WHEN assets.app_rating IS NULL OR assets.app_rating = 0 THEN 1 ELSE 0 END, assets.app_rating DESC, assets.stem"
     # default: name-asc
@@ -845,7 +839,7 @@ def get_facet_values(
         ("aperture", "assets.meta_aperture"),
         ("focal", "assets.meta_focal"),
         ("shutter", "assets.meta_shutter"),
-        ("capture_time", "assets.meta_capture_time"),
+        ("capture_time", shot_here("assets.meta_capture_time")),
     )
 
     for (where, params_tuple), facet_set in scopes.items():

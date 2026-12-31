@@ -5,6 +5,7 @@
  * pool. Grouping is always derived, never stored — UI state only keeps the
  * knobs (groupSize / orderBy / remainderMode).
  */
+import { isoDay } from "../../utils/dates";
 
 // Largest image count the template library covers. Merged remainder groups
 // beyond this would silently drop images at render time, so computeGroups
@@ -13,10 +14,12 @@ export const MAX_TEMPLATE_COUNT = 12;
 
 export const GROUP_SIZE_OPTIONS = [2, 3, 4, 6, 9];
 
+// By the clock here, as the gallery's order has it: a video's time is a moment in UTC.
 function captureTime(item) {
-  return item?.image_metadata?.capture_time
-    || item?.raw_metadata?.capture_time
-    || null;
+  const stamp = item?.image_metadata?.capture_time || item?.raw_metadata?.capture_time || null;
+  if (!stamp?.endsWith("Z")) return stamp;
+  const here = new Date(stamp);
+  return Number.isNaN(here.getTime()) ? stamp : `${isoDay(here)}T${here.toTimeString().slice(0, 8)}`;
 }
 
 function nameKey(item) {

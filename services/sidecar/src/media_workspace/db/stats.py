@@ -26,6 +26,7 @@ from collections import defaultdict
 from ..camera_names import camera_label, crop_factor
 from ..formats import family_sql
 from .browse import _view_where
+from .capture_time import shot_here
 from .facets import _SHOWN_SHAPE
 from .raw_pairs import MERGED_RAW_ID_SQL
 
@@ -273,7 +274,7 @@ def _storage(connection: sqlite3.Connection) -> dict:
     for row in _rows(connection, f"""
         WITH ids AS (SELECT asset_id FROM {_SCOPE} UNION SELECT raw_id FROM {_SCOPE} WHERE raw_id IS NOT NULL)
         SELECT a.asset_type, {family_sql("LOWER(TRIM(a.extension, '.'))")} AS family,
-               substr(a.meta_capture_time, 1, 4) AS year, SUM(a.file_size) AS bytes
+               substr({shot_here("a.meta_capture_time")}, 1, 4) AS year, SUM(a.file_size) AS bytes
         FROM assets AS a JOIN ids ON ids.asset_id = a.asset_id
         GROUP BY a.asset_type, family, year
     """):
@@ -417,7 +418,7 @@ def catalog_stats(connection: sqlite3.Connection, filters: dict | None = None) -
                NULLIF(TRIM(json_extract(assets.metadata_json, '$.camera_make')), '') AS make,
                assets.meta_lens_model AS lens, assets.meta_iso AS iso, assets.meta_aperture AS aperture,
                assets.meta_shutter AS shutter, assets.meta_focal AS focal,
-               assets.meta_capture_time AS captured,
+               {shot_here("assets.meta_capture_time")} AS captured,
                COALESCE(assets.app_flag, 0) AS flag, COALESCE(assets.app_rating, 0) AS rating,
                {_SHOWN_SHAPE} AS shape,
                assets.created_at AS added, assets.exists_on_disk AS on_disk

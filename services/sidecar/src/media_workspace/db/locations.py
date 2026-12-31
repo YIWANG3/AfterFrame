@@ -12,6 +12,7 @@ import sqlite3
 from ..geo_resolver import RESOLVER_VERSION as GEO_RESOLVER_VERSION
 from ..geo_resolver import load_gazetteer, resolve_location
 from .browse import _base_clause, _search_clause, _status_clause
+from .capture_time import shot_here
 from .collection_scope import members_subquery, scope_collection_ids
 from .facets import _GEO_PRECISION_RANK, _facet_clauses
 
@@ -475,7 +476,7 @@ def list_map_points(
             CASE WHEN {_RAW_LOCATES} THEN loc_raw.precision_level ELSE loc_img.precision_level END AS precision_level,
             CASE WHEN {_RAW_LOCATES} THEN loc_raw.place_id ELSE loc_img.place_id END AS place_id,
             assets.app_rating,
-            assets.meta_capture_time AS capture_time,
+            {shot_here("assets.meta_capture_time")} AS capture_time,
             preview_entries.relative_path AS preview_relative_path
         FROM image_lookup_registry AS registry
         JOIN assets ON assets.asset_id = registry.image_asset_id

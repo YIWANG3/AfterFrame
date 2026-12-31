@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from media_workspace.db import SCHEMA_VERSION, init_db, raw_pairs, search_index
+from media_workspace.db import SCHEMA_VERSION, capture_time, init_db, raw_pairs, search_index
 from media_workspace.db.migrations import MIGRATIONS, MIN_SUPPORTED_SCHEMA_VERSION, SchemaMigrationError
 from media_workspace.db.smart_rules import parse_rules
 from media_workspace.discover import set_reverse_geocoder_for_tests
@@ -403,6 +403,7 @@ class VersionedUpgradeTest(unittest.TestCase):
                 connection = sqlite3.connect(":memory:")
                 self.addCleanup(connection.close)
                 connection.row_factory = sqlite3.Row
+                capture_time.register(connection)  # as connect() does
                 init_db(connection)
                 prepare(connection)
                 connection.execute("UPDATE catalog_info SET schema_version = ?", (target - 1,))
