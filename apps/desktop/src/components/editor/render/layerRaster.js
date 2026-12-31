@@ -22,7 +22,7 @@
 // Units are the target's px; a layer's places are fractions of the target, its sizes
 // against a target 1920 px wide (drawables.js).
 
-import { angledGradientAbout, drawScrim, hexToRgba, paintedAlpha, scratchCanvasWith } from "./canvasHelpers";
+import { angledGradientAbout, drawScrim, hexToRgba, paintedAlpha, scratchCanvasWith, stopColor } from "./canvasHelpers";
 import { textBgRadius } from "./frameBackdrop";
 import { GRADIENT_ANGLE, fontWeightOf, getBgPadding, applyTextCase, withDrawnFill } from "../textState";
 import { drawPressed, pressShadows, pressedBox, shadowReach, stickerShadows, textShadows } from "./layerShadows";
@@ -150,10 +150,11 @@ function drawTextBackground(ctx, layer, fontSize, { tw, th }) {
   const padL = (fontSize * pad.left) / 100;
   const bgOp = (layer.bgOpacity ?? 100) / 100;
   if (layer.bgMode === "gradient") {
-    // Centred on the box's middle, ctx's (0, 0).
+    // Centred on the box's middle, ctx's (0, 0). An end nobody has chosen is the one the
+    // panel shows (textPanelLogic's paintFromFields).
     const grad = angledGradientAbout(ctx, layer.bgGradAngle ?? GRADIENT_ANGLE, tw + padL + padR, th + padT + padB, 0, 0);
-    grad.addColorStop(0, hexToRgba(layer.bgGradFrom ?? layer.bgColor ?? "#000", ((layer.bgGradFromOpacity ?? 100) / 100) * bgOp));
-    grad.addColorStop(1, hexToRgba(layer.bgGradTo ?? "#fff", ((layer.bgGradToOpacity ?? 100) / 100) * bgOp));
+    grad.addColorStop(0, stopColor(layer.bgGradFrom ?? layer.bgColor ?? "#000000", ((layer.bgGradFromOpacity ?? 100) / 100) * bgOp));
+    grad.addColorStop(1, stopColor(layer.bgGradTo ?? "#ffffff", ((layer.bgGradToOpacity ?? 100) / 100) * bgOp));
     ctx.fillStyle = grad;
   } else {
     ctx.fillStyle = hexToRgba(layer.bgColor, bgOp);
@@ -376,8 +377,8 @@ function rasterText(layer, W, { font, letterSpacing, attrs, measured: given, pre
   if (strokeLW > 0) {
     if (layer.strokeMode === "gradient") {
       const grad = angledGradientAbout(offCtx, layer.strokeGradAngle ?? GRADIENT_ANGLE, tw, th, midX, midY);
-      grad.addColorStop(0, hexToRgba(layer.strokeGradFrom ?? layer.strokeColor, (layer.strokeGradFromOpacity ?? 100) / 100));
-      grad.addColorStop(1, hexToRgba(layer.strokeGradTo ?? "#000", (layer.strokeGradToOpacity ?? 100) / 100));
+      grad.addColorStop(0, stopColor(layer.strokeGradFrom ?? layer.strokeColor, (layer.strokeGradFromOpacity ?? 100) / 100));
+      grad.addColorStop(1, stopColor(layer.strokeGradTo ?? "#ffffff", (layer.strokeGradToOpacity ?? 100) / 100));
       offCtx.strokeStyle = grad;
     } else {
       offCtx.strokeStyle = layer.strokeColor;
@@ -390,7 +391,7 @@ function rasterText(layer, W, { font, letterSpacing, attrs, measured: given, pre
   const fill = textFill(layer);
   if (fill.gradient) {
     const grad = angledGradientAbout(offCtx, layer.gradientAngle ?? GRADIENT_ANGLE, tw, th, midX, midY);
-    fill.stops.forEach(({ color, opacity }, i) => grad.addColorStop(i, hexToRgba(color, opacity / 100)));
+    fill.stops.forEach(({ color, opacity }, i) => grad.addColorStop(i, stopColor(color, opacity / 100)));
     offCtx.fillStyle = grad;
   } else {
     const [{ color, opacity }] = fill.stops;

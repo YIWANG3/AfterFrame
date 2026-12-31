@@ -3,6 +3,7 @@ import { env } from "node:process";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { drawLayersOnCanvas } from "./drawLayers";
 import { beginLayer, drawWash, finishLayer, lineBaselines, pictureBox, pictureOf, rasterLayer, textFill } from "./layerRaster";
+import { paintFromFields, paintToFields } from "../text/textPanelLogic";
 import { GRADIENT_ANGLE, PRESETS } from "../textState";
 import { parseCssColor } from "./canvasHelpers";
 import { drawnText, drawnWash } from "./testing/drawn";
@@ -111,6 +112,33 @@ describe("a gradient that says no angle", () => {
     expect(GRADIENT_ANGLE).toBe(90);
     expect(drawnWith(none)).toEqual(drawnWith(text({ text: "Fade", ...fields, [angle]: GRADIENT_ANGLE })));
     expect(drawnWith(none)).not.toEqual(drawnWith(text({ text: "Fade", ...fields, [angle]: 30 })));
+  });
+});
+
+// Made Linear in the panel, a stroke and a background have no ends of their own yet: the
+// second, and a first that was saved in three digits, were drawn as a colour that is none
+// (#fff or #000 read as six digits), which threw, and took the app's window with it.
+describe("a gradient that says no ends", () => {
+  const stroke = { strokeEnabled: true, strokeWidth: 3, strokeMode: "gradient" };
+  const ground = { bgMode: "gradient", bgOpacity: 50 };
+  it.each([
+    ["stroke", { ...stroke, strokeColor: "#ff0000" }, "stroke", ["rgba(255,0,0,1)", "rgba(255,255,255,1)"]],
+    ["stroke, whose colour is three digits", { ...stroke, strokeColor: "#0f0" }, "stroke", ["rgba(0,255,0,1)", "rgba(255,255,255,1)"]],
+    ["fill, whose colours are", { fillMode: "gradient", gradientFrom: "#f00", gradientTo: "#00f" }, "fill", ["rgba(255,0,0,1)", "rgba(0,0,255,1)"]],
+    ["background", { ...ground, bgColor: "#ff0000" }, "bg", ["rgba(255,0,0,0.5)", "rgba(255,255,255,0.5)"]],
+    ["background, whose colour is three digits", { ...ground, bgColor: "#0f0" }, "bg", ["rgba(0,255,0,0.5)", "rgba(255,255,255,0.5)"]],
+    ["background, which has no colour either", { ...ground, bgColor: undefined }, "bg", ["rgba(0,0,0,0.5)", "rgba(255,255,255,0.5)"]],
+  ])("is drawn with those the panel shows: its %s", (_name, fields, kind, ends) => {
+    const drawnWith = (layer) => {
+      const { r, ctx, pictures, from } = recording();
+      drawLayersOnCanvas(ctx, W, H, [layer], pictures);
+      return JSON.parse(JSON.stringify(r.log.slice(from)));
+    };
+    const layer = text({ text: "Fade", ...fields });
+    const { gradient } = paintFromFields(layer, kind);
+    const drawn = drawnWith(layer);
+    expect(drawn).toEqual(drawnWith({ ...layer, ...paintToFields({ gradient }, kind) }));
+    expect(drawn.filter((call) => call.includes("addColorStop")).map((call) => call.at(-1))).toEqual(ends);
   });
 });
 

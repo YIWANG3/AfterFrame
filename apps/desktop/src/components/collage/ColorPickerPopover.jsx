@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
-import { gradientColorAt, gradientStops, gradientWithStops, hexToRgba, parseCssColor } from "../editor/render/canvasHelpers";
+import { gradientColorAt, gradientStops, gradientWithStops, parseCssColor, stopColor } from "../editor/render/canvasHelpers";
 import usePointerScrub from "../../ui/usePointerScrub";
 import { NumberInput, SliderRow, TextInput, Z } from "../../ui";
 import { useLayer } from "../../ui/layers";
@@ -620,7 +620,7 @@ export default function ColorPickerPopover({
 function GradientStopsBar({ stops, activeStop, onSelectStop, onAddStop, onMoveStop, onMoveEnd, addHint }) {
   const barRef = useRef(null);
   const dragRef = useRef(null); // { index, moved }
-  const css = stops.map((st) => `${hexToRgba(st.color, st.opacity)} ${Math.round(st.pos * 1000) / 10}%`).join(", ");
+  const css = stops.map((st) => `${stopColor(st.color, st.opacity)} ${Math.round(st.pos * 1000) / 10}%`).join(", ");
   const editable = !!onMoveStop;
 
   const posFromEvent = (e) => {
@@ -698,7 +698,7 @@ function GradientStopsBar({ stops, activeStop, onSelectStop, onAddStop, onMoveSt
               left: `calc(${st.pos * 100}% - ${st.pos * w}px)`,
               width: w,
               zIndex: isActive ? 2 : 1,
-              background: hexToRgba(st.color, st.opacity),
+              background: stopColor(st.color, st.opacity),
               boxShadow: isActive
                 ? "0 0 0 1.5px rgba(255,255,255,1), inset 0 0 0 1px rgba(0,0,0,0.35)"
                 : "0 0 0 1px rgba(255,255,255,0.85), inset 0 0 0 1px rgba(0,0,0,0.25)",
