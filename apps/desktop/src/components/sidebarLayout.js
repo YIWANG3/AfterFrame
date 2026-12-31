@@ -6,7 +6,7 @@
 // library, and it stays on top.
 
 import { useEffect, useState } from "react";
-import { readPref, writePref } from "../utils/prefs";
+import { readPref, strings, writePref } from "../utils/prefs";
 
 export const SIDEBAR_HIDDEN_PREF = "sidebar.hidden";
 const CHANGED = "afterframe:sidebar-hidden";
@@ -23,10 +23,8 @@ const SIDEBAR_ENTRIES = Object.freeze([
 const SIDEBAR_SECTIONS = Object.freeze(["smartCollections", "collections", "diskFolders"]);
 const NEVER_HIDDEN = new Set(["all"]);
 
-const isNameList = (value) => (Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : undefined);
-
 export function readSidebarHidden() {
-  return readPref(SIDEBAR_HIDDEN_PREF, [], isNameList);
+  return readPref(SIDEBAR_HIDDEN_PREF, [], strings);
 }
 
 // The list with `id` hidden or shown again: no duplicates, never All Assets.
@@ -94,7 +92,7 @@ export function moved(order, id, target, place) {
 }
 
 export function readSidebarOrder() {
-  return readPref(SIDEBAR_ORDER_PREF, [], isNameList);
+  return readPref(SIDEBAR_ORDER_PREF, [], strings);
 }
 
 // Both groups as the user has them: { entries, sections }.

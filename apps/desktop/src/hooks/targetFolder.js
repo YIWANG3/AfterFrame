@@ -4,25 +4,20 @@
 // itself. Remembered per catalog, so it survives a restart; it only counts
 // while it is still a folder (not deleted, not a smart collection).
 
-const PREFIX = "afterframe-target-folder:";
+import { adoptLegacyPrefs, clearPref, readPref, text, writePref } from "../utils/prefs";
+
+const PREF = "targetFolder:";
+// Up to 0.6.1 bare localStorage keys; they move once.
+adoptLegacyPrefs("afterframe-target-folder:", PREF);
 
 export function readTargetFolderId(catalogKey) {
-  if (!catalogKey) return null;
-  try {
-    return localStorage.getItem(PREFIX + catalogKey) || null;
-  } catch {
-    return null;
-  }
+  return (catalogKey && readPref(PREF + catalogKey, null, text(200))) || null;
 }
 
 export function writeTargetFolderId(catalogKey, collectionId) {
   if (!catalogKey) return;
-  try {
-    if (collectionId) localStorage.setItem(PREFIX + catalogKey, collectionId);
-    else localStorage.removeItem(PREFIX + catalogKey);
-  } catch {
-    // Storage blocked: the target lasts this session.
-  }
+  if (collectionId) writePref(PREF + catalogKey, collectionId);
+  else clearPref(PREF + catalogKey);
 }
 
 // The folder `collectionId` names among `collections`, or null.
