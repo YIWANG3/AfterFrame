@@ -10,13 +10,14 @@ import api from "../../../src/api";
 // the editor, a line in Settings.
 export function useLutFolders({ reload, onError }) {
   const { t } = useTranslation("lut");
+  const say = useCallback((code) => onError(t(`errors.${code}`, { defaultValue: code })), [onError, t]);
 
   // Picked in the system's dialog and added; null where none was.
   const add = useCallback(async () => {
     const res = await api.addLutFolder(null);
-    if (res?.error) onError(t(`errors.${res.error}`, { defaultValue: res.error }));
+    if (res?.error) say(res.error);
     return !res || res.error || res.canceled ? null : res.folder;
-  }, [onError, t]);
+  }, [say]);
 
   const addFolder = useCallback(async () => {
     if (await add()) await reload();
@@ -25,14 +26,16 @@ export function useLutFolders({ reload, onError }) {
   const relocateFolder = useCallback(async (oldPath) => {
     const folder = await add();
     if (!folder) return;
-    if (folder !== oldPath) await api.removeLutFolder(oldPath);
-    await reload();
-  }, [add, reload]);
+    const res = folder !== oldPath ? await api.removeLutFolder(oldPath) : null;
+    await reload(); // the new one is there either way; Settings takes away what it said before
+    if (res?.error) say(res.error);
+  }, [add, reload, say]);
 
   const removeFolder = useCallback(async (folderPath) => {
-    await api.removeLutFolder(folderPath);
-    await reload();
-  }, [reload]);
+    const res = await api.removeLutFolder(folderPath);
+    if (res?.error) say(res.error);
+    else await reload();
+  }, [reload, say]);
 
   return { addFolder, relocateFolder, removeFolder };
 }
