@@ -76,7 +76,7 @@ lut: 11.98, luts: [12.46, 12.66, 12.86], lutOut: 13.06, cut: 13.12, three: [13.3
   people: 18.28, ring: 18.76, lift: 18.94, merge: 19.42, name: 19.74, typeName: [19.82, 19.92], named: 19.98, peopleOut: 20.28,
   map: 20.38, near: [21.16, 21.7], wall: 22.06, far: [22.6, 23.26], back: [23.64, 24.12],
   say: 23.9, sayType: [24.14, 24.34], sayDim: 24.4, sayHit: 24.45, sayOut: 25.16,
-  empty: 25.3, grid: 25.36, paste: 25.7, dim: 25.88, found: 26.02, listOut: 26.5,
+  empty: 25.26, grid: 25.3, paste: 25.6, dim: 25.76, found: 25.86, listOut: 26.54,
   term: 26.64, ask: [26.76, 26.94], lines: [26.94, 27.22], asked: 27.02, termOut: 27.46,
   end: 27.44, words: [27.78, 27.96],
 };
@@ -372,7 +372,7 @@ function cast(L) {
   const hw = Math.min((fw - gg) / 2, (fh - hh - gg) / 2 / .75), hx0 = (W - 2 * hw - gg) / 2, hy0 = fy + (fh - hh - 1.5 * hw - gg) / 2 + hh;
   const hit = (i) => ({ x: hx0 + (i % 2) * (hw + gg), y: hy0 + Math.floor(i / 2) * (hw * .75 + gg), w: hw, h: hw * .75 });
   L.hits = { x: hx0, y: hy0 - hh, k: hk, w: (2 * hw + gg) / hk };
-  show('p-hits', L.hits, P.found + .16, P.listOut);
+  show('p-hits', L.hits, P.found + .3, P.listOut);
 
   // the agent: the terminal on one side, the photos on the other
   const tk = wide ? clamp(Math.min((W * .46 - pad) / 500, ah / 400), .6, 1.4) : Math.min(1, (W - 2 * pad) / 500);

@@ -90,9 +90,9 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - **Statistics**: a page in the sidebar counts what you shot with and how, for all time, this year or the last 12 months: cameras and lenses with their keep rate, focal length, aperture, shutter and ISO, culling progress, top cities, a shooting calendar, and where the disk space goes. Most bars and numbers open their photos in the gallery when clicked
 - **Look-alikes**: every photo gets a perceptual hash and, on the Mac, Apple Vision's feature print, so another export, a re-encode or a crop of one picture is found. A Look-alikes view in the sidebar, **Find Similar** on any photo, and a Similar strip in the inspector
 - **Copy** (⌘C) puts the selected photos on the clipboard as files, like Finder: paste them in Finder, WeChat, Notes or anything that takes a file drop
-- Full metadata inspector: EXIF, camera, lens, exposure, dates
+- Full metadata inspector: EXIF, camera, lens, exposure, dates; photos without GPS can be put on the map by place name (Set Location…)
 - **A lightbox that gets out of the way**: the photo fills the window and the bars come out when the pointer reaches the top, the bottom or an arrow; the pin keeps them out, over the photo, which stays where it is. In the Apple Silicon macOS 14 build most photos are drawn on the GPU, sharp at every zoom
-- **Black and white preview** and **slideshows** of the selected photos or the current view, from the lightbox; zoom a RAW past its camera preview and the lightbox shows the RAW's full detail
+- **Black and white preview**, a **soft proof** of the photo on paper (⌘P / Ctrl+P) and **slideshows** of the selected photos or the current view, from the lightbox; zoom a RAW past its camera preview and the lightbox shows the RAW's full detail
 - **Details in the lightbox**: **I** brings the photo's details out beside it (camera, exposure, dates, location, rating, flag, description and tags, editable there). The photo makes room for the pane with the bars pinned or unpinned
 - Star rating system (imports Lightroom XMP ratings, from the file or its `.xmp` sidecar, and follows them until you rate here)
 - Pick and reject flags as in Lightroom (**P** / **X** / **U**, with **Shift** to move on to the next photo), and **Delete Rejected Photos…** to take the rejects out of the library or move them to the Trash
@@ -106,15 +106,20 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 ![Lightbox](docs/assets/en/lightbox.webp)
 
 ### Search & Filter
-- Keyword search across file name, path, camera and lens, description, tags and the text in the picture: each word can match anywhere, and double quotes keep a phrase together
-- **Text in photos**: recognize the Chinese and English text in photos on your computer (Apple Vision on a Mac, RapidOCR on Windows), then find it with the search box
-- **Search by image**: click the icon in the search box, then drop, choose or paste a picture, to find the photos most like it
-- **One search box**: type anything and the best matches come first: names, places, tags, dates, file names, text in the photo. Conditions in a sentence ("last summer", "4 stars", "portrait") become chips you can take off
-- **Search by what photos show**: describe a photo in Chinese or English, tagged or not. Needs an optional model that runs on your computer (SigLIP 2, 1.54 GB, offered from the search box or in Settings → Photo Analysis). In the Apple Silicon macOS 14 build and on Windows
+One search box takes all of it, and the best matches come first:
+
+- **Words**: names, places, tags, dates, file names and paths, camera and lens, descriptions and the text in the photo. Each word can match anywhere, and double quotes keep a phrase together
+- **A sentence**: conditions in it, such as "last summer", "4 stars" or "portrait", become chips you can take off
+- **A scene**: describe what the photo shows, in Chinese or English, and it turns up tagged or not. Needs an optional model that runs on your computer (SigLIP 2, 1.54 GB, offered from the search box or in Settings → Photo Analysis). In the Apple Silicon macOS 14 build and on Windows
+- **Numbers or file names**: paste a client's picks (`1723, 1746 1754`, in whatever shape they arrive) and each one is looked up by file name, a photo's own or its RAW's. Everything it finds can go into a collection at once
+- **A picture**: click the icon in the box, then drop, choose or paste one, to find the photos most like it
+
+And around the search box:
+
+- **Text in photos** is recognized on your computer, in Chinese and English (Apple Vision on a Mac, RapidOCR on Windows)
 - Faceted filter bar: camera and lens, ISO / aperture / focal-length ranges, capture-date range, star rating, flag, orientation (landscape / portrait / square, as the photo shows), colour (any colour, matched against each photo's dominant colours), country and city, location source, people, faces and pets, pixel dimensions, aspect ratio, file size, media type, and description / text in the picture / path — combined live. Tick several values of one facet. The bar starts with eight facets; Add filter lists every facet by group, ticked where it is on the bar, and chips drag into your own order
 - Filters refine where you are: inside a collection or a folder, the filter bar and search cover it, with counts to match
 - Tag filtering: click any tag in the inspector, or pick from a list grouped the way your tags are, searchable across groups and aliases, matching any tag, one per group, all, or none
-- **Find by List**: paste a list of numbers or file names (`1723, 1746 1754`, in whatever shape it arrives) and each one is looked up by file name, a photo's own or its RAW's. The list then filters the grid or goes into a collection
 - A **Paired RAW** filter for photos with, or without, a paired RAW file
 
 ### People & Pets

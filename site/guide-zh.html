@@ -6,8 +6,8 @@
     <meta name="theme-color" content="#121214" />
     <title>AfterFrame — 使用指南</title>
     <link rel="icon" href="assets/brand/favicon.png" sizes="64x64" />
-    <script src="theme.js?v=20261230-chalk"></script>
-    <link rel="stylesheet" href="workspace-guide.css?v=20261230-chalk" />
+    <script src="theme.js?v=20261231-app"></script>
+    <link rel="stylesheet" href="workspace-guide.css?v=20261231-app" />
   </head>
   <body>
     <a class="skip" href="#main">跳至正文</a>
@@ -25,10 +25,13 @@
     <div class="layout">
       <aside>
         <p>使用指南</p>
-        <a href="#start">01 / 开始使用</a><a href="#library">02 / 建立图库</a
-        ><a href="#people">03 / 查找人物</a><a href="#edit">04 / 编辑</a
-        ><a href="#ai">05 / 使用自己的 AI</a
-        ><a href="#mcp">06 / 连接 Agent</a>
+        <a href="#start">开始使用</a>
+        <a href="#library">建立图库</a>
+        <a href="#search">搜索</a>
+        <a href="#people">查找人物和宠物</a>
+        <a href="#edit">编辑</a>
+        <a href="#ai">使用自己的 AI</a>
+        <a href="#mcp">连接 Agent</a>
       </aside>
       <main id="main">
         <section class="intro">
@@ -37,14 +40,14 @@
             <img class="art__light" src="assets/brand/art/guide-light.webp" alt="" width="1166" height="602" loading="lazy" />
           </div>
           <p class="eyebrow">AfterFrame / 使用指南</p>
-          <h1>从已有的<br />文件夹开始。</h1>
+          <h1>从已有的<wbr />文件夹开始。</h1>
           <p>导入一组拍摄，挑选照片，完成编辑，不用把原片挪到别处。</p>
           <div class="meta">
             <span>macOS 12+</span><span>Windows 10+</span><span>本地优先</span>
           </div>
         </section>
         <section id="start">
-          <p class="eyebrow">01 / 开始使用</p>
+          <p class="eyebrow">开始使用</p>
           <h2>安装后，选一个文件夹。</h2>
           <p>
             下载最新版。Mac 按芯片和系统版本选对应的
@@ -68,7 +71,7 @@
             <img class="art__dark" src="assets/brand/art/import-dark.webp" alt="" width="820" height="820" loading="lazy" />
             <img class="art__light" src="assets/brand/art/import-light.webp" alt="" width="820" height="820" loading="lazy" />
           </div>
-          <p class="eyebrow">02 / 建立图库</p>
+          <p class="eyebrow">建立图库</p>
           <h2>导入你已经拥有的照片。</h2>
           <p>
             使用“导入”选择包含照片或视频的文件夹。预览和元数据会在后台生成，你可以马上开始浏览。
@@ -77,8 +80,11 @@
             <li>创建或打开一个目录。</li>
             <li>选择一个拍摄文件夹。</li>
             <li>在「后台活动」里等预览和元数据完成。</li>
-            <li>排序、评分、打标、建立收藏。</li>
+            <li>排序、评分、打标签、建立合集。</li>
           </ol>
+          <p>
+            看大图时按 ⌘P（Windows 上是 Ctrl+P）可以看照片印在纸上的样子；没有 GPS 的照片，可以按地名设置位置。
+          </p>
           <figure>
 <picture class="themed-shot">
             <source data-theme-light srcset="assets/cn/light/library-actions.webp?v=20261230-search" media="(prefers-color-scheme: light)" width="4320" height="2760" />
@@ -92,18 +98,39 @@
           </picture>
           </figure>
         </section>
+        <section id="search">
+          <p class="eyebrow">搜索</p>
+          <h2>一个搜索框，找到那张照片。</h2>
+          <p>
+            在搜索框里输入什么都行，最相关的排在最前。想再缩小范围，用筛选栏按相机、镜头、星级、日期、颜色等条件筛。
+          </p>
+          <ul>
+            <li>
+              <b>词：</b>人名、地点、标签、文件名、照片里的字。“去年夏天”“四星以上”这样的条件也看得懂。
+            </li>
+            <li>
+              <b>画面：</b>描述画面，比如“日落时的海边”，没打过标签的照片也能找到。需要的模型（1.54 GB）在搜索框里就能下载，在你的电脑上运行；支持 macOS 14 的 Apple 芯片 Mac 和 Windows。
+            </li>
+            <li>
+              <b>编号：</b>把客户发来的清单整段粘贴进去，什么写法都行，找到的照片可以一起加入合集。
+            </li>
+            <li>
+              <b>图片：</b>把一张图拖到搜索框上，或者粘贴进去，找出最像它的照片。
+            </li>
+          </ul>
+        </section>
         <section id="people">
           <div class="art art--side" aria-hidden="true">
             <img class="art__dark" src="assets/brand/art/people-dark.webp" alt="" width="769" height="807" loading="lazy" />
             <img class="art__light" src="assets/brand/art/people-light.webp" alt="" width="769" height="807" loading="lazy" />
           </div>
-          <p class="eyebrow">03 / 查找人物</p>
-          <h2>在这台 Mac 上聚合人脸。</h2>
+          <p class="eyebrow">查找人物和宠物</p>
+          <h2>把同一个人的照片<wbr />放到一起。</h2>
           <p>
-            ArcFace 人脸模型已内置在 AfterFrame 中，无需下载。从人物页扫描当前 Catalog 即可。人脸检测、特征与人物组全部保留在本地。
+            ArcFace 人脸模型已内置在 AfterFrame 中，无需下载。从“人物与宠物”页扫描当前 Catalog 即可。人脸检测、特征与人物组全部保留在你的 Mac 上。猫和狗也能认出来，先在 设置 → 照片分析 里下载模型。
           </p>
           <ol>
-            <li>进入人物页，选择“扫描人脸”。</li>
+            <li>进入“人物与宠物”页，点“扫描”。</li>
             <li>命名人物组、设置封面，并移出分错的人脸。</li>
             <li>删除一个或多个错误人物组；后续重扫仍会保持排除。</li>
           </ol>
@@ -126,16 +153,19 @@
             <img class="art__dark" src="assets/brand/art/edit-dark.webp" alt="" width="647" height="843" loading="lazy" />
             <img class="art__light" src="assets/brand/art/edit-light.webp" alt="" width="647" height="843" loading="lazy" />
           </div>
-          <p class="eyebrow">04 / 编辑</p>
+          <p class="eyebrow">编辑</p>
           <h2>在挑选照片的地方，完成编辑。</h2>
           <p>
             选中照片按 E 打开编辑器。对照片做的事在右边的工具条上，往上加的东西在底部的栏里，选中哪个就打开哪个的面板。
           </p>
           <p>
-            “另存为”写成新文件，原片不动；“覆盖”把编辑写回 JPEG、PNG 或 WebP 原片。这两个按钮在顶栏，撤销、重做、照片的版本和导出尺寸也在那里。
+            “另存为”写成新文件，原片不动；“覆盖”把编辑写回 JPEG、PNG 或 WebP 原片。这两个按钮在顶栏，撤销、重做、照片的版本和导出尺寸也在那里。存过的文件再打开，整套编辑都还在，随时能接着改。
           </p>
           <ul>
             <li><b>裁剪：</b>预设比例、旋转和翻转。</li>
+            <li><b>LUT：</b>在 Mac 上用你自己的 .cube 文件，选之前就能看到套在这张照片上的样子。</li>
+            <li><b>抠图：</b>把主体从背景里抠出来，也可以存成贴纸。</li>
+            <li><b>切图：</b>把一张宽幅照片切成几张接得上的图，用来发轮播。</li>
             <li><b>文字：</b>系统字体、渐变、阴影与深度感知位置。</li>
             <li>
               <b>AI 手写字：</b>用自己的 AI Key 生成书法标题，在文字的面板里点开。有 17 个风格预设，也可以上传自己的手写样例作参考，生成后可随时换色。
@@ -190,11 +220,10 @@
             <img class="art__dark" src="assets/brand/art/ai-dark.webp" alt="" width="908" height="591" loading="lazy" />
             <img class="art__light" src="assets/brand/art/ai-light.webp" alt="" width="908" height="591" loading="lazy" />
           </div>
-          <p class="eyebrow">05 / 使用自己的 AI</p>
+          <p class="eyebrow">使用自己的 AI</p>
           <h2>使用你信任的服务商。</h2>
           <p>
-            在“设置”中使用自己的 API Key 配置 AI 重绘和 AI
-            自动标注。请求会直接从你的设备发往所选择的服务商。
+            在“设置”里用自己的 API Key 配置 AI 重绘和 AI 自动标注。自动标注也可以用 ChatGPT Plus 或 Pro 订阅。请求会直接从你的设备发往所选择的服务商。
           </p>
           <div class="rows">
             <div><b>AI 重绘</b><span>用提示词或内置风格转换图片，在编辑器右边的“重绘”里。</span></div>
@@ -204,7 +233,7 @@
             </div>
             <div>
               <b>兼容服务商</b
-              ><span>Gemini、GPT Image、Anthropic、即梦及兼容端点。</span>
+              ><span>Gemini、GPT Image、Anthropic、Seedream、即梦及兼容端点。</span>
             </div>
           </div>
           <figure>
@@ -225,11 +254,10 @@
             <img class="art__dark" src="assets/brand/art/mcp-dark.webp" alt="" width="1258" height="385" loading="lazy" />
             <img class="art__light" src="assets/brand/art/mcp-light.webp" alt="" width="1258" height="385" loading="lazy" />
           </div>
-          <p class="eyebrow">06 / 连接 Agent</p>
+          <p class="eyebrow">连接 Agent</p>
           <h2>让 Agent 和你的图库一起工作。</h2>
           <p>
-            应用运行期间，AfterFrame 会启动本地 MCP 服务。将它添加到兼容 MCP
-            的客户端后，即可搜索、打标、裁切、导出，或在应用中展示照片。
+            应用运行期间，AfterFrame 会启动本地 MCP 服务。在 设置 → 集成 里打开 Claude Code、Codex 或 Cursor，或者手动加到别的 MCP 客户端，Agent 就能搜索、打标签、裁剪、导出，或在应用中展示照片。
           </p>
           <figure>
 <picture class="themed-shot">
@@ -256,7 +284,7 @@
             <img class="art__dark" src="assets/brand/art/download-dark.webp" alt="" width="1136" height="493" loading="lazy" />
             <img class="art__light" src="assets/brand/art/download-light.webp" alt="" width="1136" height="493" loading="lazy" />
           </div>
-          <h2>选个文件夹。<br />从这里开始。</h2>
+          <h2>选个文件夹，从这里开始。</h2>
           <a
             class="button"
             href="download-zh.html"
