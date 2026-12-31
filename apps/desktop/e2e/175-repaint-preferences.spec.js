@@ -3,6 +3,7 @@
 // editor. A session that never uses AI shouldn't initialize providers at all.
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, waitForEditor, galleryCards, insertText, pickTool } = require("./helpers/app");
+const { fakeRepaintProvider, addRepaintProvider } = require("./helpers/repaint");
 
 async function openPhoto(w) {
   await w.evaluate(async () => {
@@ -164,6 +165,40 @@ test("Generate waits for the provider key check", async () => {
     await app.evaluate(() => globalThis.finishKeyCheck());
     await expect(generate).toBeEnabled();
   } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("the models offered are the provider's, and stay with the one picked while it can't be asked", async () => {
+  const provider = await fakeRepaintProvider();
+  provider.models(["gpt-image-2.6-flare", "Qwen/Qwen-Image-Edit", "gpt-6-luna"]);
+  const { app, window: w, userDataDir } = await launchApp({ testName: "repaint-model-list" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible({ timeout: 15_000 });
+    await addRepaintProvider(w, provider);
+    await openPhoto(w);
+    await pickTool(w, "repaint");
+    const model = w.locator('[data-editor-panel="repaint"]').getByRole("combobox", { name: "Model" });
+    await expect(model.locator("option")).toHaveText(["gpt-image-2.6-flare", "Qwen/Qwen-Image-Edit"]);
+    await model.selectOption("Qwen/Qwen-Image-Edit");
+    await expect(model).toHaveValue("Qwen/Qwen-Image-Edit");
+    const prefs = () => w.evaluate(() => window.mediaWorkspace.getAiPreferences());
+    await expect.poll(async () => (await prefs()).selectedModels).toEqual({ p_fake: "Qwen/Qwen-Image-Edit" });
+    const before = await prefs();
+
+    provider.models({ status: 401, message: "Incorrect API key provided." });
+    const asked = provider.listings();
+    await w.keyboard.press("ControlOrMeta+,");
+    const settings = w.locator("[data-settings-overlay]");
+    await settings.getByRole("navigation").getByRole("button", { name: "AI Repaint" }).click();
+    const refresh = settings.getByTitle("Refresh model list (also verifies credentials)");
+    await refresh.click();
+    await expect.poll(provider.listings).toBe(asked + 1);
+    await expect(refresh).toBeEnabled(); // the answer is in
+    await expect(settings.getByRole("combobox").locator("option:checked")).toHaveText("Qwen/Qwen-Image-Edit");
+    expect(await prefs()).toEqual(before);
+  } finally {
+    provider.close();
     await closeApp(app, userDataDir);
   }
 });

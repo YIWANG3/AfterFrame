@@ -6,6 +6,7 @@ import io
 import json
 import mimetypes
 import os
+import re
 import shutil
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
@@ -19,7 +20,10 @@ GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 OPENAI_API_BASE = "https://api.openai.com/v1"
 ARK_API_BASE = "https://ark.cn-beijing.volces.com/api/v3"
 DEFAULT_GEMINI_MODEL = "gemini-3-pro-image-preview"
-DEFAULT_OPENAI_MODEL = "gpt-image-1"
+# A default is what is asked where no model was picked. It is the first of those
+# the app offers until the provider has listed its own, too:
+# features/repaint/renderer/providers.jsx. This one is OpenAI's own for an edit.
+DEFAULT_OPENAI_MODEL = "gpt-image-2.6-sunburst"
 NANOBANANA_PROVIDER = "nanobanana"
 OPENAI_PROVIDER = "openai"
 OPENAI_COMPATIBLE_PROVIDER = "openai_compatible"
@@ -28,28 +32,21 @@ ARK_PROVIDER = "ark"
 
 # Ark (方舟) serves the newer Seedream models over an OpenAI-style JSON API
 # (Bearer key), unlike the legacy AK/SK-signed jimeng CV channel. GET /models
-# works with the same key (validated 2026-08) — this list is only the fallback.
-ARK_MODELS = [
-    {"id": "doubao-seedream-4-5-251128", "name": "Seedream 4.5"},
-    {"id": "doubao-seedream-5-0-pro-260628", "name": "Seedream 5.0 Pro"},
-    {"id": "doubao-seedream-5-0-260128", "name": "Seedream 5.0 Lite"},
-    {"id": "doubao-seedream-4-0-250828", "name": "Seedream 4.0"},
-]
-DEFAULT_ARK_MODEL = "doubao-seedream-4-5-251128"
+# works with the same key (validated 2026-08). The default is what Ark names in
+# place of Seedream 4.5, which it shut down in November 2026.
+DEFAULT_ARK_MODEL = "doubao-seedream-5-0-pro-260628"
 
 
 def list_ark_models(api_key: str) -> list[dict[str, str]]:
-    """Fetch Seedream image models from Ark's /models listing."""
+    """Fetch Seedream image models from Ark's /models listing. Raises what
+    urlopen raises."""
     request = Request(
         url=f"{ARK_API_BASE}/models",
         headers={"Authorization": f"Bearer {api_key}"},
         method="GET",
     )
-    try:
-        with urlopen(request, timeout=15) as response:
-            body = json.loads(response.read().decode("utf-8"))
-    except (OSError, ValueError):  # network/timeout + malformed JSON
-        return ARK_MODELS
+    with urlopen(request, timeout=15) as response:
+        body = json.loads(response.read().decode("utf-8"))
 
     def snapshot_key(model_id: str) -> str:
         # Trailing date snapshot: either YYMMDD or YYYYMMDD — normalize so
@@ -68,14 +65,14 @@ def list_ark_models(api_key: str) -> list[dict[str, str]]:
             continue
         if m.get("status") == "Shutdown":
             continue
-        # "doubao-seedream-4-5" → "Seedream 4.5"
-        base = (m.get("name") or model_id).replace("doubao-", "")
-        pretty = base.replace("seedream-", "Seedream ").replace("-", ".").replace(".pro", " Pro").replace(".lite", " Lite")
+        # "doubao-seedream-5-0-flash" → "Seedream 5.0 Flash"
+        words = re.split(r"-(?!\d)|(?<!\d)-", (m.get("name") or model_id).replace("doubao-", ""))
+        pretty = " ".join(word.replace("-", ".").capitalize() for word in words)
         prev = by_name.get(pretty)
         if prev is None or snapshot_key(model_id) > snapshot_key(prev["id"]):
             by_name[pretty] = {"id": model_id, "name": pretty}
-    results = list(by_name.values())
-    return results if results else ARK_MODELS
+    return list(by_name.values())
+
 
 def jimeng_credentials(token: str | None) -> tuple[str | None, str | None]:
     """Jimeng's token field holds an ak/sk pair as JSON; (None, None) when it does not parse."""
@@ -105,13 +102,6 @@ GEMINI_FALLBACK_MODELS = [
     {"id": "gemini-2.0-flash-preview-image-generation", "name": "Gemini 2.0 Flash Preview"},
     {"id": "gemini-3-pro-image-preview", "name": "Gemini 3 Pro (Image)"},
     {"id": "gemini-3.1-flash-image-preview", "name": "Gemini 3.1 Flash (Image)"},
-]
-
-OPENAI_FALLBACK_MODELS = [
-    {"id": "gpt-image-2", "name": "GPT Image 2"},
-    {"id": "gpt-image-1.5", "name": "GPT Image 1.5"},
-    {"id": "gpt-image-1", "name": "GPT Image 1"},
-    {"id": "gpt-image-1-mini", "name": "GPT Image 1 Mini"},
 ]
 
 
@@ -160,17 +150,16 @@ def fetch_openai_model_ids(api_key: str | None, base_url: str | None = None, *, 
 
 
 def list_openai_models(api_key: str, base_url: str = OPENAI_API_BASE) -> list[dict[str, str]]:
-    """Fetch OpenAI models that are image-related."""
-    try:
-        ids = fetch_openai_model_ids(api_key, base_url)
-    except (OSError, ValueError):
-        return OPENAI_FALLBACK_MODELS
-    results = [{"id": mid, "name": mid} for mid in ids if "image" in mid or "dall-e" in mid]
-    return results if results else OPENAI_FALLBACK_MODELS
+    """Fetch OpenAI models that are image-related. Raises what urlopen raises."""
+    ids = fetch_openai_model_ids(api_key, base_url)
+    # A compatible service has its own way of writing it: Qwen/Qwen-Image-Edit.
+    return [{"id": mid, "name": mid} for mid in ids if "image" in mid.lower() or "dall-e" in mid.lower()]
 
 
 def list_provider_models(provider: str, api_key: str, base_url: str | None = None) -> list[dict[str, str]]:
-    """Return available models for a given provider."""
+    """Return available models for a given provider. Raises where the provider
+    can't be asked: made up here, a list would be taken for the provider's and
+    put in place of the one the app has, and of the model that was picked."""
     if provider == OPENAI_PROVIDER:
         return list_openai_models(api_key)
     if provider == OPENAI_COMPATIBLE_PROVIDER:
@@ -714,7 +703,7 @@ def run_openai_repaint(
 
     body = b"".join(parts) + f"--{boundary}--\r\n".encode()
     return _openai_images_call(
-        f"{base_url}/images/edits",
+        f"{base_url.rstrip('/')}/images/edits",
         api_key=effective_key,
         content_type=f"multipart/form-data; boundary={boundary}",
         data=body,
@@ -908,7 +897,8 @@ def run_jimeng_repaint(
         size_params = _jimeng_size_params(aspect_ratio, image_size)
         submit_body.update(size_params)
         if scale is not None:
-            submit_body["scale"] = scale
+            # 4.0 takes 0 to 1, 4.6 a whole number from 1 to 100.
+            submit_body["scale"] = max(1, round(scale * 100)) if req_key == "jimeng_seedream46_cvtob" else scale
 
     output_bytes, output_mime = _jimeng_submit_poll_extract(vs, submit_body, req_key)
 
@@ -1074,7 +1064,7 @@ def run_openai_text_image(
         body["quality"] = quality
 
     return _openai_images_call(
-        f"{base_url}/images/generations",
+        f"{base_url.rstrip('/')}/images/generations",
         api_key=effective_key,
         content_type="application/json",
         data=json.dumps(body).encode("utf-8"),
@@ -1084,7 +1074,7 @@ def run_openai_text_image(
     )
 
 
-def _ark_size(aspect_ratio: str | None, image_size: str | None = None) -> str:
+def _ark_size(aspect_ratio: str | None, image_size: str | None, model: str) -> str:
     # Ark wants 'WIDTHxHEIGHT' (or the '1K'/'2K'/'4K' presets) and ≥3,686,400
     # total pixels (Seedream 4.5's floor — validated 2026-08); ratio strings
     # are rejected. An explicit aspect band wins (pixel dims, ~2K tier);
@@ -1102,6 +1092,9 @@ def _ark_size(aspect_ratio: str | None, image_size: str | None = None) -> str:
     if aspect_ratio in mapping:
         return mapping[aspect_ratio]
     tier = (image_size or "2K").upper()
+    # Seedream 4.0 alone draws at 4K. The later ones have 2K for their most.
+    if tier == "4K" and "seedream-4-" not in model:
+        return "2K"
     return tier if tier in ("1K", "2K", "4K") else "2K"
 
 
@@ -1122,7 +1115,7 @@ def _ark_generate(
     body: dict[str, Any] = {
         "model": model or DEFAULT_ARK_MODEL,
         "prompt": prompt,
-        "size": _ark_size(aspect_ratio, image_size),
+        "size": _ark_size(aspect_ratio, image_size, model or DEFAULT_ARK_MODEL),
         "response_format": "b64_json",
         "watermark": False,
     }

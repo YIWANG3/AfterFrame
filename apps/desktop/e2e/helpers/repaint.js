@@ -31,8 +31,12 @@ async function repaintPicture({ width = 1536, height = 1024, ground = [20, 40, 1
  * gets an error that says so. Between `hold()` and `release()` a repaint that was asked for
  * waits for its answer. `requests` is what was sent, in order: { picture, prompt, size },
  * the picture as the bytes of its file.
+ * `models` is what it lists from now on: their ids, or an HTTP error as above.
+ * `listings()` says how many times it was asked for them.
  */
 function fakeRepaintProvider() {
+  let models = ["gpt-image-1"];
+  let listings = 0;
   const requests = [];
   const answers = [];
   let held = null;
@@ -46,7 +50,9 @@ function fakeRepaintProvider() {
     for await (const chunk of req) chunks.push(chunk);
     const route = `${req.method} ${req.url}`;
     if (route === "GET /v1/models") {
-      json({ data: [{ id: "gpt-image-1" }] });
+      listings += 1;
+      if (Array.isArray(models)) json({ data: models.map((id) => ({ id })) });
+      else json({ error: { message: models.message } }, models.status);
     } else if (route === "POST /v1/images/edits") {
       const form = await new Response(Buffer.concat(chunks), { headers: { "content-type": req.headers["content-type"] } }).formData();
       // Of several images the first is the photo, the others are style references.
@@ -77,6 +83,7 @@ function fakeRepaintProvider() {
     server.listen(0, "127.0.0.1", () => resolve({
       baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
       requests, answer: (next) => { answers.push(next); }, hold, release, settle, close,
+      models: (next) => { models = next; }, listings: () => listings,
     }));
   });
 }

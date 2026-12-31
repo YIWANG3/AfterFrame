@@ -1297,7 +1297,11 @@ def _cmd_list_ai_models(args, connection, catalog, parser):
     if not effective_key and args.provider != "jimeng":
         print(json.dumps({"error": f"No API key for {args.provider}"}))
         return 1
-    models = list_provider_models(args.provider, effective_key or "", base_url=getattr(args, "base_url", None))
+    try:
+        models = list_provider_models(args.provider, effective_key or "", base_url=getattr(args, "base_url", None))
+    except (OSError, ValueError) as error:  # refused, offline or no JSON
+        print(json.dumps({"error": str(error)}))
+        return 1
     print(json.dumps(models, indent=2))
     return 0
 

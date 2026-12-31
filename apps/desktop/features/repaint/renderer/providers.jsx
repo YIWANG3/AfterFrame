@@ -1,8 +1,7 @@
 /* AI provider registry + the create/edit credentials modal.
    Shared by the editor's AiRepaintPanel and Settings → AI Repaint —
    extracted so the settings tab no longer imports the whole editor panel.
-   The registry lives in the repaint feature for now; the sidecar's
-   ai_repaint.py has its own list, merging the two is a later PR. */
+   The registry lives in the repaint feature for now. */
 
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -14,6 +13,17 @@ function PanelLabel({ children }) {
   return <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{children}</div>;
 }
 
+// To be shut down: gpt-image-2 on February 10, 2027.
+const OPENAI_MODELS = [
+  { id: "gpt-image-2.6-sunburst", name: "GPT Image 2.6 Sunburst" },
+  { id: "gpt-image-2.6-flare", name: "GPT Image 2.6 Flare" },
+  { id: "gpt-image-2.5-sunburst", name: "GPT Image 2.5 Sunburst" },
+  { id: "gpt-image-2.5-flare", name: "GPT Image 2.5 Flare" },
+  { id: "gpt-image-2", name: "GPT Image 2" },
+];
+
+// `defaultModels` are offered until the provider has listed its own, and are of its documentation
+// (December 2026). The first is the one in use until another is picked, the same as the sidecar's.
 const PROVIDER_TYPES = [
   {
     type: "nanobanana",
@@ -32,12 +42,7 @@ const PROVIDER_TYPES = [
     label: "OpenAI (GPT Image)",
     capability: "Image edit & repaint",
     placeholder: "sk-xxx...",
-    defaultModels: [
-      { id: "gpt-image-2", name: "GPT Image 2" },
-      { id: "gpt-image-1.5", name: "GPT Image 1.5" },
-      { id: "gpt-image-1", name: "GPT Image 1" },
-      { id: "gpt-image-1-mini", name: "GPT Image 1 Mini" },
-    ],
+    defaultModels: OPENAI_MODELS,
   },
   {
     type: "openai_compatible",
@@ -46,10 +51,7 @@ const PROVIDER_TYPES = [
     placeholder: "sk-xxx...",
     authFields: ["base_url", "token"],
     placeholders: { base_url: "https://your-server.com/v1", token: "API Key" },
-    defaultModels: [
-      { id: "gpt-image-1", name: "GPT Image 1" },
-      { id: "gpt-image-2", name: "GPT Image 2" },
-    ],
+    defaultModels: OPENAI_MODELS,
   },
   {
     type: "jimeng",
@@ -71,10 +73,10 @@ const PROVIDER_TYPES = [
     capability: "Image generation & editing",
     placeholder: "Ark API Key",
     defaultModels: [
-      { id: "doubao-seedream-4-5-251128", name: "Seedream 4.5" },
       { id: "doubao-seedream-5-0-pro-260628", name: "Seedream 5.0 Pro" },
-      { id: "doubao-seedream-5-0-260128", name: "Seedream 5.0 Lite" },
-      { id: "doubao-seedream-4-0-250828", name: "Seedream 4.0" },
+      { id: "doubao-seedream-5-5-261028", name: "Seedream 5.5" },
+      { id: "doubao-seedream-5-0-flash-260915", name: "Seedream 5.0 Flash" },
+      { id: "doubao-seedream-4-0-260415", name: "Seedream 4.0" },
     ],
   },
 ];
