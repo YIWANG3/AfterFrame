@@ -68,6 +68,17 @@ const SELECT_WORD_BACK = process.platform === "darwin" ? "Alt+Shift+ArrowLeft" :
 const note = (s) => console.log(`[212] ${s}`);
 // Something taken out of the page away from the box, as a job's card going is.
 const removeANode = () => ctx.window.evaluate(() => document.body.appendChild(document.createElement("i")).remove());
+// How many nodes the page had taken out while `keys` were typed: each ends Chromium's typing step.
+async function takenOutDuring(keys) {
+  await ctx.window.evaluate(() => {
+    const count = (records) => { window.__takenOut.nodes += records.reduce((sum, { removedNodes }) => sum + removedNodes.length, 0); };
+    const observer = new MutationObserver(count);
+    window.__takenOut = { nodes: 0, stop: () => { count(observer.takeRecords()); observer.disconnect(); } };
+    observer.observe(document, { childList: true, subtree: true });
+  });
+  await keys();
+  return ctx.window.evaluate(() => { window.__takenOut.stop(); return window.__takenOut.nodes; });
+}
 
 // A field outside the editor, typed in before the box: its steps are on Chromium's one stack
 // under the box's (as the gallery's Search's are, 16).
@@ -540,13 +551,26 @@ test("12: typed, Edit › Undo, then Edit › Redo twice: the typing, back, then
 });
 
 test("13: Edit › Undo of a step Chromium sends no beforeinput for on a Mac (two Backspaces in it): Chromium takes it, the box goes on from there; elsewhere the box takes it", async () => {
-  await typeInField("abc");
-  const field = await fieldValue();
-  const before = await enter();
-  await type(" worxx");
-  await press("Backspace");
-  await press("Backspace");
-  await type("ld");
+  await openPhoto();
+  let field;
+  let before;
+  // This case is of one step that has both Backspaces and "ld" in it. A node the app takes out of
+  // the page between them (a job's card, a toast: test 6's import is seconds ago) splits it, and
+  // for what comes after the split Chromium sends a beforeinput on a Mac too. Typed again then.
+  await expect(async () => {
+    if (await box().count()) await press("Escape");
+    await expect(box()).toHaveCount(0);
+    await typeInField("abc");
+    field = await fieldValue();
+    before = await putText();
+    await startTyping();
+    await type(" worxx");
+    expect(await takenOutDuring(async () => {
+      await press("Backspace");
+      await press("Backspace");
+      await type("ld");
+    }), "nothing taken out of the page between the Backspaces and \"ld\"").toBe(0);
+  }).toPass({ timeout: 30_000 });
   await expectBox("Hello world", before, "typed");
   await menu("undo");
   await expect.poll(boxWords).toBe("Hello worxx");
