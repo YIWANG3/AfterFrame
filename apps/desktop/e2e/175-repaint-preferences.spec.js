@@ -305,7 +305,7 @@ test("a compatible service is asked for its models once it is added, and takes o
     await provided.selectOption({ label: "Typed" });
     const written = w.getByRole("combobox").filter({ has: w.locator('option[value="my/own-model"]') });
     await expect(written).toHaveValue("gpt-image-2");
-    await written.selectOption("my/own-model");
+    await written.selectOption({ value: "my/own-model" }); // a string would match the other's name
     await expect(written).toHaveValue("my/own-model");
   } finally {
     provider.close();
