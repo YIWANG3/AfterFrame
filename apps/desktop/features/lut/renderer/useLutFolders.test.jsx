@@ -13,7 +13,7 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key, { defaultValue }) => key.split(".").reduce((at, part) => at?.[part], words.locale) ?? defaultValue }),
 }));
 // `log`: what was done, in the order it was.
-const main = vi.hoisted(() => ({ log: [], answer: null, removed: null }));
+const main = vi.hoisted(() => ({ log: [], answer: null, removed: null, disk: null }));
 vi.mock("../../../src/api", () => ({
   default: {
     addLutFolder: async (folder) => { main.log.push(["add", folder]); return main.answer; },
@@ -22,7 +22,10 @@ vi.mock("../../../src/api", () => ({
 }));
 
 const folders = () => hookHost(useLutFolders, {
-  reload: async () => { main.log.push(["reload"]); },
+  reload: async () => {
+    main.log.push(["reload"]);
+    await main.disk;
+  },
   onError: (text) => { main.log.push(["error", text]); },
 }).tree;
 
@@ -30,6 +33,7 @@ beforeEach(() => {
   main.log = [];
   main.answer = { ok: true, folder: "/new" };
   main.removed = { ok: true };
+  main.disk = null;
   words.locale = en;
 });
 
@@ -84,10 +88,21 @@ describe("the folders of LUTs", () => {
     }
   });
 
-  it("shows the new one where only the old one could not go, and says so after that", async () => {
+  it("shows the new one where only the old one could not go, and says so without waiting for the disk", async () => {
+    const said = [["add", null], ["remove", "/old"], ["reload"], ["error", "Couldn’t save that change. Please try again."]];
+    let read;
+    main.disk = new Promise((resolve) => { read = resolve; });
     main.removed = { error: "not_saved" };
-    await folders().relocateFolder("/old");
-    expect(main.log).toEqual([["add", null], ["remove", "/old"], ["reload"], ["error", "Couldn’t save that change. Please try again."]]);
+    const first = folders().relocateFolder("/old");
+    await vi.waitFor(() => expect(main.log).toEqual(said));
+
+    // Tried again before the first is through: nothing is said of it afterwards.
+    main.removed = { ok: true };
+    const second = folders().relocateFolder("/old");
+    await vi.waitFor(() => expect(main.log).toHaveLength(said.length + 3));
+    read();
+    await Promise.all([first, second]);
+    expect(main.log).toEqual([...said, ["add", null], ["remove", "/old"], ["reload"]]);
   });
 
   it("says a code it has no words for as it is", async () => {

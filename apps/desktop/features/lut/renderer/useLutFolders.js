@@ -27,8 +27,11 @@ export function useLutFolders({ reload, onError }) {
     const folder = await add();
     if (!folder) return;
     const res = folder !== oldPath ? await api.removeLutFolder(oldPath) : null;
-    await reload(); // the new one is there either way; Settings takes away what it said before
+    // The new one is there either way. Settings takes away what it said before as it starts to
+    // read; this is said then, not after, when a slow disk has let another try go through.
+    const read = reload();
     if (res?.error) say(res.error);
+    await read;
   }, [add, reload, say]);
 
   const removeFolder = useCallback(async (folderPath) => {
