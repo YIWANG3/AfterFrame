@@ -11,7 +11,7 @@
     document.querySelectorAll('source[data-theme-light]').forEach(source => {
       source.media = theme === 'light' ? 'all' : 'not all';
     });
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#f5f5f7' : '#080809');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#fbfaf7' : '#121214');
     if (button) {
       const zh = document.documentElement.lang.startsWith('zh');
       const label = theme === 'light' ? (zh ? '切换到深色主题' : 'Switch to dark theme') : (zh ? '切换到浅色主题' : 'Switch to light theme');

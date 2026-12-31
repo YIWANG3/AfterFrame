@@ -42,19 +42,16 @@ const CORE_TABS = [
   { id: "about", key: "about", icon: Info },
 ];
 
-// Top to bottom, a little air between the groups: the app itself, the
-// photos, the AI services, what leaves the app, the rest. Every tab, core or
-// feature, has its place here: a new feature adds its id, or Settings refuses
-// to open.
-const TAB_GROUPS = [["general", "shortcuts"], ["library", "analysis"], ["ai", "repaint"], ["export", "watermark"], ["integrations", "about"]];
-const TAB_ORDER = TAB_GROUPS.flat();
+// Top to bottom: the app itself, the photos, the AI services, what leaves the
+// app, the rest. Every tab, core or feature, has its place here: a new feature
+// adds its id, or Settings refuses to open.
+const TAB_ORDER = ["general", "shortcuts", "library", "analysis", "ai", "repaint", "export", "watermark", "integrations", "about"];
 
 const tabById = new Map([...CORE_TABS, ...settingsTabs].map((entry) => [entry.id, entry]));
 const unplacedTabs = [...tabById.keys()].filter((id) => !TAB_ORDER.includes(id));
-if (unplacedTabs.length) throw new Error(`SettingsOverlay: no place for the ${unplacedTabs.join(", ")} tab — add it to TAB_GROUPS`);
+if (unplacedTabs.length) throw new Error(`SettingsOverlay: no place for the ${unplacedTabs.join(", ")} tab — add it to TAB_ORDER`);
 
-const TABS = TAB_GROUPS.flatMap((ids) => ids.map((id) => tabById.get(id)).filter(Boolean)
-  .map((entry, index) => ({ ...entry, startsGroup: index === 0 && ids !== TAB_GROUPS[0] })));
+const TABS = TAB_ORDER.map((id) => tabById.get(id)).filter(Boolean);
 
 export { TABS as SETTINGS_TABS };
 
@@ -141,7 +138,6 @@ export default function SettingsOverlay({
                 onClick={() => selectTab(entry.id)}
                 title={locked ? t(LOCKED_HINT_KEY, { ns: "common" }) : undefined}
                 className={cx(
-                  entry.startsGroup && "mt-3",
                   "mb-0.5 flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12px] transition-colors",
                   active ? "bg-accent/10 text-accent" : locked ? "text-muted2 hover:bg-hover" : "text-muted hover:bg-hover hover:text-text",
                 )}

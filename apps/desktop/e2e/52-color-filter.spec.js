@@ -113,16 +113,23 @@ test("the Inspector shows the palette; a swatch is a filter", async () => {
 });
 
 test("Settings ▸ Photo Analysis shows the count and can re-analyse everything", async () => {
-  // The catch-up job must be over (its dock card says "Colour analysis" too,
+  // The catch-up job must be over (its dock card says "Colors" too,
   // and on a slow VM the dock can lag the job by seconds).
   await expect.poll(() => ctx.window.evaluate(() => window.mediaWorkspace.getColorsStatus()), { timeout: 30_000 })
     .toMatchObject({ running: false, analyzed: 13, missing: 0 });
   await expect(ctx.window.getByTestId("job-dock-card")).toHaveCount(0, { timeout: 15_000 });
   await ctx.window.keyboard.press("ControlOrMeta+,");
   await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Photo Analysis" }).click();
-  await expect(ctx.window.getByText(/13 photos have a palette, 0 do not/)).toBeVisible();
-  await expect(ctx.window.getByRole("button", { name: "Analyse missing" })).toBeDisabled();
-  await ctx.window.getByRole("button", { name: "Re-analyse all" }).click();
+  const row = ctx.window.getByTestId("color-analysis");
+  await expect(row).toContainText("13 photos analyzed");
+  const passes = () => sqlite(path.join(ctx.catalogDir, "catalog.sqlite3"), "SELECT COUNT(*) FROM jobs WHERE job_type='colors'");
+  const before = Number(passes());
+  // Nothing is missing, so there is only all of them again: asked first.
+  await expect(row.getByRole("button", { name: "Analyze", exact: true })).toHaveCount(0);
+  await row.getByRole("button", { name: "Analyze all again" }).click();
+  expect(Number(passes())).toBe(before);
+  await row.getByRole("button", { name: "Analyze", exact: true }).click();
+  await expect.poll(() => Number(passes())).toBe(before + 1);
   await expect.poll(() => ctx.window.evaluate(() => window.mediaWorkspace.getColorsStatus()), { timeout: 30_000 })
     .toMatchObject({ running: false, missing: 0 });
   await ctx.window.keyboard.press("Escape");

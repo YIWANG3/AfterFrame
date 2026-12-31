@@ -5,6 +5,7 @@ export { Z } from "./zIndex";
 export { default as AdvancedOptions } from "./AdvancedOptions";
 export { default as Button } from "./Button";
 export { default as Modal } from "./Modal";
+export { default as ProgressBar } from "./ProgressBar";
 export { default as Spinner } from "./Spinner";
 export { SliderRow } from "./Slider";
 export { default as NumberInput } from "./NumberInput";

@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createFrameResources } from "../doc/frameResources";
 import {
   brandIdForExif,
   brandKeyForExif,
@@ -19,6 +20,7 @@ import {
   SYMBOL_IN_WORDMARK_SLOT,
   WIDE_LOGO,
   pickVariant,
+  prepareLogo,
   recolorSvgColors,
   withBrandLogos,
 } from "./frameLogos";
@@ -401,5 +403,30 @@ describe("the bundled logos (frame-logos/logos.json)", () => {
       expect(Object.values(shipped.match)).not.toContain(id);
       expect(registry.byId.get(id).tags).toContain("lens");
     }
+  });
+});
+
+// What the layout does without a logo it was told has failed, a save writes without it.
+describe("a brand's logo, for a frame", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function asked(fails) {
+    vi.stubGlobal("Image", class {
+      set src(src) { setTimeout(() => (fails(src) ? this.onerror?.(new Event("error")) : this.onload())); }
+    });
+    vi.stubGlobal("document", { createElement: () => ({
+      getContext: () => ({ drawImage() {}, fillRect() {} }), toDataURL: () => "data:image/png;base64,AAAA",
+    }) });
+    const resources = createFrameResources({ load: { logos: () => prepareLogo('<svg viewBox="0 0 2 1"></svg>') } });
+    const ready = await resources.ready(() => resources.pending({ logos: ["canon"] }), { limit: 100 });
+    return { ready, image: resources.get("logos", "canon") };
+  }
+
+  it("is there once its pixels are", async () => {
+    expect(await asked(() => false)).toEqual({ ready: true, image: expect.any(Image) });
+  });
+
+  it("has not come, rather than being none, where its pixels cannot be read", async () => {
+    expect(await asked((src) => src.startsWith("data:image/png"))).toEqual({ ready: false, image: null });
   });
 });

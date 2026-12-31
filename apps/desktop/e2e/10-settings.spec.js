@@ -3,6 +3,7 @@
 
 const { test, expect } = require("@playwright/test");
 const path = require("node:path");
+const sharp = require("sharp");
 const { launchApp, closeApp, waitForEditor, galleryCards, lacks, openTool } = require("./helpers/app");
 
 let ctx;
@@ -59,6 +60,20 @@ test("General tab — theme selector flips the applied theme live", async () => 
     .toBe("dark");
 });
 
+test("the tabs in the list stand evenly", async () => {
+  if (!await ctx.window.getByRole("button", { name: "General" }).isVisible()) {
+    await ctx.window.keyboard.press("ControlOrMeta+,");
+  }
+  const list = ctx.window.getByRole("navigation", { name: "Settings" });
+  await expect(list.getByRole("button", { name: "About" })).toBeVisible();
+  const gaps = () => list.getByRole("button").evaluateAll((tabs) => {
+    const boxes = tabs.map((tab) => tab.getBoundingClientRect());
+    return [...new Set(boxes.slice(1).map((box, index) => Math.round(box.top - boxes[index].bottom)))];
+  });
+  // Polled: the panel may still be opening.
+  await expect.poll(gaps).toEqual([2]);
+});
+
 // The tab list started 8 px under the header and the pane 24, and Photo
 // Analysis had a line of small print above its first card.
 test("a tab's first card starts level with the first tab in the list", async () => {
@@ -67,7 +82,7 @@ test("a tab's first card starts level with the first tab in the list", async () 
   }
   const tabs = ctx.window.getByRole("navigation", { name: "Settings" });
   const topOf = async (locator) => (await locator.boundingBox()).y;
-  for (const [name, title] of [["General", "Appearance"], ["Photo Analysis", "People & Pets"], ["Export", "Export presets"]]) {
+  for (const [name, title] of [["General", "Appearance"], ["Photo Analysis", "Analyzed on this computer only"], ["Export", "Export presets"]]) {
     await tabs.getByRole("button", { name, exact: true }).click();
     const card = ctx.window.locator("[data-settings-overlay] section").first();
     await expect(card, name).toContainText(title);
@@ -97,35 +112,32 @@ test("Photo Analysis holds each feature's model beside its switch; without a fac
   // The two tabs it replaces are gone.
   await expect(tabs.getByRole("button", { name: /Local Models|People & Pets/ })).toHaveCount(0);
   const pane = ctx.window.locator("[data-settings-overlay]");
-  await expect(pane.getByText("People & Pets", { exact: true })).toBeVisible();
-  await expect(pane.getByText("Analyse colours automatically", { exact: true })).toBeVisible();
+  await expect(pane.getByRole("switch", { name: "Colors: Auto" })).toBeVisible();
+  // Nothing to open first: no row has a fold.
+  await expect(pane.locator("[aria-expanded]")).toHaveCount(0);
   if (lacks("people")) {
-    // A build without recognition keeps the group and says what it needs.
-    await expect(pane.getByText(/macOS/).first()).toBeVisible();
-    await expect(ctx.window.getByTestId("face-model")).toHaveCount(0);
+    // A build without recognition keeps the rows and says what they need.
+    for (const id of ["people-locked", "pets-locked"]) await expect(ctx.window.getByTestId(id)).toContainText(/macOS/);
+    await expect(ctx.window.getByTestId("people-analysis")).toHaveCount(0);
     await expect(ctx.window.getByTestId("pet-model")).toHaveCount(0);
     return;
   }
-  const face = ctx.window.getByTestId("face-model");
+  const face = ctx.window.getByTestId("people-analysis");
   const pet = ctx.window.getByTestId("pet-model");
   await expect(face).toContainText("Model file missing");
   // Nothing to switch on yet: the pet row offers its model instead.
-  await expect(pet.getByRole("button", { name: "Download model" })).toBeVisible();
+  await expect(pet.getByRole("button", { name: "Download 40 MB" })).toBeVisible();
   await expect(pet.getByRole("switch")).toHaveCount(0);
   // One switch for people and pets on import. It is opt-in, and cannot be
   // switched on without a model.
-  const autoIndex = pane.getByRole("switch", { name: "Analyze after import" });
+  const autoIndex = pane.getByRole("switch", { name: "People: Auto" });
   await expect(autoIndex).toHaveCount(1);
   await expect(autoIndex).toHaveAttribute("aria-checked", "false");
   await expect(autoIndex).toBeDisabled();
-  await expect(ctx.window.getByTestId("people-analysis").getByRole("button", { name: "Start", exact: true })).toBeDisabled();
-  const choose = ctx.window.getByRole("button", { name: "Choose model…" });
-  await expect(ctx.window.getByRole("button", { name: "Choose model…", includeHidden: true })).toHaveCount(2);
-  await expect(choose).toHaveCount(0);
-  await face.getByRole("button", { name: /Face recognition/ }).click();
-  await expect(choose).toHaveCount(1);
-  await pet.getByRole("button", { name: /Pet recognition/ }).click();
-  await expect(choose).toHaveCount(2);
+  await expect(face.getByRole("button", { name: "Analyze", exact: true })).toBeDisabled();
+  // Choosing one of your own is in view, as is importing the pets' download.
+  await expect(face.getByRole("button", { name: "Import from file…" })).toBeEnabled();
+  for (const name of ["View source", "Import from file…", "Use another…"]) await expect(pet.getByRole("button", { name })).toBeEnabled();
   await expect(face.getByRole("button", { name: /Download/ })).toHaveCount(0);
 });
 
@@ -154,7 +166,7 @@ test("Library tab renders catalog/cache groups + HD preview toggle", async () =>
   await expect(ctx.window.getByText("Generate HD previews (2000px)")).toBeVisible();
   await expect(hdToggle).toHaveAttribute("aria-checked", "false");
   // Colour analysis moved to Photo Analysis.
-  await expect(ctx.window.getByText("Analyse colours automatically", { exact: true })).toHaveCount(0);
+  await expect(ctx.window.getByRole("switch", { name: "Colors: Auto" })).toHaveCount(0);
 });
 
 test("a switch that is on shows its knob in both themes", async () => {
@@ -165,8 +177,7 @@ test("a switch that is on shows its knob in both themes", async () => {
   // A switch that is on shows its knob against the track in both themes, at
   // the 3:1 WCAG asks of a control. The accent is monochrome (white in the
   // dark theme), and a white knob on it was 1.1:1.
-  const colorsToggle = ctx.window.getByText("Analyse colours automatically", { exact: true })
-    .locator("xpath=ancestor::div[contains(@class,'justify-between')][1]").getByRole("switch");
+  const colorsToggle = ctx.window.getByRole("switch", { name: "Colors: Auto" });
   await expect(colorsToggle).toHaveAttribute("aria-checked", "true");
   const contrast = (theme) => colorsToggle.evaluate((el, next) => {
     // The track and knob ease between colours: read them with that off, or a
@@ -226,6 +237,47 @@ test("About tab renders the product blurb", async () => {
     // About keeps the way to the releases page instead.
     await expect(ctx.window.getByRole("button", { name: "Open Releases" })).toBeVisible();
     await expect(ctx.window.locator("[data-update-status]")).toHaveCount(0);
+  }
+});
+
+// The logo is chalk with no ground of its own. Chalk doesn't show on a light
+// page, so there it stands on its own dark one, and it changes with the theme.
+test("About shows the logo and the name as the logo writes it, in both themes", async () => {
+  const page = ctx.window;
+  const header = page.locator("[data-settings-overlay]").locator("div", { has: page.locator("img.app-logo") }).last();
+  const logo = header.locator("img.app-logo");
+  await expect(logo).toBeVisible();
+  await expect(logo).toHaveJSProperty("complete", true);
+  expect(await logo.evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
+  // The name's letters come with the app, not from the system.
+  await expect(header.getByText("AfterFrame", { exact: true })).toHaveCSS("font-family", /^"AfterFrame Brand"/);
+  await expect.poll(() => page.evaluate(() => [...document.fonts].filter((f) => f.family.includes("AfterFrame Brand") && f.status === "loaded").length)).toBeGreaterThan(0);
+
+  // How light the picture is inside the frame, where there is only ground, and
+  // how much colour it has in all.
+  const look = async () => {
+    const { data, info } = await sharp(await logo.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const at = (x, y) => { const i = (Math.round(y * info.height) * info.width + Math.round(x * info.width)) * 3; return Math.max(data[i], data[i + 1], data[i + 2]); };
+    let coloured = 0;
+    for (let i = 0; i < data.length; i += 3) if (Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]) > 80) coloured += 1;
+    return { inside: at(0.45, 0.45), coloured: coloured / (data.length / 3) };
+  };
+  const themeSelect = page.getByRole("combobox").nth(1);
+  const about = page.getByRole("button", { name: "About" });
+  const general = page.getByRole("button", { name: "General" });
+  try {
+    for (const theme of ["light", "dark"]) {
+      await general.click();
+      await themeSelect.selectOption(theme);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await about.click();
+      await expect(logo).toBeVisible();
+      await expect.poll(async () => { const { inside, coloured } = await look(); return inside < 60 && coloured > 0.03; }, { message: theme }).toBe(true);
+    }
+  } finally {
+    await general.click();
+    await themeSelect.selectOption("dark");
+    await about.click();
   }
 });
 

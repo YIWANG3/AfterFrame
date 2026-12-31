@@ -10,11 +10,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { checkRecipe, readRecipe, storedDoc } from "../../shared/editRecipe.mjs";
 import { testHooksInPlace } from "../testing/testHooksInPlace";
+import { buildLogoRegistry } from "../components/editor/render/frameLogos";
 import { recorder } from "../components/editor/render/testing/recordingContext";
 
 const hooks = testHooksInPlace();
 const PRINT = vi.hoisted(() => ({ size: 3, mtimeMs: 1, quick: "0".repeat(40) }));
-const io = vi.hoisted(() => ({ handler: null, reply: null, calls: [], register: null, fonts: null, prepare: null, loaded: [] }));
+const io = vi.hoisted(() => ({ handler: null, reply: null, calls: [], register: null, fonts: null, prepare: null, loaded: [], logos: null }));
 vi.mock("../api", () => ({
   default: {
     onAgentRender: (handler) => { io.handler = handler; return () => {}; },
@@ -37,8 +38,8 @@ vi.mock("../api", () => ({
     },
   },
 }));
-// No logos (the registry is the main process's), and the fonts as the test has them.
-vi.mock("../components/editor/render/brandLogos", async (original) => ({ ...(await original()), loadLogoRegistry: async () => null }));
+// No logos (the registry is the main process's) but the test's, and the fonts as it has them.
+vi.mock("../components/editor/render/brandLogos", async (original) => ({ ...(await original()), loadLogoRegistry: async () => io.logos }));
 vi.mock("../components/editor/render/drawLayers", async (original) => {
   const real = await original();
   return { ...real, loadLayerFonts: (...args) => (io.fonts ? io.fonts(...args) : real.loadLayerFonts(...args)) };
@@ -76,6 +77,7 @@ beforeEach(() => {
   io.reply = null;
   io.fonts = null;
   io.prepare = null;
+  io.logos = null;
   io.register = async (savePath) => ({ asset_id: "new", image_path: savePath });
 });
 afterEach(() => {
@@ -230,6 +232,37 @@ describe("apply_frame's handler", () => {
     expect(reply).toBe(null);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(reply?.error).toMatch(/^The frame was not ready after 10 s: font .+ had not loaded\. Nothing was saved\.$/);
+    expect(io.calls).toEqual([]);
+  });
+
+  // A frame is laid out without a logo it is told there is none of: one that is not to be read
+  // must not be that, or the frame is saved without it.
+  it("writes nothing where the camera's logo cannot be read, and says so", async () => {
+    const base = buildLogoRegistry({
+      logos: [{ id: "canon", name: "Canon", variants: [{ id: "wordmark", kind: "wordmark", file: "canon.svg" }] }],
+      match: { canon: "canon" },
+    });
+    io.logos = { base, registry: base, svgs: { "canon.svg": '<svg viewBox="0 0 4 1"></svg>' }, namer: undefined };
+    const { document } = recorder();
+    vi.stubGlobal("document", { ...document, createElement: (tag) => Object.assign(document.createElement(tag), { toDataURL: () => "data:image/png;base64,AAAA" }) });
+    const drawn = (src) => src.startsWith("data:image/png");
+    let fails = false;
+    vi.stubGlobal("Image", class extends Picture {
+      set src(value) { this.url = value; io.loaded.push(value); queueMicrotask(() => (fails && drawn(value) ? this.onerror?.(new Event("error")) : this.onload())); }
+      get src() { return this.url; }
+    });
+    // It is asked for, and with it the frame is saved.
+    expect((await frame(RAW)).error).toBeUndefined();
+    expect(io.loaded.filter(drawn)).toHaveLength(1);
+    expect(calls("saveImage")).toHaveLength(1);
+
+    io.calls = [];
+    fails = true;
+    vi.useFakeTimers();
+    let reply = null;
+    frame(RAW).then((given) => { reply = given; });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reply?.error).toMatch(/^The frame was not ready after 10 s: logo canon.* had not loaded\. Nothing was saved\.$/);
     expect(io.calls).toEqual([]);
   });
 

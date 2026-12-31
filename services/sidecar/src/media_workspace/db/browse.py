@@ -1286,12 +1286,10 @@ def list_version_siblings(connection: sqlite3.Connection, set_id: str, exclude_a
     return connection.execute(
         """
         SELECT rsi.asset_id, rsi.role, rsi.version_kind, rsi.sort_order,
-               a.stem, a.canonical_path,
-               af.path AS image_path,
+               a.stem, a.canonical_path AS image_path,
                pe.relative_path AS preview_relative_path
         FROM resource_set_items rsi
         JOIN assets a ON a.asset_id = rsi.asset_id
-        LEFT JOIN asset_files af ON af.asset_id = rsi.asset_id AND af.role = 'canonical'
         LEFT JOIN preview_entries pe ON pe.asset_id = rsi.asset_id AND pe.kind = 'preview'
         WHERE rsi.set_id = ? AND rsi.asset_id != ?
         ORDER BY rsi.sort_order

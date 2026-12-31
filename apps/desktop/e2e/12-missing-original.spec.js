@@ -185,12 +185,13 @@ test.describe("Missing original handling", () => {
 
       await relinkInLightbox.click();
       await question().getByRole("button", { name: "Relink", exact: true }).click();
-      await expect(lightbox.getByRole("button", { name: "Relink", exact: true })).toHaveCount(0, { timeout: 10_000 });
-      const linked = await window.evaluate(async (id) => {
+      // The button says "Relinking…" until it is done, so its going away says nothing yet.
+      const linked = () => window.evaluate(async (id) => {
         const rows = await window.mediaWorkspace.browseImages({ status: "all", limit: 50 });
         return rows.find((row) => row.asset_id === id)?.image_path;
       }, assetId);
-      expect(path.basename(linked)).toBe(path.basename(other));
+      await expect.poll(async () => path.basename(await linked()), { timeout: 10_000 }).toBe(path.basename(other));
+      await expect(lightbox.getByTestId("inspector-missing")).toHaveCount(0, { timeout: 10_000 });
       await window.keyboard.press("Escape");
       await expect(lightbox).toHaveCount(0);
     } finally {
@@ -200,7 +201,7 @@ test.describe("Missing original handling", () => {
 
   // The sidebar and the lightbox each have a Relink, so two can be on their way at once.
   test.describe("two at once", () => {
-    let dir, ids, picked;
+    let dir, ids, picked, round = 0;
     const inspector = (variant) => window.locator(`[data-inspector-variant='${variant}'] [data-testid='inspector-missing'] button`);
     const pathOf = (id) => window.evaluate(async (one) => {
       const rows = await window.mediaWorkspace.browseImages({ status: "all", limit: 50 });
@@ -226,8 +227,11 @@ test.describe("Missing original handling", () => {
     };
 
     // Both photos' originals are gone, and the file picked for each is another photo's: main
-    // holds what the check says of it until checked().
+    // holds what the check says of it until checked(). The files are other ones in each test:
+    // a photo linked to a file keeps its fingerprint, once the app has read it again, and the
+    // same picture made anew would be taken for it without a question.
     test.beforeEach(async () => {
+      round += 1;
       const sharp = require("sharp");
       dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "af-relink-two-")));
       const second = await window.evaluate(async (first) => {
@@ -243,7 +247,7 @@ test.describe("Missing original handling", () => {
         expect(linked.status).toBe("relinked");
         fs.rmSync(gone);
         picked[id] = path.join(dir, `picked-${at}.jpg`);
-        await sharp({ create: { width: 64, height: 48 + at, channels: 3, background: "#36a" } }).jpeg().toFile(picked[id]);
+        await sharp({ create: { width: 64 + round, height: 48 + at, channels: 3, background: "#36a" } }).jpeg().toFile(picked[id]);
       }
       await window.evaluate(async () => { await window.mediaWorkspace.verifyAssets(); await window.__afterframeTest.refresh(); });
       await app.evaluate(({ ipcMain }, files) => {

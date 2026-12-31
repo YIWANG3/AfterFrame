@@ -54,3 +54,61 @@ test("toolbar and filter popovers share an entrance anchored on the trigger and 
     await closeApp(app, userDataDir);
   }
 });
+
+// One button and one list (ToolbarDropdown.jsx) for the order of every page.
+test("the order of the gallery, the Tags page and the manager is picked from the same list", async () => {
+  const { app, window: w, userDataDir } = await launchApp({ testName: "order-lists" });
+  try {
+    await w.emulateMedia({ reducedMotion: "no-preference" });
+    await expect(galleryCards(w).first()).toBeVisible({ timeout: 15000 });
+
+    // The list opens from its button with the check left of the order in
+    // force, and Escape closes it.
+    async function check(button, chosen, other) {
+      const list = button.locator("xpath=following-sibling::div");
+      await button.click();
+      await expect(button).toHaveAttribute("aria-expanded", "true");
+      await expect(list).toHaveCSS("animation-name", "popover-in");
+      const row = list.getByRole("button", { name: chosen, exact: true });
+      await expect(list.locator("svg")).toHaveCount(1);
+      const mark = await row.locator("svg").boundingBox();
+      const words = await row.getByText(chosen, { exact: true }).boundingBox();
+      expect(mark.x + mark.width).toBeLessThanOrEqual(words.x);
+      await w.keyboard.press("Escape");
+      await expect(list).toHaveCount(0);
+      await expect(button).toHaveAttribute("aria-expanded", "false");
+      if (!other) return;
+      await button.click();
+      await list.getByRole("button", { name: other, exact: true }).click();
+      await expect(list).toHaveCount(0);
+      await expect(button).toHaveText(other);
+    }
+
+    await atWindowSize({ app, window: w }, [1440, 900], async () => {
+      const gallery = w.locator(".toolbar-sort");
+      await check(gallery, "Imported ↓", "Rating");
+      // A chevron only where the words give no direction.
+      await expect(gallery.locator("span svg")).toHaveCount(1);
+      await gallery.click();
+      await w.getByRole("button", { name: "Imported ↓", exact: true }).click();
+      await expect(gallery.locator("span svg")).toHaveCount(0);
+
+      await w.getByTestId("sidebar-tags").click();
+      const tags = w.getByTestId("tags-sort");
+      await check(tags, "Most used", "Name");
+      await expect(tags.locator("svg")).toHaveCount(1);
+      const width = (await tags.boundingBox()).width;
+
+      await w.getByTestId("sidebar-more-collections").click();
+      await w.getByTestId("sidebar-manage-folders").click();
+      const collections = w.getByTestId("folders-sort");
+      await check(collections, "Last added to", "Name");
+      await expect(collections.locator("svg")).toHaveCount(1);
+      expect((await collections.boundingBox()).width).toBe(width);
+      await w.getByTestId("manager-tab-folders").click();
+      await check(w.getByTestId("manager-sort"), "Name", "Path");
+    });
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});

@@ -193,17 +193,16 @@ test("while pets are off, the wall doesn't offer to analyze them", async () => {
   await expect(ctx.window.getByTestId("pets-prompt")).toHaveCount(0);
 });
 
-test("Pet recognition is off by default with the built-in pet model ready, and stays on once turned on", async () => {
+test("Looking for cats and dogs is off by default with the built-in pet model ready, and stays on once turned on", async () => {
   const pet = ctx.window.getByTestId("pet-model");
-  const toggle = pet.getByRole("switch", { name: "Pet recognition" });
+  const toggle = pet.getByRole("switch", { name: "Cats and dogs: Detect" });
   const openTab = async () => {
     await ctx.window.keyboard.press("ControlOrMeta+,");
     await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Photo Analysis" }).click();
   };
   await openTab();
-  await expect(pet).toContainText("DINOv2 Small · Core ML");
-  await pet.getByRole("button", { name: /Pet recognition/ }).click();
-  await expect(pet.getByRole("button", { name: "Choose model…" })).toBeVisible();
+  await expect(pet).toContainText("Comes with the app");
+  await expect(pet.getByRole("button", { name: "Use another…" })).toBeVisible();
   await expect(pet.getByRole("button", { name: /download|remove/i })).toHaveCount(0);
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await toggle.click();

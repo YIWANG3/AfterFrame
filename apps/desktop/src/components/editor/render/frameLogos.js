@@ -8,7 +8,8 @@
 // only turns text + color into pixels.
 
 import { modelDisplayName } from "../../../../shared/cameraNameRules.mjs";
-import { IN_MEMORY } from "./canvasHelpers";
+import { loadImage } from "../../../utils/loadImage";
+import { IN_MEMORY, fillDrawn } from "./canvasHelpers";
 
 export { modelDisplayName };
 
@@ -352,15 +353,6 @@ function sizeSvg(svgText, wPx, hPx) {
   return s.replace(/<svg\b/i, `<svg width="${wPx}" height="${hPx}"`);
 }
 
-function svgToImage(svgText) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = reject;
-    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgText)}`;
-  });
-}
-
 /** Recolor selected SVG paints while preserving spot colors in a multi-color mark. */
 export function recolorSvgColors(svgText, colors, color) {
   if (!color || !colors?.length) return svgText;
@@ -384,7 +376,7 @@ export async function prepareLogo(svgText, {
   const h = Math.max(8, Math.round(heightPx));
   const w = Math.max(8, Math.round(h * aspect));
   const sized = sizeSvg(sourceSvg, w, h);
-  const img = await svgToImage(sized);
+  const img = await loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(sized)}`, "could not load a logo's SVG");
 
   const canvas = document.createElement("canvas");
   canvas.width = w;
@@ -393,17 +385,12 @@ export async function prepareLogo(svgText, {
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(img, 0, 0, w, h);
 
-  if (!colorLocked && color && !partiallyTinted) {
-    // Recolor the opaque silhouette to `color`, preserving alpha edges.
-    ctx.globalCompositeOperation = "source-in";
-    ctx.fillStyle = color;
-    ctx.fillRect(0, 0, w, h);
-    ctx.globalCompositeOperation = "source-over";
-  }
+  if (!colorLocked && color && !partiallyTinted) fillDrawn(ctx, w, h, color);
 
   // Return an HTMLImageElement (drawLayers' sticker path checks .complete /
-  // .naturalWidth, which a canvas lacks).
-  const out = new Image();
-  await new Promise((res) => { out.onload = res; out.src = canvas.toDataURL(); });
-  return out;
+  // .naturalWidth, which a canvas lacks). One that fails never comes, and is not an error:
+  // a frame is laid out without a logo that failed (doc/frameResources.js) and would be
+  // saved so, while for one that has not come a save says so and writes nothing
+  // (state/frameEnv.js).
+  return loadImage(canvas.toDataURL()).catch(() => new Promise(() => {}));
 }

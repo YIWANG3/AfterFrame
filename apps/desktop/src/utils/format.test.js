@@ -10,6 +10,7 @@ import {
   fileName,
   formatBytes,
   formatDayRange,
+  formatDownload,
   formatDuration,
   formatTimestamp,
   localFileUrl,
@@ -102,6 +103,15 @@ describe("import mode", () => {
   it("uses existing catalog contents to choose an incremental mode", () => {
     expect(determineImportMode({ image_assets: 2 }, { rawDirs: ["/raw"] })).toBe("source_with_media");
     expect(determineImportMode({ raw_assets: 2 }, { imageDirs: ["/images"] })).toBe("processed_with_sources");
+  });
+});
+
+describe("formatDownload", () => {
+  it("counts in the thousands a download page does, and says how much of it is there", () => {
+    expect([40_076_226, 999_600_000, 1_535_640_448].map((bytes) => formatDownload(bytes))).toEqual(["40 MB", "1000 MB", "1.54 GB"]);
+    expect(formatDownload(1_535_640_448, 0)).toBe("0 MB / 1.54 GB");
+    expect(formatDownload(1_535_640_448, 0.43)).toBe("660 MB / 1.54 GB");
+    expect(formatDownload(1_535_640_448, 1)).toBe("1.54 GB / 1.54 GB");
   });
 });
 

@@ -80,6 +80,7 @@
     "not_a_folder": "That is not a folder",
     "inside_library": "That folder is already part of the LUT library",
     "too_many_folders": "20 folders at most",
+    "not_saved": "Couldn’t save that change. Please try again.",
     "not_in_library": "Only the library's own copies can be deleted"
   },
   "settings": {

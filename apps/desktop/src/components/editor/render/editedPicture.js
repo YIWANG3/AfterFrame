@@ -15,6 +15,7 @@ import { areaOf, isEmpty, meet, wholePx } from "./areas";
 import { releaseCanvasImage } from "./canvasHelpers";
 import { CANVAS_LIMIT, fitFactor } from "./canvasLimit";
 import { photoRadiusPx } from "./frameBackdrop";
+import { roundRectPath } from "./roundRect";
 
 const PREFIX = "edited:";
 
@@ -196,12 +197,6 @@ function standInOf(picture, id) {
 
 // ── The picture ──────────────────────────────────────────────────────────────
 
-function roundedRect(ctx, x, y, w, h, radius) {
-  ctx.beginPath();
-  if (radius > 0) ctx.roundRect(x, y, w, h, Math.min(radius, w / 2, h / 2));
-  else ctx.rect(x, y, w, h);
-}
-
 /**
  * A picture with its edits, as an image is to who draws it: `complete`, `naturalWidth`,
  * `naturalHeight`, `decode()`; and
@@ -318,7 +313,7 @@ export class EditedPicture {
     ctx.save();
     ctx.imageSmoothingQuality = "high";
     if (geometry || radius > 0) {
-      roundedRect(ctx, x, y, width, height, photoRadiusPx({ radius }, Math.min(width, height)));
+      roundRectPath(ctx, x, y, width, height, photoRadiusPx({ radius }, Math.min(width, height)));
       ctx.clip();
     }
     const toBox = affine.mul(

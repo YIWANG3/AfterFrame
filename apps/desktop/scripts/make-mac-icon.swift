@@ -36,7 +36,9 @@ let shadowBlur: CGFloat = 20
 let shadowOpacity: CGFloat = 0.28
 
 let bodyPath = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).path(in: body).cgPath
-let black = CGColor(gray: 0, alpha: 1)
+// The artwork's own ground: it covers the artwork's rounded corners, which are
+// not quite the grid's.
+let ground = CGColor(gray: 16 / 255, alpha: 1)
 
 func render(pixels: Int) -> CGImage {
   let scale = CGFloat(pixels) / canvas
@@ -54,15 +56,14 @@ func render(pixels: Int) -> CGImage {
     blur: shadowBlur * scale,
     color: CGColor(gray: 0, alpha: shadowOpacity))
   context.addPath(bodyPath)
-  context.setFillColor(black)
+  context.setFillColor(ground)
   context.fillPath()
   context.restoreGState()
 
-  // The artwork's background is black; filling first covers its own corners.
   context.saveGState()
   context.addPath(bodyPath)
   context.clip()
-  context.setFillColor(black)
+  context.setFillColor(ground)
   context.fill(body)
   context.draw(artwork, in: body)
   context.restoreGState()

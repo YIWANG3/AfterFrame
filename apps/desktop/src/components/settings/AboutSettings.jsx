@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ExternalLink, Github, Download, FileText, MessageSquare } from "lucide-react";
 import { FieldRow, Group, PrimaryButton, SecondaryButton, Toggle } from "./SettingsPrimitives";
-import { Spinner } from "../../ui";
+import { ProgressBar, Spinner } from "../../ui";
 import useUpdateState from "../../hooks/useUpdateState";
-import logo from "../../assets/logo.png";
+import AppLogo from "../AppLogo";
 import api from "../../api";
 
 const REPO_URL = "https://github.com/YIWANG3/AfterFrame";
@@ -107,9 +107,7 @@ function UpdateRows({ update, openExternal }) {
           </div>
         </div>
         {status === "downloading" && (
-          <div className="ml-[22px] mt-2 h-1 overflow-hidden rounded-full bg-[var(--fill-3)]" role="progressbar" aria-valuenow={percent ?? 0} aria-valuemin={0} aria-valuemax={100}>
-            <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${percent ?? 0}%` }} />
-          </div>
+          <ProgressBar className="ml-[22px] mt-2" value={(percent ?? 0) / 100} label={t("about.softwareUpdate")} />
         )}
       </div>
       <FieldRow label={t("about.updateAutoCheck")}>
@@ -129,12 +127,12 @@ export default function AboutSettings() {
 
   return (
     <div>
-      {/* Header sits on the page itself, no card: the icon's own rounded shape
-          fought with a card radius around it. */}
+      {/* Header sits on the page itself, no card: in the light theme the logo's
+          own rounded ground fought with a card radius around it. */}
       <div className="mb-5 flex items-center gap-4 px-1 pb-1 pt-2">
-        <img src={logo} alt="AfterFrame" className="h-16 w-16" />
+        <AppLogo className="h-16 w-16" />
         <div>
-          <div className="text-[18px] font-semibold text-text">AfterFrame</div>
+          <div className="app-wordmark mb-0.5 text-[23px] leading-tight tracking-[.01em] text-text">AfterFrame</div>
           <div className="text-[12px] text-muted2">{t("about.tagline")}</div>
           {update?.currentVersion && (
             <div className="mt-1.5 text-[11px] tabular-nums text-muted" data-app-version="">

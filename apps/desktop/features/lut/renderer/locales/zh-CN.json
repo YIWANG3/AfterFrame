@@ -77,6 +77,7 @@
     "not_a_folder": "这不是一个文件夹",
     "inside_library": "这个文件夹已经在 LUT 库里了",
     "too_many_folders": "最多添加 20 个文件夹",
+    "not_saved": "没能保存这项设置，请重试。",
     "not_in_library": "只能删除 LUT 库里的副本"
   },
   "settings": {

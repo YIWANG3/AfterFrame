@@ -32,7 +32,7 @@
     ["c0.ctx","fillRect",0,0,900,700],
     ["c0.ctx","save"],
     ["c0.ctx","beginPath"],
-    ["c0.ctx","roundRect",61.7,80.25,601,399,0],
+    ["c0.ctx","rect",61.7,80.25,601,399],
     ["c0.ctx","clip"],
     ["c0.ctx","drawImage","photo",0,0,601,399,61.7,80.25,601,399],
     ["c0.ctx","restore"]
@@ -54,7 +54,7 @@
     ["c0.ctx","fillRect",0,0,900,700],
     ["c0.ctx","save"],
     ["c0.ctx","beginPath"],
-    ["c0.ctx","roundRect",61.7,80.25,601,399,0],
+    ["c0.ctx","rect",61.7,80.25,601,399],
     ["c0.ctx","clip"],
     ["c0.ctx","drawImage","photo",0,0,601,399,61.7,80.25,601,399],
     ["c0.ctx","restore"]
@@ -167,7 +167,7 @@
     ["c0.ctx","fillRect",0,0,900,700],
     ["c0.ctx","save"],
     ["c0.ctx","beginPath"],
-    ["c0.ctx","roundRect",61.7,80.25,601,399,0],
+    ["c0.ctx","rect",61.7,80.25,601,399],
     ["c0.ctx","clip"],
     ["c0.ctx","drawImage","photo",0,0,601,399,61.7,80.25,601,399],
     ["c0.ctx","restore"]

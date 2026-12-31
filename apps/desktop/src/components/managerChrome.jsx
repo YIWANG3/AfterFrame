@@ -1,59 +1,17 @@
 // The manager page's chrome, shared by its three tabs (FoldersView for
 // collections, ManagerPages.jsx for smart collections and folders): the
-// gallery toolbar's icon button and sort button, and the page's empty state.
+// gallery toolbar's icon button, and the page's empty state.
 // One markup, so the skin dresses every tab as it dresses the gallery.
-import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Album, Check, LayoutGrid, List, Plus, Search, X } from "lucide-react";
 import { Button, cx, Z } from "../ui";
-import useDismiss from "../ui/useDismiss";
 import { localFileUrl } from "../utils/format";
 import Popover from "./filters/Popover";
+import { ToolbarSortDropdown } from "./ToolbarDropdown";
 import { coverLayout } from "./foldersPage";
 
 export function ToolbarIconButton({ className = "", ...props }) {
   return <Button variant="icon" className={cx("cursor-pointer disabled:hover:bg-transparent", className)} {...props} />;
-}
-
-// Toolbar.jsx's sort button. `options`: [{ value, label }].
-export function ToolbarSortDropdown({ value, onChange, options, title, testId }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef(null);
-  useDismiss(ref, () => setOpen(false), { enabled: open, z: Z.dropdown });
-  const current = options.find((option) => option.value === value) || options[0];
-  return (
-    <div ref={ref} className="relative ml-1">
-      <button
-        type="button"
-        data-testid={testId}
-        title={title}
-        className="flex h-8 w-[120px] cursor-pointer items-center justify-center rounded-md border border-border/70 bg-app px-2 text-[12px] text-text transition-colors hover:border-border"
-        onClick={() => setOpen((c) => !c)}
-      >
-        <span className="truncate">{current?.label}</span>
-      </button>
-      {open && (
-        <div className="absolute right-0 top-full mt-1.5 min-w-[170px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ zIndex: Z.dropdown }}>
-          {options.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              className={cx(
-                "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-hover",
-                value === option.value ? "text-text" : "text-muted",
-              )}
-              onClick={() => { onChange(option.value); setOpen(false); }}
-            >
-              <span className="flex h-3.5 w-3.5 items-center justify-center">
-                {value === option.value && <Check className="h-3 w-3 text-accent" />}
-              </span>
-              {option.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
 }
 
 // Nothing on the tab yet: what it is, and the way to make the first one.

@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  buildTransformedCanvas, cutRotatedCrop,
+  addStop, angledLinearGradient, buildTransformedCanvas, cutRotatedCrop,
   decodeWithin, DECODE_DEADLINE_MS,
   gradientColorAt, gradientStops, gradientToCss, gradientWithStops,
-  hexToRgba, normalizeScrim, paintedAlpha, parseCssColor, scrimCoverageRect,
+  hexToRgba, normalizeScrim, paintedAlpha, parseCssColor, scrimCoverageRect, stopColor,
 } from "./canvasHelpers";
 import { getNormalizedCrop } from "../imageMath";
 import { panCrop, straighten, zoomCrop } from "../state/cropGestures";
@@ -45,10 +45,57 @@ describe("parseCssColor", () => {
   it("reads rgba() strings into hex + alpha", () => {
     expect(parseCssColor("rgba(0,0,0,0.5)")).toEqual({ hex: "#000000", opacity: 0.5 });
     expect(parseCssColor("rgb(255, 128, 0)", 0.3)).toEqual({ hex: "#ff8000", opacity: 0.3 });
+    expect(parseCssColor("rgba(255., 127.6, 0, .5)")).toEqual({ hex: "#ff8000", opacity: 0.5 });
   });
   it("reads hex forms", () => {
     expect(parseCssColor("#ABC")).toEqual({ hex: "#aabbcc", opacity: 1 });
     expect(parseCssColor("#11223380").opacity).toBeCloseTo(128 / 255);
+  });
+});
+
+// A canvas's gradient throws on a colour that is none, and with the stage drawing the texts
+// itself that took the app's window.
+describe("a gradient's stop", () => {
+  it.each([["#ff8000"], ["ffffff"], ["#11223380"], ["transparent"], [""], [undefined], [null]])("is hexToRgba's of what that reads: %s", (color) => {
+    expect(stopColor(color, 0.5)).toBe(hexToRgba(color, 0.5));
+    expect(stopColor(color)).toBe(hexToRgba(color));
+  });
+  it("is the picker's of what that does not, at the opacity said beside it", () => {
+    expect(stopColor("#fff", 0.5)).toBe("rgba(255,255,255,0.5)");
+    expect(stopColor("#ABC")).toBe("rgba(170,187,204,1)");
+    expect(stopColor("rgba(255, 128, 0, 0)", 0.5)).toBe("rgba(255,128,0,0.5)");
+    for (const none of ["white", "rgb(1,2,.)", "rgba(200,100,0,0..5)"]) expect(stopColor(none, 0.5), none).toBe("rgba(0,0,0,0.5)");
+  });
+  it("is given as it says, and opaque only where the canvas refuses that", () => {
+    const given = (refused, ...stop) => {
+      const taken = [];
+      addStop({ addColorStop: (pos, color) => {
+        if (refused.some((part) => color.includes(part))) throw new SyntaxError("not a colour");
+        taken.push([pos, color]);
+      } }, ...stop);
+      return taken;
+    };
+    const refused = ["NaN", "oops"];
+    for (const opacity of [0.5, "50%", "min(0.5,1)"]) expect(given(refused, 1, "#112233", opacity)).toEqual([[1, `rgba(17,34,51,${opacity})`]]);
+    for (const opacity of [NaN, "oops"]) expect(given(refused, 0, "#112233", opacity)).toEqual([[0, "rgba(17,34,51,1)"]]);
+    expect(() => given(["rgba"], 0, "#112233", 1)).toThrow(SyntaxError);
+  });
+  it("is opaque in a wash or a ground whose opacity the canvas refuses, the other stop as it says", () => {
+    const tried = [];
+    const ctx = { createLinearGradient: () => ({ addColorStop: (pos, color) => {
+      tried.push([pos, color]);
+      if (color.includes("oops")) throw new SyntaxError("not a colour");
+    } }) };
+    angledLinearGradient(ctx, { from: "#112233", fromOpacity: "oops", to: "#445566", toOpacity: 0.3 }, 100, 50);
+    expect(tried).toEqual([[0, "rgba(17,34,51,oops)"], [0, "rgba(17,34,51,1)"], [1, "rgba(68,85,102,0.3)"]]);
+  });
+  it("is every gradient's, on the canvas and in CSS", () => {
+    const colors = [];
+    const ctx = { createLinearGradient: () => ({ addColorStop: (_pos, color) => colors.push(color) }) };
+    const gradient = { from: "#fff", to: "#000", angle: 90 };
+    angledLinearGradient(ctx, gradient, 100, 50);
+    expect(colors).toEqual(["rgba(255,255,255,1)", "rgba(0,0,0,1)"]);
+    expect(gradientToCss(gradient)).toBe("linear-gradient(90deg, rgba(255,255,255,1) 0%, rgba(0,0,0,1) 100%)");
   });
 });
 
