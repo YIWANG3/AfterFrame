@@ -629,9 +629,6 @@ html.electron.platform-darwin:not(.fs) .fixed.inset-0[data-layer="overlay"] > .c
 .fixed.inset-0[data-layer="editor"] > .h-11 button.h-7[data-secondary] { background: transparent; }
 .fixed.inset-0[data-layer="editor"] > .h-11 button.h-7[data-secondary]:hover { background: var(--fill-2); }
 .fixed.inset-0[data-layer="editor"] > .h-11 button.h-7[data-secondary]:disabled:hover { background: transparent; }
-.fixed.inset-0[data-layer="overlay"] > .h-10 .rounded-\[7px\].bg-app { border-radius: 999px; background: var(--fill); padding: 2px; }
-.fixed.inset-0[data-layer="overlay"] > .h-10 .rounded-\[7px\].bg-app > button { border-radius: 999px; height: 24px; padding: 0 12px; }
-.fixed.inset-0[data-layer="overlay"] > .h-10 .rounded-\[7px\].bg-app > button.bg-panel2 { background: var(--fill-3); }
 
 /* ───────── 5 · 工具栏:浮在内容之上,网格顶部让位 ───────── */
 .noise-overlay > .grid > section.bg-app { position: relative; }
@@ -776,10 +773,7 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"]::-webki
 /* 搜索胶囊:搜索容器 同时命中上面的 `.relative:not(.min-w-0)`(0,3,0),这里要同等特异度才能真正去掉 3px 内边距;
    输入框撑满胶囊,focus 环画在胶囊自身上,与外壳同心,四边等距 */
 .app-toolbar > :is(label, .toolbar-search).relative:not(.min-w-0) { padding: 0; }
-.app-toolbar > :is(label, .toolbar-search) input { background: transparent; border-color: transparent; border-radius: 999px; height: 34px; }
-.app-toolbar > :is(label, .toolbar-search) input:focus { border-color: transparent; box-shadow: none; }
 .app-toolbar > :is(label, .toolbar-search):focus-within { box-shadow: inset 0 0 0 1px var(--fill-3); }
-.app-toolbar button[class*="border-border"] { background: transparent; border-color: transparent; border-radius: 999px; }
 .app-toolbar .bg-selected { background: var(--fill-3); }
 .app-toolbar > button, .app-toolbar .toolbar-title-action { height: 34px; width: 34px; min-width: 34px; border-radius: 999px; }
 .gallery-toolbar button:is(.bg-selected, [aria-expanded="true"], [aria-pressed="true"]) {
@@ -968,9 +962,6 @@ button:not([class*="bg-black"]):has(> span:only-child > svg.lucide-x:only-child)
 
 /* ───────── 11 · 按钮原语(对应 Button.jsx) ───────── */
 button[class*="bg-[rgb(var(--accent-color))]"] { color: rgb(var(--accent-ink)); }
-/* 带边框 bg-app 的按钮:去线换 fill 底;圆角跟自己的尺寸走(工具栏 / 筛选栏里的胶囊由那两处的规则负责) */
-button.border.border-border\/70.bg-app { border-color: transparent; background: var(--fill); }
-button.border.border-border\/70.bg-app:hover { background: var(--fill-2); border-color: transparent; }
 
 /* 文字预设卡(flex-col 的整宽按钮,里面是字样 + 名称):不走上面的 32 高动作钮,只换底色去描边 */
 /* 手写风格预设卡(HandwritingModal):缩略图是白色手写体,同样固定深底 */

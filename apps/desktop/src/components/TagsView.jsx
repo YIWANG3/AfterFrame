@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Check, MoreHorizontal, Pin, Plus, Sparkles, Tags, X } from "lucide-react";
 import api from "../api";
-import { Button, cx, Z } from "../ui";
+import { Button, TextInput, Z, cx } from "../ui";
 import useDismiss from "../ui/useDismiss";
 import { usePref } from "../hooks/usePref";
 import { adoptLegacyPref, oneOf } from "../utils/prefs";
@@ -52,7 +52,7 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
   const [renaming, setRenaming] = useState(null); // a tag name
   const [renamingGroup, setRenamingGroup] = useState(null); // a group id
   const [creating, setCreating] = useState(false);
-  const [merging, setMerging] = useState(false); // the merge-name box is open
+  const [merging, setMerging] = useState(null); // the name to merge into, while its box is open
   const [menu, setMenu] = useState(null); // { kind: "tag" | "group" | "move" | "bulkMove", key, x, y }
   const labelOf = useCallback((tag) => tagLabel(tag, i18n.language), [i18n.language]);
   const groups = useMemo(() => listed?.groups || [], [listed]);
@@ -122,7 +122,7 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
     if (!name || !picked.length) return;
     await edit(() => api.mergeTags(picked, name));
     clearSelection();
-    setMerging(false);
+    setMerging(null);
   }
 
   const openMenu = (kind, key, event) => { event.preventDefault(); event.stopPropagation(); setMenu({ kind, key, x: event.clientX, y: event.clientY }); };
@@ -174,27 +174,29 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
       {picked.length > 0 && (
         <div className="flex items-center gap-2 border-b border-border/60 bg-chrome/60 px-4 py-1.5 text-[12px]" data-testid="tags-selection-bar">
           <span className="text-text">{t("tags.selected", { count: picked.length })}</span>
-          <Button variant="ghost" size="xs" data-testid="tags-bulk-move" onClick={(e) => openMenu("bulkMove", null, e)}>{t("tags.moveTo")}</Button>
-          {merging ? (
-            <input
+          <Button size="sm" data-testid="tags-bulk-move" onClick={(e) => openMenu("bulkMove", null, e)}>{t("tags.moveTo")}</Button>
+          {merging !== null ? (
+            <TextInput
               autoFocus
-              defaultValue={picked[0]}
+              size="md"
+              value={merging}
+              onChange={setMerging}
               data-testid="tags-merge-input"
               placeholder={t("tags.mergePlaceholder")}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return;
-                if (e.key === "Enter") void mergeInto(e.currentTarget.value);
-                else if (e.key === "Escape") setMerging(false);
+                if (e.key === "Enter") void mergeInto(merging);
+                else if (e.key === "Escape") setMerging(null);
               }}
-              className="h-6 w-40 rounded-md border border-accent/50 bg-app px-2 text-[12px] text-text outline-none"
+              className="w-40"
             />
           ) : (
-            <Button variant="ghost" size="xs" data-testid="tags-bulk-merge" disabled={picked.length < 1} onClick={() => setMerging(true)}>{t("tags.mergeInto")}</Button>
+            <Button size="sm" data-testid="tags-bulk-merge" onClick={() => setMerging(picked[0])}>{t("tags.mergeInto")}</Button>
           )}
-          <Button variant="ghost" size="xs" data-testid="tags-bulk-delete" className="hover:text-red-400" onClick={() => void deleteTags(picked)}>{t("tags.delete")}</Button>
-          <button type="button" className="ml-auto rounded p-0.5 text-muted2 hover:text-text" onClick={clearSelection} title={t("tags.clearSelection")}>
+          <Button variant="danger" size="sm" data-testid="tags-bulk-delete" onClick={() => void deleteTags(picked)}>{t("tags.delete")}</Button>
+          <Button variant="icon" size="sm" className="ml-auto" onClick={clearSelection} title={t("tags.clearSelection")}>
             <X className="h-4 w-4" />
-          </button>
+          </Button>
         </div>
       )}
 
@@ -231,9 +233,9 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
                 <span className="text-[11px] tabular-nums text-muted3">{items.length}</span>
                 {group && !group.ai_fill && <span className="rounded border border-border/60 px-1 text-[9.5px] text-muted2" title={t("tags.aiOff")}>{t("tags.aiOffShort")}</span>}
                 {group ? (
-                  <button type="button" data-tags-group-menu={group.group_id} aria-label={t("tags.more")} className="rounded p-0.5 text-muted2 hover:bg-hover hover:text-text" onClick={(e) => openMenu("group", group.group_id, e)}>
+                  <Button data-tags-group-menu={group.group_id} aria-label={t("tags.more")} variant="icon" size="xs" onClick={(e) => openMenu("group", group.group_id, e)}>
                     <MoreHorizontal className="h-4 w-4" />
-                  </button>
+                  </Button>
                 ) : (
                   items.length > 0 && (
                     <Button variant="ghost" size="xs" data-testid="tags-regroup" className="shrink-0 gap-1 whitespace-nowrap" onClick={() => void edit(() => api.regroupTags())}>
@@ -288,7 +290,7 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
                         data-tag-pin={entry.tag}
                         aria-pressed={entry.pinned}
                         title={entry.pinned ? t("tags.unpin") : t("tags.pin")}
-                        className={cx("ml-auto shrink-0 rounded p-0.5", entry.pinned ? "text-accent" : cx("text-muted3 hover:text-text", ON_ROW))}
+                        className={cx("ml-auto shrink-0 rounded-full p-0.5", entry.pinned ? "text-accent" : cx("text-muted3 hover:text-text", ON_ROW))}
                         onClick={() => void edit(() => api.pinTag(entry.tag, !entry.pinned))}
                       >
                         <Pin className={cx("h-3 w-3", entry.pinned && "fill-current")} />
@@ -296,7 +298,7 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
                       {/* The menu's button comes where the count is, so that no room is kept for it. */}
                       <span className="relative -ml-1 min-w-[18px] shrink-0 text-right">
                         <span className="text-[11px] tabular-nums text-muted2 transition-opacity group-hover/row:opacity-0 group-has-[:focus-visible]/row:opacity-0" title={photos} aria-label={photos}>{entry.count}</span>
-                        <button type="button" data-tag-menu={entry.tag} aria-label={t("tags.more")} className={cx("absolute right-0 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted3 hover:text-text", ON_ROW)} onClick={(e) => openMenu("tag", entry.tag, e)}>
+                        <button type="button" data-tag-menu={entry.tag} aria-label={t("tags.more")} className={cx("absolute right-0 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted3 hover:text-text", ON_ROW)} onClick={(e) => openMenu("tag", entry.tag, e)}>
                           <MoreHorizontal className="h-4 w-4" />
                         </button>
                       </span>

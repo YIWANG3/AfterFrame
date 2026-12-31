@@ -36,7 +36,7 @@ export default function LibraryToolbar({
             onChange={(event) => onQueryChange(event.target.value)}
             placeholder={searchPlaceholder}
             aria-label={searchPlaceholder}
-            className="h-8 w-full rounded-md border border-border/70 bg-app py-0 pl-7 pr-2 text-[12px] text-text outline-none placeholder:text-muted2 focus:border-accent/50"
+            className="h-[34px] w-full rounded-full bg-transparent py-0 pl-7 pr-2 text-[12px] text-text outline-none placeholder:text-muted2"
           />
         </label>
       ) : null}

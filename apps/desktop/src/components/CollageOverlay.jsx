@@ -20,7 +20,7 @@ import { useAddToFolder } from "../hooks/useAddToFolder";
 import { usePref } from "../hooks/usePref";
 import { bool, hexColor, intIn, numberIn, oneOf, readPref, recordOf, text, writePref } from "../utils/prefs";
 import { EXPORT_WIDTHS, MAX_SPACING_PX } from "./collage/PanelControls";
-import { Button, Checkbox, Z, cx } from "../ui";
+import { Button, Checkbox, TextInput, Z, cx } from "../ui";
 import useDismiss from "../ui/useDismiss";
 import { LayerScope, insideRefs, ownsKeys, useLayer } from "../ui/layers";
 import { matchShortcut, shortcutLabel, useShortcuts } from "../shortcuts/store";
@@ -327,15 +327,15 @@ function ImagePickerModal({ excludeIds, collections, summary, onAdd, onClose, re
         {/* Source / sort / search controls */}
         <div className="flex items-center gap-1.5 px-3 pb-2">
           <div className="relative shrink-0" ref={dropdownRef}>
-          <button
-            type="button"
-            className="flex items-center gap-1.5 rounded-lg bg-app px-3 py-1.5 text-[11px] font-medium text-muted transition-colors hover:bg-hover hover:text-text"
+          <Button
+            size="sm"
+            className="gap-1.5"
             onClick={() => setShowDropdown((v) => !v)}
           >
             <Images className="h-3 w-3 text-muted2" />
             {activeLabel}
             <ChevronDown className="ml-0.5 h-3 w-3 text-muted2" />
-          </button>
+          </Button>
 
           {showDropdown && (
             <div className="absolute left-0 top-full z-10 mt-1 min-w-[180px] overflow-hidden rounded-lg border border-border/60 bg-chrome py-1 shadow-menu">
@@ -397,31 +397,33 @@ function ImagePickerModal({ excludeIds, collections, summary, onAdd, onClose, re
                 className="shrink-0"
               >
                 {(button) => (
-                  <button
+                  <Button
                     {...button}
                     data-testid="collage-picker-sort"
-                    className="flex items-center gap-1.5 rounded-lg bg-app px-2.5 py-1.5 text-[11px] font-medium text-muted transition-colors hover:bg-hover hover:text-text"
+                    size="sm"
+                    className="gap-1.5"
                     title={tNav(`toolbar.sort.${sort}`)}
                   >
                     <ArrowUpDown className="h-3 w-3 text-muted2" />
                     <span className="max-w-[90px] truncate">{tNav(`toolbar.sort.${sort}`)}</span>
                     <ChevronDown className="ml-0.5 h-3 w-3 text-muted2" />
-                  </button>
+                  </Button>
                 )}
               </ToolbarDropdown>
 
-              <div className="flex h-[26px] min-w-0 flex-1 items-center gap-1.5 rounded-lg bg-app px-2.5 focus-within:ring-1 focus-within:ring-accent/40">
-                <Search className="h-3 w-3 shrink-0 text-muted2" />
-                <input
+              <div className="relative min-w-0 flex-1">
+                <TextInput
+                  size="md"
+                  leading={<Search className="h-3 w-3" />}
                   value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
+                  onChange={setSearchInput}
                   placeholder={tNav("toolbar.search")}
-                  className="min-w-0 flex-1 bg-transparent text-[11px] text-text outline-none placeholder:text-muted2"
+                  className="pr-7"
                 />
                 {searchInput && (
-                  <button type="button" className="text-muted2 hover:text-text" onClick={() => setSearchInput("")}>
+                  <Button variant="icon" size="xs" className="absolute right-0.5 top-0.5" onClick={() => setSearchInput("")}>
                     <X className="h-3 w-3" />
-                  </button>
+                  </Button>
                 )}
               </div>
             </>
@@ -509,21 +511,11 @@ function ImagePickerModal({ excludeIds, collections, summary, onAdd, onClose, re
             {loadingMore ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
             {items.length > 0 ? `${items.length} / ${showingTotalLabel}` : null}
           </div>
-          <button
-            type="button"
-            className={cx(
-              "inline-flex h-8 items-center justify-center rounded-md px-3 text-[12px] font-medium transition-colors",
-              selectedItems.length
-                ? "bg-[rgb(var(--accent-color))] text-accentInk hover:brightness-110"
-                : "cursor-default bg-app text-muted2",
-            )}
-            disabled={!selectedItems.length}
-            onClick={addSelected}
-          >
+          <Button variant="primary" disabled={!selectedItems.length} onClick={addSelected}>
             {replaceMode
               ? t("replace")
               : `${t("addAction")}${selectedItems.length ? ` ${selectedItems.length}` : ""}`}
-          </button>
+          </Button>
         </div>
       </div>
     </div>
@@ -1053,7 +1045,7 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
       <div className="collage-header flex h-10 shrink-0 items-center justify-between border-b border-border/60 bg-chrome px-4">
         <div className="col-start-2 flex min-w-0 items-center gap-3.5">
           <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("title")}</div>
-          <div className="flex rounded-md bg-app p-0.5">
+          <div className="flex rounded-full bg-[var(--fill)] p-0.5">
             {[
               { id: "single", label: t("singleMode") },
               { id: "batch", label: t("batchMode") },
@@ -1062,8 +1054,8 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
                 key={m.id}
                 type="button"
                 className={cx(
-                  "rounded px-3 py-0.5 text-[11px] transition-colors",
-                  mode === m.id ? "bg-panel2 text-text" : "text-muted hover:text-text",
+                  "h-6 rounded-full px-3 text-[11px] transition-colors",
+                  mode === m.id ? "bg-[var(--fill-3)] text-text" : "text-muted hover:text-text",
                 )}
                 onClick={() => setMode(m.id)}
               >
@@ -1175,7 +1167,7 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
                         title={t("pageLayoutBtn")}
                         data-testid="page-layout-btn"
                         className={cx(
-                          "absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-md bg-black/55 text-white/85 backdrop-blur-sm transition-opacity hover:bg-black/75",
+                          "absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/55 text-white/85 backdrop-blur-sm transition-opacity hover:bg-black/75",
                           popoverOpen ? "opacity-100" : "opacity-0 group-hover/page:opacity-100",
                         )}
                         onClick={(e) => { e.stopPropagation(); setLayoutPopoverPage(popoverOpen ? -1 : gi); }}
