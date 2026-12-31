@@ -71,7 +71,7 @@ export default function MyLogosRow({ onPlace }) {
               <LogoPreview src={localFileUrl(logo.path)} tintable={logo.tintable} alt={logo.name} />
             </button>
             {renaming === logo.id ? (
-              <div className="mt-0.5 rounded border border-border/70 bg-app text-[10px]">
+              <div className="mt-0.5">
                 <InlineEdit
                   initial={logo.name}
                   onConfirm={async (name) => {

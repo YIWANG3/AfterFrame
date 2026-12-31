@@ -16,7 +16,7 @@ export default function RestoreDot({ group, field, isShown, onRestore }) {
       onClick={(event) => onRestore(group, event.currentTarget)}
       // It takes no room of its own: as it comes and goes nothing beside it moves. At a row's
       // end it is in the section's padding.
-      className="-my-1 -mr-4 flex h-4 w-4 flex-none items-center justify-center rounded transition-colors hover:bg-hover"
+      className="-my-1 -mr-4 flex h-4 w-4 flex-none items-center justify-center rounded-full transition-colors hover:bg-hover"
     >
       <span className="h-[5px] w-[5px] rounded-full bg-warn" />
     </button>

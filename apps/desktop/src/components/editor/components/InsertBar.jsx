@@ -67,7 +67,7 @@ export default function InsertBar({
               if (!isOff) press[key](event.currentTarget);
             }}
             className={[
-              "flex h-7 flex-none items-center gap-1.5 rounded-[8px] px-2 text-[11px] transition-colors",
+              "flex h-7 flex-none items-center gap-1.5 rounded-full px-2.5 text-[11px] transition-colors",
               isOpen ? "bg-[var(--fill-3)] text-text" : "text-muted",
               isOff ? "cursor-default opacity-50" : !isOpen && "hover:bg-[var(--fill-2)] hover:text-text",
             ].filter(Boolean).join(" ")}

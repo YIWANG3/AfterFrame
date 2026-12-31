@@ -10,7 +10,7 @@ import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, Layers, Sparkles } from "lucide-react";
 import api from "../../../api";
-import { SliderRow } from "../../../ui";
+import { Button, SliderRow } from "../../../ui";
 import { pressedByKeys } from "../../../ui/layers";
 import { LOCKED_HINT_KEY } from "../../DesktopOnly";
 import { Section } from "./controls";
@@ -57,23 +57,22 @@ export default function DepthSection({
   const action = (
     <div className="-my-1 flex items-center gap-1">
       {(hasSceneDepth || depthDue) && (
-        <button
-          type="button"
+        <Button
           data-testid="depth-clear"
           // Gone with what it did: from the keys the focus goes on to its neighbour.
           onClick={(event) => {
             if (pressedByKeys(event.currentTarget)) makeRef.current?.focus();
             onClearDepth?.();
           }}
-          className="h-6 rounded-md px-1.5 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text"
+          variant="ghost"
+          size="xs"
         >
           {t("text.clear")}
-        </button>
+        </Button>
       )}
       {/* The same button before, while and after: the keys stay on it. */}
-      <button
+      <Button
         ref={makeRef}
-        type="button"
         data-testid="depth-make"
         aria-disabled={isOff || undefined}
         aria-busy={depthGenerating || undefined}
@@ -81,14 +80,12 @@ export default function DepthSection({
         onClick={() => {
           if (!isOff) onComputeDepth({ force: hasSceneDepth });
         }}
-        className={[
-          "inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition-colors",
-          isOff ? "cursor-default bg-[var(--fill)] text-muted2" : "bg-[var(--fill)] text-text hover:bg-[var(--fill-2)]",
-        ].join(" ")}
+        size="xs"
+        className="gap-1.5"
       >
         <Icon className={`h-3 w-3 ${depthGenerating ? "animate-pulse" : ""}`} />
         {t(depthGenerating ? "text.depth.inferring" : hasSceneDepth ? "text.depth.again" : "text.depth.generate")}
-      </button>
+      </Button>
     </div>
   );
   return (

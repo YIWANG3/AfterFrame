@@ -51,24 +51,23 @@ export function FieldCell({ label, dot, value, min, max, onChange }) {
   );
 }
 
-// Segmented control — one bordered container, equal-width cells with inner
-// dividers. Keeps rows of related toggles reading as a single unit instead of
-// scattered pills. A label stays on one line: in a narrow cell it runs over the
-// cell's padding, not onto a second line (a two-character 原图 did).
+// Segmented control: one filled pill, equal-width cells. Keeps rows of related
+// toggles reading as a single unit instead of scattered pills. A label stays on
+// one line: in a narrow cell it runs over the cell's padding, not onto a second
+// line (a two-character 原图 did).
 export function SegGroup({ options, className }) {
   return (
-    <div className={["flex h-6 overflow-hidden rounded-md border border-border/60", className || ""].join(" ")}>
-      {options.map((o, i) => (
+    <div className={["flex h-6 overflow-hidden rounded-full bg-[var(--fill)]", className || ""].join(" ")}>
+      {options.map((o) => (
         <button
           key={o.key}
           type="button"
           title={o.title}
           aria-pressed={!!o.active}
           className={[
-            "flex h-full min-w-[30px] flex-1 items-center justify-center whitespace-nowrap px-2 text-[11px] font-semibold transition-colors",
-            i > 0 ? "border-l border-border/60" : "",
+            "flex h-full min-w-[30px] flex-1 items-center justify-center whitespace-nowrap rounded-full px-2 text-[11px] font-semibold transition-colors",
             o.active
-              ? "bg-[rgb(var(--accent-color)/0.12)] text-[rgb(var(--accent-color))]"
+              ? "bg-[var(--fill-3)] text-text"
               : "text-muted hover:bg-hover hover:text-text",
           ].join(" ")}
           onClick={o.onClick}
@@ -157,7 +156,7 @@ function LinkBtn({ linked, onClick, title }) {
       onClick={onClick}
       title={title}
       className={[
-        "flex h-5 w-5 items-center justify-center rounded transition-colors",
+        "flex h-5 w-5 items-center justify-center rounded-full transition-colors",
         linked ? "text-[rgb(var(--accent-color))] hover:bg-[rgb(var(--accent-color)/0.12)]" : "text-muted2 hover:bg-hover hover:text-text",
       ].join(" ")}
     >

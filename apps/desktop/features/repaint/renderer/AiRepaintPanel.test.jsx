@@ -22,8 +22,9 @@ const said = (key, values) => NAMES[key]?.(values) ?? (values?.name ? `${key} ${
 const language = vi.hoisted(() => ({ language: "en" })); // the app's, whatever the system's is
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: said, i18n: language }) }));
 vi.mock("../../../src/api", () => ({ default: api }));
-vi.mock("../../../src/ui", () => ({
-  Button: () => null, Checkbox: () => null, Chip: () => null, Modal: () => null, Select: () => null, SliderRow: () => null, TextArea: () => null, TextInput: () => null,
+vi.mock("../../../src/ui", async () => ({
+  Button: (await vi.importActual("../../../src/ui/Button")).default,
+  Checkbox: () => null, Chip: () => null, Modal: () => null, Select: () => null, SliderRow: () => null, TextArea: () => null, TextInput: () => null,
 }));
 vi.mock("../../../src/hooks/usePref", () => ({ usePref: (key, fallback) => [key === "repaint.style" ? "oil" : fallback, () => {}] }));
 vi.mock("./providers", () => ({ ProviderModal: () => null }));

@@ -171,13 +171,14 @@ export function ProviderModal({
         <div className="px-4 py-4">
           <div className="flex items-center justify-between gap-3">
             <PanelLabel>{mode === "new" ? t("providers.newProvider") : t("providers.editProvider")}</PanelLabel>
-            <button
-              type="button"
-              className="rounded p-1 text-muted2 transition-colors hover:bg-white/6 hover:text-text"
+            <Button
+              variant="icon"
+              size="xs"
+              className="text-muted2"
               onClick={onClose}
             >
               <X className="h-4 w-4" />
-            </button>
+            </Button>
           </div>
 
           {mode === "new" && (

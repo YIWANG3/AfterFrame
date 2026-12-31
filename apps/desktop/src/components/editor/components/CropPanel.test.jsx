@@ -2,6 +2,7 @@ import { Children } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ASPECTS } from "../../../../shared/aspectRatios.mjs";
+import { Button } from "../../../ui";
 import { ASPECT_PRESETS } from "../cropMath";
 import CropPanel from "./CropPanel";
 
@@ -17,14 +18,14 @@ const panel = (patch) => (
 // The labels of the buttons that are shown as chosen.
 function lit(patch) {
   return [...renderToStaticMarkup(panel(patch)).matchAll(/<button([^>]*)>(.*?)<\/button>/g)]
-    .filter(([, attrs]) => /bg-selected/.test(/class="([^"]*)"/.exec(attrs)[1]))
+    .filter(([, attrs]) => /aria-pressed="true"/.test(attrs))
     .map(([, , inner]) => inner.replace(/<[^>]*>/g, ""));
 }
 
 // The button of a label, as the panel makes it.
 function buttonOf(node, label) {
   for (const child of Children.toArray(node)) {
-    if (child.type === "button" && Children.toArray(child.props.children).includes(label)) return child;
+    if (child.type === Button && Children.toArray(child.props.children).includes(label)) return child;
     const found = child.props && buttonOf(child.props.children, label);
     if (found) return found;
   }

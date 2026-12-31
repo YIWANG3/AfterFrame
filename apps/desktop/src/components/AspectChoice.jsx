@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ASPECTS } from "../../shared/aspectRatios.mjs";
-import { Chip } from "../ui";
+import { Chip, TextInput } from "../ui";
 
 /** These ratios in the order they are always in, the ones it does not know after them. */
 export const inOrder = (keys) => [...ASPECTS.filter((key) => keys.includes(key)), ...keys.filter((key) => !ASPECTS.includes(key))];
@@ -34,10 +34,10 @@ const ratioOf = ({ width, height }) => Number(width) / Number(height);
  * Any other ratio, as two numbers: put on as soon as both are typed.
  * @param {object} props
  *   value: { width, height }, or null: the ratio there is, is one of the others
- *   isOn: whether that one is on; isValid({ width, height }); onCommit({ width, height })
+ *   isValid({ width, height }); onCommit({ width, height })
  *   labels: { width, height }; testId: the start of the fields' ids
  */
-export function RatioInputs({ value, isOn = false, isValid, onCommit, labels, min = 1, max, testId }) {
+export function RatioInputs({ value, isValid, onCommit, labels, min = 1, max, testId }) {
   const [draft, setDraft] = useState(() => asDraft(value));
   const rootRef = useRef(null);
   // As it is by now, but not under the hand that types it.
@@ -45,7 +45,7 @@ export function RatioInputs({ value, isOn = false, isValid, onCommit, labels, mi
     if (!rootRef.current?.contains(document.activeElement)) setDraft(asDraft(value));
   }, [value?.width, value?.height]); // eslint-disable-line react-hooks/exhaustive-deps
   const field = (side, placeholder) => (
-    <input
+    <TextInput
       type="number"
       min={min}
       max={max}
@@ -54,14 +54,14 @@ export function RatioInputs({ value, isOn = false, isValid, onCommit, labels, mi
       value={draft[side]}
       aria-label={labels[side]}
       data-testid={testId && `${testId}-${side}`}
-      onChange={(event) => {
-        const next = { ...draft, [side]: event.target.value };
+      onChange={(typedText) => {
+        const next = { ...draft, [side]: typedText };
         setDraft(next);
         const typed = { width: Number(next.width), height: Number(next.height) };
         if (isValid(typed)) onCommit(typed);
       }}
       onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }}
-      className={`ratio-input w-14 px-2 text-center text-[11px] tabular-nums ${isOn ? "text-accent" : "text-text"}`}
+      className="w-14 text-center tabular-nums"
     />
   );
   return (

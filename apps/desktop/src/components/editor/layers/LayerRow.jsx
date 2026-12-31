@@ -44,7 +44,7 @@ function RowButton({ testId, on, label, title, disabled, onClick, children }) {
       }}
       onDoubleClick={(event) => event.stopPropagation()}
       className={[
-        "flex h-[22px] w-[22px] flex-none items-center justify-center rounded transition-colors",
+        "flex h-[22px] w-[22px] flex-none items-center justify-center rounded-full transition-colors",
         disabled ? "cursor-default text-muted2/50"
           : on ? "bg-[var(--fill-2)] text-text" : "text-muted2 hover:bg-hover hover:text-text",
       ].join(" ")}

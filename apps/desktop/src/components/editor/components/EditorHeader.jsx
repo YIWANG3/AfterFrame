@@ -18,7 +18,6 @@ function SaveButton({ icon: Icon, label, title, secondary = false, saving, disab
   return (
     <Button
       variant="tint"
-      pill
       size="sm"
       className="shrink-0"
       data-secondary={secondary || undefined}
@@ -59,7 +58,7 @@ export default function EditorHeader({
             align="center"
             width={300}
             // 24 high: those of 28 are the bar's pills (index.css, 4c).
-            className="flex h-6 min-w-[64px] max-w-[40vw] shrink-[1000] items-center gap-1 rounded-md px-1.5 text-muted transition-colors hover:bg-hover hover:text-text"
+            className="flex h-6 min-w-[64px] max-w-[40vw] shrink-[1000] items-center gap-1 rounded-full px-2 text-muted transition-colors hover:bg-hover hover:text-text"
             label={(
               <>
                 <span className="min-w-0 truncate">{sourceLabel}</span>

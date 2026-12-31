@@ -35,7 +35,7 @@ function CompareButtons({ name, afterPath, afterPreview, disabled, compareState,
           key={layout}
           type="button"
           className={cx(
-            "flex h-6 w-6 items-center justify-center rounded transition-colors",
+            "flex h-6 w-6 items-center justify-center rounded-full transition-colors",
             on ? "bg-[var(--fill-2)] text-text" : disabled ? "cursor-default text-muted2/50" : "hover:bg-hover hover:text-text",
           )}
           aria-disabled={disabled || undefined}
@@ -191,7 +191,7 @@ export default function RepaintVersions({ rows, isMaking = false, onUse, compare
           {made && (
             <button
               type="button"
-              className={cx("flex h-6 w-6 items-center justify-center rounded transition-colors", isExplained ? "bg-[var(--fill-2)] text-text" : "hover:bg-hover hover:text-text")}
+              className={cx("flex h-6 w-6 items-center justify-center rounded-full transition-colors", isExplained ? "bg-[var(--fill-2)] text-text" : "hover:bg-hover hover:text-text")}
               onClick={() => setExplained((was) => !was)}
               aria-expanded={isExplained}
               aria-label={t("versionDetails")}

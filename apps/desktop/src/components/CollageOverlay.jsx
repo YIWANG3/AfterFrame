@@ -1090,7 +1090,6 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
           {api.can("fileSystem") && <ExportPresetPicker disabled={exporting} />}
           <Button
             variant="tint"
-            pill
             size="sm"
             title={shortcutLabel("app.export") || undefined}
             onClick={exportCurrent}

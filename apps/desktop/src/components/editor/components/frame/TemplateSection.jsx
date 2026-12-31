@@ -7,6 +7,7 @@
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Ban } from "lucide-react";
+import { Button } from "../../../../ui";
 import InlineEdit from "../../../InlineEdit";
 import { isUserTemplate } from "../../frameUserTemplates";
 import { Section } from "../../text/controls";
@@ -86,20 +87,21 @@ export default function TemplateSection({
     <Section
       label={t("frame.templates")}
       action={(
-        <button
-          type="button"
+        <Button
           data-testid="frame-all-templates"
           aria-expanded={isExpanded}
           onClick={() => setExpanded((was) => !was)}
-          className="-my-1 -mr-1.5 rounded px-1.5 py-1 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text"
+          variant="ghost"
+          size="xs"
+          className="-my-1 -mr-2"
         >
           {t(isExpanded ? "border.collapse" : "frame.all")}
-        </button>
+        </Button>
       )}
     >
       <div data-frame-templates="true">
         {isNaming && (
-          <div className="mb-2 rounded-md border border-border/70 bg-app text-[11px]" data-frame-template-name="true">
+          <div className="mb-2" data-frame-template-name="true">
             <InlineEdit initial="" placeholder={t("frame.templateName")} onConfirm={onNamed} onCancel={() => onNamed(null)} />
           </div>
         )}

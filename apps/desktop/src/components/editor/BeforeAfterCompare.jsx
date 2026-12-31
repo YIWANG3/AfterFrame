@@ -18,7 +18,7 @@ function ToolbarBtn({ active, icon: Icon, label, onClick }) {
     <button
       type="button"
       className={cx(
-        "flex h-7 w-7 items-center justify-center rounded-md transition-colors",
+        "flex h-7 w-7 items-center justify-center rounded-full transition-colors",
         active ? "bg-white/12 text-white" : "text-white/40 hover:bg-white/8 hover:text-white/70",
       )}
       onClick={onClick}
@@ -158,7 +158,7 @@ export default function BeforeAfterCompare({ beforePath, afterPath, previews = [
           </div>
           <button
             type="button"
-            className="flex h-7 w-7 items-center justify-center justify-self-end rounded-md text-white/40 transition-colors hover:bg-white/8 hover:text-white/70"
+            className="flex h-7 w-7 items-center justify-center justify-self-end rounded-full text-white/40 transition-colors hover:bg-white/8 hover:text-white/70"
             data-testid="compare-close"
             onClick={onClose}
             title={t("compare.close")}

@@ -2,25 +2,21 @@
 // label or both; `primary` is the accent-filled Done. `title`: what an icon alone
 // is, as its tooltip and its accessible name.
 
+import { Button } from "../../../ui";
+
 export default function FooterButton({ icon: Icon, label, onClick, disabled = false, primary = false, testId, title }) {
   return (
-    <button
-      type="button"
+    <Button
+      variant={primary ? "primary" : label ? "secondary" : "iconFilled"}
       disabled={disabled}
       onClick={onClick}
       data-testid={testId}
       title={title}
       aria-label={title}
-      className={[
-        "inline-flex h-8 items-center rounded-md text-[11px] font-medium transition-colors disabled:cursor-default disabled:opacity-35",
-        label ? "gap-1.5 px-3" : "w-8 justify-center",
-        primary
-          ? "bg-[rgb(var(--accent-color))] text-accentInk hover:brightness-110"
-          : "text-muted hover:bg-hover hover:text-text",
-      ].join(" ")}
+      className="gap-1.5"
     >
       {Icon ? <Icon className="h-4 w-4" /> : null}
       {label ? <span>{label}</span> : null}
-    </button>
+    </Button>
   );
 }
