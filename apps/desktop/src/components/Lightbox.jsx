@@ -3,7 +3,7 @@ import { FlagOff } from "../ui/washedIcons";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clamp, displaySize, fileName, localFileUrl, httpMediaUrl } from "../utils/format";
-import { buildLightboxSources, opensOnThumbnail, resolveLightboxLogicalSize } from "./lightboxView";
+import { buildLightboxSources, opensOnThumbnail, resolveLightboxLogicalSize, viewBetween } from "./lightboxView";
 import { WHEEL_ZOOM_STEP, wheelZoomFactor } from "../utils/wheelZoom";
 import { needsOnDemandHd, useOnDemandHdPreview } from "../hooks/useOnDemandHdPreviews";
 import { usePref } from "../hooks/usePref";
@@ -24,18 +24,20 @@ import RawZoomLayer from "./lightbox/RawZoomLayer";
 import Slideshow, { useSlideTimer } from "./lightbox/Slideshow";
 import Tip from "./lightbox/Tip";
 import { drawsOnGpu } from "./lightbox/largeImage";
+import { DRAG_SLOP } from "./lightbox/stripMotion";
 import useTouchGestures from "./lightbox/useTouchGestures";
 import { reachesOut, scrolledView } from "./lightbox/trackpadSwipe";
 import useTrackpadSwipe from "./lightbox/useTrackpadSwipe";
 import usePhotoMotion from "./lightbox/usePhotoMotion";
 import PhotoStrip, { usePhotoStrip } from "./lightbox/PhotoStrip";
 import { browserDecodesOriginal } from "../../shared/formats.mjs";
+import { reducedMotion } from "../utils/spring";
 
 const MAX_SCALE = 8;
 const MIN_SCALE = 0.02;
 const DETAIL_SETTLE_DELAY_MS = 180;
 const CONTROLS_HIDE_DELAY_MS = 500;
-const GLIDE_MS = 200;
+const GLIDE = { duration: 200, easing: "cubic-bezier(.2, .7, .2, 1)", fill: "both" };
 
 function OverlayButton({ children, className = "", ...props }) {
   return (
@@ -98,6 +100,8 @@ function SheetGrip({ label, onClose }) {
 function formatPercent(scale) {
   return `${Math.round(scale * 100)}%`;
 }
+
+const transformOf = ({ tx, ty, scale }) => `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
 
 // Bottom filmstrip (ported from the Photos-style demo D): a horizontal row of
 // 50px thumbnails, the current one fully lit with a white ring, the rest at 55%.
@@ -288,8 +292,13 @@ export default function Lightbox({
   const gpuLayerRef = useRef(null);
   const sliderRef = useRef(null);
   const scaleLabelRef = useRef(null);
-  const glideTimerRef = useRef(null);
-  const dragRef = useRef({ x: 0, y: 0, tx: 0, ty: 0 });
+  // The move that takes the photo to another view: { from, to, image, move, last, frame }.
+  const glideRef = useRef(null);
+  // Where the pointer was as it last moved a zoomed photo.
+  const dragRef = useRef({ x: 0, y: 0 });
+  // Where the button went down on a photo that fits, until the pointer moves off.
+  const pressRef = useRef(null);
+  const clickZoomedRef = useRef(false);
   const activePointerIdRef = useRef(null);
   const viewRef = useRef(null);
   const fitScaleRef = useRef(1);
@@ -403,7 +412,7 @@ export default function Lightbox({
   const motion = usePhotoMotion({
     open, enabled: isPicture && !proofMode && !touch && !!currentItem,
     assetId: currentItem?.asset_id, catalogKey, showInfo, imageRef, closeRef, onClose,
-    onLeave: () => { photos.strip.finish(); onLeave?.(); },
+    onLeave: () => { stopGlide(); photos.strip.finish(); onLeave?.(); },
   });
   // The photos before and after this one slide in beside it. A zoomed photo
   // leaves in place, as does one under fingers, which have a slide of their own.
@@ -425,6 +434,8 @@ export default function Lightbox({
     layer: lightboxLayer,
     root: motion.root,
   });
+  // Fingers have their double tap.
+  const canClickZoom = isPicture && !touch && loadState === "ready";
   // The native video surface sits above the DOM and needs its reserved space.
   const floatingControls = (touch || !controlsPinned) && !proofMode && isPicture;
   const canGoPrev = clampedIndex > 0;
@@ -491,8 +502,9 @@ export default function Lightbox({
     const image = imageRef.current;
     const current = viewRef.current;
     if (!image || !current) return;
-    const transform = `translate3d(${current.tx}px, ${current.ty}px, 0) scale(${current.scale})`;
-    image.style.transform = transform;
+    const transform = transformOf(current);
+    // A glide moves the preview itself, along with the layers below.
+    if (!glideRef.current) image.style.transform = transform;
     // The detail layer only follows single-shot transforms (resize, reveal).
     // During continuous interaction it is hidden first, so the full-size
     // bitmap never gets resampled per wheel/drag frame.
@@ -506,6 +518,7 @@ export default function Lightbox({
 
   function applyView(nextView, { previewDuringMotion = false, immediate = false } = {}) {
     if (!nextView) return;
+    stopGlide();
     if (previewDuringMotion) beginDetailInteraction();
     else preferDetail();
     viewRef.current = nextView;
@@ -537,7 +550,7 @@ export default function Lightbox({
     const current = viewRef.current;
     if (!detailImage || !detailReadyRef.current || !current || !canUseDetailRef.current) return;
     // Its first frame is a heavy one: once the photos have come to rest.
-    if (photos.strip.moving) return;
+    if (photos.strip.moving || glideRef.current) return;
     detailImage.style.transform = imageRef.current?.style.transform || "";
     detailImage.style.visibility = "visible";
     detailVisibleRef.current = true;
@@ -582,20 +595,28 @@ export default function Lightbox({
     };
   }
 
-  function resetToFit(options) {
+  function resetToFit(go = applyView) {
     if (!naturalSize) return;
     const fit = computeFit(naturalSize.width, naturalSize.height);
     fitScaleRef.current = fit.scale;
-    applyView(fit, options);
+    go(fit);
   }
+
+  // Whether the photo fits, or is on its way there: a click and a double-click
+  // go by where it comes to rest, not by where the glide has it.
+  const comesToFit = () => {
+    const view = glideRef.current?.to ?? viewRef.current;
+    return !view || view.scale <= fitScaleRef.current + 0.001;
+  };
 
   const updateFitForLayout = useEffectEvent(() => {
     const size = logicalSizeRef.current;
     if (!viewportRef.current || !size) return;
 
     const nextFit = computeFit(size.width, size.height);
-    const current = viewRef.current;
-    const wasAtFit = !current || current.scale <= fitScaleRef.current + 0.001;
+    // A photo on its way back to where it fits goes to where that is now.
+    const current = glideRef.current?.to ?? viewRef.current;
+    const wasAtFit = comesToFit();
     fitScaleRef.current = nextFit.scale;
     if (wasAtFit || current.scale < nextFit.scale) {
       applyView(nextFit, { immediate: true });
@@ -630,6 +651,8 @@ export default function Lightbox({
   // Read the current paging state when the asset changes. Releasing the
   // key on the same asset must not reset the view or its fallback index.
   const resetImageState = useEffectEvent(() => {
+    stopGlide();
+    pressRef.current = null;
     setNaturalSize(null);
     fitScaleRef.current = 1;
     viewRef.current = null;
@@ -663,6 +686,8 @@ export default function Lightbox({
     if (!open) {
       setMonochrome(false);
       setThumbnailRawId(null);
+      if (glideRef.current) cancelAnimationFrame(glideRef.current.frame);
+      glideRef.current = null;
       if (paintFrameRef.current) cancelAnimationFrame(paintFrameRef.current);
       paintFrameRef.current = 0;
       if (detailSettleTimerRef.current) {
@@ -695,6 +720,7 @@ export default function Lightbox({
   }, [rawHd, loadState, sources, sourceIndex, currentItem?.asset_id]);
 
   useEffect(() => () => {
+    if (glideRef.current) cancelAnimationFrame(glideRef.current.frame);
     if (paintFrameRef.current) cancelAnimationFrame(paintFrameRef.current);
     if (detailSettleTimerRef.current) clearTimeout(detailSettleTimerRef.current);
   }, []);
@@ -772,32 +798,60 @@ export default function Lightbox({
     return () => viewport.removeEventListener("wheel", handleWheel);
   }, [naturalSize, open]);
 
-  // Where a finger let go to where the photo comes to rest.
-  function glideTo(nextView) {
+  // Takes the photo to where it comes to rest: zoomed in on or back by a click,
+  // or let go by a finger. A frame at a time, and with viewRef, which all the
+  // layers over the preview are painted from: they go along with it, and what
+  // takes over (the wheel, a drag) goes on from what is on the screen.
+  function glideTo(to) {
     const image = imageRef.current;
-    if (!image) return;
-    clearTimeout(glideTimerRef.current);
-    image.style.transition = `transform ${GLIDE_MS}ms cubic-bezier(.2, .7, .2, 1)`;
-    applyView(nextView, { previewDuringMotion: true, immediate: true });
-    // The original is put where the preview ends up, once it is there.
-    settleDetailInteraction(GLIDE_MS + 20);
-    glideTimerRef.current = setTimeout(() => {
-      glideTimerRef.current = null;
-      image.style.transition = "";
-    }, GLIDE_MS + 20);
+    const from = viewRef.current;
+    if (!image || !from) return;
+    if (document.hidden || reducedMotion()) {
+      applyView(to, { previewDuringMotion: true, immediate: true });
+      return;
+    }
+    stopGlide();
+    beginDetailInteraction();
+    // Zoomed from its first frame on the way in, until its last on the way out.
+    syncZoomedState(Math.max(from.scale, to.scale));
+    // The clock and the curve, and what holds the preview where each frame puts
+    // it. Left to run by itself it would be ahead of what is painted over it.
+    const move = image.animate({ transform: Array(2).fill(transformOf(from)) }, GLIDE);
+    move.pause();
+    const glide = { from, to, image, move, last: performance.now(), frame: 0 };
+    glideRef.current = glide;
+    const step = (time) => {
+      // A late frame moves it on by no more than a couple of good ones.
+      move.currentTime += clamp(time - glide.last, 1, 25);
+      glide.last = time;
+      const { progress } = move.effect.getComputedTiming();
+      viewRef.current = viewBetween(glide.from, glide.to, progress);
+      if (progress === 1) {
+        applyView(glide.to, { previewDuringMotion: true, immediate: true });
+        // The original is put over the preview now that it is there.
+        settleDetailInteraction(20);
+        return;
+      }
+      move.effect.setKeyframes({ transform: Array(2).fill(transformOf(viewRef.current)) });
+      paintView();
+      glide.frame = requestAnimationFrame(step);
+    };
+    glide.frame = requestAnimationFrame(step);
   }
 
-  // A finger down on a gliding photo holds it where it is on the screen.
+  // Leaves the photo where the glide has it.
+  function stopGlide() {
+    const glide = glideRef.current;
+    if (!glide) return;
+    glideRef.current = null;
+    cancelAnimationFrame(glide.frame);
+    glide.image.style.transform = transformOf(viewRef.current);
+    glide.move.cancel();
+  }
+
+  // A finger down on a gliding photo holds it.
   function catchGlide() {
-    const image = imageRef.current;
-    if (!glideTimerRef.current || !image) return;
-    clearTimeout(glideTimerRef.current);
-    glideTimerRef.current = null;
-    const at = new DOMMatrixReadOnly(getComputedStyle(image).transform);
-    image.style.transition = "none";
-    applyView({ scale: at.a, tx: at.e, ty: at.f }, { previewDuringMotion: true, immediate: true });
-    getComputedStyle(image).transform;
-    image.style.transition = "";
+    if (glideRef.current) applyView(viewRef.current, { previewDuringMotion: true, immediate: true });
   }
 
   const touchHandlers = useTouchGestures({
@@ -869,7 +923,7 @@ export default function Lightbox({
     syncZoomedState(next.scale);
     paintScaleControls(next.scale);
     if (imageRef.current) {
-      imageRef.current.style.transform = `translate3d(${next.tx}px, ${next.ty}px, 0) scale(${next.scale})`;
+      imageRef.current.style.transform = transformOf(next);
       imageRef.current.style.visibility = "visible";
     }
     gpuLayerRef.current?.paint();
@@ -885,31 +939,35 @@ export default function Lightbox({
   }
 
   function handlePointerDown(event) {
-    const current = viewRef.current;
-    if (event.button === 0 && canTurn()) photos.strip.down(event);
-    if (event.button !== 0 || !isZoomedRef.current || !current) return;
+    if (event.button !== 0) return;
+    const at = { x: event.clientX, y: event.clientY };
+    const fits = comesToFit();
+    pressRef.current = fits ? at : null;
+    if (canTurn()) photos.strip.down(event);
+    // Nor is there anything to drag on one that is on its way back.
+    if (fits) return;
     event.preventDefault();
     setDragging(true);
     activePointerIdRef.current = event.pointerId;
     event.currentTarget.setPointerCapture(event.pointerId);
-    dragRef.current = {
-      x: event.clientX,
-      y: event.clientY,
-      tx: current.tx,
-      ty: current.ty,
-    };
+    dragRef.current = at;
   }
 
   function handlePointerMove(event) {
+    const press = pressRef.current;
+    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= DRAG_SLOP) pressRef.current = null;
     if (photos.strip.move(event)) return;
     if (!dragging || activePointerIdRef.current !== event.pointerId) return;
-    const current = viewRef.current;
-    if (!current) return;
-    applyView({
-      ...current,
-      tx: dragRef.current.tx + (event.clientX - dragRef.current.x),
-      ty: dragRef.current.ty + (event.clientY - dragRef.current.y),
-    });
+    // A photo that fits stays where it is, and one on its way there gets there.
+    if (comesToFit()) return;
+    const glide = glideRef.current;
+    const dx = event.clientX - dragRef.current.x;
+    const dy = event.clientY - dragRef.current.y;
+    dragRef.current = { x: event.clientX, y: event.clientY };
+    const moved = (view) => ({ ...view, tx: view.tx + dx, ty: view.ty + dy });
+    // Still zooming in: it goes on, and along with the pointer.
+    if (glide) Object.assign(glide, { from: moved(glide.from), to: moved(glide.to) });
+    else applyView(moved(viewRef.current));
   }
 
   function handlePointerUp(event) {
@@ -922,25 +980,35 @@ export default function Lightbox({
     }
   }
 
-  function handleDoubleClick(event) {
+  // Zooms in on the spot under the pointer.
+  function zoomInAt(event) {
     const current = viewRef.current;
-    if (!current) return;
-    if (current.scale > fitScaleRef.current + 0.001) {
-      resetToFit({ previewDuringMotion: true });
-      return;
-    }
-    const viewport = viewportRef.current;
-    if (!viewport) return;
-    const rect = viewport.getBoundingClientRect();
+    const rect = motion.stack.current?.getBoundingClientRect();
+    if (!current || !rect) return;
     const mx = event.clientX - rect.left;
     const my = event.clientY - rect.top;
     const nextScale = clamp(Math.max(1, fitScaleRef.current * 2), fitScaleRef.current, MAX_SCALE);
     const ratio = nextScale / current.scale;
-    applyView({
+    glideTo({
       scale: nextScale,
       tx: mx - ratio * (mx - current.tx),
       ty: my - ratio * (my - current.ty),
-    }, { previewDuringMotion: true });
+    });
+  }
+
+  // A photo that fits is zoomed by the first click, at once: whether a second
+  // one follows is not waited for, and the second one leaves it zoomed.
+  function handleClick(event) {
+    event.stopPropagation();
+    if (event.detail > 1) return;
+    clickZoomedRef.current = canClickZoom && Boolean(pressRef.current) && comesToFit() && event.target === imageRef.current;
+    if (clickZoomedRef.current) zoomInAt(event);
+  }
+
+  function handleDoubleClick(event) {
+    if (clickZoomedRef.current || !viewRef.current) return;
+    if (comesToFit()) zoomInAt(event);
+    else resetToFit(glideTo);
   }
 
   function handleSliderChange(event) {
@@ -1146,7 +1214,7 @@ export default function Lightbox({
       <div
         ref={viewportRef}
         data-lightbox-viewport="true"
-        onClick={(event) => event.stopPropagation()}
+        onClick={handleClick}
         onDoubleClick={touch || isAudio ? undefined : handleDoubleClick}
         onPointerDown={touch ? touchHandlers.onPointerDown : handlePointerDown}
         onPointerMove={touch ? touchHandlers.onPointerMove : handlePointerMove}
@@ -1154,7 +1222,7 @@ export default function Lightbox({
         onPointerCancel={touch ? touchHandlers.onPointerCancel : handlePointerUp}
         className={[
           "relative min-h-0 flex-1 overflow-hidden",
-          isZoomed ? (dragging ? "cursor-grabbing" : "cursor-grab") : "cursor-zoom-in",
+          isZoomed ? (dragging ? "cursor-grabbing" : "cursor-grab") : "",
         ].join(" ")}
         style={{ touchAction: "none" }}
       >
@@ -1199,7 +1267,7 @@ export default function Lightbox({
                 onError={handleImageError}
                 draggable={false}
                 decoding="async"
-                className="absolute left-0 top-0 max-w-none select-none"
+                className={`absolute left-0 top-0 max-w-none select-none ${canClickZoom && !isZoomed ? "cursor-zoom-in" : ""}`}
                 style={{
                   transformOrigin: "0 0",
                   transform: "translate3d(0, 0, 0) scale(1)",

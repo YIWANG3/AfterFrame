@@ -81,6 +81,16 @@ export function compareSource(item, { onDemandHd = null } = {}) {
   return item.preview_hd_path || item.image_preview_hd_path || item.image_preview_path || item.preview_path || item.raw_preview_path || null;
 }
 
+// The view a share of the way from one to another, a view being { scale, tx, ty }.
+// By ratio, so that a photo that ends up eight times as large isn't already
+// twice as large in its first frame. A spot both have in one place stays there.
+export function viewBetween(from, to, share) {
+  const ratio = to.scale / from.scale;
+  const part = Math.abs(ratio - 1) < 0.001 ? share : (ratio ** share - 1) / (ratio - 1);
+  const at = (key) => from[key] + (to[key] - from[key]) * part;
+  return { scale: at("scale"), tx: at("tx"), ty: at("ty") };
+}
+
 export function resolveLightboxLogicalSize(naturalWidth, naturalHeight, metaWidth, metaHeight) {
   const width = Number(naturalWidth) || 0;
   const height = Number(naturalHeight) || 0;
