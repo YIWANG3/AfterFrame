@@ -64,8 +64,8 @@ export default function DepthSection({
             if (pressedByKeys(event.currentTarget)) makeRef.current?.focus();
             onClearDepth?.();
           }}
-          variant="ghost"
           size="xs"
+          className="!px-1.5"
         >
           {t("text.clear")}
         </Button>

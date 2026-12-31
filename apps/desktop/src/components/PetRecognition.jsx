@@ -89,7 +89,7 @@ export default function PetRecognition({ people, catalogPath, onOpenSettings }) 
         ? t("petDownloading", { percent: Math.floor(progress * 100) })
         : t(scan.active ? "petScanning" : petModelMissing ? "petFilesMissing" : "peopleOnly")}</span>
       {petModelMissing && (
-        <Button size="sm" variant="ghost" onClick={() => onOpenSettings?.("analysis")}>{t("settings:models.manage", { keyPrefix: "" })}</Button>
+        <Button size="sm" onClick={() => onOpenSettings?.("analysis")}>{t("settings:models.manage", { keyPrefix: "" })}</Button>
       )}
       {(activeModel || download) && (
         <Button size="sm" variant="tint" disabled={scan.active || busy}
