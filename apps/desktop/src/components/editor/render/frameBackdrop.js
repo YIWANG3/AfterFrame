@@ -12,6 +12,7 @@ import { backgroundMode } from "../doc/canvasCommands";
 import { PHOTO_SIDES, innerBorderOf } from "../photoStyle";
 import { IN_MEMORY, angledLinearGradient, parseCssColor, scratchCanvas } from "./canvasHelpers";
 import { CANVAS_LIMIT, fitFactor, fitsCanvas } from "./canvasLimit";
+import { roundRectPath } from "./roundRect";
 
 const PHOTO_BG_MODES = ["palette", "blur"];
 export const DEFAULT_BG_BLUR = 50;
@@ -331,15 +332,6 @@ export function drawBlurredCover(ctx, source, W, H, blurPx, { brightness = 1, sa
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(small, 0, 0, W, H);
   ctx.restore();
-}
-
-// ── Rounded rect geometry ───────────────────────────────────────────────────
-
-function roundRectPath(ctx, x, y, w, h, r) {
-  const rad = Math.max(0, Math.min(r, w / 2, h / 2));
-  ctx.beginPath();
-  if (typeof ctx.roundRect === "function") ctx.roundRect(x, y, w, h, rad);
-  else ctx.rect(x, y, w, h);
 }
 
 // ── The photo's corners, shadow and inner border ─────────────────────────────
