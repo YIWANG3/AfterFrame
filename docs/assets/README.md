@@ -52,7 +52,7 @@ UI 截图按界面语言归档：`cn/` 为简体中文，`en/` 为英文；各�
 - `brand/afterframe-wordmark.woff`：Nanum Myeongjo 的 “AfterFrame” 字标子集，使用独立字体名称 “AfterFrame Brand”；许可证见 `brand/OFL.txt`。
 - `film/*.woff2`：主页影片用的 Plus Jakarta Sans 和 Outfit；许可证见 `film/OFL.txt`。
 - `film/title-zh.woff`、`film/text-zh.woff`、`film/signs.woff`、`film/title-latin.woff`：官网全部文字用的思源宋体与 Newsreader，只留八个页面上出现的字：`title-zh` 是中文主页用到的字，`text-zh` 是其余页面多出来的字，`signs` 是箭头等符号，所以主页只下载小的那份。改了任何页面的文字后用 `site/scripts/film/fonts.py` 重新生成，许可证见 `film/OFL.txt`。
-- `film/lut*.webp`：主页影片里换 LUT 和切图用的照片，由 `site/scripts/film/luts.mjs` 用 App 自己的 LUT 代码算出；里面的 LUT 是脚本写的，App 不自带 LUT。
+- `film/lut*.webp`：主页影片里换 LUT 和切图用的照片，由 `site/scripts/film/luts.mjs` 用 App 自带的 LUT（`apps/desktop/features/lut/builtIn/`）和 App 自己的 LUT 代码算出，名字也和 App 里一样。
 - `film/map.json`、`film/wall.webp`：主页影片的地图轮廓（Natural Earth，公有领域）和全年照片墙，由 `site/scripts/film/map.cjs`、`wall.cjs` 生成。
 - `film/open-07.webp`、`film/open-near.webp`、`film/open-far.webp`：主页开场的整屏照片和拉远时外围的照片，由 `site/scripts/film/open.cjs` 从 `apps/desktop/web-photos/` 生成。
 - 官网首页与使用指南随系统主题和手动主题切换深浅配图。浅色背景的光影单独调整强度，截图本身不加色彩滤镜；README 使用深色配图。
