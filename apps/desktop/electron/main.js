@@ -1,3 +1,10 @@
+// Read before anything else runs. Node makes it on its first read, from a module it loads then,
+// and a read that comes while that module is half loaded, as a debugger's or a test's can, left
+// it undefined until the app was quit: every media:// picture failed, whose Response asks it for
+// the time (e2e/253-performance-read-early.spec.js). One that comes while this line runs does no
+// harm: this read ends after it, with the whole module.
+void globalThis.performance;
+
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell, protocol, net, safeStorage, clipboard, nativeImage, nativeTheme, screen, sharedTexture, powerMonitor } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");

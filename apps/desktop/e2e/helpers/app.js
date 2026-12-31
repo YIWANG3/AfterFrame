@@ -232,7 +232,8 @@ const E2E_GPU = (() => {
 const GPU_ARGS = E2E_GPU === "software" ? ["--disable-gpu", "--disable-gpu-compositing"] : [];
 const LAUNCH_ARGS = [...DENSITY_ARGS, ...COLOR_ARGS, ...GPU_ARGS];
 
-async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", lightboxGpu = true, env: extraEnv = {}, layersPanel = DEFAULT_LAYERS_PANEL, testApi = true } = {}) {
+// `mainPreload`: a file the main process runs before the app's own code (not a packaged app's).
+async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", lightboxGpu = true, env: extraEnv = {}, layersPanel = DEFAULT_LAYERS_PANEL, testApi = true, mainPreload = null } = {}) {
   checkRenderer(path.resolve(__dirname, "../.."), process.env.AFTERFRAME_E2E_EXECUTABLE);
   if (layersPanel !== null && !LAYERS_PANEL_STATES.includes(layersPanel)) {
     throw new Error(`launchApp: layersPanel is "open", "collapsed" or null, not ${JSON.stringify(layersPanel)}`);
@@ -336,7 +337,7 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
     // Worker URLs and sidecar resources rather than only dist on disk.
     ...(process.env.AFTERFRAME_E2E_EXECUTABLE
       ? { executablePath: path.resolve(process.env.AFTERFRAME_E2E_EXECUTABLE), args: [...LAUNCH_ARGS] }
-      : { args: [...LAUNCH_ARGS, REPO_DESKTOP_DIR] }),
+      : { args: [...LAUNCH_ARGS, ...(mainPreload ? ["-r", mainPreload] : []), REPO_DESKTOP_DIR] }),
     cwd: REPO_DESKTOP_DIR,
     env,
   });
