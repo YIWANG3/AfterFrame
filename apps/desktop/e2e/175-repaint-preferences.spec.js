@@ -206,6 +206,51 @@ test("the models offered are the provider's, and stay with the one picked while 
   }
 });
 
+test("a saved preview is shown and sent as it is, until the list has the model it became", async () => {
+  const { app, window: w, userDataDir } = await launchApp({ testName: "repaint-saved-preview" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible({ timeout: 15_000 });
+    await app.evaluate(({ ipcMain }) => {
+      globalThis.repaints = [];
+      ipcMain.removeHandler("workspace:list-ai-models");
+      ipcMain.handle("workspace:list-ai-models", () => new Promise((resolve) => { globalThis.list = resolve; }));
+      ipcMain.removeHandler("workspace:ai-repaint-start"); // no request leaves the machine
+      ipcMain.handle("workspace:ai-repaint-start", (_event, options) => {
+        globalThis.repaints.push(options.model);
+        throw new Error("not in this test");
+      });
+    });
+    // As an import leaves them: the model that was picked, and no list.
+    await w.evaluate(async () => {
+      await window.mediaWorkspace.setAiProviderToken("p_gem", "test-token");
+      await window.mediaWorkspace.updateAiPreferences({ kind: "add", provider: { id: "p_gem", type: "nanobanana", name: "Gemini" } });
+      await window.mediaWorkspace.updateAiPreferences({ kind: "select", id: "p_gem", model: "gemini-3.1-flash-image-preview" });
+    });
+    await openPhoto(w);
+    await pickTool(w, "repaint");
+    const panel = w.locator('[data-editor-panel="repaint"]');
+    const model = panel.getByRole("combobox", { name: "Model" });
+    const generate = panel.getByRole("button", { name: "Generate", exact: true });
+    const repaints = () => app.evaluate(() => globalThis.repaints);
+    await panel.getByPlaceholder("Enter a one-time prompt...").fill("make it blue");
+    await expect.poll(() => app.evaluate(() => typeof globalThis.list)).toBe("function");
+    await expect(model.locator("option:checked")).toHaveText("gemini-3.1-flash-image-preview");
+    await generate.click();
+    await expect.poll(repaints).toEqual(["gemini-3.1-flash-image-preview"]);
+
+    await app.evaluate(() => globalThis.list([
+      { id: "gemini-3-pro-image", name: "Nano Banana Pro" }, { id: "gemini-3.1-flash-image", name: "Nano Banana 2" },
+    ]));
+    await expect(model.locator("option")).toHaveText(["Nano Banana Pro", "Nano Banana 2"]);
+    await expect(model.locator("option:checked")).toHaveText("Nano Banana 2");
+    await expect(generate).toBeEnabled();
+    await generate.click();
+    await expect.poll(repaints).toEqual(["gemini-3.1-flash-image-preview", "gemini-3.1-flash-image"]);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
 test("4K is offered, and asked for, where Ark's model has it", async () => {
   const { app, window: w, userDataDir } = await launchApp({ testName: "repaint-ark-4k" });
   try {

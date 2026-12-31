@@ -338,7 +338,7 @@ def _post_image_api(provider_label: str, url: str, *, data: bytes, headers: dict
     try:
         with urlopen(request, timeout=300) as response:
             body = response.read()
-        if not body.lstrip().startswith(b"{"):  # a page, where a base URL is wrong
+        if body.lstrip()[:1] not in (b"{", b""):  # a page, where a base URL is wrong
             raise RuntimeError(f"{provider_label} request failed: the answer is not JSON.")
         return json.loads(body)
     except HTTPError as error:
@@ -363,8 +363,9 @@ def _read_before(ends: float, response: HTTPResponse) -> bytes:
         if time.monotonic() > ends:
             raise TimeoutError
         parts.append(part)
-    if response.length:  # what is still to come, and won't
-        raise IncompleteRead(b"", response.length)
+    missing = getattr(response, "length", None)  # none for a data: link
+    if missing:
+        raise IncompleteRead(b"", missing)
     return b"".join(parts)
 
 
@@ -390,7 +391,7 @@ def _download_picture(provider_label: str, url: str) -> tuple[bytes, str]:
             if pause is None:
                 raise RuntimeError(
                     f"{_NOT_RECEIVED} {provider_label} request failed: the picture could not be downloaded ({_what_went_wrong(error)})."
-                ) from error
+                ) from None if isinstance(error, _NO_ADDRESS) else error
         time.sleep(pause)
 
 

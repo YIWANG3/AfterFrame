@@ -271,7 +271,7 @@ export default function AiRepaintPanel({
   const activeModelId = prefs?.selectedModels?.[activeProviderId] || availableModels[0]?.id;
   const providerConfigured = providers?.configured[activeProviderId];
   const checkingKey = Boolean(activeInstance && providerConfigured === undefined);
-  const isUpscaleModel = activeModelId === "jimeng_i2i_seed3_tilesr_cvtob";
+  const isUpscaleModel = activeInstance?.type === "jimeng" && activeModelId === "jimeng_i2i_seed3_tilesr_cvtob";
   const [styles, setStyles] = useState(null);
   // Remembered; a style that no longer exists falls back once the list loads.
   const [selectedStyleId, setSelectedStyleId] = usePref(STYLE_PREF, null, text(200));

@@ -16,4 +16,10 @@ it("has the model in use among the ones offered", () => {
   expect(modelsFor({ selectedModels: { p: "first" } }, provider)).toEqual([first]);
   expect(modelsFor({ selectedModels: { p: "picked" } }, provider)).toEqual([first, picked]);
   expect(modelsFor({ selectedModels: { p: "picked" }, modelsCache: { p: [listed] } }, provider)).toEqual([listed, picked]);
+  // Lists of older versions have two of one name, and the preview is the one left out.
+  const twins = [{ id: "listed-preview", name: "Listed" }, listed];
+  expect(modelsFor({ selectedModels: { p: "listed-preview" }, modelsCache: { p: twins } }, provider))
+    .toEqual([listed, { id: "listed-preview", name: "listed-preview" }]);
+  // Older versions took anything out of a settings file.
+  expect(modelsFor({ selectedModels: { p: { id: "x" } } }, provider)).toEqual([first]);
 });

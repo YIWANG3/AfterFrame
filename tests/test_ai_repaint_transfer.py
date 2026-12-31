@@ -9,6 +9,7 @@ import base64
 import io
 import json
 import tempfile
+import traceback
 import unittest
 from collections.abc import Callable
 from email.message import Message
@@ -16,7 +17,7 @@ from http.client import HTTPResponse, IncompleteRead, InvalidURL, RemoteDisconne
 from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError, URLError
-from urllib.request import Request
+from urllib.request import Request, urlopen
 
 from PIL import Image
 
@@ -255,7 +256,7 @@ class AnswerCutOffTest(TransferCase):
 
     def test_an_answer_cut_off_where_its_length_was_not_said(self) -> None:
         answer = json.dumps({"data": [{"b64_json": "é" * 20}]}, ensure_ascii=False).encode()
-        for received in (12, answer.index("é".encode()) + 1):
+        for received in (0, 12, answer.index("é".encode()) + 1):
             with self.subTest(received=received):
                 provider = _Provider(_response(answer, "application/json", received=received, sized=False))
                 self.through(provider)
@@ -278,6 +279,18 @@ class AnswerCutOffTest(TransferCase):
         self.through(provider)
         self.assertEqual(ai_repaint._jimeng_submit_poll_extract(service, {}, "key"), (self.picture, "image/jpeg"))
         self.assertEqual(provider.links, [LINK, LINK])
+
+    def test_a_picture_can_be_in_the_link_itself(self) -> None:
+        link = f"data:image/jpeg;base64,{base64.b64encode(self.picture).decode()}"
+        self.through(_Provider(_json({"data": [{"url": link}]}), urlopen(link)))
+        ai_repaint.run_openai_repaint(self.photo, self.out, "p", api_key="k")
+        self.assertEqual(self.out.read_bytes(), self.picture)
+
+    def test_a_link_is_not_in_the_traceback_either(self) -> None:
+        self.through(_Provider(InvalidURL("URL can't contain control characters. '/a picture?signature=s'")))
+        with self.assertRaises(RuntimeError) as raised:
+            ai_repaint._download_picture("Ark", LINK)
+        self.assertNotIn("signature", "".join(traceback.format_exception(raised.exception)))
 
     def test_a_request_that_was_never_sent_whole_says_nothing_of_a_charge(self) -> None:
         provider = _Provider(URLError(TimeoutError("The write operation timed out")))

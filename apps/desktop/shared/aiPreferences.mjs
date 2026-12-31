@@ -69,7 +69,7 @@ export function applyAiPreference(prefs = {}, change) {
       // that choice is missing from the old response.
       if (!stillAvailable && selected !== selectedAtStart) return prefs;
       // A preview goes as the model itself comes, and that is nearer to it than the list's first.
-      const released = selected?.replace(/-preview$/, "");
+      const released = String(selected).replace(/-preview$/, "");
       return {
         ...prefs,
         modelsCache: { ...modelsCache, [id]: models },

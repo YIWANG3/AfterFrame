@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { ActiveRadio, Group, Callout, IconActionButton, SecondaryButton } from "../../../src/components/settings/SettingsPrimitives";
 import { getProviderType, ProviderModal } from "./providers";
-import { dedupeModels } from "../../../src/utils/aiModels";
 import {
   activateProvider, modelsFor, refreshModels, removeProvider, saveProvider, selectModel, useRepaintPreferences,
 } from "./preferences";
@@ -80,7 +79,7 @@ export default function RepaintSettings() {
                   value={prefs.selectedModels?.[inst.id] || ""}
                   onChange={(id) => selectModel(inst.id, id)}
                   className="w-[188px] shrink-0"
-                  options={dedupeModels(modelsFor(prefs, inst)).map((m) => ({ value: m.id, label: m.name || m.id }))}
+                  options={modelsFor(prefs, inst).map((m) => ({ value: m.id, label: m.name || m.id }))}
                 />
                 <IconActionButton
                   onClick={() => refresh(inst)}

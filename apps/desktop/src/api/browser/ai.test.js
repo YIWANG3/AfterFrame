@@ -112,7 +112,11 @@ it("a repaint whose answer breaks off says it may have been charged", async () =
     expect((await ended(await start(shot))).error).toBe("The picture may have been generated and charged, but it could not be received. "
       + "Gemini request failed: the connection broke off before the whole answer arrived.");
   }
-  expect(sent).toHaveLength(2); // once for each
+  // Before a word of the answer: whether the request ever left, a browser doesn't say.
+  gemini = async () => { throw new TypeError("Failed to fetch"); };
+  expect((await ended(await start(shot))).error).toBe("If the request got through, the picture may have been generated and charged. "
+    + "Gemini request failed: no answer arrived.");
+  expect(sent).toHaveLength(3); // once for each
 });
 
 it("offers the models that draw pictures, of all that Google lists", async () => {
