@@ -125,6 +125,33 @@ test("a provider that fails leaves the edit as it was, and the panel says so", a
   expect(fs.readdirSync(dir)).toEqual(files);
 });
 
+test("an answer cut off halfway is asked for once, and the panel says the picture may have been charged", async () => {
+  const photo = await photoFor("groyne");
+  await openEdited(photo);
+  const before = await editNow();
+  const files = fs.readdirSync(dir);
+  provider.answer({ cutOff: await repaintPicture() });
+  expect((await repaint(ctx.window, "make it dusk")).status).toBe("failed");
+  await expect(aiPanel().getByText(/the connection broke off .*may have been generated and charged, but it could not be received/)).toBeVisible();
+  expect(provider.requests).toHaveLength(1);
+  expect(await editNow()).toEqual(before);
+  expect(await repaintsOf(photo)).toEqual([]);
+  expect(fs.readdirSync(dir)).toEqual(files);
+});
+
+test("a picture whose download is cut off is fetched again, and not generated again", async () => {
+  const photo = await photoFor("weir");
+  const picture = await repaintPicture();
+  provider.answer({ link: picture, breaks: 1 });
+  await openEditorOn(ctx.window, photo, "repaint");
+  const { status, result } = await repaint(ctx.window, "make it dusk");
+  expect(status).toBe("succeeded");
+  expect(provider.requests).toHaveLength(1);
+  expect(provider.fetched).toBe(2);
+  expect(await repaintsOf(photo)).toMatchObject([{ asset_id: result.asset_id }]);
+  expect(fs.readFileSync(result.output_path).equals(picture)).toBe(true);
+});
+
 test("an answer that is no picture leaves the edit as it was", async () => {
   const photo = await photoFor("reef");
   await openEdited(photo);
