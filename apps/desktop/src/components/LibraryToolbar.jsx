@@ -1,4 +1,4 @@
-import { Search } from "lucide-react";
+import ToolbarSearch from "./ToolbarSearch";
 
 // Compact library views (Stickers and People) use the same floating toolbar
 // shell as the asset gallery, while supplying only the actions they need.
@@ -28,17 +28,7 @@ export default function LibraryToolbar({
 
       {/* A page with nothing to search (Statistics) passes no onQueryChange. */}
       {onQueryChange ? (
-        <label className="relative block min-w-[96px] max-w-[176px] grow-[1000] basis-0">
-          <Search className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-          <input
-            data-toolbar-search="true"
-            value={query}
-            onChange={(event) => onQueryChange(event.target.value)}
-            placeholder={searchPlaceholder}
-            aria-label={searchPlaceholder}
-            className="h-[34px] w-full rounded-full bg-transparent py-0 pl-7 pr-2 text-[12px] text-text outline-none placeholder:text-muted2"
-          />
-        </label>
+        <ToolbarSearch className="grow-[1000] basis-0" query={query} onChange={onQueryChange} placeholder={searchPlaceholder} />
       ) : null}
     </div>
   );

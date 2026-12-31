@@ -228,6 +228,45 @@ test("a library page search keeps its text and focus when Quick Jump is cancelle
   } finally { await closeApp(ctx.app, ctx.userDataDir); }
 });
 
+// The collections page's box kept the shortcut to itself, and the Tags page's
+// (People's and the stickers' are the same) kept its text at Escape. A menu that
+// is open has the key first.
+test("the search box of every library page opens Quick Jump and is emptied by Escape", async () => {
+  const ctx = await launchApp({ testName: "jump-pages" });
+  try {
+    const w = ctx.window;
+    // Held for a moment, it closes what is open and no more.
+    async function holdEscape() {
+      for (let press = 0; press < 3; press += 1) await w.keyboard.down("Escape");
+      await w.keyboard.up("Escape");
+    }
+    async function checkSearch(toolbar, sort) {
+      await toolbar.fill("blue");
+      await find(w, "settings");
+      await holdEscape();
+      await expect(palette(w)).toHaveCount(0);
+      await expect(toolbar).toBeFocused();
+      await expect(toolbar).toHaveValue("blue");
+      await sort.click();
+      await expect(sort).toHaveAttribute("aria-expanded", "true");
+      await toolbar.focus();
+      await holdEscape();
+      await expect(sort).toHaveAttribute("aria-expanded", "false");
+      await expect(toolbar).toHaveValue("blue");
+      await w.keyboard.press("Escape");
+      await expect(toolbar).toHaveValue("");
+      await expect(toolbar).toBeFocused();
+    }
+    await w.getByTestId("sidebar-tags").click();
+    await checkSearch(w.getByTestId("tags-view").getByRole("textbox").first(), w.getByTestId("tags-sort"));
+    await w.getByTestId("sidebar-more-collections").click();
+    await w.getByTestId("sidebar-manage-folders").click();
+    await checkSearch(w.getByPlaceholder("Search collections", { exact: true }), w.getByTestId("folders-sort"));
+    await w.getByTestId("manager-tab-folders").click();
+    await checkSearch(w.getByTestId("manager-search"), w.getByTestId("manager-sort"));
+  } finally { await closeApp(ctx.app, ctx.userDataDir); }
+});
+
 test.describe("As the app starts, before the catalog has been read", () => {
   // The window is there seconds before the catalog's first answers on a slow disk. Here
   // the summary, which the renderer waits for, comes when the test lets it.
