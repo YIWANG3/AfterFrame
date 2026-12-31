@@ -19,7 +19,7 @@ from uuid import uuid4
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 OPENAI_API_BASE = "https://api.openai.com/v1"
 ARK_API_BASE = "https://ark.cn-beijing.volces.com/api/v3"
-DEFAULT_GEMINI_MODEL = "gemini-3-pro-image-preview"
+DEFAULT_GEMINI_MODEL = "gemini-3-pro-image"
 # A default is what is asked where no model was picked. It is the first of those
 # the app offers until the provider has listed its own, too:
 # features/repaint/renderer/providers.jsx. This one is OpenAI's own for an edit.
@@ -97,24 +97,39 @@ JIMENG_MODELS = [
     {"id": "jimeng_i2i_seed3_tilesr_cvtob", "name": "即梦 智能超清"},
 ]
 DEFAULT_JIMENG_MODEL = "jimeng_t2i_v40"
-GEMINI_MODELS_WITH_IMAGE_SIZE = {
-    "gemini-3.1-flash-image-preview",
-    "gemini-3-pro-image-preview",
-}
 
 
+def _draws_pictures(gemini_model: str) -> bool:
+    """By its name, as Google's listing has no field for what a model answers
+    with. The newest are gemini-nano-banana-*, with no "image" in it."""
+    return any(word in gemini_model.lower() for word in ("image", "banana"))
+
+
+def _takes_image_size(gemini_model: str) -> bool:
+    """Google's image models draw at 1K unless they are told 2K or 4K. These
+    draw at nothing but 1K, and a size they don't know is an error. Not a list
+    of the ones that take a size: a model too new to be on it drew at 1K, and
+    nobody was told. src/api/browser/ai.js has the same rule."""
+    return not gemini_model.startswith("gemini-2.") and "-lite" not in gemini_model
+
+
+# Where the listing can't be had. The first is the one in use until another is
+# picked. The last is to be shut down on March 15, 2027.
 GEMINI_FALLBACK_MODELS = [
-    {"id": "gemini-2.0-flash-exp-image-generation", "name": "Gemini 2.0 Flash (Image)"},
-    {"id": "gemini-2.0-flash-preview-image-generation", "name": "Gemini 2.0 Flash Preview"},
-    {"id": "gemini-3-pro-image-preview", "name": "Gemini 3 Pro (Image)"},
-    {"id": "gemini-3.1-flash-image-preview", "name": "Gemini 3.1 Flash (Image)"},
+    {"id": DEFAULT_GEMINI_MODEL, "name": "Nano Banana Pro"},
+    {"id": "gemini-nano-banana-3", "name": "Nano Banana 3"},
+    {"id": "gemini-nano-banana-2.1", "name": "Nano Banana 2.1"},
+    {"id": "gemini-3.1-flash-image", "name": "Nano Banana 2"},
+    {"id": "gemini-3.1-flash-lite-image", "name": "Nano Banana 2 Lite"},
+    {"id": "gemini-2.5-flash-image", "name": "Nano Banana"},
 ]
 
 
 def list_gemini_models(api_key: str) -> list[dict[str, str]]:
     """Fetch Gemini models that support image generation."""
     request = Request(
-        url=f"{GEMINI_API_BASE}/models",
+        # All of them: 50 come on a page unless more are asked for.
+        url=f"{GEMINI_API_BASE}/models?pageSize=1000",
         headers={"x-goog-api-key": api_key},
         method="GET",
     )
@@ -132,7 +147,7 @@ def list_gemini_models(api_key: str) -> list[dict[str, str]]:
         name = m.get("name", "")
         model_id = name.split("/")[-1] if "/" in name else name
         methods = m.get("supportedGenerationMethods", [])
-        if "generateContent" not in methods or "image" not in model_id.lower():
+        if "generateContent" not in methods or not _draws_pictures(model_id):
             continue
         display = m.get("displayName", model_id)
         entry = {"id": model_id, "name": display}
@@ -397,7 +412,7 @@ def _gemini_generate(
     image_config: dict[str, Any] = {}
     if aspect_ratio:
         image_config["aspectRatio"] = aspect_ratio
-    if image_size and model in GEMINI_MODELS_WITH_IMAGE_SIZE:
+    if image_size and _takes_image_size(model):
         image_config["imageSize"] = image_size
     if image_config:
         payload["generationConfig"]["imageConfig"] = image_config

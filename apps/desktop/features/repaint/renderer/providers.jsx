@@ -31,10 +31,12 @@ const PROVIDER_TYPES = [
     capability: "Image repaint",
     placeholder: "nb_live_xxx...",
     defaultModels: [
-      { id: "gemini-2.0-flash-exp-image-generation", name: "Gemini 2.0 Flash (Image)" },
-      { id: "gemini-2.0-flash-preview-image-generation", name: "Gemini 2.0 Flash Preview" },
-      { id: "gemini-3-pro-image-preview", name: "Gemini 3 Pro (Image)" },
-      { id: "gemini-3.1-flash-image-preview", name: "Gemini 3.1 Flash (Image)" },
+      { id: "gemini-3-pro-image", name: "Nano Banana Pro" },
+      { id: "gemini-nano-banana-3", name: "Nano Banana 3" },
+      { id: "gemini-nano-banana-2.1", name: "Nano Banana 2.1" },
+      { id: "gemini-3.1-flash-image", name: "Nano Banana 2" },
+      { id: "gemini-3.1-flash-lite-image", name: "Nano Banana 2 Lite" },
+      { id: "gemini-2.5-flash-image", name: "Nano Banana" },
     ],
   },
   {
