@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { ownsKeys } from "../../ui/layers";
+import { isField } from "../editor/keys";
 import { displaySize, localFileUrl } from "../../utils/format";
 import StripMotion from "./stripMotion";
 import { drawnSlots, isSettled, settleTrack, startTrack, stepTrack } from "./photoTrack";
@@ -43,7 +44,7 @@ export function usePhotoStrip({ open, items, index, item, photo, slide, layer, s
   const pushed = useEffectEvent((event) => {
     const way = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
     if (!way || !photo || !slide || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (items?.[index + way] || !ownsKeys(layer) || event.target.closest?.("input, textarea, select, [contenteditable]")) return;
+    if (items?.[index + way] || !ownsKeys(layer) || isField(event.target)) return;
     strip.bump(way);
   });
   useEffect(() => {

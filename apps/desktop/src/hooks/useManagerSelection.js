@@ -11,6 +11,7 @@
 //   keys    { onOpen(id), onDelete(ids), onKey(event, selected) → true if handled }
 
 import { useEffect, useRef, useState } from "react";
+import { isField } from "../components/editor/keys";
 import { selectRange } from "../components/foldersPage";
 import { ownsKeys } from "../ui/layers";
 
@@ -51,8 +52,7 @@ export default function useManagerSelection({ order, known, busy = false, keys =
     function onKey(event) {
       if (event.defaultPrevented || !ownsKeys(null)) return;
       const { order: ids, selected: chosen, busy: editing, keys: handlers, clear: clearAll } = latest.current;
-      const target = event.target;
-      const typing = target instanceof HTMLElement && !!target.closest("input, textarea, [contenteditable]");
+      const typing = isField(event.target);
       if (event.key === "Escape") {
         if (!typing && chosen.length) { event.preventDefault(); clearAll(); }
         return;
