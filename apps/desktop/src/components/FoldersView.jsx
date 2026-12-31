@@ -15,7 +15,8 @@ import {
 import api from "../api";
 import { Button, cx } from "../ui";
 import FaceMenu from "./FaceMenu";
-import { ManagerEmptyState, ToolbarIconButton, ToolbarSortDropdown } from "./managerChrome";
+import { ManagerEmptyState, ToolbarIconButton } from "./managerChrome";
+import { ToolbarSortDropdown } from "./ToolbarDropdown";
 import { canDropInto, parentPathOf } from "./folderTree";
 import InlineEdit from "./InlineEdit";
 import { ACTION_CHIP } from "./filters/Popover";
@@ -59,20 +60,6 @@ const readPref = (key, allowed, fallback) => {
 const writePref = (key, value) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } };
 
 const IconButton = ToolbarIconButton;
-
-// Toolbar.jsx's sort button, over this page's sorts.
-function SortDropdown({ sort, setSort }) {
-  const { t } = useTranslation("nav");
-  return (
-    <ToolbarSortDropdown
-      value={sort}
-      onChange={setSort}
-      options={FOLDER_PAGE_SORTS.map((value) => ({ value, label: t(`folders.sort.${value}`) }))}
-      title={t("folders.sortTitle")}
-      testId="folders-sort"
-    />
-  );
-}
 
 export default function FoldersView({
   collections,
@@ -375,7 +362,13 @@ export default function FoldersView({
           />
         </label>
 
-        <SortDropdown sort={sort} setSort={setSort} />
+        <ToolbarSortDropdown
+          value={sort}
+          onChange={setSort}
+          options={FOLDER_PAGE_SORTS.map((value) => ({ value, label: t(`folders.sort.${value}`) }))}
+          title={t("folders.sortTitle")}
+          testId="folders-sort"
+        />
 
         <IconButton
           title={t("manager.byLevel")}
