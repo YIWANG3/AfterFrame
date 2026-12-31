@@ -1197,12 +1197,10 @@ def list_collage_sources(connection: sqlite3.Connection, asset_id: str) -> list[
         """
         SELECT al.child_asset_id AS source_asset_id,
                json_extract(al.recipe_json, '$.sort_order') AS sort_order,
-               a.stem, a.canonical_path,
-               af.path AS image_path,
+               a.stem, a.canonical_path AS image_path,
                pe.relative_path AS preview_relative_path
         FROM asset_links al
         JOIN assets a ON a.asset_id = al.child_asset_id
-        LEFT JOIN asset_files af ON af.asset_id = al.child_asset_id AND af.role = 'canonical'
         LEFT JOIN preview_entries pe ON pe.asset_id = al.child_asset_id AND pe.kind = 'preview'
         WHERE al.parent_asset_id = ? AND al.relation_type = 'collage_source'
         ORDER BY json_extract(al.recipe_json, '$.sort_order')
@@ -1216,12 +1214,10 @@ def list_collages_using_asset(connection: sqlite3.Connection, asset_id: str) -> 
     return connection.execute(
         """
         SELECT al.parent_asset_id AS collage_asset_id,
-               a.stem, a.canonical_path,
-               af.path AS image_path,
+               a.stem, a.canonical_path AS image_path,
                pe.relative_path AS preview_relative_path
         FROM asset_links al
         JOIN assets a ON a.asset_id = al.parent_asset_id
-        LEFT JOIN asset_files af ON af.asset_id = al.parent_asset_id AND af.role = 'canonical'
         LEFT JOIN preview_entries pe ON pe.asset_id = al.parent_asset_id AND pe.kind = 'preview'
         WHERE al.child_asset_id = ? AND al.relation_type = 'collage_source'
         """,
