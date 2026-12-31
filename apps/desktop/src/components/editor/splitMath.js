@@ -7,31 +7,20 @@
 //  • VIEWPORT px rects — `bounds` is the artboard's box on screen, and the region
 //    rect is dragged/resized in that frame.
 //  • NORMALIZED rects — fractions of the artboard, as the slices store them.
+//
+// The ratios a panel may have, and the least and the most panels, are the document's.
 
+import { CUSTOM_SLICE_ASPECT, SLICE_COUNTS, isSliceRatio } from "../../../shared/editDocument.mjs";
 import { getAspectRatio, MIN_CROP_SIZE, resizeCropRect } from "./cropMath";
 import { clamp } from "../../utils/math";
 
-// The presets are the document's (a slice's aspectKey is one of them, or custom).
-export { SLICE_ASPECT_KEYS as SPLIT_ASPECT_KEYS } from "../../../shared/editDocument.mjs";
-const DEFAULT_SPLIT_ASPECT_KEY = "3:4";
-export const MIN_SPLIT_COUNT = 2;
-export const MAX_SPLIT_COUNT = 10;
+export const DEFAULT_SPLIT_ASPECT_KEY = "3:4";
 
-export const CUSTOM_SPLIT_ASPECT_KEY = "custom";
-export const MIN_CUSTOM_ASPECT_SIDE = 1;
-export const MAX_CUSTOM_ASPECT_SIDE = 100;
-
-export function isValidCustomAspect(custom) {
-  return !!custom && Number.isFinite(custom.width) && Number.isFinite(custom.height)
-    && custom.width >= MIN_CUSTOM_ASPECT_SIDE && custom.height >= MIN_CUSTOM_ASPECT_SIDE
-    && custom.width <= MAX_CUSTOM_ASPECT_SIDE && custom.height <= MAX_CUSTOM_ASPECT_SIDE;
-}
-
-// `custom` = { width, height } used when aspectKey is "custom" (any W:H the
+// `custom` = { w, h } used when aspectKey is "custom" (any W:H the
 // user types, like a manual crop ratio). Falls back to the default preset.
 export function getSplitPanelAspect(aspectKey, custom) {
-  if (aspectKey === CUSTOM_SPLIT_ASPECT_KEY) {
-    return isValidCustomAspect(custom) ? custom.width / custom.height : getAspectRatio(DEFAULT_SPLIT_ASPECT_KEY, 1);
+  if (aspectKey === CUSTOM_SLICE_ASPECT) {
+    return isSliceRatio(custom) ? custom.w / custom.h : getAspectRatio(DEFAULT_SPLIT_ASPECT_KEY, 1);
   }
   return getAspectRatio(aspectKey, 1) || getAspectRatio(DEFAULT_SPLIT_ASPECT_KEY, 1);
 }
@@ -41,10 +30,10 @@ export function getSplitPanelAspect(aspectKey, custom) {
 // user-chosen count is clamped the same way. `slack`: how far short of one more
 // panel still counts as one (CROP_COUNT_SLACK for a crop).
 export function resolveSplitCount(imageWidth, imageHeight, panelAspect, count, slack = 0) {
-  if (Number.isInteger(count)) return clamp(count, MIN_SPLIT_COUNT, MAX_SPLIT_COUNT);
-  if (!imageWidth || !imageHeight || !panelAspect) return MIN_SPLIT_COUNT;
+  if (Number.isInteger(count)) return clamp(count, ...SLICE_COUNTS);
+  if (!imageWidth || !imageHeight || !panelAspect) return SLICE_COUNTS[0];
   const fit = (imageWidth / (imageHeight * panelAspect)) * (1 + slack);
-  return clamp(Math.floor(fit), MIN_SPLIT_COUNT, MAX_SPLIT_COUNT);
+  return clamp(Math.floor(fit), ...SLICE_COUNTS);
 }
 
 // A crop has the shape it was given to a pixel of the screen or the preview at
@@ -54,7 +43,7 @@ export const CROP_COUNT_SLACK = 0.005;
 // The automatic count of a region the user dragged: the one it was made with,
 // whatever the crop is by now.
 export function splitCountOfRegion(rect, panelAspect) {
-  return clamp(Math.round(rect.width / rect.height / panelAspect), MIN_SPLIT_COUNT, MAX_SPLIT_COUNT);
+  return clamp(Math.round(rect.width / rect.height / panelAspect), ...SLICE_COUNTS);
 }
 
 function scaleAboutCenter(rect, factor) {

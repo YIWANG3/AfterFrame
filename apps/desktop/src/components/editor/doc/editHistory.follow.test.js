@@ -3,7 +3,7 @@
 // which of the documents has those the drag writes (editHistory.js follow).
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { aspectRatioOf } from "../imageMath";
+import { aspectRatioOf } from "../../../../shared/aspectRatios.mjs";
 import { setCrop, setMargins } from "./canvasCommands";
 import { boardOf, patchBoard, photoOf } from "./commands";
 import { componentFromBuiltin } from "./components";

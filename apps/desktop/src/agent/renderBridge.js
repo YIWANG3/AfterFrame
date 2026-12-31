@@ -10,6 +10,7 @@
 // Handlers are pure with respect to UI state: they never touch React state
 // except through the injected `deps` (used only by open_view).
 
+import { ASPECTS } from "../../shared/aspectRatios.mjs";
 import { localFileUrl } from "../utils/format";
 import TEMPLATES from "../components/collage/collageTemplates";
 import { getTemplatesForCount } from "../components/collage/collageTemplates";
@@ -22,7 +23,7 @@ import { frameOf } from "../components/editor/doc/frameCommands";
 import { labelledExif, loadLogoRegistry } from "../components/editor/render/brandLogos";
 import { checkFrame, frameTemplateOf, saveFrame } from "./applyFrame";
 import { checkDocument } from "./checkDocument";
-import { FRAME_RATIOS, frameCameras } from "./frameOptions";
+import { frameCameras } from "./frameOptions";
 import { saveRecipe } from "./editRecipe";
 import { readyToSave } from "./layerDocument";
 import { reframeRefusal, reframed } from "./reframe";
@@ -204,7 +205,7 @@ async function handleCapabilities() {
     edit_layer_types: ["text", "sticker"],
     // apply_frame's options: the canvas ratios the editor offers (any W:H
     // works) and the cameras a mockup template can show.
-    frame_ratios: FRAME_RATIOS,
+    frame_ratios: ASPECTS,
     frame_cameras: frameCameras(),
   };
 }

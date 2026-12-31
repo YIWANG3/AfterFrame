@@ -6,9 +6,9 @@
 // Each says all it is drawn with: a stored node with the words, the camera's logo and the
 // colours it has on its photo.
 
+import { aspectWords } from "../../../../shared/aspectRatios.mjs";
 import { isShape, isWash } from "../../../../shared/editDocument.mjs";
 import { affine, legacyFromGeometry, makeFrames } from "../../../../shared/editGeometry.mjs";
-import { aspectWords } from "../imageMath";
 import { scaledSizes } from "../layerSizeFields";
 import { isLayer } from "./boardLayers";
 import { backgroundMode } from "./canvasCommands";

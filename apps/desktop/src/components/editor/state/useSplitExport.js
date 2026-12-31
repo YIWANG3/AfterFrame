@@ -25,17 +25,18 @@ import { claimExportSet } from "../../../exports/exportSet";
 import { resolveSlices } from "../doc/slices";
 import { LayerTooLarge } from "../render/layerCut";
 import { saveNotice } from "./saveNotice";
-import { MIN_SPLIT_COUNT, panelSizeLabel } from "../splitMath";
+import { panelSizeLabel } from "../splitMath";
 import { pathSeparator } from "../../../utils/format";
 import { parentDir, pathParts } from "../pathParts";
 import { pad2 } from "../../../utils/math";
+import { SLICE_COUNTS } from "../../../../shared/editDocument.mjs";
 import { exportExtension } from "../../../../shared/formats.mjs";
 
 // Whether the split can be exported now: there are at least two panels a pixel wide
 // or more (doc/slices.sliceWindows), no export is running, and no new version of the photo is
 // being made, which holds every save back (useEditorSave).
 export function canExportSplit({ windows, exporting, isMakingVersion }) {
-  return !exporting && !isMakingVersion && !!windows && windows.length >= MIN_SPLIT_COUNT;
+  return !exporting && !isMakingVersion && !!windows && windows.length >= SLICE_COUNTS[0];
 }
 
 // The panels take the original's format where the browser can encode it,

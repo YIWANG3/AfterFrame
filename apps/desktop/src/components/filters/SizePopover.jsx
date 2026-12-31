@@ -4,7 +4,7 @@ import { Button, Select, TextInput } from "../../ui";
 import Popover, { MatchModes } from "./Popover";
 import { fromList, setOrDelete, toList } from "./filterValues";
 import { parseBounds, parseRatio, SIZE_KEYS, sizeUnit, UNITS } from "../../utils/sizeFilters";
-import { ASPECTS } from "../AspectChoice";
+import { ASPECTS } from "../../../shared/aspectRatios.mjs";
 
 function summary(id, filters, t) {
   if (id === "aspect_ratio") return toList(filters.aspect_ratio).join(", ");

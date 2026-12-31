@@ -6,11 +6,12 @@
 // sizes of what is attached to a photo are 1/1920 of its width. Nothing in a
 // document depends on the rendition's pixels or on the window.
 //
-// Plain ESM with no DOM, like the two it imports: Vite bundles it into the
+// Plain ESM with no DOM, like the three it imports: Vite bundles it into the
 // renderer (its tables are marked pure, so only those that are used) and
 // the main process can require() it. Laying a document out
 // needs text measured and images loaded, so it is not here.
 
+import { aspectSides } from "./aspectRatios.mjs";
 import { cropExtent, cropFits, d4Dims, stableHash } from "./editGeometry.mjs";
 import { DEFAULT_QUALITY } from "./saveQuality.mjs";
 
@@ -95,9 +96,10 @@ const SLICE_KINDS = /* @__PURE__ */ Object.freeze(["row"]);
 // The ratios a slice may be given by name (the split tool's presets); "custom" is
 // one of `custom`'s own.
 export const SLICE_ASPECT_KEYS = /* @__PURE__ */ Object.freeze(["1:1", "3:4", "2:3", "9:16", "4:5"]);
-const CUSTOM_SLICE_ASPECT = "custom";
-const SLICE_SIDES = [1, 100]; // of a custom ratio
-const SLICE_COUNTS = [2, 10];
+export const CUSTOM_SLICE_ASPECT = "custom";
+/** The least and the most of a custom ratio's sides, and of the panels. */
+export const SLICE_SIDES = /* @__PURE__ */ Object.freeze([1, 100]);
+export const SLICE_COUNTS = /* @__PURE__ */ Object.freeze([2, 10]);
 
 // What a text layer's binding can name (frameRender.resolveTokens, formatExif).
 export const BIND_TOKENS = /* @__PURE__ */ Object.freeze(["camera_model", "lens_model", "date", "author"]);
@@ -536,9 +538,8 @@ const inRange = (value, least = -MOST) => typeof value === "number" && !(value <
 const isNumber = (value) => inRange(value) && !Number.isNaN(value);
 const isPositive = (value) => isNumber(value) && value >= LEAST;
 const isPair = (value) => isPlain(value) && isPositive(value.w) && isPositive(value.h);
-// { w, h } or "W:H" (imageMath.aspectRatioOf).
-const isRatio = (value) => isPair(value)
-  || (typeof value === "string" && /^\d+(\.\d+)?:\d+(\.\d+)?$/.test(value) && value.split(":").every((side) => isPositive(Number(side))));
+// { w, h } or "W:H".
+const isRatio = (value) => isPair(typeof value === "string" ? aspectSides(value) : value);
 
 /**
  * What is wrong with a document, as { path, code } (section 3.10); empty when it
@@ -852,6 +853,12 @@ function checkFixed(board, path, { doc, add }) {
   });
 }
 
+/** Whether a slice may be of this ratio of its own, { w, h }. */
+export function isSliceRatio(custom) {
+  const isSide = (side) => isNumber(side) && side >= SLICE_SIDES[0] && side <= SLICE_SIDES[1];
+  return isPlain(custom) && isSide(custom.w) && isSide(custom.h);
+}
+
 // Slices of the artboard (3.3). A default region is worked out from the artboard
 // when it is read, so there is none: one that is there is a mistake, said once. What the
 // split tool kept before R3 (a region of the turned photo, the preview it was made on) is
@@ -860,9 +867,8 @@ function checkSlices(slices, path, add) {
   if (!isPlain(slices)) return;
   if (slices.legacy !== undefined || slices.basis !== undefined) add(path, "slices-legacy");
   const { aspectKey, custom, count, region } = slices;
-  const isSide = (side) => isNumber(side) && side >= SLICE_SIDES[0] && side <= SLICE_SIDES[1];
   if (aspectKey !== CUSTOM_SLICE_ASPECT && !SLICE_ASPECT_KEYS.includes(aspectKey)) add(`${path}.aspectKey`, "slices-aspect");
-  if (custom != null && !(isPlain(custom) && isSide(custom.w) && isSide(custom.h))) add(`${path}.custom`, "slices-aspect");
+  if (custom != null && !isSliceRatio(custom)) add(`${path}.custom`, "slices-aspect");
   if (count != null && !(Number.isInteger(count) && count >= SLICE_COUNTS[0] && count <= SLICE_COUNTS[1])) add(`${path}.count`, "slices-count");
   if (slices.auto && region != null) {
     add(`${path}.region`, "slices-region");

@@ -3,8 +3,8 @@
 // changes nothing returns the document itself, and asking for what cannot be done throws a
 // RangeError.
 
+import { ASPECTS, aspectRatioOf } from "../../../../shared/aspectRatios.mjs";
 import { valueEquals } from "../../../../shared/editDocument.mjs";
-import { CANVAS_ASPECTS, aspectRatioOf } from "../imageMath";
 import { boardOf, patchBoard } from "./commands";
 import { NOMINAL_SHORT_EDGE } from "./layout";
 
@@ -35,7 +35,7 @@ function hugged(doc, layout) {
   return { board, bare, ratio: own > 0 ? own : bare.w / bare.h };
 }
 
-const presetOf = (ratio) => CANVAS_ASPECTS.find((preset) => near(aspectRatioOf(preset), ratio)) ?? null;
+const presetOf = (ratio) => ASPECTS.find((preset) => near(aspectRatioOf(preset), ratio)) ?? null;
 
 // Square to the pixel, at the size the layout takes a photo to be (its short edge
 // NOMINAL_SHORT_EDGE px): a square crop of a 6000 × 4000 photo is 4001 × 4000, which with no
@@ -83,7 +83,7 @@ export function followTurn(after, known, layoutOf) {
 }
 
 /**
- * Which of the ratios there are to pick ("photo", the photo's own, and CANVAS_ASPECTS) the
+ * Which of the ratios there are to pick ("photo", the photo's own, and ASPECTS) the
  * artboard's is: { cell, inverted }. One in words is the one it names, one in numbers what it
  * comes to, the photo's own first. `inverted`: the photo's own the other way round (followTurn).
  * One that is none of them (an agent's, loadDocument's) is { cell: null, inverted: false }.
@@ -93,7 +93,7 @@ export function orientationOf(doc, layout) {
   const { board, bare, ratio } = hugged(doc, layout);
   const { aspect } = board.size;
   if (aspect == null) return { cell: "photo", inverted: false };
-  if (CANVAS_ASPECTS.includes(aspect)) return { cell: aspect, inverted: false };
+  if (ASPECTS.includes(aspect)) return { cell: aspect, inverted: false };
   const photo = bare.w / bare.h;
   if (near(ratio, photo)) return { cell: "photo", inverted: false };
   if (near(1 / ratio, photo)) return { cell: "photo", inverted: true };

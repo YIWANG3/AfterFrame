@@ -4,7 +4,8 @@ import {
   paletteFromPixels, photoPalette, photoRadiusPx, photoShadow, textBgRadius, vividHex,
 } from "./frameBackdrop";
 import { CANVAS_LIMIT } from "./canvasLimit";
-import { aspectRatioOf, canvasActive, resolveCanvasPad } from "../imageMath";
+import { aspectRatioOf } from "../../../../shared/aspectRatios.mjs";
+import { canvasActive, resolveCanvasPad } from "../imageMath";
 import { recorder } from "./testing/recordingContext";
 
 // An N×N RGBA buffer: the top half one colour, the bottom half another.
