@@ -7,7 +7,7 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ASPECTS, aspectRatioOf } from "../../../../../shared/aspectRatios.mjs";
 import AspectChoice from "../../../AspectChoice";
-import { SliderRow } from "../../../../ui";
+import { Chip, SliderRow } from "../../../../ui";
 import ColorPickerPopover from "../../../collage/ColorPickerPopover";
 import { COLOR_SWATCHES } from "../../textState";
 import { backgroundMode, isOfPhoto } from "../../doc/canvasCommands";
@@ -111,26 +111,21 @@ export default function ArtboardSection({
           {PHOTO_BGS.map((mode) => {
             const on = photoBg === mode;
             return (
-              <button
+              <Chip
                 key={mode}
-                type="button"
+                variant="option"
+                on={on}
                 data-bg-mode={mode}
-                aria-pressed={on}
                 onClick={() => onFill(on ? fill : { kind: "derived", mode, ...(mode === "palette" ? {} : { blur: fill?.blur ?? DEFAULT_BG_BLUR }) })}
-                className={`flex h-6 items-center gap-1.5 rounded-md border px-2 text-[11px] transition-colors ${
-                  on
-                    ? "border-[rgb(var(--accent-color)/0.5)] bg-[rgb(var(--accent-color)/0.1)] text-[rgb(var(--accent-color))]"
-                    : "border-border/60 text-muted hover:border-border hover:text-text"
-                }`}
               >
                 {mode === "palette" && palette && (
                   <span
-                    className="h-2.5 w-2.5 rounded-full"
+                    className="mr-1.5 h-2.5 w-2.5 rounded-full"
                     style={{ background: gradientToCss(paletteGradient(palette)) }}
                   />
                 )}
                 {t(`border.bg.${mode}`)}
-              </button>
+              </Chip>
             );
           })}
         </div>

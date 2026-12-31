@@ -160,7 +160,7 @@ export default function CollectionExportDialog({ collection, onClose }) {
           {busy ? t("stop") : remaining ? t("close") : common("actions.cancel")}
         </Button>
         {!finished && (
-          <Button variant="primary" disabled={busy || plan?.full} onClick={plan ? run : preview}>
+          <Button variant="primary" disabled={busy || plan?.full} aria-busy={busy || undefined} onClick={plan ? run : preview}>
             {plan ? t(remaining ? "retry" : "start") : t(busy ? "checking" : ask ? "choose" : "preview")}
           </Button>
         )}

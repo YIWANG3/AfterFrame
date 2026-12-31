@@ -58,7 +58,7 @@ export function DesktopOnlyPane({ children }) {
       <button
         type="button"
         onClick={openDesktopSite}
-        className="mb-5 flex w-full items-center justify-between gap-3 rounded-lg border border-border/60 bg-app px-3.5 py-2.5 text-left transition-colors hover:border-accent/40"
+        className="mb-5 flex min-h-8 w-full items-center justify-between gap-3 rounded-full bg-[var(--fill)] px-3.5 py-1.5 text-left transition-colors hover:bg-[var(--fill-2)]"
       >
         <span className="text-[12px] text-muted">{t("desktop.hint")}</span>
         <span className="shrink-0 text-[12px] font-medium text-accent">{t("desktop.get")}</span>

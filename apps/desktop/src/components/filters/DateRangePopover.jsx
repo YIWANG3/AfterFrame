@@ -1,6 +1,7 @@
 // The capture-date facet: a calendar range or "the last N days".
 
 import { useTranslation } from "react-i18next";
+import { Button } from "../../ui";
 import Popover from "./Popover";
 import { setOrDelete } from "./filterValues";
 import { isoDay } from "../../utils/dates";
@@ -51,7 +52,7 @@ export default function DateRangePopover({ captureRange, filters, onChange }) {
             type="button"
             onClick={() => setWithinDays(days)}
             className={[
-              "h-6 flex-1 rounded-md px-1.5 text-[11px] transition-colors",
+              "h-6 flex-1 rounded-full px-1.5 text-[11px] transition-colors",
               withinDays === days ? "bg-selected text-text" : "text-muted2 hover:bg-hover hover:text-text",
             ].join(" ")}
           >
@@ -73,13 +74,14 @@ export default function DateRangePopover({ captureRange, filters, onChange }) {
         }}
       />
       {active && (
-        <button
-          type="button"
-          className="mt-2 w-full rounded-md py-1 text-[11px] text-muted2 hover:bg-hover hover:text-text"
+        <Button
+          variant="ghost"
+          size="xs"
+          className="mt-2 w-full"
           onClick={() => onChange(setOrDelete(setOrDelete(setOrDelete(filters, "date_from", undefined), "date_to", undefined), "date_within_days", undefined))}
         >
           {t("filter.reset")}
-        </button>
+        </Button>
       )}
     </Popover>
   );

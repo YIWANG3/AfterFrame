@@ -87,7 +87,7 @@ export default function StickerLibrary({ version = 0, onPick, onEscape }) {
   );
 }
 
-const SMALL_BUTTON = "flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted2 transition-colors hover:bg-hover hover:text-text";
+const SMALL_BUTTON = "flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted2 transition-colors hover:bg-hover hover:text-text";
 
 function StickerCell({ sticker, onPick, onStar, onDelete }) {
   const { t } = useTranslation("sticker");

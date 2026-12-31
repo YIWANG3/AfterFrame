@@ -7,6 +7,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Lock, Plus, RotateCcw, X } from "lucide-react";
 import api from "../../api";
+import { Button } from "../../ui";
 import { confirm } from "../confirm";
 import KeyCaps from "./KeyCaps";
 import KeyRecorder from "./KeyRecorder";
@@ -77,28 +78,26 @@ function ActionRow({ action, recording, onStartRecording, onRecorded, onCancelRe
             <span className="text-[11px] text-muted2">{t("shortcuts.none")}</span>
           ) : null}
           {keys.length < MAX_KEYS && recordingIndex !== null && (
-            <button
-              type="button"
+            <Button
               onClick={() => onStartRecording(action.id, null)}
               title={t("shortcuts.addKey")}
               data-shortcut-add={action.id}
-              className="inline-flex h-6 w-6 items-center justify-center rounded border border-dashed border-border/70 text-muted2 transition-colors hover:border-border hover:text-text"
+              variant="icon"
+              size="xs"
             >
               <Plus className="h-3 w-3" />
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
+          <Button
             onClick={() => void resetBindings(action.id)}
             title={t("shortcuts.resetOne")}
             data-shortcut-reset={action.id}
-            className={[
-              "inline-flex h-6 w-6 items-center justify-center rounded text-muted2 transition-colors hover:bg-hover hover:text-text",
-              isDefault(action.id) ? "invisible" : "",
-            ].join(" ")}
+            variant="icon"
+            size="xs"
+            className={isDefault(action.id) ? "invisible" : undefined}
           >
             <RotateCcw className="h-3 w-3" />
-          </button>
+          </Button>
         </div>
       </div>
       {notice?.id === action.id && (
@@ -113,12 +112,12 @@ function ActionRow({ action, recording, onStartRecording, onRecorded, onCancelRe
           </span>
           {notice.kind === "conflict" ? (
             <>
-              <button type="button" onClick={onResolve} data-shortcut-take-over="true" className="rounded bg-accent px-2 py-0.5 text-[11px] font-semibold text-app hover:bg-accent/90">
+              <Button onClick={onResolve} data-shortcut-take-over="true" variant="primary" size="xs">
                 {t("shortcuts.takeOver")}
-              </button>
-              <button type="button" onClick={onDismiss} className="rounded px-2 py-0.5 text-[11px] text-muted hover:bg-hover hover:text-text">
+              </Button>
+              <Button onClick={onDismiss} size="xs">
                 {t("shortcuts.keepOld")}
-              </button>
+              </Button>
             </>
           ) : (
             <button type="button" onClick={onDismiss} aria-label={t("close")} className="text-muted2 hover:text-text">

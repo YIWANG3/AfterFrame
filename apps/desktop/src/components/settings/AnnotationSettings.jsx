@@ -600,6 +600,7 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
 
       <FieldRow label={t("annotation.type")}>
         <Select
+          size="md"
           aria-label={t("annotation.type")}
           value={draft.type}
           onChange={(nextType) => {
@@ -704,6 +705,7 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
       >
         {fetchedModels.length > 0 ? (
           <Select
+            size="md"
             aria-label={t("annotation.model")}
             value={draft.model || ""}
             onChange={(v) => update({ model: v })}
@@ -720,15 +722,16 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
             placeholder={DEFAULT_MODEL[draft.type] || "model-id"}
           />
         )}
-        <button
-          type="button"
+        <Button
           onClick={handleFetchModels}
           disabled={fetchingModels || (isChatgpt && !accountReady)}
           title={fetchingModels ? t("annotation.fetching") : (fetchedModels.length > 0 ? t("annotation.refreshModelList") : t("annotation.fetchModelList"))}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-app text-muted transition-colors hover:bg-hover hover:text-text disabled:cursor-not-allowed disabled:opacity-50"
+          variant="iconFilled"
+          size="sm"
+          className="shrink-0"
         >
           <RefreshCw className={`h-3 w-3 ${fetchingModels ? "animate-spin" : ""}`} />
-        </button>
+        </Button>
       </FieldRow>
       {fetchModelsError && (
         <div className="-mt-1 pb-2 text-[11px] text-error">{fetchModelsError}</div>
@@ -751,7 +754,7 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
           </div>
         )}
         {saveError && <span role="alert" className="mr-auto text-[11px] text-error">{saveError}</span>}
-        <Button variant="primary" onClick={handleSubmit} disabled={saving || !canSave}>
+        <Button variant="primary" onClick={handleSubmit} disabled={saving || !canSave} aria-busy={saving || undefined}>
           {saving ? t("annotation.saving") : deactivate ? t("annotation.saveAndDeactivate") : t("annotation.saveAndUse")}
         </Button>
         <Button variant="secondary" onClick={onCancel} disabled={saving}>{t("annotation.cancel")}</Button>

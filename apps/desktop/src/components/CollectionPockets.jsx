@@ -11,7 +11,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Album, LayoutGrid } from "lucide-react";
 import { keyOwner } from "../ui/layers";
-import { cx } from "../ui";
+import { TextInput, cx } from "../ui";
 import useDismiss from "../ui/useDismiss";
 import { edgeScroll } from "../utils/edgeScroll";
 import { localFileUrl } from "../utils/format";
@@ -219,9 +219,9 @@ export default function CollectionPockets({ collections, activeCollectionId, pho
               <span className="ml-6 text-[12px] font-medium tabular-nums text-text">{t("sidebar.folderMeta", { count: parked.length })}</span>
             </div>
           ) : null}
-          <input ref={inputRef} value={query} onChange={(event) => { setQuery(event.target.value); setActive(0); }} onKeyDown={onKeyDown}
+          <TextInput ref={inputRef} size="lg" value={query} onChange={(next) => { setQuery(next); setActive(0); }} onKeyDown={onKeyDown}
             placeholder={t("pockets.filter")} aria-label={t("pockets.filter")} spellCheck={false} autoComplete="off"
-            className="h-8 w-[220px] rounded-[10px] border-0 bg-[var(--fill)] px-3 text-[13px] text-text outline-none placeholder:text-muted2 focus:bg-[var(--fill-2)]" />
+            className="w-[220px]" />
           <span className="ml-auto text-[12px] tabular-nums text-muted2">{t("pockets.count", { count: hits.length })}</span>
         </div>
         <div ref={listRef} className="pocket-list popover-scroll" data-testid="pocket-list">

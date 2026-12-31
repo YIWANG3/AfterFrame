@@ -43,7 +43,7 @@ export default function PresetStrip({ value = null, onPick }) {
           type="button"
           title={expanded ? t("border.collapse") : t("border.expand")}
           onClick={() => setExpanded((v) => !v)}
-          className="flex h-5 w-5 items-center justify-center rounded text-muted2 hover:bg-hover hover:text-text"
+          className="flex h-5 w-5 items-center justify-center rounded-full text-muted2 hover:bg-hover hover:text-text"
         >
           <ChevronDown className={`h-4 w-4 transition-transform ${expanded ? "rotate-180" : ""}`} />
         </button>

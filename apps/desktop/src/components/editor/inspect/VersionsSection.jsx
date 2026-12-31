@@ -7,6 +7,7 @@
 
 import { useTranslation } from "react-i18next";
 import { Columns2, FilePlus2, Loader } from "lucide-react";
+import { Button } from "../../../ui";
 import { Section } from "../text/controls";
 import { canCompare, versionNameOf } from "./versionNames";
 
@@ -25,22 +26,19 @@ export default function VersionsSection({ rows, onUse, onCompare, newVersion = n
   const { t } = useTranslation("editor");
   const cantSave = !!newVersion && (newVersion.disabled || newVersion.busy);
   const save = newVersion && (
-    <button
-      type="button"
+    <Button
       data-testid="image-new-version"
       aria-disabled={cantSave || undefined}
       title={newVersion.reason ?? undefined}
       onClick={() => {
         if (!cantSave) newVersion.onSave();
       }}
-      className={[
-        "-my-1 inline-flex h-6 items-center gap-1.5 rounded bg-[var(--fill)] px-2 text-[11px] font-medium transition-colors",
-        cantSave ? "cursor-default text-muted2/60" : "text-text hover:bg-[var(--fill-2)]",
-      ].join(" ")}
+      size="xs"
+      className="-my-1 gap-1.5"
     >
       {newVersion.busy ? <Loader className="spinner-steps h-3 w-3" /> : <FilePlus2 className="h-3 w-3" />}
       {t(newVersion.busy ? "overlay.saving" : "image.newVersion")}
-    </button>
+    </Button>
   );
   return (
     <Section label={t("image.versions.title")} action={save}>
@@ -90,7 +88,7 @@ export default function VersionsSection({ rows, onUse, onCompare, newVersion = n
                       if (!cantCompare) onCompare(sid);
                     }}
                     className={[
-                      "flex h-[22px] w-[22px] flex-none items-center justify-center rounded transition-colors",
+                      "flex h-[22px] w-[22px] flex-none items-center justify-center rounded-full transition-colors",
                       cantCompare ? "cursor-default text-muted2/50" : "text-muted2 hover:bg-hover hover:text-text",
                     ].join(" ")}
                   >

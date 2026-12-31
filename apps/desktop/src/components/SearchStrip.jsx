@@ -12,9 +12,9 @@ export function Conditions({ conditions, disabled, onDrop }) {
       {conditions.map(({ kind, label }) => (
         <button key={kind + label} type="button" data-search-condition={kind} disabled={disabled} onClick={() => onDrop({ kind, label })}
           aria-label={t("search.dropCondition", { label })} title={t("search.dropCondition", { label })}
-          className="group inline-flex items-center gap-1 rounded-md border border-accent/40 bg-accent/10 px-1.5 py-px text-[11px] text-text">
-          {label}
-          <X aria-hidden="true" className="h-3 w-3 opacity-50 group-hover:opacity-100" />
+          className="group inline-flex h-6 min-w-0 max-w-full items-center gap-1 rounded-full bg-accent/15 px-2 text-[11px] text-text">
+          <span className="min-w-0 truncate">{label}</span>
+          <X aria-hidden="true" className="h-3 w-3 shrink-0 opacity-50 group-hover:opacity-100" />
         </button>
       ))}
     </span>
@@ -43,7 +43,7 @@ export default function SearchStrip({ found, pending, prepared, onDrop, onShowWe
       <SearchTrouble found={found} pending={pending} onRetry={onRetry} />
       <Conditions conditions={found.conditions} disabled={pending} onDrop={onDrop} />
       {prepared && <span data-testid="search-prepared" className="tabular-nums text-muted2">{t("search.prepared", prepared)}</span>}
-      <span className="ml-auto flex items-center gap-1.5">
+      <span className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
         {weaker > 0 && (
           <Button size="sm" variant="ghost" data-testid="search-weaker" disabled={pending} onClick={onShowWeaker}>{t("search.showWeaker", { count: weaker })}</Button>
         )}

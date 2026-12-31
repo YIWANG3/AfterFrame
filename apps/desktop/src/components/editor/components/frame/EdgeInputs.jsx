@@ -31,7 +31,7 @@ export default function EdgeInputs({ label, values, onChange, onCommit, children
           title={linked ? t("border.linked") : t("border.unlinked")}
           aria-pressed={linked}
           onClick={() => setLinked((v) => !v)}
-          className={`flex h-5 w-5 items-center justify-center rounded transition ${linked ? "bg-[rgb(var(--accent-color)/0.16)] text-[rgb(var(--accent-color))]" : "text-muted2 hover:bg-hover hover:text-text"}`}
+          className={`flex h-5 w-5 items-center justify-center rounded-full transition ${linked ? "bg-[rgb(var(--accent-color)/0.16)] text-[rgb(var(--accent-color))]" : "text-muted2 hover:bg-hover hover:text-text"}`}
         >
           {linked ? <Link2 className="h-4 w-4" /> : <Link2Off className="h-4 w-4" />}
         </button>

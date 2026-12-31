@@ -67,7 +67,7 @@ export function ToolbarSortDropdown({ value, onChange, options, title, testId, s
           data-testid={testId}
           title={shrinks ? label : title}
           aria-label={shrinks ? label : undefined}
-          className={cx("flex h-8 cursor-pointer items-center justify-center rounded-md border px-2 text-[12px] text-text transition-colors", shrinks ? "toolbar-sort border-transparent" : "w-[120px] border-border/70 bg-app hover:border-border")}
+          className={cx("flex h-7 cursor-pointer items-center justify-center rounded-full px-2 text-[12px] text-text transition-colors hover:bg-[var(--fill-2)]", shrinks ? "toolbar-sort" : "w-[120px]")}
         >
           {shrinks && <ArrowUpDown className="hidden h-4 w-4" aria-hidden="true" />}
           <span className="flex min-w-0 items-center gap-1">

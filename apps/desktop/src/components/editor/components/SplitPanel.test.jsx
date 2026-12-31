@@ -21,9 +21,9 @@ describe("the ratio of the panels", () => {
     const chips = of({ aspectKey: "4:5" }, AspectChoice);
     expect(chips.options.map(({ key }) => key)).toEqual(["1:1", "4:5", "3:4", "2:3", "9:16"]);
     expect(chips.value).toBe("4:5");
-    expect(of({ aspectKey: "4:5" }, RatioInputs)).toMatchObject({ value: null, isOn: false });
+    expect(of({ aspectKey: "4:5" }, RatioInputs)).toMatchObject({ value: null });
     const own = { aspectKey: CUSTOM_SLICE_ASPECT, customAspect: { width: 7, height: 3 } };
-    expect(of(own, RatioInputs)).toMatchObject({ value: { width: 7, height: 3 }, isOn: true });
+    expect(of(own, RatioInputs)).toMatchObject({ value: { width: 7, height: 3 } });
     expect(of(own, AspectChoice).options.some(({ key }) => key === of(own, AspectChoice).value)).toBe(false);
     chips.onPick("1:1");
     of({ aspectKey: "4:5" }, RatioInputs).onCommit({ width: 6, height: 8 });

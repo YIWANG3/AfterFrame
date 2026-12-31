@@ -106,7 +106,7 @@ function PersonTile({
           type="button"
           onClick={(e) => onAddName(group, e.currentTarget.getBoundingClientRect())}
           title={t("people.rename")}
-          className="mt-2 max-w-[116px] truncate rounded px-1.5 py-0.5 text-[12px] font-medium text-text transition hover:bg-hover"
+          className="mt-2 max-w-[116px] truncate rounded-full px-2 py-0.5 text-[12px] font-medium text-text transition hover:bg-hover"
         >
           {group.name}
         </button>
@@ -114,7 +114,7 @@ function PersonTile({
         <button
           type="button"
           onClick={(e) => onAddName(group, e.currentTarget.getBoundingClientRect())}
-          className="mt-2 rounded px-1.5 py-0.5 text-[11px] text-muted2 transition hover:bg-hover hover:text-text"
+          className="mt-2 rounded-full px-2 py-0.5 text-[11px] text-muted2 transition hover:bg-hover hover:text-text"
         >
           {t("people.addName")}
         </button>
@@ -458,7 +458,7 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
             {/* Beside the actions, never in the title block: there it ran under
                 Scan and squeezed the title to nothing in a narrow pane. */}
             {hasPets && (
-              <div role="radiogroup" aria-label={t("people.title")} className="mr-1 flex shrink-0 items-center rounded-md border border-border/60 p-0.5">
+              <div role="radiogroup" aria-label={t("people.title")} className="toolbar-group mr-1 flex shrink-0 items-center rounded-full">
                 {["all", "people", "pets"].map((value) => (
                   <button
                     key={value}
@@ -468,7 +468,7 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
                     data-testid={`people-show-${value}`}
                     onClick={() => setShow(value)}
                     className={cx(
-                      "rounded px-2 py-0.5 text-[11px] transition",
+                      "rounded-full text-[11px] transition",
                       show === value ? "bg-[var(--fill-3)] text-text" : "text-muted hover:text-text",
                     )}
                   >
@@ -478,18 +478,19 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
               </div>
             )}
             <div className="relative shrink-0">
-              <button
-                type="button"
+              <Button
                 onClick={() => void requestScan()}
                 disabled={scanDisabled}
                 title={modelMissing ? modelMissingTitle : t("people.scanHint")}
                 aria-label={scanLabel}
                 data-testid="people-scan"
-                className="flex h-8 items-center gap-1.5 rounded-md border border-border/60 px-2.5 text-[11px] text-muted transition hover:bg-hover hover:text-text disabled:cursor-default disabled:opacity-50"
+                variant="ghost"
+                size="sm"
+                className="gap-1.5 !text-muted enabled:hover:!text-text"
               >
                 <ScanFace className="h-4 w-4 shrink-0" />
                 <span className="people-scan-label">{scanLabel}</span>
-              </button>
+              </Button>
             </div>
             <Button
               variant="icon"
@@ -526,19 +527,20 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
           <div data-testid="pets-prompt" className="mb-5 flex items-center gap-3 rounded-lg border border-border/55 bg-chrome px-3 py-2 text-[12px] text-muted">
             <PawPrint className="h-4 w-4 shrink-0 text-muted2" />
             <span className="min-w-0 flex-1 truncate">{t("people.petsPrompt")}</span>
-            <button
-              type="button"
+            <Button
               onClick={() => { dismissPetsPrompt(); void requestScan(); }}
-              className="flex h-7 shrink-0 items-center rounded-md bg-accent px-2.5 text-[11px] font-medium text-app transition hover:bg-accent/90"
+              variant="primary"
+              size="sm"
+              className="shrink-0"
             >
               {t("people.petsPromptAction")}
-            </button>
+            </Button>
             <button
               type="button"
               onClick={dismissPetsPrompt}
               title={t("people.petsPromptDismiss")}
               aria-label={t("people.petsPromptDismiss")}
-              className="shrink-0 rounded p-1 text-muted2 transition hover:bg-hover hover:text-text"
+              className="shrink-0 rounded-full p-1 text-muted2 transition hover:bg-hover hover:text-text"
             >
               <X className="h-4 w-4" />
             </button>
@@ -616,24 +618,23 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
                     : t("people.emptyHint")}
             </p>
             {!failed && (
-              <div className="mt-4 flex items-center gap-2">
-                <button
-                  type="button"
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <Button
                   onClick={() => void requestScan()}
                   disabled={scanDisabled}
-                  className="flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[12px] font-medium text-app transition hover:bg-accent/90 disabled:opacity-55"
+                  variant="primary"
+                  className="gap-1.5"
                 >
                   <ScanFace className="h-4 w-4" />
                   {scanLabel}
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
                   onClick={() => onOpenSettings?.("analysis")}
-                  className="flex h-8 items-center gap-1.5 rounded-md border border-border/65 px-3 text-[12px] text-muted transition hover:bg-hover hover:text-text"
+                  className="gap-1.5"
                 >
                   <Settings2 className="h-4 w-4" />
                   {t("people.openSettings")}
-                </button>
+                </Button>
               </div>
             )}
           </div>

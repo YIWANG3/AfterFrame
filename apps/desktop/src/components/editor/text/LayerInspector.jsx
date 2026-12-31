@@ -39,7 +39,7 @@ export function useLayerUpdate(onPatchCoalesced) {
 // Why an element can't be detached (frameCommands.detachableOf), as its button's title says.
 const CANT_DETACH = { scrim: "instance.detachScrim", "logo-on-photo": "instance.detachLogo", "not-laid-out": "instance.detachNotReady" };
 
-const ROW_BUTTON = "inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] transition-colors";
+const ROW_BUTTON = "inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px] transition-colors";
 const rowButton = (disabled) => `${ROW_BUTTON} ${disabled ? "cursor-default text-muted2/50" : "text-muted hover:bg-hover hover:text-text"}`;
 
 // What the keyboard can be on, enabled, in the inspector's order.

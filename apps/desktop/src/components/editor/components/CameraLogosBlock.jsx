@@ -104,7 +104,7 @@ export default function CameraLogosBlock({ cameraLogo, current = null, onPick, o
                   data-camera-logo-scope={scope}
                   aria-pressed={choosing === scope}
                   onClick={() => setChoosing(scope)}
-                  className={`min-w-0 flex-1 truncate rounded px-1.5 py-1 text-[10.5px] transition-colors ${choosing === scope ? "bg-[var(--fill-2)] text-text" : "text-muted hover:text-text"}`}
+                  className={`h-6 min-w-0 flex-1 truncate rounded-full px-2 text-[11px] transition-colors ${choosing === scope ? "bg-[var(--fill-2)] text-text" : "text-muted hover:text-text"}`}
                 >
                   {scope === "brand" ? brandName : modelName}
                 </button>

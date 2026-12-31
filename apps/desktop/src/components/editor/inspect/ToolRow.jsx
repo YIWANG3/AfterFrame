@@ -20,11 +20,9 @@ export default function ToolRow({ icon: Icon = null, label, value = null, testId
         if (!locked) onOpen?.(event.currentTarget);
       }}
       className={[
-        "flex h-7 w-full items-center gap-2 rounded-md border px-2 text-[11px] transition-colors",
-        // Not of bg-app where it is locked: the skin lights those and writes them in the
-        // text's colour (index.css, 11b).
-        locked ? "cursor-default border-transparent bg-[var(--fill)] font-medium text-muted2/60"
-          : "border-border/60 bg-app text-text hover:border-border hover:bg-hover",
+        "flex h-7 w-full items-center gap-2 rounded-full px-2.5 text-[11px] transition-colors",
+        locked ? "cursor-default bg-[var(--fill)] font-medium text-muted2/60"
+          : "bg-[var(--fill-2)] text-text hover:bg-[var(--fill-3)]",
       ].join(" ")}
     >
       {Icon && <Icon className="h-4 w-4 flex-none text-muted2" />}

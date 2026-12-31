@@ -8,7 +8,7 @@ export default function PhotoCompressionFields({ format, value, rule, onChange, 
   const set = (key) => (next) => onChange({ ...value, [key]: next });
   const field = (key, text, invalid) => (
     <TextInput size="md" aria-label={t(key)} value={text} onChange={set(key)} disabled={disabled}
-      aria-invalid={invalid} inputMode={key === "limit" ? "decimal" : "numeric"} className="w-[72px] tabular-nums" />
+      aria-invalid={invalid} inputMode={key === "limit" ? "decimal" : "numeric"} className="w-[76px] tabular-nums" />
   );
   const toggle = (key) => (
     <label className="flex cursor-pointer items-center gap-2">

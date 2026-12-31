@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Select, TextInput } from "../../ui";
+import { Button, Chip, Select, TextInput } from "../../ui";
 import Popover, { MatchModes } from "./Popover";
 import { fromList, setOrDelete, toList } from "./filterValues";
 import { parseBounds, parseRatio, SIZE_KEYS, sizeUnit, UNITS } from "../../utils/sizeFilters";
@@ -62,15 +62,14 @@ function SizeEditor({ id, filters, onChange, excluded, close }) {
       <MatchModes modes={["include", "exclude"]} mode={mode} onMode={setMode} />
       {ratio ? (
         <>
-          <div className="grid max-h-36 grid-cols-3 gap-1 overflow-y-auto">
+          <div className="flex max-h-36 flex-wrap gap-1 overflow-y-auto">
             {[...new Set([...ASPECTS, ...toList(filters.aspect_ratio)])].map((value) => {
               const on = ratios.includes(value);
               return (
-                <button key={value} type="button" aria-pressed={on}
-                  className={`rounded-md border py-1 tabular-nums ${on ? "border-accent/60 bg-accent/10" : "border-border/70 hover:bg-hover"}`}
+                <Chip key={value} variant="option" on={on}
                   onClick={() => setRatios(on ? ratios.filter((r) => r !== value) : [...ratios, value])}>
                   {value}
-                </button>
+                </Chip>
               );
             })}
           </div>
@@ -108,7 +107,7 @@ function SizeEditor({ id, filters, onChange, excluded, close }) {
         {invalid ? t(ratio ? "filter.size.invalidRatio" : "filter.size.invalidRange") : t(`filter.size.hint.${id}`)}
       </p>
       <div className="flex items-center justify-between border-t border-border/60 pt-2">
-        <Button size="sm" variant="ghost" onClick={() => commit({})}>{t("filter.reset")}</Button>
+        <Button size="sm" onClick={() => commit({})}>{t("filter.reset")}</Button>
         <Button size="sm" variant="primary" disabled={invalid} onClick={apply}>{t("filter.size.apply")}</Button>
       </div>
     </div>

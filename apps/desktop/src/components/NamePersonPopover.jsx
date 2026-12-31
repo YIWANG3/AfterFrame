@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { popoverOrigin } from "../ui/surfaces";
 import useDismiss from "../ui/useDismiss";
-import { Z } from "../ui";
+import { Button, TextInput, Z } from "../ui";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { GitMerge, ScanFace } from "lucide-react";
@@ -127,35 +127,37 @@ export default function NamePersonPopover({
           </div>
           <p className="px-1 pb-1.5 text-[11px] leading-4 text-muted2">{t("people.mergeHint")}</p>
           <div className="flex gap-1.5">
-            <button
-              type="button"
+            <Button
               disabled={busy}
               onClick={() => void run(() => onMerge(mergeTarget))}
-              className="flex h-7 flex-1 items-center justify-center gap-1.5 rounded-md bg-accent/90 text-[11px] font-medium text-app transition hover:bg-accent disabled:opacity-55"
+              variant="primary"
+              size="sm"
+              className="flex-1 gap-1.5"
             >
               <GitMerge className="h-3 w-3" />
               {t("people.mergeConfirm")}
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
               disabled={busy}
               onClick={() => setMergeTarget(null)}
-              className="h-7 flex-1 rounded-md border border-border/65 text-[11px] text-muted transition hover:bg-hover hover:text-text disabled:opacity-55"
+              size="sm"
+              className="flex-1"
             >
               {t("people.mergeBack")}
-            </button>
+            </Button>
           </div>
         </div>
       ) : (
         <div>
-          <input
+          <TextInput
             ref={inputRef}
+            size="md"
             value={value}
             disabled={busy}
-            onChange={(e) => setValue(e.target.value)}
+            onChange={setValue}
             onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
             placeholder={t("people.namePlaceholder")}
-            className="w-full rounded border border-border/60 bg-app px-2 py-1.5 text-[12px] text-text outline-none placeholder:text-muted2 focus:border-accent/50"
+            className="w-full"
           />
           {suggestions.length > 0 && (
             <div className="popover-scroll mt-1.5 max-h-[180px] overflow-y-auto">
@@ -182,14 +184,16 @@ export default function NamePersonPopover({
               ))}
             </div>
           )}
-          <button
-            type="button"
+          <Button
             disabled={!cleaned || busy}
             onClick={submit}
-            className="mt-1.5 h-7 w-full rounded-md bg-accent/90 text-[11px] font-medium text-app transition hover:bg-accent disabled:cursor-default disabled:opacity-40"
+            variant="primary"
+            size="sm"
+            className="mt-1.5 w-full"
+            title={exactMatch ? t("people.mergeAction", { name: exactMatch.name }) : undefined}
           >
-            {exactMatch ? t("people.mergeAction", { name: exactMatch.name }) : t("people.nameAction")}
-          </button>
+            <span className="min-w-0 truncate">{exactMatch ? t("people.mergeAction", { name: exactMatch.name }) : t("people.nameAction")}</span>
+          </Button>
         </div>
       )}
     </div>,

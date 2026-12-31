@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Sparkles, Loader2, RotateCcw } from "lucide-react";
 
-import { SliderRow, TextInput } from "../../../src/ui";
+import { Button, SliderRow, TextInput } from "../../../src/ui";
 import { localFileUrl, fileName } from "../../../src/utils/format";
 import { loadImage } from "../../../src/utils/loadImage";
 import ColorPickerPopover from "../../../src/components/collage/ColorPickerPopover";
@@ -254,17 +254,16 @@ function CreateNew({
       <div className="px-4 pb-3">
         <div className="mb-3">
           {phase === "idle" && (
-            <button
-              type="button"
+            <Button
               onClick={handleDetect}
               disabled={!ready}
-              className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-border/60 bg-app text-[11px] text-text transition-colors hover:border-[rgb(var(--accent-color))] hover:bg-hover disabled:opacity-50"
+              className="w-full gap-1.5"
             >
               <Sparkles className="h-4 w-4" /> {t("detectSubjects")}
-            </button>
+            </Button>
           )}
           {phase === "detecting" && (
-            <div className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-border/60 bg-app text-[11px] text-muted">
+            <div className="flex h-8 w-full items-center justify-center gap-1.5 rounded-full bg-[var(--fill-2)] text-[12px] text-muted">
               <Loader2 className="h-4 w-4 animate-spin" /> {t("detecting")}
             </div>
           )}
@@ -295,7 +294,7 @@ function CreateNew({
                   type="button"
                   onClick={handleReset}
                   disabled={busy}
-                  className="-my-1 -mr-1 flex h-5 w-5 items-center justify-center rounded text-muted2 hover:bg-hover hover:text-text disabled:opacity-60"
+                  className="-my-1 -mr-1 flex h-5 w-5 items-center justify-center rounded-full text-muted2 hover:bg-hover hover:text-text disabled:opacity-60"
                   aria-label={t("startOver")}
                   title={t("startOver")}
                 >
@@ -325,16 +324,16 @@ function CreateNew({
             </Section>
 
             {/* Not `disabled`: from the keys, the focus stays on it until it is handed on. */}
-            <button
-              type="button"
+            <Button
               data-testid="place-cutout"
               onClick={handlePlace}
               aria-disabled={busy || undefined}
-              className="mb-4 flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-border/60 bg-app text-[11px] text-text transition-colors hover:border-[rgb(var(--accent-color))] hover:bg-hover aria-disabled:cursor-default aria-disabled:opacity-60"
+              aria-busy={phase === "placing" || undefined}
+              className="mb-4 w-full gap-1.5"
             >
               {phase === "placing" ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               {phase === "placing" ? t("placing") : t("placeOnPhoto")}
-            </button>
+            </Button>
 
             {/* The library's sticker alone has the outline and the name. */}
             <Section label={t("saveAsSticker")}>
@@ -368,15 +367,17 @@ function CreateNew({
                   placeholder={t("stickerName")}
                   className="min-w-0 flex-1"
                 />
-                <button
-                  type="button"
+                <Button
                   onClick={handleSave}
                   disabled={busy}
-                  className="flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-[rgb(var(--accent-color))] px-3 text-[11px] font-medium text-accentInk transition-all hover:brightness-110 disabled:opacity-60"
+                  aria-busy={phase === "saving" || undefined}
+                  variant="primary"
+                  size="sm"
+                  className="shrink-0 gap-1.5"
                 >
                   {phase === "saving" ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                   {phase === "saving" ? t("saving") : t("saveSticker")}
-                </button>
+                </Button>
               </div>
               {error?.of === "save" && <Failure>{error.text}</Failure>}
             </Section>

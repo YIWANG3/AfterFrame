@@ -98,7 +98,7 @@ export default function CatalogSources({ target, onApplied, onShow }) {
         <p className="leading-5">{t("direction")} {t("hint")}</p>
         <div className="flex gap-3">
           {offered.map(([kind, name]) => (
-            <Button key={kind} variant="tint" className="min-h-12 flex-1" disabled={!!busy} onClick={() => request("preview", { kind })}>
+            <Button key={kind} className="flex-1 gap-1.5" disabled={!!busy} onClick={() => request("preview", { kind })}>
               <ArrowDownToLine size={16} /> {name}
             </Button>
           ))}
@@ -115,7 +115,7 @@ export default function CatalogSources({ target, onApplied, onShow }) {
                   <div className="mt-1 text-[11px]">{t("last", { date: parseStamp(source.updated, { zoneless: "utc" })?.toLocaleString() })}</div>
                 </div>
                 {unlink !== source.id && <>
-                  <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => setUnlink(source.id)}>{t("unlink")}</Button>
+                  <Button size="sm" disabled={!!busy} onClick={() => setUnlink(source.id)}>{t("unlink")}</Button>
                   <Button size="sm" disabled={!!busy} onClick={() => request("preview", { id: source.id })}>{t("check")}</Button>
                 </>}
               </div>

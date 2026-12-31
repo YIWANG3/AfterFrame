@@ -230,9 +230,8 @@ export default function LayersPanel({
         data-testid="layers-panel-open"
         title={t("layers.expand")}
         aria-label={t("layers.expand")}
-        // A button's corners (tailwind.config.js), not the card's: rounded-xl stays for the
-        // skin's material (index.css).
-        className={`${CARD} !rounded-md absolute z-20 flex h-8 w-8 items-center justify-center text-muted hover:text-text`}
+        // A button's corners, not the card's: rounded-xl stays for the skin's material (index.css).
+        className={`${CARD} !rounded-full absolute z-20 flex h-8 w-8 items-center justify-center text-muted hover:text-text`}
         style={{ left: LAYERS_PANEL_EDGE, top: LAYERS_PANEL_EDGE }}
         onClick={pressButton(onOpen)}
       >
@@ -371,7 +370,7 @@ export default function LayersPanel({
           data-testid="layers-panel-collapse"
           title={t("layers.collapse")}
           aria-label={t("layers.collapse")}
-          className="flex h-6 w-6 items-center justify-center rounded-md text-muted2 transition-colors hover:bg-hover hover:text-text"
+          className="flex h-6 w-6 items-center justify-center rounded-full text-muted2 transition-colors hover:bg-hover hover:text-text"
           onClick={pressButton(onCollapse)}
         >
           <PanelLeftClose className="h-4 w-4" />

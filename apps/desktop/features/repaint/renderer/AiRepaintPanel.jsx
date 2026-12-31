@@ -135,7 +135,7 @@ function StyleCard({ style, active, onSelect, onEdit, onDelete }) {
         <div className="ml-2 flex shrink-0 items-start gap-1">
           <button
             type="button"
-            className="rounded p-1 text-muted2 transition-colors hover:bg-white/6 hover:text-text"
+            className="rounded-full p-1 text-muted2 transition-colors hover:bg-white/6 hover:text-text"
             onClick={(event) => {
               event.stopPropagation();
               onEdit();
@@ -146,7 +146,7 @@ function StyleCard({ style, active, onSelect, onEdit, onDelete }) {
           </button>
           <button
             type="button"
-            className="rounded p-1 text-muted2 transition-colors hover:bg-white/6 hover:text-text"
+            className="rounded-full p-1 text-muted2 transition-colors hover:bg-white/6 hover:text-text"
             onClick={(event) => {
               event.stopPropagation();
               onDelete();
@@ -185,7 +185,7 @@ function StyleRow({ style, active, onSelect, onEdit, onDelete }) {
       <span className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100">
         <button
           type="button"
-          className="rounded p-0.5 text-muted2 transition-colors hover:text-text"
+          className="rounded-full p-0.5 text-muted2 transition-colors hover:text-text"
           onClick={(event) => { event.stopPropagation(); onEdit(); }}
           title={t("editStyle")}
         >
@@ -193,7 +193,7 @@ function StyleRow({ style, active, onSelect, onEdit, onDelete }) {
         </button>
         <button
           type="button"
-          className="rounded p-0.5 text-muted2 transition-colors hover:text-text"
+          className="rounded-full p-0.5 text-muted2 transition-colors hover:text-text"
           onClick={(event) => { event.stopPropagation(); onDelete(); }}
           title={t("deleteStyle")}
         >
@@ -483,23 +483,23 @@ export default function AiRepaintPanel({
                 </option>
               ))}
             </Select>
-            <button
-              type="button"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border/70 bg-app text-text transition-colors hover:border-border hover:bg-hover"
+            <Button
+              variant="iconFilled"
+              className="shrink-0"
               onClick={() => setProviderModalState({ mode: "new" })}
               title={t("addProvider")}
             >
               <Plus className="h-4 w-4" />
-            </button>
+            </Button>
             {activeProviderId && (
-              <button
-                type="button"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border/70 bg-app text-text transition-colors hover:border-border hover:bg-hover"
+              <Button
+                variant="iconFilled"
+                className="shrink-0"
                 onClick={() => setProviderModalState({ mode: "edit", instanceId: activeProviderId })}
                 title={t("editProvider")}
               >
                 <KeyRound className="h-4 w-4" />
-              </button>
+              </Button>
             )}
           </div>
           {activeInstance && (
@@ -584,7 +584,7 @@ export default function AiRepaintPanel({
                   <button
                     type="button"
                     onClick={() => removeReference(refPath)}
-                    className="absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded bg-app/80 text-muted opacity-0 transition-opacity hover:text-text group-hover:opacity-100"
+                    className="absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-app/80 text-muted opacity-0 transition-opacity hover:text-text group-hover:opacity-100"
                     title={t("referenceRemove")}
                     data-testid="repaint-ref-remove"
                   >
@@ -595,15 +595,14 @@ export default function AiRepaintPanel({
             </div>
           ) : null}
           {canPickReferences && refPaths.length < MAX_REFERENCES ? (
-            <button
-              type="button"
+            <Button
               onClick={pickReferences}
-              className="mt-2 flex h-8 items-center gap-1.5 rounded-md border border-dashed border-border/70 bg-app px-2.5 text-[11px] text-muted transition-colors hover:border-border hover:bg-hover hover:text-text"
+              className="mt-2 gap-1.5"
               data-testid="repaint-pick-ref"
             >
               <ImagePlus className="h-4 w-4" />
               {hasReferences ? t("referenceAddMore") : t("referencePick")}
-            </button>
+            </Button>
           ) : null}
           {hasReferences ? (
             <div className="mt-2 text-[11px] leading-4 text-muted">{t("referenceActive")}</div>
@@ -617,36 +616,32 @@ export default function AiRepaintPanel({
           className={isUpscaleModel ? "opacity-40 pointer-events-none" : undefined}
           trailing={
             <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-              <button
-                type="button"
-                className={cx(
-                  "flex h-6 w-6 items-center justify-center rounded transition-colors",
-                  compactStyles ? "text-muted2 hover:bg-hover hover:text-text" : "bg-hover text-text",
-                )}
+              <Button
+                variant="icon"
+                size="xs"
+                on={!compactStyles}
                 onClick={() => setCompactStyles(false)}
                 title={t("expandedView")}
               >
                 <StretchHorizontal className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                className={cx(
-                  "flex h-6 w-6 items-center justify-center rounded transition-colors",
-                  compactStyles ? "bg-hover text-text" : "text-muted2 hover:bg-hover hover:text-text",
-                )}
+              </Button>
+              <Button
+                variant="icon"
+                size="xs"
+                on={compactStyles}
                 onClick={() => setCompactStyles(true)}
                 title={t("compactView")}
               >
                 <AlignJustify className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                className="flex h-6 w-6 items-center justify-center rounded border border-border/70 bg-app text-text transition-colors hover:border-border hover:bg-hover"
+              </Button>
+              <Button
+                variant="icon"
+                size="xs"
                 onClick={openCreateStyle}
                 title={t("newStyle")}
               >
                 <Plus className="h-3 w-3" />
-              </button>
+              </Button>
             </div>
           }
         >
@@ -657,12 +652,12 @@ export default function AiRepaintPanel({
                 onChange={setCustomPrompt}
                 placeholder={t("onetimePrompt")}
                 rows={2}
-                className="resize-none"
               />
               {customPrompt.trim() && (
-                <button
-                  type="button"
-                  className="mt-1.5 inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text"
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="mt-1.5 gap-1"
                   onClick={() => {
                     setEditingStyleId("new");
                     setStyleDraft({ name: "", prompt: customPrompt.trim() });
@@ -671,7 +666,7 @@ export default function AiRepaintPanel({
                 >
                   <Plus className="h-3 w-3" />
                   {t("saveAsStyle")}
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -717,27 +712,18 @@ export default function AiRepaintPanel({
               testId="repaint-add-to-folder"
             />
           ) : <div className="flex-1" />}
-          <button
-            type="button"
-            className={cx(
-              "inline-flex h-8 items-center justify-center rounded-md px-3 py-0 text-[12px] font-medium transition-colors",
-              generating
-                ? "ai-generating-btn text-accentInk"
-                : providerConfigured && (isUpscaleModel || selectedStyle || customPrompt.trim() || hasReferences)
-                  ? "bg-[rgb(var(--accent-color))] text-accentInk hover:brightness-110"
-                  : "bg-[rgb(var(--accent-color)/0.18)] text-[rgb(var(--accent-color))]",
-            )}
+          <Button
+            variant={generating || (providerConfigured && (isUpscaleModel || selectedStyle || customPrompt.trim() || hasReferences)) ? "primary" : "secondary"}
+            className={cx("gap-1.5", generating && "ai-generating-btn")}
             // Not disabled: the keys' focus stays on it while the repaint runs.
             aria-disabled={cantGenerate || undefined}
             onClick={() => {
               if (!cantGenerate) queueApply();
             }}
           >
-            <span className="inline-flex items-center gap-1.5">
-              {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              {generating ? t("generating") : t("generate")}
-            </span>
-          </button>
+            {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+            {generating ? t("generating") : t("generate")}
+          </Button>
         </div>
         {job.error != null ? (
           <div
