@@ -134,6 +134,12 @@ export const scopeKeyOf = (scope) => browseScopeKey({
   similarTo: scope.similarTo,
 });
 
+// Whether two scopes are one choice of the user's: they may differ in the answer
+// to the text, which comes by itself. Two may be browsed alike (scopeKeyOf) and
+// be two choices: smart collections with the same rules, or a text called a list.
+export const isSameChoice = (one, other) => Object.keys({ ...one, ...other }).every((key) => key === "found"
+  || one[key] === other[key] || JSON.stringify(one[key]) === JSON.stringify(other[key]));
+
 // The sorts that mean something anywhere. "Most recently added" only means
 // something inside a folder.
 export const LIBRARY_SORTS = ["imported-desc", "imported-asc", "captured-desc", "captured-asc", "rating-desc", "name-asc", "name-desc"];

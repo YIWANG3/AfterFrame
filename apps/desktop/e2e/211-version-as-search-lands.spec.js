@@ -134,6 +134,7 @@ function launchHolding(testName) {
         for (const send of kept.splice(0)) send();
         return count;
       };
+      window.__heldReactRenders = () => kept.length;
     });
   }
 
@@ -164,7 +165,7 @@ function launchHolding(testName) {
     await expectRevealed("navigation-0399", "nav-0399.jpg");
   }
 
-  return { ctx, hold, held, heldIds, link, expectRevealed, loadEveryPhoto, clickVersionAsItLands, clickFarVersionAsItLands };
+  return { ctx, hold, held, heldIds, link, expectRevealed, loadEveryPhoto, holdReactRenders, clickVersionAsItLands, clickFarVersionAsItLands };
 }
 
 test.describe("A version clicked as a search lands", () => {
@@ -182,6 +183,50 @@ test.describe("A version clicked as a search lands", () => {
     // The search matches 400 of the 414 photos. The rows read past its first
     // page join that page, not the whole library drawn before it.
     await expect(ctx.window.getByTestId("gallery-scroll")).toHaveAttribute("data-count", "400");
+  });
+});
+
+// The step before: the search is answered, and the answer is in the scope but
+// not drawn. The click went by the scope on screen and asked again; drawn, the
+// answer passed for a search the user had gone to since, and the click came to
+// nothing (06-save on GitHub's macOS runner). Held as above, with the answer
+// to the question in place of the browse's.
+test.describe("A version clicked as a search is answered", () => {
+  const { ctx, loadEveryPhoto, link, expectRevealed, holdReactRenders } = launchHolding("version-as-search-is-answered");
+
+  test("the grid leaves the search for a version outside it, clicked before the answer was drawn", async () => {
+    await loadEveryPhoto();
+    await ctx.app.evaluate(({ ipcMain }) => {
+      const race = globalThis.answerRace = { asked: 0, held: 0, release: null };
+      const answered = new Promise((resolve) => { race.release = resolve; });
+      const find = ipcMain._invokeHandlers.get("workspace:find");
+      ipcMain.removeHandler("workspace:find");
+      ipcMain.handle("workspace:find", async (event, ...args) => {
+        race.asked += 1;
+        const answer = await find(event, ...args);
+        race.held += 1;
+        await answered;
+        return answer;
+      });
+    });
+    const asked = () => ctx.app.evaluate(() => globalThis.answerRace.asked);
+    const search = ctx.window.getByPlaceholder("Search", { exact: true });
+    await search.fill("nav-00"); // nav-0000 to nav-0099, not nav-0399
+    await expect.poll(() => ctx.app.evaluate(() => globalThis.answerRace.held)).toBe(1);
+    // Pressed now, released after the answer, as clickVersionAsItLands does.
+    await link("navigation-0399").hover();
+    await ctx.window.mouse.down();
+    await ctx.window.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)));
+    await holdReactRenders();
+    await ctx.app.evaluate(() => globalThis.answerRace.release());
+    // Answers come in the order they are sent: with this one, the search's is in.
+    await ctx.window.evaluate(async () => { await window.mediaWorkspace.getInfo(); });
+    expect(await ctx.window.evaluate(() => window.__heldReactRenders())).toBeGreaterThan(0);
+    await ctx.window.mouse.up();
+    expect(await ctx.window.evaluate(() => window.__releaseReactRenders())).toBeGreaterThan(0);
+    await expectRevealed("navigation-0399", "nav-0399.jpg");
+    await expect(search).toHaveValue("");
+    expect(await asked()).toBe(1); // the click had the answer
   });
 });
 
