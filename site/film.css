@@ -22,7 +22,7 @@ html:not(.film-on) .film-caps p { position: static; opacity: 1; padding: 10px 0;
 html:not(.film-on) .film-end__links { display: flex; flex-wrap: wrap; }
 html:not(.film-on) body { padding-bottom: 72px; }
 /* Nothing of the stage before the script has put it in its place. */
-.film-on .film-pin:not(.is-set) > :not(.film-head, .film-glow, .film-cover, .film-shade) { visibility: hidden; }
+.film-on .film-pin:not(.is-set) > :not(.film-head, .film-cover, .film-shade) { visibility: hidden; }
 /* The scrim under the line fades the page under the bar too. */
 .film-on .site-bar::before { content: none; }
 .film-world, .film-hero, .film-ph, .film-shot, .film-piece, .film-por, .film-face, .film-person, .film-pop, .film-group, .film-chip { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
@@ -69,7 +69,7 @@ html:not(.film-on) body { padding-bottom: 72px; }
 .film-ph .film-soft { position: absolute; max-width: none; opacity: 0; object-fit: fill; }
 .film-ph .film-soft--a { left: -40px; top: -40px; width: 560px; height: 440px; }
 .film-ph .film-soft--b { left: -80px; top: -80px; width: 640px; height: 520px; }
-.film-ph span { position: absolute; left: 18px; bottom: 16px; padding: 6px 16px; border-radius: 99px; font: 500 34px/1.3 var(--sans); font-variant-numeric: tabular-nums; color: #fff; background: rgb(0 0 0 / 55%); opacity: var(--num, 0); }
+.film-ph span { position: absolute; left: 18px; bottom: 16px; padding: 6px 16px; border-radius: 99px; font: 500 34px/1.3 var(--serif); font-variant-numeric: tabular-nums; color: #fff; background: rgb(0 0 0 / 55%); opacity: var(--num, 0); }
 .film-ph img, .film-layer { display: block; width: 100%; height: 100%; object-fit: cover; }
 .film-hero { width: 1320px; height: 866.58px; transform-origin: 0 0; }
 .film-layer { position: absolute; inset: 0; }
@@ -117,28 +117,7 @@ html:not(.film-on) body { padding-bottom: 72px; }
 .film-cursor { position: absolute; left: -3px; top: -2px; opacity: 0; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 40%)); pointer-events: none; }
 .film-cursor path { transition: scale .12s; transform-origin: 4px 3px; }
 .film-cursor.is-down path { scale: .84; }
-/* The home page's colours, each where it is there. They stay put; the scroll
-   only makes them float a little (film.js). Moved and faded, never repainted. */
-.film-glow { position: absolute; inset: 0 0 auto; height: 100lvh; overflow: hidden; pointer-events: none; }
-.film-glow b, .film-glow i { position: absolute; width: 0; height: 0; }
-/* Only while it moves: Safari would draw everything over it at half sharpness. */
-.film-pin.is-moving .film-glow b { will-change: transform, opacity; }
-.film-glow i { width: var(--w); height: var(--h); left: calc(var(--w) / -2); top: calc(var(--h) / -2); background: radial-gradient(closest-side, rgb(var(--c) / var(--a)), rgb(var(--c) / calc(var(--a) * .52)) 36%, rgb(var(--c) / calc(var(--a) * .14)) 70%, transparent); }
-.film-glow b:nth-child(1) { left: 94%; top: 3%; --w: 88vw; --h: 100lvh; --c: 255 58 30; --a: .42; }
-.film-glow b:nth-child(2) { left: 104%; top: 48%; --w: 78vw; --h: 90lvh; --c: 255 150 44; --a: .36; }
-.film-glow b:nth-child(3) { left: 84%; top: 102%; --w: 82vw; --h: 88lvh; --c: 120 220 70; --a: .3; }
-.film-glow b:nth-child(4) { left: 44%; top: 108%; --w: 84vw; --h: 88lvh; --c: 22 190 207; --a: .36; }
-.film-glow b:nth-child(5) { left: -1%; top: 74%; --w: 86vw; --h: 108lvh; --c: 98 61 226; --a: .42; }
-/* A little grain, or the dark ends of the light show their steps. */
-.film-glow::after { content: ""; position: absolute; inset: 0; opacity: .05; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.2 -.1'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E"); }
-[data-theme="light"] .film-glow::after { opacity: .035; }
-/* The film's own words are set in 思源宋体, and Newsreader for Latin, as the logo
-   is a serif; everything small stays sans. Only the characters these pages say:
-   scripts/film/fonts.py makes the files and the ranges. */
-@font-face { font-family: "AfterFrame Title"; src: url("assets/film/title-latin.woff") format("woff"); font-weight: 300 400; font-display: swap; unicode-range: U+20-7E, U+2013, U+2018-2019, U+201C-201D, U+2026; }
-@font-face { font-family: "AfterFrame Title"; src: url("assets/film/title-zh.woff") format("woff"); font-weight: 300 400; font-display: swap; unicode-range: U+3001-3002, U+300C-300D, U+4E00, U+4E0A-4E0B, U+4E0D, U+4E2A, U+4E3B, U+4E86, U+4EBA, U+4EE5, U+4F53, U+4F60, U+4FDD, U+4FE1, U+513F, U+518C-518D, U+5199, U+51FA, U+5207, U+5230, U+524D, U+52A0, U+539F, U+53D1, U+53E6, U+53EF, U+53F7, U+5408, U+540C, U+540E, U+548C, U+54EA, U+56FE, U+5728, U+5730, U+578B, U+5904, U+5934, U+59CB, U+5B57, U+5B83, U+5C0F, U+5C1D, U+5C31, U+5DF1, U+5E74, U+5E93, U+5F00, U+5F20, U+5F97, U+601D, U+606F, U+60F3, U+610F, U+6210, U+6240, U+627E, U+628A, U+62CD, U+6309, U+6311, U+6362, U+6392, U+63A5, U+653E, U+6574, U+6587, U+65C1, U+661F, U+662F, U+6709, U+673A, U+6765, U+6807, U+6846, U+6A2A, U+6B21, U+70B9, U+7167, U+7247, U+7406, U+753B, U+7559, U+7684, U+76D8, U+76F4, U+76F8, U+770B, U+773C, U+7740, U+786C, U+79CD, U+7B7E, U+7EA7, U+7EC4, U+7ED9, U+7F16, U+7F29, U+81EA, U+8272, U+8981, U+8BA9, U+8BD5, U+8BF4, U+8D34, U+8D70, U+8DDF, U+8FB9, U+8FDB, U+8FDE, U+90FD, U+914D, U+91CC, U+955C, U+95EE, U+96C6, U+9762, U+9F50, U+FF01, U+FF0C, U+FF1A-FF1B, U+FF1F; }
-.film-head h1, .film-end h2, .film-caps p { font-family: "AfterFrame Title", var(--sans); font-weight: 300; }
-/* Smaller, and half of it grey: a light one is too thin. */
+/* Smaller than the titles, and half of it grey: as light as they are it is too thin. */
 .film-caps p { font-weight: 400; }
 .film-head { position: absolute; left: 50%; top: 45svh; width: min(680px, 100% - 48px); translate: -50% -50%; text-align: center; }
 .film-logo { gap: 13px; margin: 0 0 22px; font-size: 31px; line-height: 44px; vertical-align: top; }
@@ -172,7 +151,7 @@ html[lang="zh-CN"] .film-caps p { letter-spacing: .03em; word-break: keep-all; }
 .film-far { position: absolute; inset: 0; overflow: hidden; pointer-events: none; -webkit-mask: linear-gradient(#000 var(--cut), transparent calc(var(--cut) + 14px)); mask: linear-gradient(#000 var(--cut), transparent calc(var(--cut) + 14px)); }
 .film-map { -webkit-mask: linear-gradient(#000 78%, transparent 97%); mask: linear-gradient(#000 78%, transparent 97%); }
 .film-towns { position: absolute; inset: 0; pointer-events: none; }
-.film-town { position: absolute; left: 0; top: 0; visibility: hidden; font: 400 13px/20px var(--sans); white-space: nowrap; color: var(--muted); }
+.film-town { position: absolute; left: 0; top: 0; visibility: hidden; font: 400 13px/20px var(--serif); white-space: nowrap; color: var(--muted); }
 .film-town:is([data-id="ca"], [data-id="ny"], [data-id="ch"], [data-id="hk"], [data-id="jp"]) { translate: -50% 0; }
 .film-town.film-count { translate: -62% -42%; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 12px; font-size: 13px; font-weight: 600; line-height: 24px; text-align: center; color: #141414; background: #f5f5f5; box-shadow: 0 1px 4px rgb(0 0 0 / 40%); }
 [data-theme="light"] .film-town.film-count { color: #fff; background: #1d1d1f; }
@@ -180,7 +159,7 @@ html[lang="zh-CN"] .film-caps p { letter-spacing: .03em; word-break: keep-all; }
 .film .film-p-zoom .film-range { --v: 1; position: relative; flex: 1; height: 4px; border-radius: 2px; background: linear-gradient(var(--text), var(--text)) 0 0 / calc(9px + (100% - 18px) * var(--v)) 100% no-repeat color-mix(in srgb, var(--text) 18%, transparent); }
 .film-p-zoom svg { width: 16px; height: 16px; fill: var(--muted); }
 .film-p-say { width: 380px; height: 44px; }
-.film-say { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px; border-radius: 22px; font: 400 15px/44px var(--sans); color: var(--text); background: color-mix(in srgb, var(--text) 10%, var(--bg)); }
+.film-say { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px; border-radius: 22px; font: 400 15px/44px var(--serif); color: var(--text); background: color-mix(in srgb, var(--text) 10%, var(--bg)); }
 .film-say svg { flex: none; width: 17px; height: 17px; fill: none; stroke: var(--muted); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .film-say span { flex: 1; display: flex; align-items: center; min-width: 0; white-space: pre; }
 .film-say b { font-weight: 400; } .film-say em { font-style: normal; color: var(--muted); }
@@ -197,7 +176,7 @@ html[lang="zh-CN"] .film-caps p { letter-spacing: .03em; word-break: keep-all; }
 .film-cut { position: absolute; left: 0; top: 0; overflow: hidden; visibility: hidden; }
 .film-cut > div { position: absolute; inset: 0; border: 1.5px solid rgb(255 255 255 / 90%); box-shadow: 0 0 0 1px rgb(0 0 0 / 30%), 0 0 0 2000px rgb(0 0 0 / 55%); }
 .film-cut i { position: absolute; top: 0; bottom: 0; border-left: 1px dashed rgb(255 255 255 / 85%); }
-.film-cut b { position: absolute; top: 8px; padding: 0 6px; border-radius: 99px; background: rgb(0 0 0 / 65%); color: #fff; font: 600 10px/16px var(--sans); }
+.film-cut b { position: absolute; top: 8px; padding: 0 6px; border-radius: 99px; background: rgb(0 0 0 / 65%); color: #fff; font: 600 10px/16px var(--serif); }
 .film-shot > img, .film-rep__after, .film-rep__after img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .film-shot canvas { position: absolute; left: 6%; top: 14%; width: 56%; }
 .film-rep > i { position: absolute; left: 0; top: 0; bottom: 0; width: 4px; margin-left: -2px; background: #fff; }
@@ -215,15 +194,17 @@ html[lang="zh-CN"] .film-caps p { letter-spacing: .03em; word-break: keep-all; }
 .film-por img, .film-face img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .film-face { width: 200px; height: 200px; border-radius: 50%; overflow: hidden; visibility: hidden; box-shadow: 0 0 0 var(--ring, 0px) #fff; }
 .film-person, .film-pop { visibility: hidden; transition: none; }
-.film-badge { position: absolute; left: 0; top: 0; min-width: 30px; height: 30px; padding: 0 9px; border-radius: 15px; font: 500 15px/30px var(--sans); text-align: center; color: #fff; background: #ff3b30; visibility: hidden; }
+.film-badge { position: absolute; left: 0; top: 0; min-width: 30px; height: 30px; padding: 0 9px; border-radius: 15px; font: 500 15px/30px var(--serif); text-align: center; color: #fff; background: #ff3b30; visibility: hidden; }
 .film-note { position: absolute; left: 0; right: 0; bottom: 5px; margin: 0; text-align: center; font-size: 11px; line-height: 14px; color: var(--muted); opacity: 0; }
 .film-end { position: absolute; left: 50%; top: 47.6%; width: min(620px, 100% - 48px); translate: -50% -50%; text-align: center; opacity: 0; }
 html:not(.film-on) .film-end { opacity: 1; }
 .film-end h2 span { display: inline-block; }
 .film-end__links { display: none; margin: 22px 0 0; gap: 18px; justify-content: center; font-size: 13px; color: var(--muted); }
 .film-end__links a { padding: 8px 0; white-space: nowrap; }
-.film-end h2 { margin: 0 0 36px; font-size: var(--t-display); }
+.film-end h2 { margin: 0 0 6px; font-size: var(--t-display); }
+.film-end .art { width: min(330px, 84%); aspect-ratio: 1085 / 183; margin: 0 auto 22px; }
 .film .org-side--covers .org-row { transition: background .12s, box-shadow .12s; }
+@media (min-width: 721px) { .film-end { top: calc(47.6% - 14px); } }
 @media (max-width: 1100px) and (min-width: 721px) { .film-head { width: min(440px, 100% - 48px); } }
 @media (max-width: 1240px), (max-aspect-ratio: 1) {
   .film-scrim { height: calc(170px + 100lvh - 100svh); }
@@ -235,7 +216,8 @@ html:not(.film-on) .film-end { opacity: 1; }
   .film-logo img { width: 38px; height: 38px; }
   .film-head .actions { margin-top: 24px; }
   .film-head > p { font-size: var(--t-body); margin-top: 14px; }
-  .film-end h2 { margin-bottom: 28px; }
+  .film-end h2 { margin-bottom: 2px; }
+  .film-end .art { width: 214px; margin-bottom: 12px; }
 }
 @media (max-height: 560px) and (min-aspect-ratio: 1) {
   .film-caps p { bottom: 10px; font-size: 21px; }
@@ -244,7 +226,8 @@ html:not(.film-on) .film-end { opacity: 1; }
   .site-bar .brand { margin-right: auto; }
   .film-logo { display: none; }
   .film-head h1 { font-size: 32px; } .film-head h1 br { display: none; } .film-head > p { margin-top: 8px; font-size: 14px; line-height: 1.5; } .film-head .actions { margin-top: 12px; }
-  .film-end h2 { font-size: 30px; margin-bottom: 18px; }
+  .film-end h2 { font-size: 30px; }
+  .film-end .art { width: 180px; margin-bottom: 4px; }
 }
 @media (prefers-reduced-motion: reduce) { .film-pin * { transition: none !important; animation: none !important; } }
 
@@ -913,7 +896,7 @@ html:not(.film-on) .film-end { opacity: 1; }
 /* ── the controls by themselves, under the picture they change ── */
 .film-pin .film-strip { display: flex; align-items: center; background: none !important; box-shadow: none !important; border-radius: 0 !important; color: var(--text); }
 .film .film-strip > * { position: static; flex: none; }
-.film-card.film-strip { width: 380px; height: 28px; gap: 18px; font: 400 15px/28px var(--sans); }
+.film-card.film-strip { width: 380px; height: 28px; gap: 18px; font: 400 15px/28px var(--serif); }
 .film-card label { color: var(--muted); }
 .film .film-card .film-range { --v: 1; position: relative; flex: 1; height: 4px; border-radius: 2px; background: linear-gradient(var(--text), var(--text)) 0 0 / calc(9px + (100% - 18px) * var(--v)) 100% no-repeat color-mix(in srgb, var(--text) 18%, transparent); }
 .film-range i { position: absolute; top: -7px; left: calc((100% - 18px) * var(--v)); width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 40%), 0 0 0 .5px rgb(0 0 0 / 12%); }
@@ -938,15 +921,15 @@ html:not(.film-on) .film-end { opacity: 1; }
 .film .mk-lut.film-strip { width: 580px; height: 92px; gap: 10px; justify-content: space-between; }
 .mk-lut span { width: 108px; }
 .mk-lut img { display: block; width: 108px; height: 72px; border-radius: 8px; box-shadow: 0 0 0 1px rgb(255 255 255 / 8%); }
-.mk-lut em { display: block; margin-top: 6px; font: 400 11px/14px var(--sans); color: var(--muted); }
+.mk-lut em { display: block; margin-top: 6px; font: 400 11px/14px var(--serif); color: var(--muted); }
 .mk-lut .is-on img { box-shadow: 0 0 0 2px var(--bg, #000), 0 0 0 3.5px var(--text); }
 .mk-lut .is-on em { color: var(--text); }
 .film .mk-cut.film-strip { width: 300px; height: 36px; gap: 12px; justify-content: center; }
-.mk-cut label { font: 400 13px/36px var(--sans); color: var(--muted); }
+.mk-cut label { font: 400 13px/36px var(--serif); color: var(--muted); }
 .mk-step { display: flex; align-items: center; height: 36px; border-radius: 10px; background: var(--mk-fill-1); }
 .mk-step svg { width: 34px; padding: 0 10px; box-sizing: border-box; color: var(--muted); }
 .mk-step svg:first-child { opacity: .4; }
-.film .mk-cut b { min-width: 22px; font: 600 14px/36px var(--sans); text-align: center; letter-spacing: 0; color: var(--text); font-variant-numeric: tabular-nums; }
+.film .mk-cut b { min-width: 22px; font: 600 14px/36px var(--serif); text-align: center; letter-spacing: 0; color: var(--text); font-variant-numeric: tabular-nums; }
 .film .mk-cut .mk-go { position: static; width: auto; height: 36px; padding: 0 16px; line-height: 36px; white-space: nowrap; }
 .film .mk-lay.film-strip { width: 424px; height: 40px; padding: 0; justify-content: space-between; }
 .film .mk-lay.film-strip .mk-tpl { fill: color-mix(in srgb, var(--text) 30%, transparent); transition: fill .15s; }

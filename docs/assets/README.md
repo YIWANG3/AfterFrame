@@ -4,7 +4,7 @@ UI 截图按界面语言归档：`cn/` 为简体中文，`en/` 为英文；各�
 
 - `*.png`：保留完整应用界面的高清素材，裁剪边界见下表。
 - 同名 `*.webp`：网页展示版本，保留 PNG 的像素尺寸、比例与透明边缘，质量 95。只有中文 README 用到的 4 张（`cn/` 的 `editor-text-depth`、`editor-handwriting`、`frame-hasselblad`、`frame-canon`）只存 WebP。
-- 根目录的 `logo.png` 用于应用标志（与 `apps/desktop/build/icon.png` 同一张图：圆角已做进图片，四角透明，各处不再用 CSS 加圆角），`editor-handwriting-gallery.jpg` 为手写字摄影作品展示图。
+- 根目录的 `logo.png` 是带底板的应用图标，README 用（`apps/desktop/build/icon.png` 缩到 512 px：圆角已做进图片，四角透明），`editor-handwriting-gallery.jpg` 为手写字摄影作品展示图。
 - 本目录用于官网和文档，不属于示例图库。
 
 ## 截图边界与来源
@@ -51,10 +51,12 @@ UI 截图按界面语言归档：`cn/` 为简体中文，`en/` 为英文；各�
 
 ## 品牌素材
 
-- `brand/logo-backdrop-black.webp`、`brand/logo-backdrop-white.webp`：原版霓虹相框的 Blender 4096 × 4096 渲染，导出为 3200 × 3200 WebP。白底版在原版基础上加强彩色光晕，保留细亮边和原有颜色分布。
+- `brand/logo-dark.webp`、`brand/logo-light.webp`：手绘粉笔相框，官网导航栏和主页首屏用。前者没有底，直接放在深色页面和照片上；粉笔在浅色页面上看不清，后者带一块自己的深色底。App 里用的是同一张图的大尺寸版本（`apps/desktop/src/assets/logo-*.webp`）。
+- `brand/art/<名字>-{dark,light}.webp`：下载页、使用指南、隐私页和主页结尾的粉笔插画，每张深浅各一版，原画和相框出自 [visual-playground](https://github.com/YIWANG3/visual-playground)。浅色版不是反色：线条换成深灰炭色，彩虹照旧，星芒改成暖黄。
+- `brand/logo-backdrop-black.webp`、`brand/logo-backdrop-white.webp`：旧标志（2026 年 12 月前）霓虹相框的 Blender 4096 × 4096 渲染，现在没有页面使用，导出为 3200 × 3200 WebP。白底版在原版基础上加强彩色光晕，保留细亮边和原有颜色分布。
 - `brand/afterframe-wordmark.woff`：Nanum Myeongjo 的 “AfterFrame” 字标子集，使用独立字体名称 “AfterFrame Brand”；许可证见 `brand/OFL.txt`。
 - `film/*.woff2`：主页影片用的 Plus Jakarta Sans 和 Outfit；许可证见 `film/OFL.txt`。
-- `film/title-zh.woff`、`film/title-latin.woff`：主页标题和字幕用的思源宋体与 Newsreader，只留两个主页上出现的字，使用独立字体名称 “AfterFrame Title”；改了标题或字幕后用 `site/scripts/film/fonts.py` 重新生成，许可证见 `film/OFL.txt`。
+- `film/title-zh.woff`、`film/text-zh.woff`、`film/signs.woff`、`film/title-latin.woff`：官网全部文字用的思源宋体与 Newsreader，只留八个页面上出现的字：`title-zh` 是中文主页用到的字，`text-zh` 是其余页面多出来的字，`signs` 是箭头等符号，所以主页只下载小的那份。改了任何页面的文字后用 `site/scripts/film/fonts.py` 重新生成，许可证见 `film/OFL.txt`。
 - `film/lut*.webp`：主页影片里换 LUT 和切图用的照片，由 `site/scripts/film/luts.mjs` 用 App 自己的 LUT 代码算出；里面的 LUT 是脚本写的，App 不自带 LUT。
 - `film/map.json`、`film/wall.webp`：主页影片的地图轮廓（Natural Earth，公有领域）和全年照片墙，由 `site/scripts/film/map.cjs`、`wall.cjs` 生成。
 - `film/open-07.webp`、`film/open-near.webp`、`film/open-far.webp`：主页开场的整屏照片和拉远时外围的照片，由 `site/scripts/film/open.cjs` 从 `apps/desktop/web-photos/` 生成。

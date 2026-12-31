@@ -4,7 +4,7 @@ import { ExternalLink, Github, Download, FileText, MessageSquare } from "lucide-
 import { FieldRow, Group, PrimaryButton, SecondaryButton, Toggle } from "./SettingsPrimitives";
 import { ProgressBar, Spinner } from "../../ui";
 import useUpdateState from "../../hooks/useUpdateState";
-import logo from "../../assets/logo.png";
+import AppLogo from "../AppLogo";
 import api from "../../api";
 
 const REPO_URL = "https://github.com/YIWANG3/AfterFrame";
@@ -127,12 +127,12 @@ export default function AboutSettings() {
 
   return (
     <div>
-      {/* Header sits on the page itself, no card: the icon's own rounded shape
-          fought with a card radius around it. */}
+      {/* Header sits on the page itself, no card: in the light theme the logo's
+          own rounded ground fought with a card radius around it. */}
       <div className="mb-5 flex items-center gap-4 px-1 pb-1 pt-2">
-        <img src={logo} alt="AfterFrame" className="h-16 w-16" />
+        <AppLogo className="h-16 w-16" />
         <div>
-          <div className="text-[18px] font-semibold text-text">AfterFrame</div>
+          <div className="app-wordmark mb-0.5 text-[23px] leading-tight tracking-[.01em] text-text">AfterFrame</div>
           <div className="text-[12px] text-muted2">{t("about.tagline")}</div>
           {update?.currentVersion && (
             <div className="mt-1.5 text-[11px] tabular-nums text-muted" data-app-version="">

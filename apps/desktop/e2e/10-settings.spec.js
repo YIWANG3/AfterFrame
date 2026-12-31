@@ -3,6 +3,7 @@
 
 const { test, expect } = require("@playwright/test");
 const path = require("node:path");
+const sharp = require("sharp");
 const { launchApp, closeApp, waitForEditor, galleryCards, lacks, openTool } = require("./helpers/app");
 
 let ctx;
@@ -236,6 +237,47 @@ test("About tab renders the product blurb", async () => {
     // About keeps the way to the releases page instead.
     await expect(ctx.window.getByRole("button", { name: "Open Releases" })).toBeVisible();
     await expect(ctx.window.locator("[data-update-status]")).toHaveCount(0);
+  }
+});
+
+// The logo is chalk with no ground of its own. Chalk doesn't show on a light
+// page, so there it stands on its own dark one, and it changes with the theme.
+test("About shows the logo and the name as the logo writes it, in both themes", async () => {
+  const page = ctx.window;
+  const header = page.locator("[data-settings-overlay]").locator("div", { has: page.locator("img.app-logo") }).last();
+  const logo = header.locator("img.app-logo");
+  await expect(logo).toBeVisible();
+  await expect(logo).toHaveJSProperty("complete", true);
+  expect(await logo.evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
+  // The name's letters come with the app, not from the system.
+  await expect(header.getByText("AfterFrame", { exact: true })).toHaveCSS("font-family", /^"AfterFrame Brand"/);
+  await expect.poll(() => page.evaluate(() => [...document.fonts].filter((f) => f.family.includes("AfterFrame Brand") && f.status === "loaded").length)).toBeGreaterThan(0);
+
+  // How light the picture is inside the frame, where there is only ground, and
+  // how much colour it has in all.
+  const look = async () => {
+    const { data, info } = await sharp(await logo.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const at = (x, y) => { const i = (Math.round(y * info.height) * info.width + Math.round(x * info.width)) * 3; return Math.max(data[i], data[i + 1], data[i + 2]); };
+    let coloured = 0;
+    for (let i = 0; i < data.length; i += 3) if (Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]) > 80) coloured += 1;
+    return { inside: at(0.45, 0.45), coloured: coloured / (data.length / 3) };
+  };
+  const themeSelect = page.getByRole("combobox").nth(1);
+  const about = page.getByRole("button", { name: "About" });
+  const general = page.getByRole("button", { name: "General" });
+  try {
+    for (const theme of ["light", "dark"]) {
+      await general.click();
+      await themeSelect.selectOption(theme);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await about.click();
+      await expect(logo).toBeVisible();
+      await expect.poll(async () => { const { inside, coloured } = await look(); return inside < 60 && coloured > 0.03; }, { message: theme }).toBe(true);
+    }
+  } finally {
+    await general.click();
+    await themeSelect.selectOption("dark");
+    await about.click();
   }
 });
 

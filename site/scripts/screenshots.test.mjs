@@ -64,6 +64,25 @@ for (const file of ['guide.html', 'guide-zh.html']) {
   });
 }
 
+// Each page's drawings come in two, and only the theme's own is loaded: both are
+// lazy, and the other one is not displayed (theme.css).
+for (const [file, count] of [['index.html', 1], ['workspace-zh.html', 1], ['download.html', 1], ['download-zh.html', 1], ['guide.html', 7], ['guide-zh.html', 7], ['privacy.html', 4], ['privacy-zh.html', 4]]) {
+  test(`${file}: every drawing is there for both themes, at its own size`, async () => {
+    const html = await readFile(new URL(`site/${file}`, root), 'utf8');
+    const drawings = [...html.matchAll(/<div class="art[ "].*?<\/div>/gs)].map(([tag]) => tag);
+    assert.equal(drawings.length, count);
+    for (const drawing of drawings) {
+      const [dark, light] = ['dark', 'light'].map((theme) => drawing.match(new RegExp(`<img class="art__${theme}" src="(assets/brand/art/[a-z]+)-${theme}\\.webp" alt="" width="(\\d+)" height="(\\d+)" loading="lazy"`)));
+      assert.ok(dark && light, drawing);
+      assert.deepEqual(dark.slice(1), light.slice(1));
+      for (const theme of ['dark', 'light']) {
+        const { width, height } = await sharp(fileURLToPath(new URL(`docs/${dark[1]}-${theme}.webp`, root))).metadata();
+        assert.deepEqual([width, height], [Number(dark[2]), Number(dark[3])], `${dark[1]}-${theme}`);
+      }
+    }
+  });
+}
+
 for (const file of ['guide.html', 'guide-zh.html']) {
   test(`${file}: every UI screenshot has a light source with matching dimensions`, async () => {
     const html = await readFile(new URL(`site/${file}`, root), 'utf8');

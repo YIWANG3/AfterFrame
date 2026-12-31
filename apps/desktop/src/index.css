@@ -18,6 +18,15 @@
 @font-face { font-family: "Outfit"; font-weight: 800; font-style: normal; font-display: swap;
   src: url("./assets/fonts/outfit/outfit-latin-800-normal.woff2") format("woff2"); }
 
+/* The name as the logo writes it: Nanum Myeongjo cut down to the letters of
+   "AfterFrame" (OFL), the same file as the site's. index.html has the rule too,
+   for the splash, which is there before this sheet. */
+@font-face { font-family: "AfterFrame Brand"; font-weight: 400; font-style: normal; font-display: block;
+  src: url("./assets/fonts/afterframe-wordmark.woff") format("woff"); }
+.app-wordmark { font-family: "AfterFrame Brand", Georgia, serif; }
+/* The logo in the light theme (AppLogo.jsx). */
+:root[data-theme="light"] .app-logo { content: url("./assets/logo-light.webp"); }
+
 /* Tahoe 深黑皮肤 · token 三层(颜色 / 材质 / 圆角),见 docs/liquid-glass-redesign.md 七、二十一
    颜色仍是 RGB 三元组,tailwind 的 <alpha-value> 语法不变。 */
 /* .theme-dark:浅色主题下仍要深色的局部(灯箱的详情栏,灯箱本身永远是黑的)。布局宽度不在此列,只属于 :root */

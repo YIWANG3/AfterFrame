@@ -6,7 +6,7 @@ import { chooseLanguage, SUPPORTED_LOCALES } from "../i18n";
 import { Button, Toggle } from "../ui";
 import { useLayer } from "../ui/layers";
 import SampleCarousel from "./SampleCarousel";
-import logo from "../assets/logo.png";
+import AppLogo from "./AppLogo";
 
 const appearances = [
   ["dark", Moon, "general.themeDark"],
@@ -87,7 +87,7 @@ export default function FirstRunSetup({ samplePhotosDir, theme, setTheme, settin
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto px-7">
         <div className="mx-auto my-auto w-full max-w-[420px] py-8">
           <div className="flex items-center justify-between">
-            <img src={logo} alt="" className="-ml-1 h-16 w-16" />
+            <AppLogo className="-ml-1 h-16 w-16" />
             <Button variant="ghost" disabled={!!pending} onClick={onSkip}>{t("setup.skip")}</Button>
           </div>
           <h1 id="setup-title" className="mt-4 text-[26px] font-semibold tracking-tight">{t("welcome.title")}</h1>

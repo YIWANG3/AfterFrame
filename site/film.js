@@ -641,13 +641,6 @@ export function state(U, L) {
   S.paste = U >= P.paste; S.keys = Math.round(4 * seg(U, ...P.found1)); S.dlgName = U >= P.found + .2;
   S.ask = Math.round(ASK * seg(U, ...P.ask)); S.lines = Math.floor(7.001 * seg(U, ...P.lines)); S.caret = U >= P.term + .1 && U < P.lines[0];
   S.end = smooth(seg(U, ...P.words));
-  // The lights float where they are, a little, as the film goes by.
-  S.lights = [[.62, .9], [.5, 2.1], [.7, 3.6], [.56, 4.9], [.66, 6.1]].map(([f, a]) => ({
-    x: (Math.sin(U * f + a) - Math.sin(a)) * L.W * .035,
-    y: (Math.cos(U * f * .85 + a) - Math.cos(a)) * L.H * .05,
-    o: 1 - .16 * (1 - Math.cos(U * f * 1.1)) / 2,
-  }));
-  S.glow = Math.max(.6 * (1 - S.black), .6 * smooth(seg(U, 4.5, 4.9)), smooth(seg(U, P.end, P.end + .5)));
   let drag = null;
   if (U > P.stack && U < P.drop + .3) {
     // The pointer stays where it let go.
@@ -901,7 +894,7 @@ function start() {
     plate: $('.film-plate'), dark: $('.film-dark'), rail: $('.film-rail'), side: $('.lib-side'), gallery: $('.lib-gallery'), insp: $('.lib-insp'),
     bar: $('.lib-bar'), row: $('.lib-bar__row'), ring: $('.film-ring'), lights: $('.lib-lights'), libBox: $('.film-lib'),
     tools: $$('.lib-tool, .lib-title'), d3: $('.film-3d'), bg: $('.film-bg'), fg: $('.film-fg'), word: $('.film-word'), flat: $$('.film-flat'), cut: $$('.film-flat, .film-bg, .film-fg'),
-    band: $('.film-band'), head: $('.film-head'), card: $('.film-card'), capsP: $$('.film-caps p'), glow: $('.film-glow'), lights5: $$('.film-glow > b'), scrim: $('.film-scrim'),
+    band: $('.film-band'), head: $('.film-head'), card: $('.film-card'), capsP: $$('.film-caps p'), scrim: $('.film-scrim'),
     cursor: $('.film-cursor'), phs: $$('.film-photos'), cardInfo: $('.film-card__info'), spin: $$('.mk-spin'),
     knob: $('.film-range'), num: $('.film-num'), frameCard: $('.film-p-frame'), info: $('.film-p-info'),
     stars: $$('.lib-rate__stars .lib-star'), lens: $('[data-chip="lens"]'), badge: $('.lib-badge'), clear: $('.lib-clear'),
@@ -1043,7 +1036,6 @@ function start() {
     css(E.over, 'visibility', U > T.popOpen - .1 && U < T.popShut + .3 ? 'visible' : 'hidden');
     // the grid's photos end with the panel
     for (const box of E.phs) css(box, 'clipPath', U > T.settled[0] && U < T.grow[0] ? `inset(-200px -200px ${n(L.H - (c.ay + (L.winH - 8 - c.cy) * c.s))}px -200px)` : 'none');
-    if (see(E.glow, S.glow * (L.wide ? 1 : .68))) E.lights5.forEach((el, i) => { css(el, 'transform', `translate(${n(S.lights[i].x)}px, ${n(S.lights[i].y)}px)`); css(el, 'opacity', n(S.lights[i].o)); });
     // ── the opening ──
     const O = S.open, hung = O && drawHung;
     if (see(E.cover, O && !hung ? O.o : 0)) put(E.cover, { ...cover(O.first, FIRST_AR), rad: O.first.rad }, 1200);
@@ -1219,7 +1211,7 @@ function start() {
       return { from: el.dataset.from, to: el.dataset.to, w: el.offsetWidth, group: E.groups.indexOf(box), rowX: 0, rowY: r.y + 2, alias: el.textContent !== el.dataset.to };
     });
     E.head.style.top = '';
-    L = layout(pin.clientWidth, E.svh.offsetHeight, { endH: E.end.offsetHeight, lvh: E.glow.offsetHeight, sideW: E.orgSide.offsetWidth, barScroll: inside(E.lens, E.row, E.row.offsetWidth).x + 220 - LENS_X, headY: E.head.offsetTop, headH: E.head.offsetHeight, chips, tripRow: inside(E.trip, E.orgSide, E.orgSide.offsetWidth), tripCover: coverWas() });
+    L = layout(pin.clientWidth, E.svh.offsetHeight, { endH: E.end.offsetHeight, lvh: E.shade.offsetHeight, sideW: E.orgSide.offsetWidth, barScroll: inside(E.lens, E.row, E.row.offsetWidth).x + 220 - LENS_X, headY: E.head.offsetTop, headH: E.head.offsetHeight, chips, tripRow: inside(E.trip, E.orgSide, E.orgSide.offsetWidth), tripCover: coverWas() });
     top = film.getBoundingClientRect().top + scrollY;
     E.head.style.top = L.wide ? `${n(L.headY)}px` : `${HEAD_MID * 100}svh`;
     E.head.style.translate = L.wide ? '-50%' : '-50% -50%';

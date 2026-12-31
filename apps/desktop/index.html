@@ -7,7 +7,11 @@
     <!-- Splash-time rules: index.css only arrives with the JS bundle, and until then the
          body's default 8px margin plus the 100vh splash overflow the document, which
          flashes a native scrollbar. -->
-    <style>html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }</style>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+      /* The name's letters, as in index.css. */
+      @font-face { font-family: "AfterFrame Brand"; src: url("./src/assets/fonts/afterframe-wordmark.woff") format("woff"); font-display: block; }
+    </style>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <!-- Chinese only — the latin editor fonts are bundled locally (src/fonts.js).
@@ -17,9 +21,8 @@
   <body class="bg-app text-app antialiased">
     <div id="root">
       <div id="splash" style="display:flex;align-items:center;justify-content:center;height:100vh;background:#000000;flex-direction:column;gap:0">
-        <!-- Logo (512px source, displayed at 128px) -->
-        <img src="build/icon.png" style="width:192px;height:192px" alt="AfterFrame" />
-        <div style="margin-top:-12px;font-family:'Nanum Myeongjo',serif;font-size:32px;font-weight:400;letter-spacing:0.02em;color:#ffffff">AfterFrame</div>
+        <img src="./src/assets/logo-dark.webp" style="width:158px;height:158px" alt="" />
+        <div style="margin-top:20px;font-family:'AfterFrame Brand',Georgia,serif;font-size:32px;font-weight:400;letter-spacing:0.02em;color:#ffffff">AfterFrame</div>
       </div>
     </div>
     <script type="module" src="/src/main.jsx"></script>
