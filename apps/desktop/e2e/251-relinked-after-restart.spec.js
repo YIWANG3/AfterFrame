@@ -107,7 +107,10 @@ for (const photo of photos) {
   test(`after ${photo.way} and a restart the lightbox shows the original`, async () => {
     const detailed = await w().evaluate((id) => window.mediaWorkspace.getAssetDetailById(id), photo.id);
     expect(detailed.image_path.toLowerCase(), JSON.stringify(photo.outcome)).toBe(place(photo).toLowerCase());
-    await w().locator(`[data-gallery-item='true'][data-asset-id='${photo.id}']`).dblclick();
+    const card = w().locator(`[data-gallery-item='true'][data-asset-id='${photo.id}']`);
+    await card.click();
+    await expect(card).toHaveAttribute("data-selected", "true");
+    await w().keyboard.press("Space");
     const detail = w().locator("[data-lightbox-viewport='true'] [data-lightbox-layer='detail']");
     await expect(detail).toHaveAttribute("src", new RegExp(path.basename(photo.to), "i"));
     await expect(detail).toHaveCSS("visibility", "visible", { timeout: 10_000 });

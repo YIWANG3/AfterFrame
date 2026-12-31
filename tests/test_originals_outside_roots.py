@@ -59,6 +59,11 @@ class OriginalsOutsideRootsTests(unittest.TestCase):
         self.relink("a", file)
         self.assertEqual(self.outside(), [file])
 
+    def test_a_drive_imported_whole_has_its_photos_listed(self) -> None:
+        self.db.execute("DELETE FROM catalog_roots")
+        upsert_catalog_root(self.db, "image", Path(self.root.anchor))
+        self.assertEqual(self.outside(), [self.shoot / f"{name}.jpg" for name in ("a", "b", "c")])
+
     def test_a_file_that_is_a_root_itself_is_not_listed_twice(self) -> None:
         file = self.moved("a", "One")
         self.relink("a", file)

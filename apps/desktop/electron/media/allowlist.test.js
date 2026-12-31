@@ -154,8 +154,15 @@ test("an original on its own is known by the library's spelling where only the c
   assert.equal(await gate.isAllowedMediaPathLoaded(swapped), false);
 });
 
-test("a drive imported whole allows what is on it", async () => {
+test("the top of a drive opens nothing on it, neither imported whole nor with a photo of its own there; an original does", async () => {
   const drive = path.parse(path.resolve("/")).root;
-  const { gate } = harness({ roots: [drive], dirs: [drive] });
-  assert.equal(await gate.isAllowedMediaPathLoaded(path.join(drive, "DCIM", "100CANON", "a.jpg")), true);
+  const [photo, top, other] = [path.join(drive, "DCIM", "a.jpg"), path.join(drive, "b.jpg"), path.join(drive, "Private", "c.jpg")];
+  const gate = createMediaAllowlist({
+    getCatalogPath: () => path.resolve("/lib.afcatalog"), catalogHasDb: () => true,
+    loadCatalogRoots: async () => [{ path: drive }, { path: top }, { exact: true, path: photo }],
+    realpath: (p) => p, isDirectory: (p) => p === drive,
+  });
+  assert.equal(await gate.isAllowedMediaPathLoaded(photo), true);
+  assert.equal(await gate.isAllowedMediaPathLoaded(top), true);
+  assert.equal(await gate.isAllowedMediaPathLoaded(other), false);
 });

@@ -884,14 +884,17 @@ def originals_outside_roots(connection: sqlite3.Connection) -> list[str]:
     linked again or moved to somewhere else, and those of another catalog.
     The app shows files under a folder on that list, and these besides, each
     by itself: the folder one is in now is not the library's to read, nor to
-    import. By the paths alone; no disk is looked at."""
+    import. By the paths alone; no disk is looked at.
+
+    What is on a drive that was imported whole (D:\\) is listed too: the app
+    opens no whole drive (electron/media/allowlist.js)."""
     roots = {str(row["path"]) for row in list_catalog_roots(connection)}
     held: dict[str, bool] = {}
 
     def is_held(folder: str) -> bool:
         if folder not in held:
             parent = os.path.dirname(folder)
-            held[folder] = folder in roots or (parent != folder and is_held(parent))
+            held[folder] = parent != folder and (folder in roots or is_held(parent))
         return held[folder]
 
     paths = (str(row[0]) for row in connection.execute(_ORIGINALS_SQL))
