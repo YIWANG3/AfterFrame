@@ -57,6 +57,7 @@ export function AddLuts({ tool: { importing, importPaths, addFolder } }) {
         className="gap-1"
         onClick={() => setOpen((v) => !v)}
         disabled={importing}
+        aria-busy={importing || undefined}
         aria-expanded={open}
       >
         {/* Busy in place: text below would change the panel's height. */}
@@ -413,6 +414,7 @@ export default function LutPanel({
                   variant="primary"
                   onClick={() => importPaths(null)}
                   disabled={importing}
+                  aria-busy={importing || undefined}
                 >
                   {importing ? t("importing") : t("importFiles")}
                 </Button>

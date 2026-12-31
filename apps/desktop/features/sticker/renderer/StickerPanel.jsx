@@ -328,6 +328,7 @@ function CreateNew({
               data-testid="place-cutout"
               onClick={handlePlace}
               aria-disabled={busy || undefined}
+              aria-busy={phase === "placing" || undefined}
               className="mb-4 w-full gap-1.5"
             >
               {phase === "placing" ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
@@ -369,6 +370,7 @@ function CreateNew({
                 <Button
                   onClick={handleSave}
                   disabled={busy}
+                  aria-busy={phase === "saving" || undefined}
                   variant="primary"
                   size="sm"
                   className="shrink-0 gap-1.5"

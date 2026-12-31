@@ -221,6 +221,7 @@ export default function SplitPanel({
             : t("split.exportN", { count })}
           onClick={onExport}
           disabled={!canExport}
+          busy={exporting}
           primary
           title={exportKey && !exporting ? [t("split.exportN", { count }), exportKey].join(" · ") : undefined}
           testId="split-export"

@@ -4,11 +4,12 @@
 
 import { Button } from "../../../ui";
 
-export default function FooterButton({ icon: Icon, label, onClick, disabled = false, primary = false, testId, title }) {
+export default function FooterButton({ icon: Icon, label, onClick, disabled = false, busy = false, primary = false, testId, title }) {
   return (
     <Button
       variant={primary ? "primary" : label ? "secondary" : "iconFilled"}
       disabled={disabled}
+      aria-busy={busy || undefined}
       onClick={onClick}
       data-testid={testId}
       title={title}
