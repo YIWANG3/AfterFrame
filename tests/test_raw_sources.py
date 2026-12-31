@@ -24,10 +24,12 @@ from media_workspace.db import (
     get_registry,
     init_db,
     move_collection,
+    originals_outside_roots,
     reject_match,
     set_catalog_path,
     upsert_catalog_root,
 )
+from media_workspace.db.maintenance import relink_asset
 from media_workspace.db.raw_links import NOT_SOURCE_OF
 from media_workspace.derived import register_image_file
 from media_workspace.raw_sources import (
@@ -366,6 +368,30 @@ class SourcesTest(Base):
         self.import_again()
         self.assertEqual(self.link("DSC_0001.jpg"), ("unmatched", None))
         self.assertEqual(self.link("DSC_0002.jpg"), ("auto_bound", "NAS/DSC_0002.NEF"))
+
+    def test_a_raw_that_is_kept_only_as_ruled_out_is_not_one_the_app_may_show(self):
+        self.source(self.nas, "DSC_0001.NEF")
+        self.photo("DSC_0001.jpg")
+        unlink_raws(self.connection, asset_ids=[self.photos["DSC_0001.jpg"]])
+        remove_raw_source(self.connection, self.catalog.root, str(self.nas))
+        self.assertEqual(self.raw_assets(), ["NAS/DSC_0001.NEF"])
+        self.assertEqual(originals_outside_roots(self.connection), [])
+
+    def test_a_raw_photo_is_shown_from_where_the_gallery_has_it_when_a_copy_of_it_is_added(self):
+        self.source(self.nas, "DSC_0001.NEF")
+        resolve_image_batch(self.connection, [self.nas], refresh=True)
+        moved = self.root / "Elsewhere" / "DSC_0001.NEF"
+        moved.parent.mkdir()
+        shutil.move(self.nas / "DSC_0001.NEF", moved)
+        raw_id = self.connection.execute("SELECT asset_id FROM assets WHERE asset_type = 'raw'").fetchone()[0]
+        self.assertEqual(relink_asset(self.connection, raw_id, moved)["status"], "relinked")
+        backup = self.root / "Backup"
+        backup.mkdir()
+        shutil.copy(moved, backup)
+        self.source(backup)
+        self.assertEqual(self.raw_assets(), ["Backup/DSC_0001.NEF"])
+        self.assertEqual(get_registry(self.connection, moved)["image_asset_id"], raw_id)
+        self.assertEqual(originals_outside_roots(self.connection), [str(moved)])
 
     def test_a_candidate_whose_source_is_gone_is_not_the_next_one(self):
         self.source(self.nas, "B0023524.CR3")

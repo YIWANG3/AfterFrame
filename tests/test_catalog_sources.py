@@ -11,7 +11,7 @@ from pathlib import Path
 from PIL import Image
 
 from media_workspace.catalog import ensure_catalog
-from media_workspace.db.assets import set_asset_flag, set_asset_rating
+from media_workspace.db.assets import originals_outside_roots, set_asset_flag, set_asset_rating
 from media_workspace.db.core import connect, init_db
 from media_workspace.db.tags import add_asset_tag
 from media_workspace.external.reader import read
@@ -138,6 +138,16 @@ class SourceTest(unittest.TestCase):
         self.assertEqual(self.apply(linked=False)["added"], 0)
         self.assertEqual(self.rows("SELECT COUNT(*) FROM collections"), [(3,)])
         self.assertFalse(run(self.db, self.catalog, {"action": "list"})["sources"])
+
+    def test_the_app_may_show_the_one_file_and_not_its_folder(self):
+        self.apply()
+        one = [str(self.root / "a.jpg")]
+        self.assertEqual(originals_outside_roots(self.db), one)
+        self.assertEqual(self.rows("SELECT path FROM catalog_roots"), [])
+        # Unlinked, the photo stays in the library, and is shown as before.
+        sid = run(self.db, self.catalog, {"action": "list"})["sources"][0]["id"]
+        run(self.db, self.catalog, {"action": "unlink", "id": sid})
+        self.assertEqual(originals_outside_roots(self.db), one)
 
     def test_optional_columns(self):
         self.sql("ALTER TABLE Adobe_images DROP COLUMN rating; DROP TABLE AgLibraryKeywordImage")

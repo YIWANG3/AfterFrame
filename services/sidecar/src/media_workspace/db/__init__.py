@@ -29,6 +29,7 @@ from .assets import (
     load_raw_candidates_taken_between,
     load_raw_enrichment_candidates,
     mark_previews_stale,
+    originals_outside_roots,
     reject_match,
     rejected_raw_sources,
     set_asset_description,

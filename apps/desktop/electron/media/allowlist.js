@@ -6,7 +6,9 @@
 // disk read. Extracted from main.js (review 2026-09-16 §2); the path rules
 // are unit-tested, the protocol wiring lives in ./protocol.js.
 //   getCatalogPath / catalogHasDb   the open catalog (its whole tree is allowed)
-//   loadCatalogRoots                async () => [{ path }] — registered roots,
+//   loadCatalogRoots                async () => [{ path, exact }] — registered roots,
+//                                   and (`exact`) the library's originals that are
+//                                   in none of them, each a file and no more;
 //                                   loaded lazily once per catalog
 //   realpath, isDirectory           injected so tests can model symlinks
 //                                   without a disk
@@ -91,8 +93,9 @@ function createMediaAllowlist({ getCatalogPath, catalogHasDb, loadCatalogRoots, 
         try {
           const roots = await loadCatalogRoots();
           if (loading !== generation) return;
-          // Indexed references already use canonical file paths. Authorize
-          // only those originals and never stat the whole external library.
+          // An original in no root (another catalog's, one linked again elsewhere) is
+          // allowed alone, by the path the library has for it: thousands of them can be
+          // on a network share, and none is looked at here.
           for (const root of roots) if (root?.exact && root.path) exactFiles.add(path.resolve(root.path));
           // Roots are on any disk, network shares among them: resolved
           // together, none in step (see the top).
@@ -119,8 +122,14 @@ function createMediaAllowlist({ getCatalogPath, catalogHasDb, loadCatalogRoots, 
     return mediaRootsLoaded;
   }
 
-  function isAllowedCanonical(resolved, catalog) {
+  // The library's path of an original has its symlinks resolved but, on a Mac, the case of
+  // whatever it was linked with, where realpath gives the disk's.
+  const sameButForCase = (a, b) => a.normalize("NFC").toLowerCase() === b.normalize("NFC").toLowerCase();
+
+  function isAllowedCanonical(resolved, catalog, requestedPath) {
     if (exactFiles.has(resolved)) return true;
+    const asked = path.resolve(String(requestedPath));
+    if (exactFiles.has(asked) && sameButForCase(asked, resolved)) return true;
     if (catalog && (resolved === catalog || resolved.startsWith(catalog + path.sep))) return true;
     for (const dir of allowedMediaDirs) {
       if (resolved === dir || resolved.startsWith(dir + path.sep)) return true;
@@ -131,7 +140,7 @@ function createMediaAllowlist({ getCatalogPath, catalogHasDb, loadCatalogRoots, 
   // Resolves in step: for tests, and paths known to be the app's own.
   function isAllowedMediaPath(requestedPath) {
     const catalogPath = getCatalogPath();
-    return isAllowedCanonical(canonicalize(requestedPath), catalogPath ? canonicalize(catalogPath) : null);
+    return isAllowedCanonical(canonicalize(requestedPath), catalogPath ? canonicalize(catalogPath) : null, requestedPath);
   }
 
   // The open catalog, resolved once per catalog (it may be on an external disk).
@@ -148,13 +157,14 @@ function createMediaAllowlist({ getCatalogPath, catalogHasDb, loadCatalogRoots, 
   async function isAllowedMediaPathLoaded(requestedPath) {
     const resolved = await canonicalizeLater(requestedPath);
     const catalog = await catalogResolved();
-    if (isAllowedCanonical(resolved, catalog)) return true;
+    const allowed = () => isAllowedCanonical(resolved, catalog, requestedPath);
+    if (allowed()) return true;
     if (pendingDirs.size) {
       await Promise.all([...pendingDirs]);
-      if (isAllowedCanonical(resolved, catalog)) return true;
+      if (allowed()) return true;
     }
     await ensureMediaRootsLoaded();
-    return isAllowedCanonical(resolved, catalog);
+    return allowed();
   }
 
   return {
