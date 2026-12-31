@@ -133,6 +133,13 @@ describe("the sticker library", () => {
       expect(api.stickerDelete).not.toHaveBeenCalled();
       expect(pictures(host)).toHaveLength(2);
     }
+    // Its whole name, one of several lines too.
+    words.t = (key, given = {}) => (en[key] ?? key).replace("{{label}}", given.label);
+    kept = [{ ...DISC, name: "Red\ndisc" }];
+    dialog.confirm = vi.fn(async () => false);
+    all(await shown(), "sticker-delete")[0].props.onClick();
+    expect(dialog.confirm.mock.calls[0][0].message).toBe("Red\ndisc");
+    kept = [DISC, CAT];
     dialog.confirm = async () => true;
     const host = await shown();
     all(host, "sticker-delete")[0].props.onClick();

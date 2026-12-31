@@ -8,6 +8,7 @@ import { fileName, formatDuration, escapePathLabel, formatBytes, formatTimestamp
 import { coordinatesLabel, placeLabel } from "../utils/place";
 import AudioArtwork from "./AudioArtwork";
 import { AuditionButton } from "./AuditionControl";
+import { confirm, timesClosed } from "./confirm";
 import AnnotationsSection from "./AnnotationsSection";
 import TagsSection from "./TagsSection";
 import LocalTextSection from "./inspector/LocalTextSection";
@@ -186,6 +187,14 @@ function ignoreSelectionClick(event) {
   }
 }
 
+// Relink's question, after the one the other Inspector (the sidebar's, the lightbox's) has
+// open: it would take its place. `since` is timesClosed() when Relink was pressed.
+let lastAsked = Promise.resolve();
+function askInTurn(question, since) {
+  lastAsked = lastAsked.then(() => timesClosed() === since && confirm(question));
+  return lastAsked;
+}
+
 export default function Inspector({ variant = "panel", detail, onOpenFolder, onRatingChange, onFlagChange, onDescriptionChange, onAnnotated, onRequestAnnotation, onReadText, onRemoveText, readingText, onSelectAsset, onTagFilter, onColorFilter, onRelinked, onRawSourceChanged, rawLinks, onOpenPersonGroup, onPeopleChanged, onJumpToLocation, onLocationChanged, onSetLocation, onClearLocation, onAudition, pushToast, editedFrom, onEdit }) {
   const { t, i18n } = useTranslation("inspector");
   const [relinking, setRelinking] = useState(false);
@@ -243,10 +252,14 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
   async function handleRelink(assetId) {
     if (!assetId || relinking) return;
     setRelinking(true);
+    const since = timesClosed();
     try {
       let res = await api.relinkAsset({ assetId });
       if (res?.status === "fingerprint_mismatch") {
-        const proceed = window.confirm(t("missing.mismatchConfirm"));
+        const proceed = await askInTurn({
+          title: t("missing.mismatchTitle"), message: t("missing.mismatchMessage"),
+          confirmLabel: t("missing.relink"), cancelLabel: t("common:actions.cancel"),
+        }, since);
         if (!proceed) return;
         res = await api.relinkAsset({
           assetId,

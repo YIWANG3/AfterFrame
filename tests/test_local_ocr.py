@@ -130,9 +130,12 @@ class LocalTextTests(unittest.TestCase):
         self.assertTrue(get_job(self.db, failed)["payload"]["force"])
 
     def test_after_an_import_only_the_photos_it_added_are_read(self):
+        done = create_job(self.db, "import", payload={"image_dirs": [str(self.root)]})["job_id"]
+        # An import starts before its photos are added; these three were there
+        # already, and a second may have gone by since.
+        self.db.execute("UPDATE assets SET created_at=(SELECT created_at FROM jobs WHERE job_id=?)", (done,))
         self.db.execute("UPDATE assets SET created_at='2020-01-01 00:00:00' WHERE asset_id='a'")
         self.db.commit()
-        done = create_job(self.db, "import", payload={"image_dirs": [str(self.root)]})["job_id"]
         result = self.process(self.start(import_job_ids=[done]), lambda _: ("sign", "test"))
         self.assertEqual(result["recognized"], 2)
         self.assertEqual(set(self.query(search="sign")), {"b", "c"})

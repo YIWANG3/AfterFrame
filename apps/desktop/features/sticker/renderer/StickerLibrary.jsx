@@ -6,10 +6,10 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Search, Star, Trash2 } from "lucide-react";
 import api from "../../../src/api";
-import { confirm } from "../../../src/components/confirm";
 import { TextInput } from "../../../src/ui";
 import { useOwnsKeys } from "../../../src/ui/layers";
 import { localFileUrl, stickerLabel } from "../../../src/utils/format";
+import { confirmStickerDelete } from "./confirmDelete";
 
 /**
  * @param {object} props
@@ -37,10 +37,7 @@ export default function StickerLibrary({ version = 0, onPick, onEscape }) {
     refresh();
   }
   async function remove(sticker) {
-    // The question, and under it which one.
-    const [title, message] = t("deleteConfirm", { label: stickerLabel(sticker) }).split("\n");
-    const ok = await confirm({ title, message, confirmLabel: t("delete"), cancelLabel: t("common:actions.cancel"), danger: true });
-    if (!ok) return;
+    if (!(await confirmStickerDelete(t, sticker))) return;
     await api.stickerDelete(sticker.id);
     refresh();
   }

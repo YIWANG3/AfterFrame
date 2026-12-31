@@ -85,7 +85,8 @@
     "hint": "Showing preview · full-quality export & editing disabled",
     "relink": "Relink",
     "relinking": "Relinking…",
-    "mismatchConfirm": "The selected file doesn't match the original photo. Relink anyway?"
+    "mismatchTitle": "The selected file doesn't match the original photo",
+    "mismatchMessage": "Relink anyway?"
   },
   "people": {
     "unrecognized": "No person match yet",

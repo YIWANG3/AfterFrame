@@ -8,6 +8,7 @@ import { localFileUrl, fileName, stickerLabel } from "../../../src/utils/format"
 import LibraryToolbar from "../../../src/components/LibraryToolbar";
 import { DetailRow, Section } from "../../../src/components/inspector/InspectorPrimitives";
 import api from "../../../src/api";
+import { confirmStickerDelete } from "./confirmDelete";
 import useStickerViewKeys from "./useStickerViewKeys";
 
 // The Stickers library view (the sticker feature module's `sidebarView`),
@@ -383,6 +384,7 @@ export function useView({ lightboxOpen, setLightboxOpen }) {
 /* ─── The library and the selection ─────────────────────────── */
 
 function useStickerView() {
+  const { t } = useTranslation("sticker");
   const [stickers, setStickers] = useState([]);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(null);
@@ -411,11 +413,11 @@ function useStickerView() {
   const handleDelete = useCallback(async (target) => {
     const sticker = target || selected;
     if (!sticker) return;
-    if (!confirm(`Delete this sticker?\n${stickerLabel(sticker)}`)) return;
+    if (!(await confirmStickerDelete(t, sticker))) return;
     await api.stickerDelete(sticker.id);
     setSelected((cur) => (cur?.id === sticker.id ? null : cur));
     refresh();
-  }, [selected, refresh]);
+  }, [t, selected, refresh]);
 
   return { stickers, query, setQuery, selected, setSelected, loading, refresh, handleStar, handleDelete };
 }
