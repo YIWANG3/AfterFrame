@@ -29,11 +29,11 @@ def _listed(provider: str, answer: dict, base_url: str | None = None) -> list[di
 
 class ListingTest(unittest.TestCase):
     def test_a_compatible_service_has_all_its_models_the_known_picture_models_first(self) -> None:
-        names = ("gpt-6-luna", "Qwen/Qwen-Image-Edit", "a-new-one", "black-forest-labs/FLUX.2-pro", "doubao-seedream-5-5", "nano-banana-3", "jimeng_t2i_v40")
+        names = ("gpt-6-luna", "jimeng-video", "wan-image-to-video", "Qwen/Qwen-Image-Edit", "a-new-one", "black-forest-labs/FLUX.2-pro", "doubao-seedream-5-5", "nano-banana-3", "jimeng_t2i_v40")
         answer = {"data": [{"id": name} for name in names]}
         self.assertEqual(
             [model["id"] for model in _listed("openai_compatible", answer, "https://service/v1")],
-            ["Qwen/Qwen-Image-Edit", "black-forest-labs/FLUX.2-pro", "doubao-seedream-5-5", "nano-banana-3", "jimeng_t2i_v40", "gpt-6-luna", "a-new-one"],
+            ["Qwen/Qwen-Image-Edit", "black-forest-labs/FLUX.2-pro", "doubao-seedream-5-5", "nano-banana-3", "jimeng_t2i_v40", "gpt-6-luna", "jimeng-video", "wan-image-to-video", "a-new-one"],
         )
 
     def test_openai_has_its_picture_models(self) -> None:
@@ -120,8 +120,10 @@ class ListingTest(unittest.TestCase):
         return json.loads(said.getvalue())
 
     def test_a_listing_with_no_picture_model_is_empty(self) -> None:
-        for provider in ("nanobanana", "openai", "ark"):
-            for answer in ({}, {"data": []}, {"data": [{"id": "gpt-6-luna"}]}):
+        text = {"id": "gpt-6-luna", "name": "models/gemini-4-pro", "supportedGenerationMethods": ["generateContent"]}
+        for provider, key in (("nanobanana", "models"), ("openai", "data"), ("ark", "data"), ("openai_compatible", "data")):
+            # A compatible service has the text models too, as nothing says what they are.
+            for answer in ({}, {key: []}, *([] if provider == "openai_compatible" else [{key: [text]}])):
                 with self.subTest(provider, answer=answer):
                     self.assertEqual(_listed(provider, answer), [])
 

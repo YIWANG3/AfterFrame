@@ -168,8 +168,13 @@ def list_compatible_models(api_key: str, base_url: str) -> list[dict[str, str]]:
     nothing in the answer says which draw pictures. Those that are known to are
     first. Raises what urlopen raises."""
     makers = ("flux", "seedream", "dall-e", "stable-diffusion", "sdxl", "imagen", "kolors", "ideogram", "recraft", "jimeng")
+
+    def is_known(model: str) -> bool:
+        name = model.lower()
+        return "video" not in name and (_draws_pictures(name) or any(maker in name for maker in makers))
+
     ids = fetch_openai_model_ids(api_key, base_url)
-    ids.sort(key=lambda mid: not (_draws_pictures(mid) or any(maker in mid.lower() for maker in makers)))
+    ids.sort(key=lambda mid: not is_known(mid))
     return _default_first([{"id": mid, "name": mid} for mid in ids], DEFAULT_OPENAI_MODEL)
 
 
@@ -390,8 +395,11 @@ def _download_picture(provider_label: str, url: str) -> tuple[bytes, str]:
             is_refused = isinstance(error, _NO_ADDRESS) or (
                 isinstance(error, HTTPError) and error.code < 500 and error.code not in (408, 429)
             )
-            pause = None if is_refused or time.monotonic() > ends else next(pauses, None)
-            if pause is None:
+            pause = next(pauses, None)
+            said = error.headers.get("Retry-After", "") if isinstance(error, HTTPError) else ""
+            if pause and said.isdigit():
+                pause = max(pause, int(said))
+            if is_refused or pause is None or time.monotonic() + pause > ends:
                 raise RuntimeError(
                     f"{_NOT_RECEIVED} {provider_label} request failed: the picture could not be downloaded ({_what_went_wrong(error)})."
                 ) from None if isinstance(error, _NO_ADDRESS) else error

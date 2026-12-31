@@ -187,6 +187,21 @@ class SeedreamTest(TransferCase):
         self.assertEqual(self.repaint()["status"], "succeeded")
         self.assertEqual((len(provider.posts), self.pauses), (1, [1, 3]))
 
+    def test_a_busy_host_says_when(self) -> None:
+        def later(seconds: str) -> HTTPError:
+            headers = Message()
+            headers["Retry-After"] = seconds
+            return HTTPError(LINK, 429, "Later", headers, None)
+
+        for said, pauses, status in (("30", [30], "succeeded"), ("Thu, 31 Dec 2026", [1], "succeeded"), ("3600", [], "failed")):
+            with self.subTest(said):
+                provider = _Provider(_json({"data": [{"url": LINK}]}), later(said), _response(self.picture, "image/jpeg"))
+                self.through(provider)
+                self.pauses.clear()
+                self.out.unlink(missing_ok=True)
+                self.assertEqual((self.repaint()["status"], self.pauses), (status, pauses))
+                self.assertEqual(len(provider.posts), 1)
+
     def test_a_picture_short_of_its_last_bytes_is_fetched_again(self) -> None:
         # Pillow has all it needs of such a file, and others refuse it.
         whole = io.BytesIO()
@@ -223,17 +238,19 @@ class SeedreamTest(TransferCase):
                 case.now += 60
                 return super().read1(8)
 
-        def slow() -> HTTPResponse:
-            return _response(self.picture, "image/jpeg", received=200, file=Slow)
-
-        provider = _Provider(_json({"data": [{"url": LINK}]}), *(slow() for _ in range(4)))
-        self.through(provider)
-        self.assertEqual(
-            self.repaint()["error"],
-            f"{NOT_RECEIVED} Ark request failed: the picture could not be downloaded (the connection timed out).",
-        )
-        self.assertLess(self.now, STALL_MINUTES_BY_JOB_TYPE["ai_repaint"] * 60 / 2)
-        self.assertEqual(len(provider.posts), 1)
+        # The first try is all there is time for, or breaks off just before the end.
+        for received, count in ((200, 1), (64, 2)):
+            with self.subTest(received=received):
+                tries = [_response(self.picture, "image/jpeg", received=received, file=Slow) for _ in range(count)]
+                provider = _Provider(_json({"data": [{"url": LINK}]}), *tries)
+                self.through(provider)
+                self.now = 0
+                error = self.repaint()["error"]
+                assert isinstance(error, str)
+                self.assertTrue(error.startswith(f"{NOT_RECEIVED} Ark request failed: the picture could not be downloaded ("), error)
+                self.assertLess(self.now, ai_repaint.DOWNLOAD_SECONDS + 2 * 120)
+                self.assertEqual((len(provider.posts), len(provider.links)), (1, count))
+        self.assertLess(ai_repaint.DOWNLOAD_SECONDS, STALL_MINUTES_BY_JOB_TYPE["ai_repaint"] * 60 / 2)
 
 
 class AnswerCutOffTest(TransferCase):

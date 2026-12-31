@@ -91,6 +91,8 @@ test("a preview that is no longer listed is changed for the model it became, and
   assert.equal(list(listed, "gemini-2.5-flash-image"), prefs); // picked while the list was on its way
   const odd = { ...prefs, selectedModels: { a: 5 } }; // older versions took anything out of a settings file
   assert.equal(applyAiPreference(odd, { kind: "models", id: "a", models: listed, selectedAtStart: 5 }).selectedModels.a, "gemini-2.5-flash-image");
+  const unpicked = applyAiPreference({ providers: [a] }, { kind: "models", id: "a", models: [...listed, { id: "undefined" }] });
+  assert.equal(unpicked.selectedModels.a, "gemini-2.5-flash-image");
   const both = [...listed, { id: "gemini-3-pro-image-preview", name: "Preview" }];
   assert.deepEqual(list(both).selectedModels, prefs.selectedModels);
 });
