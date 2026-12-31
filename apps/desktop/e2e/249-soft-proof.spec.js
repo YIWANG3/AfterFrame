@@ -47,11 +47,16 @@ async function seen(app, w) {
 const far = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
 const isWhite = (rgb) => Math.min(...rgb) === 255;
 
-async function choose(w, name) {
-  // The bar comes out for a pointer, wherever it is.
+// The bar goes 2.5 s after the pointer's last move, and a click on it then goes
+// through it: Playwright looks at what is there before it moves the pointer.
+// It comes out for a pointer that moves, wherever that is.
+async function clickOnBar(w, control) {
   await w.mouse.move(200, 300);
   await w.mouse.move(210, 310);
-  await paper(w).click();
+  await control.click();
+}
+async function choose(w, name) {
+  await clickOnBar(w, paper(w));
   await item(w, name).first().click();
   await expect(w.locator("[data-proof-menu]")).toHaveCount(0);
 }
@@ -103,7 +108,7 @@ for (const { how, lightboxGpu, webGpu } of [
       await expect.poll(async () => far((await seen(app, w)).photo, before.photo)).toBeLessThanOrEqual(2);
 
       await choose(w, "matte");
-      await w.locator("[data-proof-exit]").click();
+      await clickOnBar(w, w.locator("[data-proof-exit]"));
       await expect(lightbox(w)).toHaveAttribute("data-lightbox-proof", "false");
       await expect(bar(w)).toHaveCount(0);
       await expect.poll(async () => far((await seen(app, w)).photo, before.photo)).toBeLessThanOrEqual(2);
@@ -192,9 +197,9 @@ test("a printer's profile: imported, its warning, its paper, and there after a r
     await expect.poll(async () => far((await seen(app, w)).photo, printed.photo)).toBeLessThanOrEqual(2);
 
     // Without the paper and the ink, white is white.
-    await w.locator("[data-proof-ink]").click();
+    await clickOnBar(w, w.locator("[data-proof-ink]"));
     await expect.poll(async () => isWhite((await seen(app, w)).paper)).toBe(true);
-    await w.locator("[data-proof-ink]").click();
+    await clickOnBar(w, w.locator("[data-proof-ink]"));
     await expect.poll(async () => isWhite((await seen(app, w)).paper)).toBe(false);
     await choose(w, "perceptual");
 
@@ -205,7 +210,7 @@ test("a printer's profile: imported, its warning, its paper, and there after a r
     await w.keyboard.press("ControlOrMeta+p");
     await expect(paper(w)).toHaveText("Warm Rag");
     await expect.poll(async () => (await seen(app, w)).paper).toEqual(printed.paper);
-    await paper(w).click();
+    await clickOnBar(w, paper(w));
     await expect(item(w, "perceptual")).toHaveAttribute("aria-checked", "true");
     await expect(item(w, "profile")).toHaveCount(1);
     await w.keyboard.press("Escape");
@@ -247,7 +252,7 @@ test("profiles on the computer are listed, others refused, and the controls keep
     await paper(w).evaluate((el) => el.blur());
 
     // A click beside the menu puts it away, and nothing else.
-    await paper(w).click();
+    await clickOnBar(w, paper(w));
     await w.mouse.click(12, 60);
     await expect(w.locator("[data-proof-menu]")).toHaveCount(0);
     await expect(lightbox(w)).toHaveAttribute("data-lightbox-proof", "true");
