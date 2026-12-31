@@ -197,8 +197,8 @@ class SeedreamTest(TransferCase):
 
         self.today = datetime(2026, 12, 31, 12, tzinfo=UTC).timestamp()
         for said, pauses, status in (
-            ("30", [30], "succeeded"), ("Thu, 31 Dec 2026 12:00:30 GMT", [30], "succeeded"), ("soon", [1], "succeeded"),
-            ("Thu, 31 Dec 2026 11:00:00 GMT", [1], "succeeded"), ("3600", [], "failed"),
+            ("30 ", [30], "succeeded"), ("Thu, 31 Dec 2026 12:00:30 GMT", [30], "succeeded"), ("soon", [1], "succeeded"),
+            ("Thu Dec 31 12:00:30 2026", [30], "succeeded"), ("Thu, 31 Dec 2026 11:00:00 GMT", [1], "succeeded"), ("3600", [], "failed"),
         ):
             with self.subTest(said):
                 after = [_response(self.picture, "image/jpeg")] if pauses else []

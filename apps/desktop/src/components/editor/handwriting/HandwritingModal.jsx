@@ -184,7 +184,8 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
   }, [providerId, providerType]);
 
   const remembered = modelByProvider[providerId];
-  const listed = remembered && modelsByProvider?.[providerId]?.some((m) => m.id === remembered);
+  const listed = remembered
+    && (remembered === provider?.model || modelsByProvider?.[providerId]?.some((m) => m.id === remembered));
   const model = listed ? remembered : TEXT_IMAGE_DEFAULT_MODELS[providerType] || "";
 
   function chooseModel(id) {
@@ -197,8 +198,10 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
     const ids = new Set(cached.map((m) => m.id));
     const merged = [...cached];
     if (fallback && !ids.has(fallback)) merged.unshift({ id: fallback, name: fallback });
-    return dedupeModels(merged);
-  }, [modelsByProvider, providerId, providerType]);
+    const options = dedupeModels(merged);
+    const typed = provider?.model;
+    return !typed || options.some((m) => m.id === typed) ? options : [...options, { id: typed, name: typed }];
+  }, [modelsByProvider, providerId, providerType, provider?.model]);
 
   // If the prompt still references {text}, the text field must be filled;
   // a fully hand-written prompt can stand alone.

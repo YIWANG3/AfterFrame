@@ -97,16 +97,43 @@ test("a preview that is no longer listed is changed for the model it became, and
   assert.deepEqual(list(both).selectedModels, prefs.selectedModels);
 });
 
-test("a provider that could not be asked for its models has none for an answer", async () => {
+test("a model that is typed in is picked, and stays so where it isn't listed", () => {
+  const typed = { ...b, model: "typed" };
+  const added = applyAiPreference({}, { kind: "add", provider: typed });
+  assert.deepEqual(added, { providers: [typed], activeProvider: "b", selectedModels: { b: "typed" } });
+  const list = (prefs) => applyAiPreference(prefs, { kind: "models", id: "b", models, selectedAtStart: prefs.selectedModels.b });
+  const listed = list(added);
+  assert.deepEqual(listed, { ...added, modelsCache: { b: models } });
+
+  // Another can be picked, a new name leaves that alone, and typing another in picks that.
+  const picked = applyAiPreference(listed, { kind: "select", id: "b", model: "two" });
+  const edit = (prefs, change) => applyAiPreference(prefs, { kind: "edit", provider: { ...typed, ...change } }).selectedModels;
+  assert.deepEqual(edit(picked, { name: "Renamed" }), { b: "two" });
+  assert.deepEqual(edit(picked, { model: "other" }), { b: "other" });
+
+  // Taken out again, it is the provider's first, unless another was picked.
+  assert.deepEqual(edit(listed, { model: "" }), { b: "one" });
+  assert.deepEqual(edit(added, { model: "" }), {});
+  assert.deepEqual(edit(picked, { model: "" }), { b: "two" });
+  assert.deepEqual(applyAiPreference(listed, { kind: "edit", provider: { ...typed, model: "" } }).providers, [b]);
+
+  // One that was only picked goes with the list, as with any provider.
+  assert.deepEqual(list({ providers: [b], selectedModels: { b: "gpt-image-2" } }).selectedModels, { b: "one" });
+});
+
+test("a provider that could not be asked for its models is answered for with the reason", async () => {
   const handlers = new Map();
   let answer = models;
   register({
     ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
-    commands: { listAiModels: async () => answer },
-    catalog: {}, tasks: {}, tokens: { providerCredentials: async () => ({ apiKey: "k" }) },
+    commands: { listAiModels: async () => { if (answer instanceof Error) throw answer; return answer; } },
+    catalog: {}, tasks: {}, tokens: { providerCredentials: async (id) => ({ apiKey: id === "a" ? "k" : null }) },
   });
-  const list = () => handlers.get("workspace:list-ai-models")(null, "a", "openai");
+  const list = (id = "a") => handlers.get("workspace:list-ai-models")(null, id, "openai");
   assert.deepEqual(await list(), models);
   answer = { error: { reason: "key", status: 401 } };
-  assert.deepEqual(await list(), []);
+  assert.deepEqual(await list(), answer);
+  answer = new Error("sidecar command failed");
+  assert.deepEqual(await list(), { error: {} });
+  assert.deepEqual(await list("without a key"), { error: { reason: "noKey" } });
 });

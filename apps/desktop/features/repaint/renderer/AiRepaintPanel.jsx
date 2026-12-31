@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 
 import { has4K, ProviderModal } from "./providers";
+import ModelListNote from "./ModelListNote";
 import {
   activateProvider, modelsFor, removeProvider, saveProvider, selectModel, useRepaintPanelProviders,
 } from "./preferences";
@@ -519,6 +520,7 @@ export default function AiRepaintPanel({
                   <option key={m.id} value={m.id}>{m.name}</option>
                 ))}
               </Select>
+              <ModelListNote listing={providers.listing[activeProviderId]} className="mt-1" />
             </div>
           )}
         </CollapsibleSection>

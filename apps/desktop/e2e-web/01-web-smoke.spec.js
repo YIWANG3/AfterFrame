@@ -359,19 +359,21 @@ test("a repaint provider and its model persist without contacting it in a regula
   await page.getByPlaceholder("nb_live_xxx...").fill("test-only");
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect(settings.getByText("Web test", { exact: true })).toBeVisible();
+  await expect(settings.getByRole("combobox")).toHaveValue("image-first");
+  expect(requests).toBe(1); // asked for its models once it is added
   await page.keyboard.press("Escape");
 
   await dropFiles(page, [FIXTURE]);
   await card(page, "IMG_0695-Enhanced-NR-3").click();
   await page.keyboard.press("e");
   await expect(page.getByTestId("insert-text")).toBeVisible();
-  expect(requests).toBe(0);
+  expect(requests).toBe(1);
   await pickTool(page, "repaint");
   const model = page.locator('[data-editor-panel="repaint"]').getByRole("combobox").nth(1);
   await expect(model).toHaveValue("image-first");
   await model.selectOption("image-second");
   await expect(model).toHaveValue("image-second");
-  expect(requests).toBe(1);
+  await expect.poll(() => requests).toBe(2);
 
   await page.reload();
   await expect(page.getByRole("button", { name: "Browse Sample Library" })).toBeVisible();
@@ -379,5 +381,5 @@ test("a repaint provider and its model persist without contacting it in a regula
   await settings.getByRole("navigation").getByRole("button", { name: "AI Repaint" }).click();
   await expect(settings.getByText("Web test", { exact: true })).toBeVisible();
   await expect(settings.getByRole("combobox")).toHaveValue("image-second");
-  expect(requests).toBe(1);
+  expect(requests).toBe(2);
 });
