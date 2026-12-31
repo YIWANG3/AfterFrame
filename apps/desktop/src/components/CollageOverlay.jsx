@@ -24,7 +24,7 @@ import { Button, Checkbox, Z, cx } from "../ui";
 import useDismiss from "../ui/useDismiss";
 import { LayerScope, insideRefs, ownsKeys, useLayer } from "../ui/layers";
 import { matchShortcut, shortcutLabel, useShortcuts } from "../shortcuts/store";
-import { shouldIgnoreKey } from "./editor/keys";
+import { isTextField, shouldIgnoreKey } from "./editor/keys";
 import { parentDir } from "../utils/pathParts";
 import { saveFilters } from "../../shared/formats.mjs";
 
@@ -38,17 +38,6 @@ const PICKER_GAP = 4;
 const PICKER_HORIZONTAL_PADDING = 24;
 const PICKER_OVERSCAN_PX = 600;
 const PICKER_PRELOAD_PX = 1200;
-
-// Fields Esc leaves rather than closing the collage from: what takes typing.
-// (A step of the collage layer's Esc; docs/focus-design.md rule 3 will make
-// it the rule everywhere.)
-// A slider, checkbox or button does not, so Esc there goes on to close.
-const TEXT_INPUT_TYPES = new Set(["text", "search", "number", "email", "url", "tel", "password"]);
-function isTextField(element) {
-  if (!(element instanceof HTMLElement)) return false;
-  if (element.isContentEditable || element.tagName === "TEXTAREA") return true;
-  return element.tagName === "INPUT" && TEXT_INPUT_TYPES.has(element.type);
-}
 
 // Remembered across sessions (utils/prefs.js): the canvas, the export width
 // and folder, the batch grouping and naming, and the layout last picked for
