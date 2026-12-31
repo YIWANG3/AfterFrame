@@ -3,7 +3,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../../testing/hookHost";
 import { Chip, SliderRow } from "../../../../ui";
-import AspectChoice, { ASPECTS } from "../../../AspectChoice";
+import { ASPECTS } from "../../../../../shared/aspectRatios.mjs";
+import AspectChoice from "../../../AspectChoice";
 import ColorPickerPopover from "../../../collage/ColorPickerPopover";
 import ArtboardSection from "./ArtboardSection";
 import EdgeInputs from "./EdgeInputs";

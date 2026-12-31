@@ -1,7 +1,7 @@
 import { Children } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ASPECTS } from "../../AspectChoice";
+import { ASPECTS } from "../../../../shared/aspectRatios.mjs";
 import { ASPECT_PRESETS } from "../cropMath";
 import CropPanel from "./CropPanel";
 

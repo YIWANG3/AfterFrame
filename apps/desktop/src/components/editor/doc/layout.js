@@ -6,9 +6,10 @@
 //
 // Every length is in R. The artboard is the plane (0, 0) to (size.w, size.h).
 
+import { aspectRatioOf } from "../../../../shared/aspectRatios.mjs";
 import { DEFAULT_GEOMETRY, LEAST, isWash, walkNodes } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames, placeBox, placeDriver, rasterize, stableHash } from "../../../../shared/editGeometry.mjs";
-import { aspectRatioOf, resolveCanvasPad } from "../imageMath";
+import { resolveCanvasPad } from "../imageMath";
 import { mockupById, resolveMockupSpec } from "../mockups";
 import { logoHeightFactor } from "../render/frameLogos";
 import { mockupBodyPad, mockupLayout, mockupOutputScale } from "../render/mockupLayout";

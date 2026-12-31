@@ -1,20 +1,12 @@
+import { CROP_ASPECTS, aspectRatioOf } from "../../../shared/aspectRatios.mjs";
 import { clamp } from "../../utils/math";
 
 export const MIN_CROP_SIZE = 48;
 
 export const ASPECT_PRESETS = [
-  { key: "free", label: "Free", aspect: null },
-  { key: "original", label: "Original", aspect: "original" },
-  { key: "1:1", label: "1:1", aspect: 1 },
-  { key: "3:2", label: "3:2", aspect: 3 / 2 },
-  { key: "2:3", label: "2:3", aspect: 2 / 3 },
-  { key: "4:3", label: "4:3", aspect: 4 / 3 },
-  { key: "3:4", label: "3:4", aspect: 3 / 4 },
-  { key: "5:4", label: "5:4", aspect: 5 / 4 },
-  { key: "4:5", label: "4:5", aspect: 4 / 5 },
-  { key: "16:9", label: "16:9", aspect: 16 / 9 },
-  { key: "9:16", label: "9:16", aspect: 9 / 16 },
-  { key: "2.35:1", label: "2.35:1", aspect: 2.35 },
+  { key: "free", aspect: null },
+  { key: "original", aspect: "original" },
+  ...CROP_ASPECTS.map((key) => ({ key, aspect: aspectRatioOf(key) })),
 ];
 
 function minDimensionsForAspect(aspect) {

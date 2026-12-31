@@ -3,12 +3,10 @@
 // fields for it under them (RatioInputs).
 
 import { useEffect, useRef, useState } from "react";
+import { ASPECTS } from "../../shared/aspectRatios.mjs";
 import { Chip } from "../ui";
 
-/** The ratios, in the order they are always in: a square, then each upright and lying. */
-export const ASPECTS = Object.freeze(["1:1", "4:5", "5:4", "3:4", "4:3", "2:3", "3:2", "9:16", "16:9"]);
-
-/** These ratios in that order, the ones it does not know after them. */
+/** These ratios in the order they are always in, the ones it does not know after them. */
 export const inOrder = (keys) => [...ASPECTS.filter((key) => keys.includes(key)), ...keys.filter((key) => !ASPECTS.includes(key))];
 
 /**

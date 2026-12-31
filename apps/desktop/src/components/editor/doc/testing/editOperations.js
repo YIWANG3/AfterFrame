@@ -5,10 +5,10 @@
 // What holds after each of them is held against what is worked out anew of the document. Only
 // tests import this.
 
+import { aspectWords } from "../../../../../shared/aspectRatios.mjs";
 import { DEFAULT_FEATHER, LAYER_SIZE_FIELDS, createGroup, deepFreeze, docEquals, isShape, isWash, validateDoc, valueEquals } from "../../../../../shared/editDocument.mjs";
 import { cropFits, d4Dims, d4FromLegacy, d4ToLegacy, mirrorGeometry, turnGeometry } from "../../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../../frameTemplates";
-import { aspectWords } from "../../imageMath";
 import { MOCKUPS } from "../../mockups";
 import { lookOfKind } from "../../shapes";
 import { carriedNodes, carryCrop, settle } from "../../state/cropGestures";

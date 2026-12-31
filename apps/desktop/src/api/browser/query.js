@@ -3,6 +3,7 @@
 // db/facets.py), as predicates over asset records.
 
 import { parseRatio, SIZE_KEYS } from "../../utils/sizeFilters";
+import { aspectSides } from "../../../shared/aspectRatios.mjs";
 import { matchesTerms, searchTerms } from "../../../shared/searchTerms.mjs";
 import { isNameOf, stemOf } from "../../../shared/fileNames.mjs";
 import { filterExtensions } from "../../../shared/formats.mjs";
@@ -136,10 +137,8 @@ function matchesFacetConditions(asset, filters) {
     if (!(width > 0 && height > 0)) return false;
     if (!inRange(width, filters.width_min, filters.width_max) || !inRange(height, filters.height_min, filters.height_max)) return false;
     if (ratios.length && !ratios.some((ratio) => {
-      const valid = parseRatio(ratio);
-      if (!valid) return false;
-      const [w, h] = valid.split(":").map(Number);
-      return Math.abs(width * h - height * w) * 100 <= height * w;
+      const sides = aspectSides(parseRatio(ratio));
+      return !!sides && Math.abs(width * sides.h - height * sides.w) * 100 <= height * sides.w;
     })) return false;
   }
   const orientations = facetValues(filters.orientation);

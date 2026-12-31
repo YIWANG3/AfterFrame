@@ -1,10 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
-import { URL } from "node:url";
 import sharp from "sharp";
+import { CROP_ASPECTS } from "./aspectRatios.mjs";
 import {
   D4_ID, FLIP_X, FLIP_Y, TURN_CCW, TURN_CW,
   affine,
@@ -501,8 +500,7 @@ test("a turn keeps the angle and swaps the ratio; a mirror negates the angle and
 });
 
 test("every ratio of the crop tool survives a turn; 2.35:1 waits as a custom pair", () => {
-  const source = fs.readFileSync(new URL("../src/components/editor/cropMath.js", import.meta.url), "utf8");
-  const keys = [...source.matchAll(/key: "([\d.]+:[\d.]+)"/g)].map((match) => match[1]);
+  const keys = CROP_ASPECTS;
   assert.equal(keys.length, 10);
   for (const aspect of keys) {
     const g = geometry({ aspect });

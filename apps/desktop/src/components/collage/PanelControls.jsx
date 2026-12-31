@@ -2,7 +2,8 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, RotateCcw, Shuffle, X } from "lucide-react";
 import ColorPickerPopover from "./ColorPickerPopover";
-import AspectChoice, { ASPECTS, RatioInputs } from "../AspectChoice";
+import { ASPECTS, aspectRatioOf } from "../../../shared/aspectRatios.mjs";
+import AspectChoice, { RatioInputs } from "../AspectChoice";
 import { Checkbox, Chip, SliderRow, cx } from "../../ui";
 import { fileName, localFileUrl } from "../../utils/format";
 
@@ -11,10 +12,7 @@ import { fileName, localFileUrl } from "../../utils/format";
 // settings that are identical in both modes.
 
 const ASPECT_OPTIONS = [
-  ...ASPECTS.map((key) => {
-    const [w, h] = key.split(":").map(Number);
-    return { value: w / h, label: key };
-  }),
+  ...ASPECTS.map((key) => ({ value: aspectRatioOf(key), label: key })),
   // A phone screen's shape: named, not numbered (collage.json ratioFull).
   { value: 9 / 19.5, label: "Full", labelKey: "ratioFull" },
 ];

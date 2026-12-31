@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
 import AspectChoice, { RatioInputs } from "../../AspectChoice";
-import { CUSTOM_SPLIT_ASPECT_KEY } from "../splitMath";
+import { CUSTOM_SLICE_ASPECT } from "../../../../shared/editDocument.mjs";
 import FooterButton from "./FooterButton";
 import SplitPanel from "./SplitPanel";
 
@@ -22,12 +22,12 @@ describe("the ratio of the panels", () => {
     expect(chips.options.map(({ key }) => key)).toEqual(["1:1", "4:5", "3:4", "2:3", "9:16"]);
     expect(chips.value).toBe("4:5");
     expect(of({ aspectKey: "4:5" }, RatioInputs)).toMatchObject({ value: null, isOn: false });
-    const own = { aspectKey: CUSTOM_SPLIT_ASPECT_KEY, customAspect: { width: 7, height: 3 } };
+    const own = { aspectKey: CUSTOM_SLICE_ASPECT, customAspect: { width: 7, height: 3 } };
     expect(of(own, RatioInputs)).toMatchObject({ value: { width: 7, height: 3 }, isOn: true });
     expect(of(own, AspectChoice).options.some(({ key }) => key === of(own, AspectChoice).value)).toBe(false);
     chips.onPick("1:1");
     of({ aspectKey: "4:5" }, RatioInputs).onCommit({ width: 6, height: 8 });
-    expect(onCommitAspect.mock.calls).toEqual([["1:1"], [CUSTOM_SPLIT_ASPECT_KEY, { width: 6, height: 8 }]]);
+    expect(onCommitAspect.mock.calls).toEqual([["1:1"], [CUSTOM_SLICE_ASPECT, { width: 6, height: 8 }]]);
   });
 });
 

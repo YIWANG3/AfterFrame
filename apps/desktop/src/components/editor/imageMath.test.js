@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { ASPECTS, aspectRatioOf, aspectWords } from "../../../shared/aspectRatios.mjs";
 import { createCenteredCrop } from "./cropMath";
 import {
-  aspectRatioOf, aspectWords, CANVAS_ASPECTS, canvasActive, fitViewTransformToStage,
+  canvasActive, fitViewTransformToStage,
   CANVAS_SIDE_PADDING, getBasePlacement, getNormalizedCrop, getStageBounds, IDENTITY_VIEW_TRANSFORM, isFramed,
   layersInset, layersInsetFor, LAYERS_MIN_STAGE, LAYERS_PANEL_EDGE, LAYERS_PANEL_WIDTH, padEquals,
   PANEL_WIDTH, RAIL_WIDTH, resolveCanvasPad, RIGHT_CARDS_WIDTH, stageCenterX,
@@ -145,7 +146,7 @@ describe("the output", () => {
       // The crop tool's, which is laid out on the 2200 px preview.
       const k = Math.min(1, 2200 / Math.max(width, height));
       const preview = { width: Math.round(width * k), height: Math.round(height * k) };
-      for (const aspect of CANVAS_ASPECTS) {
+      for (const aspect of ASPECTS) {
         const box = createCenteredCrop(preview.width, preview.height, aspectRatioOf(aspect), 0, 0);
         const crop = { x: 0, y: 0, width: box.width / preview.width, height: box.height / preview.height };
         const content = { width: Math.round(crop.width * width), height: Math.round(crop.height * height) };

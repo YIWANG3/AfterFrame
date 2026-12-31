@@ -6,9 +6,9 @@ import { effectHost } from "../testing/effectHost";
 import { elementsOf } from "../testing/hookHost";
 import { Chip } from "../ui";
 import { ASPECT_PRESETS } from "./editor/cropMath";
-import { CANVAS_ASPECTS } from "./editor/imageMath";
-import { SPLIT_ASPECT_KEYS } from "./editor/splitMath";
-import AspectChoice, { ASPECTS, RatioInputs, inOrder } from "./AspectChoice";
+import { ASPECTS } from "../../shared/aspectRatios.mjs";
+import { SLICE_ASPECT_KEYS } from "../../shared/editDocument.mjs";
+import AspectChoice, { RatioInputs, inOrder } from "./AspectChoice";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../testing/effectHost")).hooks }));
 
@@ -45,10 +45,9 @@ describe("the order of the ratios", () => {
       expect([w < h, ASPECTS[i + 1]]).toEqual([true, `${h}:${w}`]);
     }
     expect(inOrder(["16:9", "2.35:1", "9:16", "1:1", "1.91:1"])).toEqual(["1:1", "9:16", "16:9", "2.35:1", "1.91:1"]);
-    expect(CANVAS_ASPECTS).toEqual(ASPECTS);
     // Crop lacks none of them, and has some of its own; a panel of a split is upright.
     expect(inOrder(ASPECT_PRESETS.map(({ key }) => key)).slice(0, ASPECTS.length)).toEqual([...ASPECTS]);
-    expect(inOrder(SPLIT_ASPECT_KEYS)).toEqual(["1:1", "4:5", "3:4", "2:3", "9:16"]);
+    expect(inOrder(SLICE_ASPECT_KEYS)).toEqual(["1:1", "4:5", "3:4", "2:3", "9:16"]);
   });
 });
 
