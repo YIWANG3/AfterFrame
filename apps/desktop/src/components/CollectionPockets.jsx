@@ -1,5 +1,6 @@
 // Collections within reach of a drag. While photos from the grid are dragged,
-// the four collections used last come up from the bottom of the pane. Resting
+// the four collections used last come up from the bottom of the pane, as the
+// cards the collections page shows them on (managerChrome.jsx). Resting
 // on "All" opens every collection; letting go there keeps the photos in the
 // panel, to look for the collection with both hands.
 //
@@ -8,13 +9,14 @@
 // no button down, when it leaves the window, or when it goes quiet.
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Album } from "lucide-react";
+import { Album, LayoutGrid } from "lucide-react";
 import { keyOwner } from "../ui/layers";
 import { cx } from "../ui";
 import useDismiss from "../ui/useDismiss";
 import { edgeScroll } from "../utils/edgeScroll";
 import { localFileUrl } from "../utils/format";
 import { draggedPhotoIds, endGalleryDrag } from "./galleryDrag";
+import { CoverMosaic } from "./managerChrome";
 import { collectionRows, quickJumpSearch } from "./quickJumpSearch";
 
 const NEAR = 4;
@@ -22,9 +24,10 @@ const DWELL_MS = 380;
 const LEAVE_MS = 320;
 const LEAVE_PX = 30;
 const QUIET_MS = 1500;
-const LAND_MS = 380; // a dropped-on pocket stays this long
+const LAND_MS = 380; // a dropped-on card stays this long
 const GONE_MS = 240; // the way down (index.css, .pockets)
 const EDGE_PX = 64;
+const COVER = "pocket-cover overflow-hidden rounded-md";
 
 const idOf = (target, name) => target?.closest?.(`[data-${name}]`)?.getAttribute(`data-${name}`) || null;
 
@@ -112,6 +115,7 @@ export default function CollectionPockets({ collections, activeCollectionId, pho
     if (!up) rise("pockets");
     later("quiet", lower, QUIET_MS);
     if (up === "panel") followEdges(event);
+    else if (over && !idOf(event.target, "pocket")) setOver(null); // back over the photos
   });
   const dragGone = useEffectEvent((event) => {
     if (!up || parked || timers.current.land) return;
@@ -185,35 +189,23 @@ export default function CollectionPockets({ collections, activeCollectionId, pho
       : <span className={cx(className, "flex items-center justify-center bg-[var(--fill-2)] text-muted2")}><Album className="h-4 w-4" /></span>;
   };
   const countOf = (row) => row.collection.subtree_count ?? row.collection.item_count ?? 0;
-  const beyond = rows.slice(NEAR);
+  // The collections page's card, name under cover: the photo being dragged
+  // hangs from the pointer and hides whatever is level with it.
+  const card = (id, cover, name, count) => (
+    <div key={id} className="pocket" data-pocket={id} data-over={over === id} title={name}>
+      {cover}
+      <span className="mt-1.5 line-clamp-2 px-1 text-[13px] font-medium leading-[17px]">{name}</span>
+      <span className="pocket-count block truncate px-1 text-[11px] leading-4 tabular-nums">{count}</span>
+    </div>
+  );
 
   return (
     <>
-      <div className="pockets absolute inset-x-0 bottom-4 z-40 flex justify-center gap-3 px-3.5" data-testid="collection-pockets" data-up={up === "pockets"} {...target}>
-        {rows.slice(0, NEAR).map((row) => (
-          <div key={row.id} className="pocket" data-pocket={row.id} data-over={over === row.id} title={row.name}>
-            <div className="pocket-in">
-              <div className="pocket-back" />
-              {(row.collection.cover_preview_paths || []).slice(0, 2).map((path) => <img key={path} className="pocket-photo" src={localFileUrl(path)} alt="" draggable={false} />)}
-              <div className="pocket-front">
-                <div className="truncate text-[13px] font-medium text-text">{row.name}</div>
-                <div className="text-[11px] text-muted">{countOf(row)}</div>
-              </div>
-            </div>
-          </div>
-        ))}
-        {beyond.length ? (
-          <div className="pocket" data-pocket="all" data-over={over === "all"}>
-            <div className="pocket-in">
-              <div className="pocket-back" />
-              <div className="pocket-many">{beyond.slice(0, 6).map((row) => <span key={row.id}>{cover(row, "h-full w-full rounded-[5px] object-cover")}</span>)}</div>
-              <div className="pocket-front">
-                <div className="truncate text-[13px] font-medium text-text">{t("pockets.all")}</div>
-                <div className="text-[11px] text-muted">{t("pockets.count", { count: rows.length })}</div>
-              </div>
-            </div>
-          </div>
-        ) : null}
+      <div className="pockets absolute inset-x-0 bottom-4 z-40 flex justify-center px-3" data-testid="collection-pockets" data-up={up === "pockets"} data-aimed={!!over} {...target}>
+        <div className="pocket-shelf flex max-w-full bg-chrome shadow-overlay">
+          {rows.slice(0, NEAR).map((row) => card(row.id, <CoverMosaic paths={row.collection.cover_preview_paths} className={COVER} />, row.name, t("sidebar.folderMeta", { count: countOf(row) })))}
+          {rows.length > NEAR ? card("all", <CoverMosaic icon={LayoutGrid} className={COVER} />, t("pockets.all"), t("pockets.count", { count: rows.length })) : null}
+        </div>
       </div>
 
       <div ref={panelRef} className="pocket-panel absolute inset-x-2.5 bottom-2.5 z-40 flex flex-col overflow-hidden bg-chrome shadow-overlay" data-testid="collection-panel"
