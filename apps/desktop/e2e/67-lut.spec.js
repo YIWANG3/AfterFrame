@@ -447,6 +447,57 @@ test.describe("LUTs (macOS)", () => {
     await expect(settings).toHaveCount(0);
   });
 
+  test("a change to the folders that can't be saved says so, in the panel and in Settings", async () => {
+    const reason = "Couldn’t save that change. Please try again.";
+    const slides = path.join(work, "Slides");
+    fs.mkdirSync(slides);
+    fs.writeFileSync(path.join(slides, "Velvia.cube"), cubeText(5, (r, g, b) => [r, g * 0.9, b]));
+    await ctx.app.evaluate(({ dialog }, picked) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [picked] });
+    }, slides);
+    // The settings are written next to their file, then put in its place: neither can be here.
+    const settingsDir = path.join(ctx.userDataDir, "afterframe");
+    const writable = (yes) => fs.chmodSync(settingsDir, yes ? 0o755 : 0o555);
+    try {
+      await openEditorOnFirstAsset(ctx.window);
+      await pickTool(ctx.window, "lut");
+      writable(false);
+      await ctx.window.getByTestId("lut-add").click();
+      await ctx.window.getByTestId("lut-add-folder").click();
+      await expect(ctx.window.getByTestId("toast-card").filter({ hasText: reason })).toBeVisible();
+      await expect(cell("Velvia")).toHaveCount(0);
+      await escapeOut();
+
+      await ctx.window.keyboard.press("ControlOrMeta+,");
+      await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Library", exact: true }).click();
+      const settings = ctx.window.locator("[data-layer='settings']");
+      const alert = settings.getByRole("alert");
+      const row = settings.getByText(/Slides · 1 LUTs/);
+      const add = settings.getByText("LUT folders (no copy)", { exact: true }).locator("xpath=ancestor::*[.//button][1]").getByRole("button", { name: "Add a folder…" });
+      await add.click();
+      await expect(alert).toHaveText(reason);
+      await expect(row).toHaveCount(0);
+      writable(true);
+      await add.click();
+      await expect(row).toBeVisible();
+      await expect(alert).toHaveCount(0);
+
+      const remove = settings.getByRole("button", { name: "Stop reading this folder (no file is deleted)" });
+      writable(false);
+      await remove.click();
+      await expect(alert).toHaveText(reason);
+      await expect(row).toBeVisible();
+      writable(true);
+      await remove.click();
+      await expect(row).toHaveCount(0);
+      await expect(alert).toHaveCount(0);
+      await ctx.window.keyboard.press("Escape");
+      await expect(settings).toHaveCount(0);
+    } finally {
+      writable(true);
+    }
+  });
+
   test("the arrow keys step through the LUTs on screen; only the one they stop on is an undo step", async () => {
     await openEditorOnFirstAsset(ctx.window);
     await pickTool(ctx.window, "lut");
