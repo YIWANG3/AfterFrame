@@ -158,3 +158,5 @@ export default function NumberInput({
     </div>
   );
 }
+
+export const NUMBER_SIZES = Object.keys(SIZE);

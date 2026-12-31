@@ -26,7 +26,7 @@ const shapes = (Icon) => [...renderToStaticMarkup(createElement(Icon)).matchAll(
 
 describe("icons", () => {
   // Smaller than 12px, in a 14px box or a pill of its own height; the marks at the end of a
-  // layer's row; the keys. The design panel is the developer's.
+  // layer's row; the keys.
   const SMALL = [
     /<Check className="h-2\.5 w-2\.5 [^"]*stroke-\[1\.5\]"/,
     /^src\/components\/editor\/layers\/LayerRow\.jsx <(Eye|EyeOff|Lock|LockOpen) className="h-3\.5 /,
@@ -37,7 +37,6 @@ describe("icons", () => {
     const wrong = [];
     let seen = 0;
     for (const [file, code] of sources) {
-      if (file.endsWith("/DesignSystemPanel.jsx")) continue;
       const names = importsOf(code);
       for (const [tag, name, attrs] of code.matchAll(/<([A-Z]\w*)\b([^>]*)/g)) {
         if (!names.has(name)) continue;

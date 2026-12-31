@@ -62,3 +62,7 @@ export default function Button({ variant = "secondary", size = "md", on = false,
     </button>
   );
 }
+
+// The looks and the sizes there are: the design system page draws every one.
+export const BUTTON_VARIANTS = Object.keys(LOOKS);
+export const BUTTON_SIZES = Object.keys(SIZES);
