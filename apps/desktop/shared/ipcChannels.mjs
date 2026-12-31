@@ -151,6 +151,10 @@ export const CORE_IPC_METHODS = [
   ["setAssetFlag", "workspace:set-asset-flag", 2],
   ["setAssetDescription", "workspace:set-asset-description", 2],
   ["listSystemFonts", "workspace:list-system-fonts", 0],
+  // Soft proofing (electron/ipc/proof.js).
+  ["listProofProfiles", "app:proof-profiles", 0],
+  ["importProofProfile", "app:proof-import", 0],
+  ["proofTable", "app:proof-table", 1],
   ["startNativeDrag", "workspace:native-drag", 1],
   // ── collections ──
   ["reorderCollections", "workspace:reorder-collections", 2],

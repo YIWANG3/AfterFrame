@@ -31,5 +31,6 @@
   "copyFilesButton": "Copy Here",
   "moveFilesTitle": "Move Files To",
   "moveFilesButton": "Move Here",
-  "layerImageTitle": "Choose a picture"
+  "layerImageTitle": "Choose a picture",
+  "proofProfileTitle": "Choose a printer profile"
 }

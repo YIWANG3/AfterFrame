@@ -31,5 +31,6 @@
   "copyFilesButton": "拷贝到这里",
   "moveFilesTitle": "移动文件到",
   "moveFilesButton": "移动到这里",
-  "layerImageTitle": "选择图片"
+  "layerImageTitle": "选择图片",
+  "proofProfileTitle": "选择打印配置文件"
 }
