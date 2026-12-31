@@ -209,7 +209,8 @@ export function useFramePlacement({
     const placed = await spotForTintedLogo(probe.naturalWidth / Math.max(1, probe.naturalHeight), dropped, growth);
     if (!placed) return;
     if (placed.dark) ref.color = "#ffffff";
-    const img = (await tool.brandLogoFor(ref)) || probe;
+    const img = await tool.brandLogoFor(ref, probe);
+    if (!img) return;
     const name = await tool.cameraLogoLabel(mark?.level ?? "brand");
     if (dropped()) return;
     stickerImageCache.set(img.src, img);

@@ -46,6 +46,7 @@ import { copyPathOf } from "../copyName";
 import { flattenedPart, onFlattened } from "../doc/flattened";
 import { ORIGINAL } from "../doc/photoSources";
 import { replaceFileName } from "../render/canvasHelpers";
+import { LogoNotDrawn } from "../render/frameLogos";
 import { saveDocument } from "../render/saveDocument";
 import { overwriteTarget } from "./useHeldOriginal";
 import { OPENING_TOASTS } from "../openRecipe";
@@ -171,13 +172,18 @@ export function useEditorSave({
   // (`message`, the save's by default). settle()
   // looks at isWanted only when something it waits for comes: another photo ends the wait
   // here at once, or a save on it would be dropped as one at a time with this one.
-  async function ready(on, message = t("overlay.saveNotReady")) {
+  // `isLet`: settle()'s, whether it goes on without what failed so.
+  async function ready(on, { message = t("overlay.saveNotReady"), isLet } = {}) {
     const wait = settleRef.current;
-    const settled = !wait || await whileOpen(on, wait({ limit: SETTLE_LIMIT_MS, isWanted: () => original.isOpen(on) }));
+    const settled = !wait || await whileOpen(on, wait({ limit: SETTLE_LIMIT_MS, isWanted: () => original.isOpen(on), isLet }));
     if (!original.isOpen(on)) return false;
     if (!settled) say(message);
     return settled && !sayKeptBack();
   }
+
+  // The same before a file is written over, which is not done where a logo was read and can't be
+  // drawn: that is said as of one that has not come. Without one that can't be read, it is done.
+  const readyToOverwrite = (on) => ready(on, { isLet: (error) => !(error instanceof LogoNotDrawn) });
 
   // Whether the edit may not be saved for now, which is said.
   function sayKeptBack() {
@@ -329,7 +335,7 @@ export function useEditorSave({
     setSaving("overwrite");
     let worth;
     try {
-      worth = (await ready(pressed)) && isNew(savedEditRef.current(), pressed);
+      worth = (await readyToOverwrite(pressed)) && isNew(savedEditRef.current(), pressed);
     } finally {
       setSaving(null);
     }
@@ -350,7 +356,7 @@ export function useEditorSave({
       if (why) throw new Error(why);
       // Closed while it asked, or on another photo: nothing of it goes over this one. What
       // was edited meanwhile is waited for too.
-      if (!(await ready(pressed))) return;
+      if (!(await readyToOverwrite(pressed))) return;
       const edit = takeEdit();
       const { sid, picture, version } = edit.photo;
       // The photo may be on another picture than when it was asked.
@@ -495,7 +501,7 @@ export function useEditorSave({
     /** Until what the edit of the photo `on` (useHeldOriginal's, the one open by default)
      *  is drawn with has come: true; false when that photo is not open any more, or it
      *  took too long, which is said with `message`. */
-    ready: (on = original.stay, message) => ready(on, message),
+    ready: (on = original.stay, message) => ready(on, { message }),
     takeEdit, usingPicture,
     /** The slices of `edit` (takeEdit's) written as Save As reads the photo
      *  (saveDocument's target.slices): its result. */

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTextLayer } from "../../../../shared/editDocument.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
+import { lostLogosOf } from "./boardLayers";
 import { layOutColoured } from "./boardLayout";
 import { addAttached, boardOf, patchBoard, photoOf, setBoardChildren, setNodeFields } from "./commands";
 import { applyTemplate, detachElement, detachFrame, detachedIn, frameOf, patchOverride, setHidden, setOverride } from "./frameCommands";
@@ -52,6 +53,20 @@ describe("detachFrame", () => {
       }
     }
     expect(most).toBeGreaterThan(1);
+  });
+
+  it("is without its logo, and no error, where that cannot be had in the colour the background asks for", () => {
+    const { doc, blobs } = opened({ template: "bar-id", exif: EXIF.iPhone });
+    const black = sound(onFill(doc, "#000000"));
+    const isWhite = ({ color }) => color === "#ffffff";
+    const picture = FULL.logoImage;
+    const env = { ...envOf(EXIF.iPhone), version: 1, logoImage: (need) => (isWhite(need) ? null : picture(need)), logoError: (need) => (isWhite(need) ? new Error("unread") : null) };
+    const lostOf = (of, how) => lostLogosOf(layOutColoured(of, how), how.logoError);
+    expect(lostOf(black, env)).toEqual(["frame/logo"]);
+    const out = whole(black, blobs, env);
+    expect(lostOf(out, env)).toEqual([own("logo")]);
+    // It is there again once it can be read.
+    expect(lostOf(out, { ...env, version: 2, logoImage: picture, logoError: () => null })).toEqual([]);
   });
 
   it("a template of the user's too, its wash and what it has over the photo", () => {

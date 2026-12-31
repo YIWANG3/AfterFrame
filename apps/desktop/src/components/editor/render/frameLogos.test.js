@@ -20,6 +20,7 @@ import {
   SYMBOL_IN_WORDMARK_SLOT,
   WIDE_LOGO,
   pickVariant,
+  LogoNotDrawn,
   prepareLogo,
   recolorSvgColors,
   withBrandLogos,
@@ -406,7 +407,7 @@ describe("the bundled logos (frame-logos/logos.json)", () => {
   });
 });
 
-// What the layout does without a logo it was told has failed, a save writes without it.
+// The layout does without a logo that failed, and a save writes without it and says so.
 describe("a brand's logo, for a frame", () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -419,14 +420,17 @@ describe("a brand's logo, for a frame", () => {
     }) });
     const resources = createFrameResources({ load: { logos: () => prepareLogo('<svg viewBox="0 0 2 1"></svg>') } });
     const ready = await resources.ready(() => resources.pending({ logos: ["canon"] }), { limit: 100 });
-    return { ready, image: resources.get("logos", "canon") };
+    return { ready, image: resources.get("logos", "canon"), error: resources.failed("logos", "canon") };
   }
 
   it("is there once its pixels are", async () => {
-    expect(await asked(() => false)).toEqual({ ready: true, image: expect.any(Image) });
+    expect(await asked(() => false)).toEqual({ ready: true, image: expect.any(Image), error: null });
   });
 
-  it("has not come, rather than being none, where its pixels cannot be read", async () => {
-    expect(await asked((src) => src.startsWith("data:image/png"))).toEqual({ ready: false, image: null });
+  it("has failed, rather than being none, where its SVG cannot be read or its pixels cannot be drawn", async () => {
+    const unread = await asked((src) => src.startsWith("data:image/svg"));
+    expect(unread).toEqual({ ready: true, image: null, error: expect.any(Error) });
+    expect(unread.error).not.toBeInstanceOf(LogoNotDrawn);
+    expect(await asked((src) => src.startsWith("data:image/png"))).toEqual({ ready: true, image: null, error: expect.any(LogoNotDrawn) });
   });
 });

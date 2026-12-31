@@ -487,11 +487,18 @@ test("what is not to be seen on the file is said: layers by name, and pictures t
   assert.equal((await note({ unseen: [{ id: "far", why: "outside" }, { id: "t", why: "empty" }, { id: "gone", why: "outside" }, { id: "mark", why: "noLogo" }] })).note,
     'Nothing is seen of layer "t": there are no words in it on this photo. Nothing is seen of layer "far", "gone": it is outside the picture. Nothing is seen of layer "mark": the photo\'s camera has no logo.');
   assert.equal((await note({ missing: 1 })).note, "1 of the pictures could not be drawn, and is not on the file.");
+  assert.equal((await note({ missingLogos: 1 })).note, "The logo could not be drawn.");
+  assert.equal((await note({ missing: 1, missingLogos: 2 })).note,
+    "1 of the pictures could not be drawn, and is not on the file. 2 logos could not be drawn.");
   // Beside what there is to say of the recipe itself.
   const panel = recipeOf(docOf("original"), { slice: { index: 0, count: 2 } });
   assert.match((await note({ missing: 1 }, "edit_asset", { asset_id: "original", recipe: panel })).note, /one panel of a split photo.*\. 1 of the pictures/);
   const { results: [row] } = await note({ missing: 2 }, "apply_frame", { asset_ids: ["other"], template: "border-stack" });
   assert.equal(row.note, "2 of the pictures could not be drawn, and are not on the file.");
+  for (const asset_ids of [["other"], ["original"]]) {
+    const { results: [framed] } = await note({ missingLogos: 1 }, "apply_frame", { asset_ids, template: "border-stack" });
+    assert.equal(framed.note, "The logo could not be drawn.");
+  }
 });
 
 // ── apply_frame ──────────────────────────────────────────────────────────────

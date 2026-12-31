@@ -68,7 +68,7 @@ export function checkDocument(doc) {
 
 /**
  * The texts, pictures and shapes of a document that are shown, as every group they are in is, and of
- * which nothing is seen.
+ * which nothing is seen. Not a logo that could not be read: the save counts those (missingLogos).
  * @param {object} layout  frameEnv.settle's
  * @returns {Array<{ id, why }>}  why: "empty", no words on this photo; "noLogo", its camera's,
  *   which has none; "outside", nowhere on the picture. electron/mcp/tools/render.js has the
@@ -80,7 +80,7 @@ export function unseenIn(doc, layout) {
     const { id, type, text } = node;
     if (id === PHOTO_ID || !(type === "text" || type === "image" || isShape(node)) || !isShownIn(doc, id)) return;
     const why = type === "text" && !(layout.texts[id] ?? text).trim() ? "empty"
-      : layout.logos[id] === null ? "noLogo"
+      : layout.logos[id] === null ? (Object.hasOwn(layout.wantedLogos ?? {}, id) ? null : "noLogo")
         : isOffBoard(layout, id) ? "outside" : null;
     if (why) unseen.push({ id, why });
   });

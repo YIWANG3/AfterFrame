@@ -110,13 +110,13 @@ async function handleEdit(payload) {
     smaller: saved.smaller,
     recipe: saved.recipe,
     // What of the document is not to be seen on the file (checkDocument.js unseenIn), and how
-    // many of its pictures there was nothing to draw of.
+    // many of its pictures, and of its cameras' logos, there was nothing to draw of.
     ...(ready?.unseen.length ? { unseen: ready.unseen } : null),
     ...missingOf(saved),
   };
 }
 
-const missingOf = ({ missing }) => (missing ? { missing } : null);
+const missingOf = ({ missing, missingLogos }) => ({ ...(missing && { missing }), ...(missingLogos && { missingLogos }) });
 
 const userFrameTemplates = async () => (await api.listFrameTemplates?.().catch(() => null)) || [];
 

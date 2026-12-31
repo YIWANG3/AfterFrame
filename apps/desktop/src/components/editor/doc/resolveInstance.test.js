@@ -5,6 +5,7 @@ import { createRecipe, readRecipe } from "../../../../shared/editRecipe.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { blobKeysOf } from "./blobStore";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
+import { lostLogosOf } from "./boardLayers";
 import { needsResources, resolveArtboard } from "./layout";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 import { drawnPath, handwritingOf } from "./pictures";
@@ -21,7 +22,7 @@ const CANON = EXIF["Canon R5"];
 const NOTHING = EXIF.none;
 
 /** A 3:2 photo in a template, with what the user changed of it. */
-function framed(component, { overrides = {}, pad, geometry, exif = CANON, instance } = {}) {
+function framed(component, { overrides = {}, pad, geometry, exif = CANON, instance, env: more } = {}) {
   const cid = componentId(component.def);
   const doc = photoDoc({
     s1: S1,
@@ -30,7 +31,7 @@ function framed(component, { overrides = {}, pad, geometry, exif = CANON, instan
     size: { pad: pad ?? component.def.canvas.pad },
     components: { [cid]: component },
   });
-  const env = envOf(exif);
+  const env = envOf(exif, more);
   const layout = resolveArtboard(doc, env);
   const nodes = new Map(layout.resolved.frame.map((node) => [node.element, node]));
   const centreOf = (key) => affine.apply(layout.boxes[`frame/${key}`].matrix, [0.5, 0.5]);
@@ -322,5 +323,53 @@ describe("a mark of several lines picked for a template's logo", () => {
       expect(wordmark.nodes.get("logo").source.logoRef.variant, id).toBe("wordmark");
       expect(wordmark.y, id).toBeCloseTo(own.y, 9);
     }
+  });
+});
+
+describe("a template's logo there is no picture of", () => {
+  const NO_PICTURE = { logoImage: () => null };
+  const failing = () => ({ ...NO_PICTURE, logoError: () => new Error("unread") });
+  const lostOf = (layout, { env } = {}) => lostLogosOf(layout, env?.logoError);
+  const lost = (component, options) => lostOf(framed(component, options).layout, options);
+  // Theirs has the camera's, one of their own and the brand's.
+  const both = [["a built-in one", builtin("bar-id"), ["logo"], []], ["one of the user's", componentFromUserTemplate(savedTemplate()), ["l4", "l5", "l7"], ["l5"]]];
+  const told = (keys) => keys.map((key) => `frame/${key}`);
+
+  it.each(both)("is told of where it could not be had, and with nothing of it in the frame: %s", (_what, component, keys) => {
+    const { layout, nodes } = framed(component, { env: failing() });
+    expect(lostOf(layout, { env: failing() })).toEqual(told(keys));
+    for (const key of keys) expect(nodes.has(key)).toBe(false);
+  });
+
+  it.each(both)("is not where it is there, on its way, or the camera has none: %s", (_what, component, _keys, own) => {
+    expect(lost(component)).toEqual([]);
+    expect(lost(component, { env: { ...NO_PICTURE, logoError: () => null } })).toEqual([]);
+    expect(lost(component, { env: failing(), exif: NOTHING })).toEqual(told(own));
+  });
+
+  it.each(both)("is not where it was deleted, made a layer of its own or hidden: %s", (_what, component, [key, ...others]) => {
+    for (const change of [{ instance: { hidden: [key] } }, { instance: { detached: [key] } }, { overrides: { [key]: { visible: false } } }]) {
+      expect(lost(component, { env: failing(), ...change })).toEqual(told(others));
+    }
+    expect(lost(component, { env: failing(), instance: { visible: false } })).toEqual([]);
+  });
+
+  it("is told of in place of the camera's where the user chose one of theirs", () => {
+    const overrides = { logo: { source: { kind: "personal-logo", key: "mine" } } };
+    const { wantedLogos } = framed(builtin("bar-id"), { env: failing(), overrides, exif: NOTHING }).layout;
+    expect(wantedLogos).toEqual({ "frame/logo": expect.objectContaining({ source: "personal", id: "mine" }) });
+  });
+
+  it("is told of where the list of the cameras' could not be read, of a photo that says its camera", () => {
+    const env = { registry: { byId: new Map(), match: {} }, areLogosUnread: true };
+    expect(lost(builtin("bar-id"), { env })).toEqual(["frame/logo"]);
+    expect(lost(builtin("bar-id"), { env, exif: NOTHING })).toEqual([]);
+  });
+
+  it("is not told of where the second of a camera's is left out, as it has one of the user's", () => {
+    const of = { id: "make:canon", variants: [], mine: { id: "mine", kind: "wordmark", personal: "mine", aspect: 4 } };
+    const registry = { byId: new Map([[of.id, of]]), match: { canon: of.id } };
+    const { layout, nodes } = framed(builtin("dual-bar"), { env: { registry, areLogosUnread: true } });
+    expect([nodes.has("wordmark"), nodes.has("symbol"), lostOf(layout)]).toEqual([true, false, []]);
   });
 });

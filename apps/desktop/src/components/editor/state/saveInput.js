@@ -19,7 +19,7 @@ import { savedEdit, savedGroups } from "../render/saveArgs";
  *     usePhotoPictures', pixelPathOf(sid, path): the file the pixels of one are read from }
  *   drawnWith: { depth: the photo's by the name of its picture, stickers: useStickerImageCache's,
  *     grade: the LUT's, colorsOf(doc, picture): the photo's colours as it is seen in this
- *     document, measure, pictureSize: useLayoutEnv's }
+ *     document, measure, pictureSize, logoError: useLayoutEnv's }
  * @returns {object} { doc, env, photo }, useEditorSave's buildSave's
  */
 export function saveInputOf({ doc, layout, blobs, photo, drawnWith }) {
@@ -41,6 +41,7 @@ export function saveInputOf({ doc, layout, blobs, photo, drawnWith }) {
       // A sticker's picture's shape, which the stage draws it in (handwriting by its ink,
       // layout.pictureShapeOf): what is off the artboard by it.
       pictureSize: drawnWith.pictureSize,
+      logoError: drawnWith.logoError,
     },
     photo: {
       sid: inUse, picture: held?.image ?? null, pixelPath: photo.pixelPathOf(inUse, path),

@@ -30,15 +30,17 @@ async function inCatalogOrRemoved(savePath, ask) {
 }
 
 // What of an edit its file is without, as sentences: the layers nothing is seen of, by the
-// renderer's word for why (src/agent/checkDocument.js unseenIn), and the pictures that could
-// not be drawn.
+// renderer's word for why (src/agent/checkDocument.js unseenIn), and the pictures and the
+// frame's logos that could not be drawn.
 const UNSEEN = { empty: "there are no words in it on this photo", outside: "it is outside the picture", noLogo: "the photo's camera has no logo" };
-function notSeenOn({ unseen = [], missing = 0 }) {
+function notSeenOn({ unseen = [], missing = 0, missingLogos = 0 }) {
   const layers = Object.entries(UNSEEN).flatMap(([why, words]) => {
     const ids = unseen.filter((layer) => layer.why === why).map(({ id }) => `"${id}"`);
     return ids.length ? [`Nothing is seen of layer ${ids.join(", ")}: ${words}.`] : [];
   });
-  return missing ? [...layers, `${missing} of the pictures could not be drawn, and ${missing > 1 ? "are" : "is"} not on the file.`] : layers;
+  if (missing) layers.push(`${missing} of the pictures could not be drawn, and ${missing > 1 ? "are" : "is"} not on the file.`);
+  if (missingLogos) layers.push(`${missingLogos > 1 ? `${missingLogos} logos` : "The logo"} could not be drawn.`);
+  return layers;
 }
 const noteOf = (sentences) => (sentences.some(Boolean) ? { note: sentences.filter(Boolean).join(" ") } : null);
 
@@ -343,7 +345,7 @@ module.exports = (ctx) => {
         "name another of them there (the crop and what is on the photo are then fractions of that one, whose shape may be " +
         "another), and can have none added; the result is a version of the photo and has its EXIF. What can't be drawn as " +
         "the recipe says is an error that says where in it, and nothing is saved; what of it is not to be seen on the file " +
-        "(words outside the picture, a camera without a logo) is in note. " +
+        "(words outside the picture, a camera without a logo) is in note, and so is a logo that can't be read or drawn. " +
         "Requires the app window to be open. For a plain crop use crop_assets; for a single text block use add_text (size relative to height).",
       inputSchema: {
         type: "object",
@@ -463,7 +465,7 @@ module.exports = (ctx) => {
         "The frame's text and logos are coloured by the editor's rule: in a margin they turn light or dark to read " +
         "on its background; over the photo they are black or white by the pixels behind them. A user's saved " +
         "template is applied as saved. The frame waits up to 10 seconds for its fonts, logos and camera picture; " +
-        "what is not ready by then is an error, and nothing is saved. " +
+        "what is not ready by then is an error, and nothing is saved. A logo that can't be read or drawn is left out, or keeps the colour it had, and note says so. " +
         "A RAW is framed from the picture the app's editor edits it from (the first call for a RAW may wait " +
         "seconds while it is rendered); each result says which (source: original, hd, full-render, or transcode where " +
         "a HEIC, PSD or TIFF was framed from the JPEG the app makes of it). " +

@@ -141,9 +141,9 @@ export function useReopenedEdit({
     /** Why the file can't be written over, or null. */
     overwriteReason: recipe && overwriteReasonOf(recipe, doc),
     /** useLayoutEnv's settle, and until it is known what the file holds. */
-    async settle({ limit, isWanted }) {
+    async settle({ limit, isWanted, isLet }) {
       const end = performance.now() + limit;
-      if (!(await latest.current.settle({ limit, isWanted }))) return false;
+      if (!(await latest.current.settle({ limit, isWanted, isLet }))) return false;
       await until(() => !latest.current.waits || !isWanted() || performance.now() > end);
       return !latest.current.waits;
     },

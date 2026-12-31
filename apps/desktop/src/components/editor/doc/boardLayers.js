@@ -15,6 +15,11 @@ import { logoRefOfPicture } from "./pictures";
 /** Is this node of an artboard a text, a picture or a shape of the user's? */
 export const isLayer = ({ type, place, source, shape }) => !!place && (type === "text" || isShape({ type, shape }) || (type === "image" && source?.kind !== "source"));
 
+/** The ids of the logos of a layout (its wantedLogos) that could not be had by now. `logoError`: its env's. */
+export const lostLogosOf = ({ wantedLogos = {} }, logoError) => (
+  Object.keys(wantedLogos).filter((id) => !wantedLogos[id] || !!logoError?.(wantedLogos[id]))
+);
+
 /** Is nothing of its box on the artboard? The box is of the words as they are typed: what
  *  capitals, a background, an outline, a shadow or a glow draw past it is not counted. */
 export function isOffBoard(layout, id) {

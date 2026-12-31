@@ -14,11 +14,11 @@ import { mockupById, resolveMockupSpec } from "../mockups";
 import { logoHeightFactor } from "../render/frameLogos";
 import { mockupBodyPad, mockupLayout, mockupOutputScale } from "../render/mockupLayout";
 import { isPersonalLogoRef, personalLogoKey } from "../render/personalLogos";
-import { boundWords, exifOf, inFont, logoImage, logoNeed, naturalSize } from "./bindings";
+import { boundWords, exifOf, inFont, isLogoUnread, logoImage, logoNeed, naturalSize } from "./bindings";
 import { boxAbout, boxOf, boxOfRect, nodeSize, placedCentre } from "./boxes";
 import { isHandwriting, logoRefOfPicture } from "./pictures";
 import { projectAttached } from "./projectLayers";
-import { instanceNeeds, resolveInstance } from "./resolveInstance";
+import { instanceNeeds, resolveInstance, wantedLogos } from "./resolveInstance";
 
 export { resolveInstance };
 
@@ -61,6 +61,8 @@ export const seenAspect = (node, size) => ratioOf(makeFrames(node.geometry ?? DE
  *   profile: the watermark profile { author }
  *   registry: the camera logos (frameLogos.buildLogoRegistry, withBrandLogos); another one is another `version`
  *   logoImage(need | ref) → { src, naturalWidth, naturalHeight } | null: a camera's logo (frameRender.collectLogoNeeds) or one of mine (a logoRef)
+ *   logoError(need | ref) → Error | null: why it could not be had; null where it was, or may still be
+ *   areLogosUnread: whether the registry has none because the list of them could not be read
  *   label: { [sid]: string } what a camera's logo is called
  *   pictureSize(source) → { w, h } | null: a sticker's
  *   hasGlyph(family, char) → boolean (frameGlyphs)
@@ -74,6 +76,9 @@ export const seenAspect = (node, size) => ratioOf(makeFrames(node.geometry ?? DE
  *   logos: { [nodeId]: { src, natural, height } | null } of the stored logos of a camera that are on the artboard: what
  *     this photo's camera has, null where it has none and there is nothing. `src` is undefined until it is loaded: it is
  *     as it is stored until then, and has no entry where the photo's EXIF or the logos are not at hand
+ *   wantedLogos: { [id]: need } what the logos of a template, and the camera's beside the photo, that are shown are drawn of
+ *     (bindings.logoNeed's); null: nobody knows, as the list of them could not be read. Which could not be had is lostLogosOf's.
+ *     Another logo is a layer drawn of its own pixels, as any picture: that is there
  *   mockups: { [instanceId]: mockupLayout on the artboard, and its settled `spec` }, shown or not
  *   camera: the settled spec of the one that is drawn: of the first instance that is shown, or null
  *   driver, photo: the driver's id, and its { sid, box, toS1n, unit }: its content, M(artboard → S1n), and its width (S1) in R; null on a fixed artboard
@@ -87,8 +92,7 @@ export function resolveArtboard(doc, env) {
   const context = contextOf(doc, env);
   const base = context.isFixed ? fixed(context) : hug(board, context);
   const layout = { ...base, ...context.ids, derivedFill: isSampledFill(board.fill), key: layoutKey(doc, env) };
-  const { boxes, resolved, texts, logos } = layOut(board, layout, context);
-  return { ...layout, boxes, resolved, texts, logos, ...scaleOf(board, layout, context) };
+  return { ...layout, ...layOut(board, layout, context), ...scaleOf(board, layout, context) };
 }
 
 // ── The artboard ─────────────────────────────────────────────────────────────
@@ -268,6 +272,7 @@ function layOut(board, layout, context) {
   const resolved = {};
   const texts = {};
   const logos = {};
+  const wanted = {};
   const artboard = { x: 0, y: 0, ...layout.size };
   const driver = layout.photo && context.find(layout.driver);
   const driverFrames = driver && context.framesOf(driver, placeDriver({ s3: context.framesOf(driver).s3, padTopLeft: layout.pad }));
@@ -293,6 +298,7 @@ function layOut(board, layout, context) {
     const natural = naturalSize(image) ?? node.natural;
     const height = node.height && node.height * (weightOf(natural) / weightOf(node.natural));
     logos[node.id] = need && { src: image?.src, natural, height };
+    if ((need || isLogoUnread(env, sid)) && context.isShown(node.id)) wanted[node.id] = need;
     return logos[node.id] && { ...node, natural, height };
   }
 
@@ -374,6 +380,9 @@ function layOut(board, layout, context) {
 
   function instanceBox(node) {
     resolved[node.id] = resolveInstance(node, context.component(node), layout, env);
+    if (layout.photo && context.isShown(node.id)) {
+      for (const [key, need] of Object.entries(wantedLogos(node, context.component(node), context.ids, env))) wanted[`${node.id}/${key}`] = need;
+    }
     for (const part of resolved[node.id]) boxes[part.id] = part.place ? placedBox(part, artboard) : attachedBox(part, driverFrames);
     const camera = layout.mockups[node.id]?.camera;
     if (!camera) return boxOfRect(artboard);
@@ -394,7 +403,7 @@ function layOut(board, layout, context) {
   }
 
   layOutAll(board.children, artboard);
-  return { boxes, resolved, texts, logos };
+  return { boxes, resolved, texts, logos, wantedLogos: wanted };
 }
 
 // ── What has to be loaded for it ─────────────────────────────────────────────

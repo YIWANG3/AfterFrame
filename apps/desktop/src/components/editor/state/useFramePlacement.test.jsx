@@ -554,6 +554,20 @@ it("a mark of several lines is put in taller, in a bar and on the photo", async 
   }
 });
 
+// It is measured dark, and to be white here.
+it("a camera's logo that can't be had in its colour is not placed, or as what is given instead", async () => {
+  await open({ fill: { ...WHITE, color: "#000000" } });
+  cameraLogo();
+  const { brandLogoFor } = props.frameToolRef.current;
+  let isMine = false;
+  props.frameToolRef.current.brandLogoFor = async (ref, instead) => (ref.color === "#ffffff" ? isMine && instead : brandLogoFor(ref));
+  await act(() => hook.placeCameraLogo());
+  expect(own()).toEqual([]);
+  isMine = true;
+  await act(() => hook.placeCameraLogo());
+  expect(own().map(colourOf)).toEqual(["#ffffff"]);
+});
+
 // Pressed in the frame's panel with one of the camera's in the frame, a mark takes its place:
 // Sony's α where SONY is, as the logos there are have them.
 describe("another of the camera's marks in the place of the one there", () => {

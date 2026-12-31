@@ -26,12 +26,17 @@ vi.mock("../../../api", () => {
 });
 // The name the logos give the photo's camera (frameLogos.labelExif), if any.
 const labels = vi.hoisted(() => ({ camera: null }));
+let announce; // the cameras' logos are others now
+const marks = vi.hoisted(() => ({ registry: { byId: new Map(), match: {} }, svgs: {}, prepare: async () => null }));
 vi.mock("../render/brandLogos", () => ({
-  loadLogoRegistry: async () => ({ base: { byId: new Map(), match: {} }, registry: { byId: new Map(), match: {} }, svgs: {} }),
+  loadLogoRegistry: async () => ({ base: { byId: new Map(), match: {} }, registry: marks.registry, svgs: marks.svgs }),
   labelledExif: (exif, logos) => (logos && labels.camera ? { ...exif, camera_label: labels.camera } : exif),
-  prepareLogoNeed: async () => null,
+  prepareLogoNeed: (need) => marks.prepare(need),
   setBrandLogo: async () => {},
-  subscribeBrandLogos: () => () => {},
+  subscribeBrandLogos: (listener) => {
+    announce = listener;
+    return () => {};
+  },
 }));
 vi.mock("../mockups", async (original) => ({ ...(await original()), mockupMatchFor: () => "own" }));
 vi.mock("../render/inMemoryCopy", () => ({ inMemoryCopy: async (canvas) => canvas }));
@@ -106,6 +111,7 @@ beforeEach(() => {
   files.saved.length = 0;
   files.asked = 0;
   labels.camera = null;
+  Object.assign(marks, { registry: { byId: new Map(), match: {} }, svgs: {}, prepare: async () => null });
   plains = [];
   root = createRoot(stubDocument());
   props = {
@@ -300,6 +306,30 @@ describe("the thumbnails", () => {
     expect(drawn.sets[1].profile).toEqual({ author: "Someone" });
   });
 });
+
+const SVGS = { "acme.svg": "<svg/>" };
+it.each([
+  ["the camera's: none", null, SVGS, null],
+  ["the camera's without its SVG: what is to be there instead", null, {}, "instead"],
+  ["one of the user's: that too", "mine", SVGS, "instead"],
+])(
+  "a logo that can't be had is, of %s", async (_what, personal, svgs, given) => {
+    const variant = { id: "wordmark", kind: "wordmark", aspect: 4, personal, file: personal ? null : "acme.svg" };
+    marks.svgs = svgs;
+    marks.registry = { byId: new Map([["acme", { id: "acme", variants: personal ? [] : [variant], ...(personal ? { mine: variant } : null) }]]), match: { acme: "acme" } };
+    marks.prepare = async ({ color }) => {
+      if (color === "#ffffff") throw new Error("could not draw a logo");
+      return `the logo in ${color}`;
+    };
+    await show({ item: { asset_id: "acme", image_metadata: { camera_make: "Acme", camera_model: "One" } } });
+    const inColor = (color) => tool.brandLogoFor({ variant: "wordmark", color }, "instead");
+    expect(await inColor("#141414")).toBe("the logo in #141414");
+    expect(await inColor("#ffffff")).toBe(given);
+    marks.registry = { byId: new Map(), match: {} };
+    await act(async () => { announce(); });
+    expect(await inColor("#141414")).toBe("instead");
+  },
+);
 
 describe("Save as template", () => {
   // bar-id, its white bar made black: its words are drawn light.
