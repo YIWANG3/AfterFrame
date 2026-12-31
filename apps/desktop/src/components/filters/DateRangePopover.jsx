@@ -3,12 +3,9 @@
 import { useTranslation } from "react-i18next";
 import Popover from "./Popover";
 import { setOrDelete } from "./filterValues";
+import { isoDay } from "../../utils/dates";
 import Calendar from "react-calendar";
 import "react-calendar/dist/Calendar.css";
-
-function toYmd(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
 
 function parseYmd(s) {
   if (!s) return undefined;
@@ -35,8 +32,8 @@ export default function DateRangePopover({ captureRange, filters, onChange }) {
   const maxD = parseYmd(captureRange?.max);
 
   function setRange(nextFrom, nextTo) {
-    let next = setOrDelete(filters, "date_from", nextFrom ? toYmd(nextFrom) : undefined);
-    next = setOrDelete(next, "date_to", nextTo ? toYmd(nextTo) : undefined);
+    let next = setOrDelete(filters, "date_from", nextFrom ? isoDay(nextFrom) : undefined);
+    next = setOrDelete(next, "date_to", nextTo ? isoDay(nextTo) : undefined);
     onChange(setOrDelete(next, "date_within_days", undefined));
   }
 

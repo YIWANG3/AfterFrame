@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { useTranslation } from "react-i18next";
 import { Menu } from "lucide-react";
 import { filterTitle, fileName } from "./utils/format";
-import { parentDir } from "./components/editor/pathParts";
+import { parentDir } from "./utils/pathParts";
 import { importTargets } from "./utils/importTargets";
 import { skippedUnsupportedToast } from "./utils/skippedFiles";
 import { countWebSkipped, droppedFolders } from "./utils/webImport";

@@ -34,7 +34,8 @@ import {
   selectedDiskPhotoCount,
   visibleDiskCards,
 } from "./diskFolderCards";
-import { formatMonthRange, formatRelativeTime, parseStamp } from "./foldersPage";
+import { formatMonthRange, formatRelativeTime } from "./foldersPage";
+import { parseStamp } from "../utils/dates";
 import { ChoicePopover, CoverMosaic, ManagerEmptyState, ManagerSelectionBar, ManagerToolbar, ToolbarIconButton as IconButton } from "./managerChrome";
 
 // Tiles are appended in pages as the wall scrolls (FoldersView's pattern).

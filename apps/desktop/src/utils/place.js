@@ -4,6 +4,14 @@ import { regionName } from "./regionName";
 
 export const coordinatesLabel = (place) => `${place.latitude.toFixed(4)}, ${place.longitude.toFixed(4)}`;
 
+// The same point as a compass reads it, for what a photo's GPS says: "37.7749° N, 122.4194° W".
+export function compassLabel(lat, lon) {
+  if (lat == null || lon == null) return null;
+  const latDir = lat >= 0 ? "N" : "S";
+  const lonDir = lon >= 0 ? "E" : "W";
+  return `${Math.abs(lat).toFixed(4)}° ${latDir}, ${Math.abs(lon).toFixed(4)}° ${lonDir}`;
+}
+
 // { name, context: [city, country], near }: a bare coordinate's name is itself,
 // and nothing is said twice (Singapore, Singapore).
 export function placeLabel(place, language) {

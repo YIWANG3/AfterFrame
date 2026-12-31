@@ -24,7 +24,7 @@ import useDismiss from "../ui/useDismiss";
 import { LayerScope, insideRefs, ownsKeys, useLayer } from "../ui/layers";
 import { matchShortcut, shortcutLabel, useShortcuts } from "../shortcuts/store";
 import { shouldIgnoreKey } from "./editor/keys";
-import { parentDir } from "./editor/pathParts";
+import { parentDir } from "../utils/pathParts";
 import { saveFilters } from "../../shared/formats.mjs";
 
 const PANEL_WIDTH = 300;

@@ -21,6 +21,8 @@ import {
 } from "./annotation/annotationStore";
 import { setCachedTags } from "./annotation/tagStore";
 import { chatgptErrorMessage } from "../utils/chatgptError";
+import { parseStamp } from "../utils/dates";
+import { coordinatesLabel } from "../utils/place";
 
 function SectionLabel({ title, badge }) {
   return (
@@ -82,12 +84,6 @@ function useAnnotationState(assetId) {
     ann: cached === undefined ? null : cached,
     known: cached !== undefined,
   };
-}
-
-// "2026-10-09T…" → the day, as the app's language writes it.
-function formatDay(value) {
-  const date = value ? new Date(value) : null;
-  return date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString() : "";
 }
 
 export default function AnnotationsSection({
@@ -293,7 +289,7 @@ export default function AnnotationsSection({
         }
       >
         <div className="select-text text-[10px] leading-snug text-muted2" data-testid="annotation-meta">
-          {t("analyzedWith", { model: annotation.model || annotation.provider || "AI", date: formatDay(annotation.updated_at || annotation.created_at) })}
+          {t("analyzedWith", { model: annotation.model || annotation.provider || "AI", date: parseStamp(annotation.updated_at || annotation.created_at, { zoneless: "utc" })?.toLocaleDateString() ?? "" })}
         </div>
         <div className="mt-1 text-[10px] leading-snug text-muted2">{t("keepsYours")}</div>
         {annotation.detected_text ? (
@@ -394,7 +390,7 @@ export default function AnnotationsSection({
             {gpsLocation && (
               <div className="mb-2 text-[10px] leading-snug text-muted2" data-testid="annotation-gps-location">
                 {t("loc.gpsNearby")}
-                <div className="mt-1 select-text text-text">{loc.latitude.toFixed(4)}, {loc.longitude.toFixed(4)}</div>
+                <div className="mt-1 select-text text-text">{coordinatesLabel(loc)}</div>
               </div>
             )}
             {loc.country && (

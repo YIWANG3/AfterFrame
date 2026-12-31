@@ -3,9 +3,10 @@
 // themselves come from the sidecar (db/stats.py catalog_stats); everything
 // here is pure so it can be tested without a catalog.
 
+import { isoDay, lastDayOfMonth } from "../utils/dates";
+import { pad2 } from "../utils/math";
+
 export const STATS_RANGES = ["all", "year", "12m"];
-const pad2 = (n) => String(n).padStart(2, "0");
-const isoDay = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 
 // The page's time range as gallery facet filters (date_from, as the date
 // filter stores it).
@@ -105,11 +106,6 @@ export function weekdayCounts(days) {
     out[(new Date(y, m - 1, d).getDay() + 6) % 7] += n;
   }
   return out;
-}
-
-function lastDayOfMonth(month) {
-  const [y, m] = month.split("-").map(Number);
-  return isoDay(new Date(y, m, 0));
 }
 
 // A day, month or year inside the page's time range: the stretch both

@@ -6,7 +6,6 @@ import {
   folderPhotoCount,
   formatMonthRange,
   formatRelativeTime,
-  parseStamp,
   selectRange,
   selectedPhotoCount,
   statusCounts,
@@ -133,13 +132,6 @@ describe("selectRange", () => {
 describe("labels", () => {
   it("lays the cover mosaic out by preview count", () => {
     expect([0, 1, 2, 3, 4, 9].map(coverLayout)).toEqual([0, 1, 2, 3, 4, 4]);
-  });
-
-  it("reads SQLite's zoneless UTC stamps and EXIF's colon dates", () => {
-    expect(parseStamp("2026-10-15 05:00:00", { zoneless: "utc" }).toISOString()).toBe("2026-10-15T05:00:00.000Z");
-    expect(parseStamp("2025:03:02 10:00:00").getMonth()).toBe(2);
-    expect(parseStamp("")).toBeNull();
-    expect(parseStamp("not a date")).toBeNull();
   });
 
   it("formats the capture span as months", () => {

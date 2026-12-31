@@ -6,6 +6,7 @@
 
 import { FOLDER_SORTS } from "./folderList";
 import { ancestorIds } from "./folderTree";
+import { isoDay, parseStamp } from "../utils/dates";
 
 // The sidebar's four plus the two only the page's columns make possible.
 export const FOLDER_PAGE_SORTS = ["lastAdded", ...FOLDER_SORTS, "captured"];
@@ -48,23 +49,7 @@ export function selectedPhotoCount(collections, selectedIds) {
   ), 0);
 }
 
-// SQLite's CURRENT_TIMESTAMP has no zone and is UTC ("2026-10-15 05:00:00");
-// capture times are the camera's local wall clock ("2025-03-02T10:00:00",
-// sometimes EXIF's "2025:03:02 10:00:00"). Both become a Date; null if neither.
-export function parseStamp(value, { zoneless = "local" } = {}) {
-  if (!value) return null;
-  let text = String(value).trim();
-  const exif = /^(\d{4}):(\d{2}):(\d{2})[ T]/.exec(text);
-  if (exif) text = `${exif[1]}-${exif[2]}-${exif[3]}${text.slice(10)}`;
-  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text)) {
-    text = `${text.replace(" ", "T")}${zoneless === "utc" ? "Z" : ""}`;
-  }
-  const date = new Date(text);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
 const lastAddedDate = (folder) => parseStamp(folder.last_added_at, { zoneless: "utc" });
-const ymd = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
 function matchesFilters(folder, filters, now) {
   const f = filters || {};
@@ -85,10 +70,10 @@ function matchesFilters(folder, filters, now) {
     const to = parseStamp(folder.captured_to);
     if (!from || !to) return false;
     // The folder's span and the asked range overlap (dates compared as days).
-    const spanFrom = ymd(from);
-    const spanTo = ymd(to);
+    const spanFrom = isoDay(from);
+    const spanTo = isoDay(to);
     if (f.date_within_days) {
-      if (spanTo < ymd(new Date(now - Number(f.date_within_days) * DAY_MS))) return false;
+      if (spanTo < isoDay(new Date(now - Number(f.date_within_days) * DAY_MS))) return false;
     } else {
       if (f.date_from && spanTo < String(f.date_from).slice(0, 10)) return false;
       if (f.date_to && spanFrom > String(f.date_to).slice(0, 10)) return false;

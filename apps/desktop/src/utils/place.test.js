@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { placeLabel } from "./place";
+import { compassLabel, coordinatesLabel, placeLabel } from "./place";
 
 const place = (extra) => ({ latitude: 37.8199, longitude: -122.4786, name_en: null, name_zh: null, city_en: null, city_zh: null, country_en: null, country_zh: null, country_code: null, ...extra });
+
+describe("a point", () => {
+  it("is signed numbers, or a compass's letters; none without both numbers", () => {
+    const points = [[37.77493, -122.41942], [-33.86882, 151.20929], [0, 0]];
+    expect(points.map(([latitude, longitude]) => coordinatesLabel({ latitude, longitude }))).toEqual(["37.7749, -122.4194", "-33.8688, 151.2093", "0.0000, 0.0000"]);
+    expect(points.map((point) => compassLabel(...point))).toEqual(["37.7749° N, 122.4194° W", "33.8688° S, 151.2093° E", "0.0000° N, 0.0000° E"]);
+    expect([compassLabel(40.7, null), compassLabel(null, 1), compassLabel(undefined, undefined)]).toEqual([null, null, null]);
+  });
+});
 
 describe("placeLabel", () => {
   const bridge = place({ name_en: "Golden Gate Bridge", name_zh: "金门大桥", city_en: "San Francisco", city_zh: "旧金山", country_en: "United States of America", country_zh: "美利坚合众国", country_code: "US" });

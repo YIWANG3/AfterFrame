@@ -27,7 +27,7 @@ import { LayerTooLarge } from "../render/layerCut";
 import { saveNotice } from "./saveNotice";
 import { MIN_SPLIT_COUNT, panelSizeLabel } from "../splitMath";
 import { pathSeparator } from "../../../utils/format";
-import { parentDir, pathParts } from "../pathParts";
+import { parentDir, pathParts } from "../../../utils/pathParts";
 import { pad2 } from "../../../utils/math";
 import { exportExtension } from "../../../../shared/formats.mjs";
 

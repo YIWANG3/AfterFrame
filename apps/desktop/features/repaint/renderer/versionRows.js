@@ -2,7 +2,7 @@
 // what was made of it since) and every repaint the library has of the photo.
 // How each is called is versionNames.js's.
 import { newestFirst } from "../../../src/components/editor/doc/photoSources";
-import { parseStamp } from "../../../src/components/foldersPage";
+import { parseStamp } from "../../../src/utils/dates";
 
 // The library keeps a photo, the copies saved of it and the repaints of each
 // together. Of those repaints, the ones made of this photo, of a picture of
