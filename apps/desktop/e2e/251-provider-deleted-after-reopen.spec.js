@@ -103,7 +103,8 @@ test("a tab opened while an earlier one still saves shows nothing to type in unt
 
   await ctx.app.evaluate(() => globalThis.letAllGo());
   await expect(instructions()).toHaveValue("AB");
-  await instructions().press("End");
+  // A box that comes with its words has the caret before them, and on a Mac End need not move it.
+  await instructions().evaluate((box) => { box.focus(); box.setSelectionRange(box.value.length, box.value.length); });
   await instructions().pressSequentially("C");
   await expect.poll(async () => (await stored()).customInstructions).toBe("ABC");
 });
