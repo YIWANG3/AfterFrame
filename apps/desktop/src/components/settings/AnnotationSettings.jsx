@@ -754,7 +754,7 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
           </div>
         )}
         {saveError && <span role="alert" className="mr-auto text-[11px] text-error">{saveError}</span>}
-        <Button variant="primary" onClick={handleSubmit} disabled={saving || !canSave}>
+        <Button variant="primary" onClick={handleSubmit} disabled={saving || !canSave} aria-busy={saving || undefined}>
           {saving ? t("annotation.saving") : deactivate ? t("annotation.saveAndDeactivate") : t("annotation.saveAndUse")}
         </Button>
         <Button variant="secondary" onClick={onCancel} disabled={saving}>{t("annotation.cancel")}</Button>

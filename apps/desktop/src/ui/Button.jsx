@@ -21,6 +21,9 @@ import cx from "./cx";
 // Every button is a pill and none has a line around it, wherever it stands;
 // fields.jsx draws the one-line fields the same way at the same heights.
 //
+// One at work that says so in its own words has `aria-busy` as well as
+// `disabled`, and stays readable.
+//
 // The size is a prop, not a className override: Tailwind orders arbitrary
 // values alphabetically, so `h-7 text-[11px]` appended to the md classes
 // loses to them.
@@ -52,7 +55,7 @@ export default function Button({ variant = "secondary", size = "md", on = false,
   return (
     <button
       type={type}
-      className={cx("inline-flex items-center justify-center rounded-full transition-colors disabled:cursor-default disabled:opacity-40 aria-disabled:cursor-default aria-disabled:opacity-40", sizeClasses(variant, size), on ? "bg-[var(--fill-2)] text-text" : LOOKS[variant], className)}
+      className={cx("inline-flex items-center justify-center rounded-full transition-colors disabled:cursor-default disabled:opacity-40 aria-disabled:cursor-default aria-disabled:opacity-40 aria-busy:!opacity-70", sizeClasses(variant, size), on ? "bg-[var(--fill-2)] text-text" : LOOKS[variant], className)}
       {...rest}
     >
       {children}

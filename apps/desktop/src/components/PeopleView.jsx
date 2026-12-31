@@ -486,7 +486,7 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
                 data-testid="people-scan"
                 variant="ghost"
                 size="sm"
-                className="gap-1.5"
+                className="gap-1.5 !text-muted enabled:hover:!text-text"
               >
                 <ScanFace className="h-4 w-4 shrink-0" />
                 <span className="people-scan-label">{scanLabel}</span>

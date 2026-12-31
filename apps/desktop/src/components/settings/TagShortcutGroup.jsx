@@ -58,7 +58,7 @@ function PickTag({ assigned, onPick, onCancel }) {
           <X className="h-4 w-4" />
         </Button>
       </div>
-      <div className="mt-2 flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
+      <div className="mt-2 flex max-h-[130px] flex-wrap gap-1.5 overflow-y-auto">
         {options.slice(0, 40).map(({ tag, label }) => (
           <Button key={tag} data-shortcut-pick={tag} onClick={() => onPick(tag)}
             size="sm" className="max-w-full">

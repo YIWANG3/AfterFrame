@@ -75,7 +75,7 @@ export default function PickListStrip({
         {broad > 0 && <span>{t("findList.tooBroad", { count: broad })}</span>}
       </span>
       {unsure.length > 0 && (
-        <span className="flex max-h-[76px] min-w-0 flex-wrap gap-1 overflow-y-auto">
+        <span className="flex max-h-20 min-w-0 flex-wrap gap-1 overflow-y-auto">
           {unsure.map((entry) => (
             <button key={entry.keyword} type="button" data-find-keyword={entry.keyword} data-status={entry.status} title={title(entry)}
               aria-label={t("findList.remove", { keyword: entry.keyword })} disabled={pending} onClick={() => onRemove(entry.keyword)}

@@ -169,7 +169,7 @@ function ExportDialog({ theme, onClose }) {
       footer={(
         <>
           <Button variant="secondary" onClick={onClose}>{t("transfer.cancel")}</Button>
-          <Button variant="primary" onClick={handleExport} disabled={busy || (includeKeys && !selectedKeys?.length)} data-testid="transfer-export-confirm">
+          <Button variant="primary" onClick={handleExport} disabled={busy || (includeKeys && !selectedKeys?.length)} aria-busy={busy || undefined} data-testid="transfer-export-confirm">
             {busy ? t("transfer.working") : t("transfer.export")}
           </Button>
         </>
@@ -305,7 +305,7 @@ function ImportDialog({ inspected, onClose }) {
       footer={(
         <>
           <Button variant="secondary" onClick={cancel}>{t("transfer.cancel")}</Button>
-          <Button variant="primary" onClick={handleImport} disabled={busy} data-testid="transfer-import-confirm">
+          <Button variant="primary" onClick={handleImport} disabled={busy} aria-busy={busy || undefined} data-testid="transfer-import-confirm">
             {busy ? t("transfer.working") : t("transfer.import")}
           </Button>
         </>
