@@ -602,6 +602,13 @@ export default function Lightbox({
     go(fit);
   }
 
+  // Whether the photo fits, or is on its way there: a click and a double-click
+  // go by where it comes to rest, not by where the glide has it.
+  const comesToFit = () => {
+    const view = glideRef.current?.to ?? viewRef.current;
+    return !view || view.scale <= fitScaleRef.current + 0.001;
+  };
+
   const updateFitForLayout = useEffectEvent(() => {
     const size = logicalSizeRef.current;
     if (!viewportRef.current || !size) return;
@@ -609,7 +616,7 @@ export default function Lightbox({
     const nextFit = computeFit(size.width, size.height);
     // A photo on its way back to where it fits goes to where that is now.
     const current = glideRef.current?.to ?? viewRef.current;
-    const wasAtFit = !current || current.scale <= fitScaleRef.current + 0.001;
+    const wasAtFit = comesToFit();
     fitScaleRef.current = nextFit.scale;
     if (wasAtFit || current.scale < nextFit.scale) {
       applyView(nextFit, { immediate: true });
@@ -934,9 +941,11 @@ export default function Lightbox({
   function handlePointerDown(event) {
     if (event.button !== 0) return;
     const at = { x: event.clientX, y: event.clientY };
-    pressRef.current = isZoomedRef.current ? null : at;
+    const fits = comesToFit();
+    pressRef.current = fits ? at : null;
     if (canTurn()) photos.strip.down(event);
-    if (!isZoomedRef.current || !viewRef.current) return;
+    // Nor is there anything to drag on one that is on its way back.
+    if (fits) return;
     event.preventDefault();
     setDragging(true);
     activePointerIdRef.current = event.pointerId;
@@ -949,9 +958,9 @@ export default function Lightbox({
     if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= DRAG_SLOP) pressRef.current = null;
     if (photos.strip.move(event)) return;
     if (!dragging || activePointerIdRef.current !== event.pointerId) return;
-    const glide = glideRef.current;
     // A photo that fits stays where it is, and one on its way there gets there.
-    if (!viewRef.current || !isZoomedRef.current || glide?.to.scale <= fitScaleRef.current + 0.001) return;
+    if (comesToFit()) return;
+    const glide = glideRef.current;
     const dx = event.clientX - dragRef.current.x;
     const dy = event.clientY - dragRef.current.y;
     dragRef.current = { x: event.clientX, y: event.clientY };
@@ -992,14 +1001,14 @@ export default function Lightbox({
   function handleClick(event) {
     event.stopPropagation();
     if (event.detail > 1) return;
-    clickZoomedRef.current = canClickZoom && Boolean(pressRef.current) && !isZoomedRef.current && event.target === imageRef.current;
+    clickZoomedRef.current = canClickZoom && Boolean(pressRef.current) && comesToFit() && event.target === imageRef.current;
     if (clickZoomedRef.current) zoomInAt(event);
   }
 
   function handleDoubleClick(event) {
     if (clickZoomedRef.current || !viewRef.current) return;
-    if (viewRef.current.scale > fitScaleRef.current + 0.001) resetToFit(glideTo);
-    else zoomInAt(event);
+    if (comesToFit()) zoomInAt(event);
+    else resetToFit(glideTo);
   }
 
   function handleSliderChange(event) {

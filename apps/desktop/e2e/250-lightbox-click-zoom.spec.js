@@ -152,6 +152,30 @@ for (const [how, pause] of [["quick", 0], ["slow", 140]]) {
   });
 }
 
+// It is going to where it fits, so a click that comes before it is there finds
+// it as one that does.
+for (const how of ["click", "dblclick"]) {
+  test(`on its way back a ${how} takes the photo in again`, async () => {
+    const fitted = await box();
+    const at = spotOf(fitted);
+    await w.mouse.click(at.x, at.y);
+    const zoomed = await rest();
+    expect(zoomed.width).toBeGreaterThan(fitted.width * 1.1);
+
+    await watch();
+    await w.mouse.dblclick(at.x, at.y);
+    await w.waitForFunction((width) => window.__seen.at(-1).width < width, zoomed.width - 1);
+    await w.mouse[how](at.x, at.y);
+    expectSame(await rest(), zoomed, 1);
+    await expect(stack()).toHaveAttribute("data-lightbox-photo", "zoomed");
+    const went = sizes(await seen());
+    const turn = went.indexOf(Math.min(...went));
+    expect(turn).toBeGreaterThan(0);
+    expect(went.slice(0, turn + 1)).toEqual(went.slice(0, turn + 1).sort((a, b) => b - a));
+    expect(went.slice(turn)).toEqual(went.slice(turn).sort((a, b) => a - b));
+  });
+}
+
 test("a press that moved is no click, and beside the photo there is nothing to zoom", async () => {
   const fitted = await box();
   const at = spotOf(fitted);
