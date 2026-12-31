@@ -1,7 +1,13 @@
 import { expect, it, vi } from "vitest";
-import { modelsFor } from "./preferences";
+import { modelsFor, refreshModels, saveProvider, useModelListings } from "./preferences";
 
-vi.mock("../../../src/api", () => ({ default: {} }));
+const api = vi.hoisted(() => ({}));
+vi.mock("../../../src/api", () => ({ default: api }));
+const store = vi.hoisted(() => ({})); // what the hooks read
+vi.mock("react", () => ({
+  useEffect: () => {},
+  useSyncExternalStore: (subscribe, snapshot) => { Object.assign(store, { subscribe, snapshot }); },
+}));
 vi.mock("./providers", () => ({ getProviderType: () => ({ defaultModels: [{ id: "first", name: "First" }] }) }));
 
 const provider = { id: "p", type: "openai" };
@@ -27,4 +33,31 @@ it("has the model in use among the ones offered", () => {
   expect(modelsFor({ selectedModels: { p: "typed" } }, typed)).toEqual([first, own]);
   // Older versions took anything out of a settings file.
   expect(modelsFor({ selectedModels: { p: { id: "x" } } }, provider)).toEqual([first]);
+});
+
+it("has done asking for the models however that ends", async () => {
+  const full = async () => { throw new Error("the disk is full"); };
+  Object.assign(api, {
+    getAiPreferences: async () => ({ providers: [provider] }), updateAiPreferences: full, setAiProviderToken: full,
+  });
+  useModelListings();
+  const leave = store.subscribe(() => {});
+  await vi.waitFor(() => expect(store.snapshot()).toBeTruthy());
+  const listing = () => store.snapshot().listing.p;
+
+  // The list came, and couldn't be saved.
+  api.listAiModels = async () => [{ id: "listed", name: "Listed" }];
+  await refreshModels(provider).catch(() => {});
+  expect(listing()).toEqual({});
+
+  // A new key couldn't be saved while the provider was asked with the one it has.
+  let answer;
+  api.listAiModels = () => new Promise((resolve) => { answer = resolve; });
+  const asked = refreshModels(provider);
+  expect(listing()).toEqual({ busy: true });
+  await expect(saveProvider(provider, "new", "edit")).rejects.toThrow("full");
+  answer({ error: { reason: "key", status: 401 } });
+  await asked;
+  expect(listing()).toEqual({ reason: "key", status: 401 });
+  leave();
 });

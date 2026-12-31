@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import cx from "../../../src/ui/cx";
 
-const REASONS = new Set(["noKey", "key", "refused", "offline", "none"]);
+const REASONS = new Set(["noKey", "key", "refused", "offline", "noList", "none"]);
 
 /** Why a provider's list of models couldn't be updated. `listing` is what preferences.js has of it. */
 export default function ModelListNote({ listing, className }) {

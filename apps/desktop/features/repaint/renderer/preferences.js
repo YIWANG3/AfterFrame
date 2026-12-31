@@ -70,9 +70,8 @@ async function update(change, configured) {
 export async function saveProvider(provider, token, mode, activate = false) {
   const { id } = provider;
   if (token) {
-    checking.delete(id);
-    modelRequests.delete(id);
     await api.setAiProviderToken(id, token);
+    checking.delete(id);
   }
   await update({ kind: mode === "new" ? "add" : "edit", provider, activate }, token ? { [id]: true } : undefined);
   if (token) void refreshModels(provider);
@@ -106,16 +105,14 @@ export async function refreshModels({ id, type }) {
   modelRequests.set(id, request);
   publish({ listing: { [id]: { busy: true } } });
   const answer = await request;
-  // A newer refresh, a key change or a deletion supersedes this request.
+  // A newer refresh or a deletion supersedes this request.
   if (modelRequests.get(id) !== request) return;
-  try {
-    if (answer.length) await update({ kind: "models", id, models: answer, selectedAtStart });
-  } finally {
-    if (modelRequests.get(id) === request) {
-      modelRequests.delete(id);
-      if (snapshot) publish({ listing: { [id]: answer.length ? null : answer.error || { reason: "none" } } });
-    }
-  }
+  let failure = null;
+  if (answer.length) await update({ kind: "models", id, models: answer, selectedAtStart }).catch(() => { failure = {}; });
+  else failure = answer.error || { reason: "none" };
+  if (modelRequests.get(id) !== request) return;
+  modelRequests.delete(id);
+  if (snapshot) publish({ listing: { [id]: failure } });
 }
 
 // Only the editor needs to check which keys are configured. It asks those

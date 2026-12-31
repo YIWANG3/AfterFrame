@@ -82,6 +82,7 @@ class ListingTest(unittest.TestCase):
             *((provider, refused(401), {"reason": "key", "status": 401}) for provider in ("nanobanana", "openai", "openai_compatible", "ark")),
             ("nanobanana", refused(400), {"reason": "key", "status": 400}),  # what Google says of a wrong key
             ("openai", refused(400), {"reason": "refused", "status": 400}),
+            ("openai", refused(403), {"reason": "refused", "status": 403}),  # the key can be right, and not for this
             ("openai", refused(503), {"reason": "refused", "status": 503}),
             ("ark", URLError("offline"), {"reason": "offline", "status": None}),
             ("ark", TimeoutError("timed out"), {"reason": "offline", "status": None}),
@@ -90,7 +91,7 @@ class ListingTest(unittest.TestCase):
             with self.subTest(provider, error=error), mock.patch.object(ai_repaint, "urlopen", side_effect=error):
                 self.assertEqual(self._said(provider), {"error": why})
         with mock.patch.object(ai_repaint, "urlopen", lambda _request, timeout: io.BytesIO(b"<html>")):
-            self.assertEqual(self._said("openai"), {"error": {"reason": "none", "status": None}})
+            self.assertEqual(self._said("openai"), {"error": {"reason": "noList", "status": None}})
 
     def test_why_a_listing_failed_is_said_without_the_key(self) -> None:
         # A key pasted with a line break in it is no header, and what Python
@@ -106,7 +107,7 @@ class ListingTest(unittest.TestCase):
         ):
             response = io.BytesIO(json.dumps(answer).encode())
             with self.subTest(provider, answer=answer), mock.patch.object(ai_repaint, "urlopen", return_value=response):
-                self.assertEqual(self._said(provider), {"error": {"reason": "none", "status": None}})
+                self.assertEqual(self._said(provider), {"error": {"reason": "noList", "status": None}})
 
     def test_a_model_without_a_name_is_left_out(self) -> None:
         data = [{"id": {"nested": "image"}}, {"id": " "}, {"id": None}, {}, {"id": "flux"}]

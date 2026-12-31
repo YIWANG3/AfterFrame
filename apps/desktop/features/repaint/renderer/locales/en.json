@@ -15,6 +15,7 @@
     "key": "invalid key ({{status}})",
     "refused": "error from the provider ({{status}})",
     "offline": "the provider can't be reached",
+    "noList": "the answer isn't a list of models",
     "none": "the provider listed no image models"
   },
   "prompt": "Prompt",

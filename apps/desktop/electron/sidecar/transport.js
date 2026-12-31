@@ -295,6 +295,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
     const issuedCatalogPath = getCatalogPath();
     const issuedGeneration = generationOf(issuedCatalogPath);
     const assertCurrentCatalog = () => {
+      if (CATALOG_FREE_COMMANDS.has(command[0])) return;
       if (getCatalogPath() !== issuedCatalogPath || generationOf(issuedCatalogPath) !== issuedGeneration) {
         throw new Error(`catalog switched or reset while command was in flight: ${command[0]}`);
       }

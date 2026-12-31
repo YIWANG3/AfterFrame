@@ -1180,14 +1180,14 @@ def _why_unlisted(error: Exception, provider: str) -> dict[str, Any]:
     an address that can't be sent they have all of it, the key with it."""
     status = error.code if isinstance(error, HTTPError) else None
     # Google says 400 of a wrong key.
-    if status in (401, 403) or (status == 400 and provider == "nanobanana"):
+    if status == 401 or (status == 400 and provider == "nanobanana"):
         reason = "key"
     elif status:
         reason = "refused"
     else:
-        # Not JSON, or none that is a list of models.
+        # Not JSON (a web page, where the address is wrong), or no list of models.
         no_list = (json.JSONDecodeError, UnicodeDecodeError, AttributeError, TypeError)
-        reason = "none" if isinstance(error, no_list) else "offline"
+        reason = "noList" if isinstance(error, no_list) else "offline"
     return {"reason": reason, "status": status}
 
 

@@ -287,7 +287,9 @@ function mergeBundle({ settings: localSettings = {}, styles: localStyles = null,
   if (wanted.has("repaint")) {
     const imported = bundle.sections.repaint;
     const prefs = isObject(settings.aiPreferences) ? settings.aiPreferences : {};
-    const providers = mergeById(prefs.providers, imported.providers);
+    const importedProviders = providerList(imported.providers)
+      .map(({ model, ...provider }) => (model && typeof model === "string" ? { ...provider, model } : provider));
+    const providers = mergeById(prefs.providers, importedProviders);
     const next = { ...prefs, providers };
     const active = pickActive(prefs.activeProvider, imported.activeProvider, providers);
     if (active) next.activeProvider = active;
