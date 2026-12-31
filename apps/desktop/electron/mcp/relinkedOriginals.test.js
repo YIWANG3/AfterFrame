@@ -23,7 +23,7 @@ test("media:// may read the originals an agent linked again, each folder once", 
     { asset_id: "c", status: "relinked", new_path: at("moved", "trip", "c.jpg") },
     { asset_id: "d", status: "not_found" },
   ];
-  const one = withAnswers({ relinkAsset: { status: "relinked", new_path: at("moved", "a.jpg") } });
+  const one = withAnswers({ relinkAsset: { status: "relinked", old_path: at("old", "a.jpg"), new_path: at("moved", "a.jpg") } });
   await one.handler({ action: "relink", asset_id: "a", new_path: here });
   assert.deepEqual(one.allowed, [at("moved")]);
 
@@ -41,5 +41,12 @@ test("a file that was not linked opens no folder", async () => {
   });
   await handler({ action: "relink", asset_id: "a", new_path: here });
   await handler({ action: "relink_from_folder", dir: here });
+  assert.deepEqual(allowed, []);
+});
+
+test("a photo linked to the file it already had opens no folder", async () => {
+  const same = at("lightroom", "a.jpg");
+  const { handler, allowed } = withAnswers({ relinkAsset: { status: "relinked", old_path: same, new_path: same } });
+  await handler({ action: "relink", asset_id: "a", new_path: here });
   assert.deepEqual(allowed, []);
 });

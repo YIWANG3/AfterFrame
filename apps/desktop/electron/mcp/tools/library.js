@@ -12,9 +12,11 @@ module.exports = (ctx) => {
 
   // Lets media:// load relinked originals from where they are now right away, as a relink
   // in the app does (../../ipc/assets.js). `items`: the sidecar's, new_path on the relinked.
+  // One linked to the file it had adds nothing: of a photo another catalog refers to, media://
+  // may read the file, not the folder.
   function allowRelinked(items) {
-    const dirs = (items || []).filter((item) => item?.new_path).map((item) => path.dirname(item.new_path));
-    for (const dir of new Set(dirs)) deps.addAllowedMediaDir(dir);
+    const moved = (items || []).filter((item) => item?.new_path && item.new_path !== item.old_path);
+    for (const dir of new Set(moved.map((item) => path.dirname(item.new_path)))) deps.addAllowedMediaDir(dir);
   }
 
   return [
