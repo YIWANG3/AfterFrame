@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { computeGroups, orderImages, shuffleImages, MAX_TEMPLATE_COUNT } from "./collageBatch";
 
@@ -64,6 +64,14 @@ describe("orderImages", () => {
 
   it("captureTime sorts chronologically, missing times last", () => {
     expect(orderImages(base, "captureTime").map((i) => i.asset_id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("captureTime puts a video, whose time is in UTC, where it was shot by the clock here", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const at = (asset_id, capture_time) => ({ asset_id, image_metadata: { capture_time } });
+    const shot = [at("video", "2026-06-02T06:30:00Z"), at("midnight", "2026-06-02T00:10:00"), at("evening", "2026-06-01T22:00:00")];
+    expect(orderImages(shot, "captureTime").map((i) => i.asset_id)).toEqual(["evening", "video", "midnight"]);
+    vi.unstubAllEnvs();
   });
 
   it("does not mutate the input array", () => {

@@ -17,6 +17,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .browse import count_image_assets
+from .capture_time import shot_here
 from .collection_scope import scope_collection_ids, subtree_ids
 from .raw_pairs import MERGED_RAW_ID_SQL, hidden_raw_ids
 from .smart_rules import normalize_rules, parse_rules
@@ -191,8 +192,8 @@ def collection_stats(connection: sqlite3.Connection) -> dict[str, dict]:
         {_SUBTREE_MEMBERS_CTE}
         SELECT members.root_id AS collection_id,
                MAX(members.added_at) AS last_added_at,
-               MIN(NULLIF(json_extract(a.metadata_json, '$.capture_time'), '')) AS captured_from,
-               MAX(NULLIF(json_extract(a.metadata_json, '$.capture_time'), '')) AS captured_to
+               MIN(NULLIF({shot_here("a.meta_capture_time")}, '')) AS captured_from,
+               MAX(NULLIF({shot_here("a.meta_capture_time")}, '')) AS captured_to
         FROM members
         JOIN assets a ON a.asset_id = members.asset_id
         GROUP BY members.root_id

@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from . import picture_model, search_query
 from .db import search_index
 from .db.browse import Found, _is_punctuation, _search_clause, _view_where, match_names, search_terms, words_condition
+from .db.capture_time import shot_here
 from .db.facets import _LOCATION_OWNER
 
 if TYPE_CHECKING:
@@ -325,7 +326,7 @@ def find(connection: sqlite3.Connection, text: str, *, place: dict | None = None
     # Everything there that meets the conditions; then which of it has the words.
     source, params = _within(connection, place, Found("", (), tuple(filters)))
     photos = connection.execute(f"""
-        SELECT assets.asset_id, docs.doc_id, assets.meta_capture_time, assets.stem,
+        SELECT assets.asset_id, docs.doc_id, {shot_here("assets.meta_capture_time")}, assets.stem,
                EXISTS (SELECT 1 FROM asset_locations AS loc WHERE loc.asset_id = {_LOCATION_OWNER}) AS located
         {source}""", params).fetchall()
     source, params = _within(connection, place, Found(query.words, (), tuple(filters)))

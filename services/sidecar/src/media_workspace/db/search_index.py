@@ -27,8 +27,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
+from .capture_time import shot_here
+
 # Raise it when documents or tokenizing change: every row is then rebuilt.
-INDEX_VERSION = 2
+INDEX_VERSION = 3
 _VERSION_KEY = "search_index_version"
 COLUMNS = ("who", "tag", "place", "album", "seen", "caption", "file", "gear", "taken")
 
@@ -417,7 +419,7 @@ def _documents(connection: sqlite3.Connection, asset_ids: list[str]) -> list[tup
     found: list[tuple[str, tuple[str, ...]]] = []
     for row in connection.execute(f"""
         SELECT assets.asset_id, assets.stem, assets.canonical_path, assets.extension, assets.user_description,
-               assets.meta_capture_time, assets.meta_camera_model, assets.meta_lens_model,
+               {shot_here("assets.meta_capture_time")}, assets.meta_camera_model, assets.meta_lens_model,
                json_extract(assets.metadata_json, '$.camera_make'), json_extract(assets.metadata_json, '$.title'),
                json_extract(assets.metadata_json, '$.artist'), anno.caption, anno.detected_text, {LOCAL_TEXT_SQL},
                assets.asset_type
