@@ -153,3 +153,9 @@ test("an original on its own is known by the library's spelling where only the c
   assert.equal(await gate.isAllowedMediaPathLoaded(path.resolve("/photos/moved/IMG_2.jpg")), false);
   assert.equal(await gate.isAllowedMediaPathLoaded(swapped), false);
 });
+
+test("a drive imported whole allows what is on it", async () => {
+  const drive = path.parse(path.resolve("/")).root;
+  const { gate } = harness({ roots: [drive], dirs: [drive] });
+  assert.equal(await gate.isAllowedMediaPathLoaded(path.join(drive, "DCIM", "100CANON", "a.jpg")), true);
+});

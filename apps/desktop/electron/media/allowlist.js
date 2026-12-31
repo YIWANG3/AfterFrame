@@ -22,6 +22,9 @@ const path = require("node:path");
 const fs = require("node:fs");
 const originals = require("./originalFiles");
 
+// The root of a drive (D:\, imported whole) ends in the separator already.
+const isInside = (file, dir) => file === dir || file.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+
 function createMediaAllowlist({ getCatalogPath, catalogHasDb, loadCatalogRoots, realpath, isDirectory }) {
   const realpathSync = realpath || fs.realpathSync.native;
   const realpathLater = realpath ? async (p) => realpath(p) : originals.realpath;
@@ -130,9 +133,9 @@ function createMediaAllowlist({ getCatalogPath, catalogHasDb, loadCatalogRoots, 
     if (exactFiles.has(resolved)) return true;
     const asked = path.resolve(String(requestedPath));
     if (exactFiles.has(asked) && sameButForCase(asked, resolved)) return true;
-    if (catalog && (resolved === catalog || resolved.startsWith(catalog + path.sep))) return true;
+    if (catalog && isInside(resolved, catalog)) return true;
     for (const dir of allowedMediaDirs) {
-      if (resolved === dir || resolved.startsWith(dir + path.sep)) return true;
+      if (isInside(resolved, dir)) return true;
     }
     return false;
   }

@@ -10,8 +10,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_folder_lifecycle import add_photo
-
 from media_workspace import cli
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import connect, init_db, originals_outside_roots, upsert_catalog_root
@@ -19,6 +17,7 @@ from media_workspace.db.folders import locate_folder
 from media_workspace.db.maintenance import relink_asset, remove_photos
 from media_workspace.db.transfer import relink_moved
 from media_workspace.metadata import quick_fingerprint
+from test_folder_lifecycle import add_photo
 
 
 class OriginalsOutsideRootsTests(unittest.TestCase):
