@@ -3,11 +3,12 @@ import useDismiss from "../ui/useDismiss";
 import api from "../api";
 import { useTranslation } from "react-i18next";
 import ActivityCenter from "./ActivityCenter";
+import { ToolbarIconButton as IconButton } from "./managerChrome";
 import SearchBox from "./SearchBox";
 import ToolbarDropdown, { ToolbarSortDropdown } from "./ToolbarDropdown";
 import { LOCKED_HINT_KEY } from "./DesktopOnly";
 import { COLLECTION_SORTS, LIBRARY_SORTS, RELEVANCE } from "../hooks/workspaceLogic";
-import { Button, cx, Z } from "../ui";
+import { cx, Z } from "../ui";
 import {
   CalendarDays,
   ArrowLeft,
@@ -80,10 +81,6 @@ const MENU_SECTIONS = [
     ],
   },
 ];
-
-function IconButton({ className = "", ...props }) {
-  return <Button variant="icon" className={cx("cursor-pointer disabled:hover:bg-transparent", className)} {...props} />;
-}
 
 // The four layout modes live in one compact dropdown (trigger shows the
 // current mode's icon) instead of four toolbar buttons.

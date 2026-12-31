@@ -3,11 +3,12 @@
 // gallery toolbar's icon button, and the page's empty state.
 // One markup, so the skin dresses every tab as it dresses the gallery.
 import { useTranslation } from "react-i18next";
-import { Album, Check, LayoutGrid, List, Plus, Search, X } from "lucide-react";
+import { Album, Check, LayoutGrid, List, Plus, X } from "lucide-react";
 import { Button, cx, Z } from "../ui";
 import { localFileUrl } from "../utils/format";
 import Popover from "./filters/Popover";
 import { ToolbarSortDropdown } from "./ToolbarDropdown";
+import ToolbarSearch from "./ToolbarSearch";
 import { coverLayout } from "./foldersPage";
 
 export function ToolbarIconButton({ className = "", ...props }) {
@@ -112,19 +113,7 @@ export function ManagerToolbar({ tabs, onNew, newLabel, query, setQuery, placeho
         </ToolbarIconButton>
       )}
       <div className="ml-2 mr-2 min-w-0 flex-1">{tabs}</div>
-      <label className="relative block min-w-[96px] max-w-[176px] flex-1">
-        <Search className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => { if (event.key === "Escape" && query) { event.stopPropagation(); setQuery(""); } }}
-          placeholder={placeholder}
-          aria-label={placeholder}
-          data-toolbar-search="true"
-          data-testid="manager-search"
-          className="h-[34px] w-full rounded-full bg-transparent py-0 pl-7 pr-2 text-[12px] text-text outline-none placeholder:text-muted2"
-        />
-      </label>
+      <ToolbarSearch className="flex-1" query={query} onChange={setQuery} placeholder={placeholder} testId="manager-search" />
       <ToolbarSortDropdown
         value={sort}
         onChange={setSort}
