@@ -77,6 +77,8 @@ for (const [action, told] of Object.entries(WAYS)) {
     const to = path.join(root, "Archive", `moved-${action}`);
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.renameSync(from, to);
+    // relink_from_folder looks for the photos known to be missing.
+    if (action === "relink_from_folder") await callToolOk(ctx.mcpPort, "maintain_library", { action: "verify_assets" });
     const result = await callToolOk(ctx.mcpPort, "maintain_library", { action, ...told({ id, name, from, to }) });
     expect(action === "relink" ? result.status : result.relinked, JSON.stringify(result)).toBe(action === "relink" ? "relinked" : 1);
 

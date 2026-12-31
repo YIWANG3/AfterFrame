@@ -125,6 +125,8 @@ function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}
     // The JPEG media:// shows for a HEIF / PSD / TIFF, which crop_assets cuts
     // from when sharp can't read the original (./saveGeometry.js).
     transcodeToJpeg: host.transcodeToJpeg,
+    // A folder media:// may read originals from, from now on (../media/allowlist.js).
+    addAllowedMediaDir: host.media?.addAllowedMediaDir,
     startPeopleIndex: (options) => services.people?.startPeopleIndex(options),
     watcher: services.watcher,
   };
