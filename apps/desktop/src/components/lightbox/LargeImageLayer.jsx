@@ -1,6 +1,7 @@
-import { useEffect, useEffectEvent, useImperativeHandle, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import api from "../../api";
 import { openLargeImage } from "./largeImage";
+import { openPicture } from "./pictures";
 import { acquireGpu, createPainter } from "./gpuPainter";
 
 // Whether the display the window is on shows more than SDR white.
@@ -21,15 +22,20 @@ const HEADROOM_RISES_IN_MS = 1500;
 // On a display that has HDR, a photo that has it is shown in it.
 //
 // layerKey     the photo and its revision; a new one is a new picture
+// path         the original, for the decoder on the GPU; or `url`, any picture
+//              an <img> can show
+// look         how it looks on paper (shared/proof.mjs), or null
+// name         the layer's, for the specs
 // getView      () → {scale, tx, ty} in the viewport's CSS pixels, or null
 // getSize      () → the photo's size at scale 1, or null
 // onFail       it can't be drawn: show it some other way
-export default function LargeImageLayer({ ref, layerKey, path, viewportRef, getView, getSize, onFail, onReady }) {
+export default function LargeImageLayer({ ref, layerKey, path, url = null, look = null, name = "gpu", viewportRef, getView, getSize, onFail, onReady }) {
   const canvasRef = useRef(null);
   const painterRef = useRef(null);
   const offsetRef = useRef({ x: 0, y: 0 });
   const dprRef = useRef(0);
-  const showsHdr = useSyncExternalStore(onDisplayChange, () => Boolean(hdrDisplay?.matches));
+  const onHdr = useSyncExternalStore(onDisplayChange, () => Boolean(hdrDisplay?.matches));
+  const showsHdr = onHdr && !look;   // paper has no more than white
   // What was opened: whether the photo has HDR, and whether it was asked for.
   const openedRef = useRef(null);
   const [attempt, setAttempt] = useState(0);
@@ -72,6 +78,7 @@ export default function LargeImageLayer({ ref, layerKey, path, viewportRef, getV
   const failed = useEffectEvent(() => onFail?.(layerKey));
   const ready = useEffectEvent(() => onReady?.());
   const wantsHdr = useEffectEvent(() => showsHdr);
+  const wear = useEffectEvent((painter) => painter.setLook(look));
   useImperativeHandle(ref, () => ({ paint }));
 
   useEffect(() => {
@@ -99,7 +106,7 @@ export default function LargeImageLayer({ ref, layerKey, path, viewportRef, getV
     let headroomTimer = 0;
     const hdr = wantsHdr();
     openedRef.current = null;
-    const request = openLargeImage(path, { hdr });
+    const request = url ? openPicture(url) : openLargeImage(path, { hdr });
     async function followHeadroom(since) {
       const headroom = await api.largeImageHeadroom();
       if (!alive || painterRef.current !== painter) return;
@@ -125,6 +132,7 @@ export default function LargeImageLayer({ ref, layerKey, path, viewportRef, getV
         return;
       }
       painterRef.current = painter;
+      wear(painter);
       layoutLatest();
       canvas.style.visibility = "visible";
       canvas.dataset.hdr = String(painter.hdr);
@@ -140,9 +148,18 @@ export default function LargeImageLayer({ ref, layerKey, path, viewportRef, getV
       painterRef.current = null;
       canvas.style.visibility = "hidden";
     };
-  }, [layerKey, path, attempt]);
+  }, [layerKey, path, url, attempt]);
 
-  // The window is on another display now.
+  useLayoutEffect(() => {
+    const painter = painterRef.current;
+    if (!painter) return;
+    // Opened with its highlights: it is opened again without them (below).
+    if (look && painter.hdr) { canvasRef.current.style.visibility = "hidden"; return; }
+    painter.setLook(look);
+    paintLatest();
+  }, [look]);
+
+  // The window is on another display now, or the photo on paper.
   useEffect(() => {
     const opened = openedRef.current;
     if (opened?.hdr && opened.asked !== showsHdr) setAttempt((n) => n + 1);
@@ -151,7 +168,7 @@ export default function LargeImageLayer({ ref, layerKey, path, viewportRef, getV
   return (
     <canvas
       ref={canvasRef}
-      data-lightbox-layer="gpu"
+      data-lightbox-layer={name}
       aria-hidden="true"
       className="pointer-events-none absolute max-w-none select-none"
       style={{ visibility: "hidden" }}

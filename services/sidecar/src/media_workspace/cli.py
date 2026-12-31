@@ -7,6 +7,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from . import formats, raw_sources
 from .ai_repaint import list_provider_models
@@ -999,6 +1000,20 @@ def build_parser() -> argparse.ArgumentParser:
     transcode_p.add_argument("--quality", type=int, default=None, help="JPEG quality; near-lossless by default")
     transcode_p.add_argument("--export-png", action="store_true", help="Decode a still at full size for photo export")
 
+    # Soft proofing (proofing.py): the printer profiles on this computer, a
+    # copy of one the user picked, and one as a table the lightbox draws with.
+    proof_profiles_p = subparsers.add_parser("proof-profiles", parents=[common])
+    proof_profiles_p.add_argument("--imported", type=Path, required=True, help="The folder profiles are imported into")
+    proof_profiles_p.add_argument("--folder", type=Path, action="append", default=None, help="A folder of the system's")
+    proof_import_p = subparsers.add_parser("proof-import", parents=[common])
+    proof_import_p.add_argument("--source", type=Path, required=True)
+    proof_import_p.add_argument("--imported", type=Path, required=True)
+    proof_table_p = subparsers.add_parser("proof-table", parents=[common])
+    proof_table_p.add_argument("--path", type=Path, required=True)
+    proof_table_p.add_argument("--id", required=True, help="As proof-profiles gave it")
+    proof_table_p.add_argument("--intent", choices=["relative", "perceptual"], default="relative")
+    proof_table_p.add_argument("--paper", action="store_true", help="With the paper's white and the ink's black")
+
     return parser
 
 
@@ -1125,6 +1140,23 @@ def _cmd_read_image_metadata(args) -> int:
     return 0
 
 
+def _cmd_proof(args) -> int:
+    from . import proofing
+    answer: list[dict[str, Any]] | dict[str, Any]
+    try:
+        if args.command == "proof-profiles":
+            folders = [("imported", args.imported), *(("system", folder) for folder in args.folder or [])]
+            answer = proofing.list_profiles(folders)
+        elif args.command == "proof-import":
+            answer = proofing.import_profile(args.source, args.imported)
+        else:
+            answer = proofing.proof_table(args.path, args.id, args.intent, args.paper)
+    except proofing.UnusableProfile as error:
+        answer = {"problem": error.reason}
+    print(json.dumps(answer, ensure_ascii=False))
+    return 0
+
+
 def _cmd_search_places(args) -> int:
     from .place_search import search_places
     print(json.dumps(search_places(args.query, max(1, min(args.limit, 50))), ensure_ascii=False))
@@ -1144,6 +1176,9 @@ CATALOG_FREE_HANDLERS = {
     "transcode-image": _cmd_transcode_image,
     "read-image-metadata": _cmd_read_image_metadata,
     "search-places": _cmd_search_places,
+    "proof-profiles": _cmd_proof,
+    "proof-import": _cmd_proof,
+    "proof-table": _cmd_proof,
 }
 
 

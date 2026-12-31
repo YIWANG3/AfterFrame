@@ -12,6 +12,7 @@ test("what browsing waits on is interactive; the cards' check of their originals
     assert.equal(laneOf([command, "--x"]), "background", command);
   }
   assert.equal(laneOf(["year-thumbnails"]), "thumbnails");
+  for (const command of ["proof-profiles", "proof-import", "proof-table"]) assert.equal(laneOf([command, "--x"]), "proof", command);
   assert.equal(laneOf([]), "interactive");
 });
 

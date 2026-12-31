@@ -19,7 +19,9 @@ import { AuditionGlyph } from "./AuditionControl";
 import { useAuditionStatus } from "./audioAudition";
 import PreviewImage from "./PreviewImage";
 import LargeImageLayer from "./lightbox/LargeImageLayer";
+import ProofBar from "./lightbox/ProofBar";
 import ProofIcon from "./lightbox/ProofIcon";
+import ProofLayers from "./lightbox/ProofLayers";
 import RawZoomLayer from "./lightbox/RawZoomLayer";
 import Slideshow, { useSlideTimer } from "./lightbox/Slideshow";
 import Tip from "./lightbox/Tip";
@@ -29,6 +31,7 @@ import useTouchGestures from "./lightbox/useTouchGestures";
 import { reachesOut, scrolledView } from "./lightbox/trackpadSwipe";
 import useTrackpadSwipe from "./lightbox/useTrackpadSwipe";
 import usePhotoMotion from "./lightbox/usePhotoMotion";
+import useProof from "./lightbox/useProof";
 import PhotoStrip, { usePhotoStrip } from "./lightbox/PhotoStrip";
 import { browserDecodesOriginal } from "../../shared/formats.mjs";
 import { reducedMotion } from "../utils/spring";
@@ -290,6 +293,7 @@ export default function Lightbox({
   const rawZoomRef = useRef(null);
   const [zoomControls, setZoomControls] = useState(null);
   const gpuLayerRef = useRef(null);
+  const proofLayersRef = useRef(null);
   const sliderRef = useRef(null);
   const scaleLabelRef = useRef(null);
   // The move that takes the photo to another view: { from, to, image, move, last, frame }.
@@ -362,6 +366,13 @@ export default function Lightbox({
   // out not to be, is the detail <img>. Never both.
   const gpuDetail = hasDetail && detailUrl !== gpuFailedUrl && drawsOnGpu(currentItem, detailPath);
   const canUseDetail = hasDetail && !gpuDetail;
+  // How the photo looks on the paper chosen, once there is one to draw it on;
+  // until then, and with none, it is as it was.
+  const proof = useProof({ active: open && proofMode && currentItem?.asset_type !== "audio" && currentItem?.asset_type !== "video", monochrome, layer: lightboxLayer });
+  const { look } = proof;
+  const isOnPaper = Boolean(look);
+  // The preview that is drawn on paper: its <img> stays until then.
+  const [onPaperUrl, setOnPaperUrl] = useState(null);
   activeAssetIdRef.current = currentItem?.asset_id || null;
   detailUrlRef.current = detailUrl;
   canUseDetailRef.current = canUseDetail;
@@ -512,6 +523,7 @@ export default function Lightbox({
       detailImageRef.current.style.transform = transform;
     }
     gpuLayerRef.current?.paint();
+    proofLayersRef.current?.paint();
     rawZoomRef.current?.paint();
     paintScaleControls(current.scale);
   }
@@ -627,6 +639,12 @@ export default function Lightbox({
   useLayoutEffect(() => {
     updateFitForLayout();
   }, [showInfo, showSheet]);
+
+  // The original's <img> goes while the photo is on paper, and loads again after.
+  useLayoutEffect(() => {
+    detailReadyRef.current = false;
+    detailVisibleRef.current = false;
+  }, [isOnPaper]);
 
   // Zooming moves the preview layer first: the original's has to be rastered
   // again at the new scale before it can show, which holds the picture still
@@ -927,6 +945,7 @@ export default function Lightbox({
       imageRef.current.style.visibility = "visible";
     }
     gpuLayerRef.current?.paint();
+    proofLayersRef.current?.paint();
   }
 
   function handleImageError() {
@@ -1053,7 +1072,7 @@ export default function Lightbox({
   return (
     <LayerScope layer={lightboxLayer}>
     <div
-      style={{ zIndex: Z.lightbox, "--lightbox-info": showInfo && !showSheet ? "var(--inspector-width)" : "0px" }}
+      style={{ zIndex: Z.lightbox, "--lightbox-info": showInfo && !showSheet ? "var(--inspector-width)" : "0px", "--lightbox-paper": proof.white }}
       ref={motion.root}
       data-layer="lightbox"
       data-lightbox-touch={touch || undefined}
@@ -1255,7 +1274,7 @@ export default function Lightbox({
             ref={motion.stack}
             data-lightbox-photo={isZoomed ? "zoomed" : ""}
             className="absolute inset-0 origin-top-left"
-            style={{ filter: isPicture && monochrome ? "grayscale(1)" : undefined }}
+            style={{ filter: isPicture && monochrome && !isOnPaper ? "grayscale(1)" : undefined }}
           >
             {imagePath ? (
               <img
@@ -1272,9 +1291,24 @@ export default function Lightbox({
                   transformOrigin: "0 0",
                   transform: "translate3d(0, 0, 0) scale(1)",
                   visibility: "hidden",
+                  opacity: isOnPaper && onPaperUrl === imageUrl ? 0 : undefined,
                   willChange: "transform",
                 }}
                 ref={imageRef}
+              />
+            ) : null}
+
+            {isPicture && look && imageUrl ? (
+              <ProofLayers
+                key={currentItem.asset_id}
+                ref={proofLayersRef}
+                url={imageUrl}
+                detailUrl={canUseDetail ? detailUrl : null}
+                look={look}
+                viewportRef={viewportRef}
+                getView={() => viewRef.current}
+                getSize={() => logicalSizeRef.current}
+                onShown={setOnPaperUrl}
               />
             ) : null}
 
@@ -1283,6 +1317,7 @@ export default function Lightbox({
                 ref={gpuLayerRef}
                 layerKey={detailUrl}
                 path={detailPath}
+                look={look}
                 viewportRef={viewportRef}
                 getView={() => viewRef.current}
                 getSize={() => logicalSizeRef.current}
@@ -1290,7 +1325,7 @@ export default function Lightbox({
               />
             ) : null}
 
-            {isPicture && canUseDetail ? (
+            {isPicture && canUseDetail && !isOnPaper ? (
               <img
                 key={detailUrl}
                 data-lightbox-layer="detail"
@@ -1313,7 +1348,7 @@ export default function Lightbox({
                 ref={detailImageRef}
               />
             ) : null}
-            {isZoomed && rawHd && naturalSize && loadState === "ready" && api.has("rawEditSource") ? (
+            {isZoomed && !isOnPaper && rawHd && naturalSize && loadState === "ready" && api.has("rawEditSource") ? (
               <RawZoomLayer
                 key={JSON.stringify([catalogKey, currentItem.asset_id, currentItem.image_path, imageRevision, rawHd])}
                 ref={rawZoomRef}
@@ -1405,6 +1440,8 @@ export default function Lightbox({
         </div>
       )}
       <Filmstrip items={items || []} index={clampedIndex} onPick={(i) => onIndexChange?.(i)} hidden={!!proofMode} motion={photos.strip} />
+
+      {proofMode && isPicture && !touch && onToggleProof ? <ProofBar proof={proof} onExit={onToggleProof} /> : null}
 
       {/* Dark whatever the app's theme: the lightbox always is. The same
           rounded pane, the same width and the same 8px off the window's edge

@@ -81,6 +81,8 @@ export const SHORTCUT_ACTIONS = [
 
   { id: "lightbox.info", group: "lightbox", scope: "lightbox", defaults: ["KeyI"] },
   { id: "lightbox.proof", group: "lightbox", scope: "lightbox", defaults: ["Mod+KeyP"] },
+  // Both in a soft proof only (lightbox/useProof.js); held, the other one.
+  { id: "lightbox.gamut", group: "lightbox", scope: "lightbox", defaults: ["Shift+KeyS"], yields: true },
 
   { id: "app.settings", group: "app", scope: "global", defaults: ["Mod+Comma"], menu: "app:open-settings" },
   { id: "app.shortcuts", group: "app", scope: "global", defaults: ["Mod+Slash"] },
@@ -126,6 +128,7 @@ function shortcutAction(id) {
 export const FIXED_SHORTCUTS = [
   { id: "fixed.navigate", group: "browse", scope: "library", keys: ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"] },
   { id: "fixed.close", group: "browse", scope: "global", keys: ["Escape"] },
+  { id: "fixed.original", group: "lightbox", scope: "lightbox", keys: ["Backslash"] },
   { id: "fixed.undo", group: "editor", scope: "editor", keys: ["Mod+KeyZ"] },
   { id: "fixed.redo", group: "editor", scope: "editor", keys: ["Mod+Shift+KeyZ"] },
   { id: "fixed.copyLayers", group: "editor", scope: "editor", keys: ["Mod+KeyC", "Mod+KeyV"] },

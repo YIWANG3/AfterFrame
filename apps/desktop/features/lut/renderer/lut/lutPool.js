@@ -18,7 +18,7 @@
 
 import api from "../../../../src/api";
 import { parseCube, CubeError } from "../../../../shared/cubeLut.mjs";
-import { applyLut, prepareLut } from "./lutKernel";
+import { applyLut, prepareLut } from "../../../../shared/lutKernel.mjs";
 
 const MAX_WORKERS = 4;
 const TEXTS_MAX = 6; // LUT texts on their way to workers

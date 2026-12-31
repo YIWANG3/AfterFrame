@@ -118,7 +118,7 @@ test("a button of the lightbox's toolbar says what it does, and its key, while t
   const SAYS = [
     ["Play slideshow", "Play slideshow", null],
     ["Edit", "Edit", "E"],
-    ["Proof", "Proof", `${mod}P`],
+    ["Soft Proof", "Soft Proof", `${mod}P`],
     ["Black and white preview", "Black and white preview", null],
     ["Info", "Info", "I"],
     ["Pin preview controls", "Unpin preview controls", null], // they are pinned

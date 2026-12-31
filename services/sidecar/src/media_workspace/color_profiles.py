@@ -1,4 +1,7 @@
-"""ICC profiles the previews need that Pillow can't make.
+"""ICC profiles the app needs that Pillow can't make.
+
+Display P3 is what the lightbox draws in, so what a soft proof is worked out
+in (proofing.py).
 
 A camera set to Adobe RGB records that in EXIF (ColorSpace 0xFFFF,
 "uncalibrated", with interoperability index R03) and renders its embedded
@@ -19,6 +22,13 @@ _RED = (0.60974, 0.31111, 0.01947)
 _GREEN = (0.20528, 0.62567, 0.06087)
 _BLUE = (0.14919, 0.06322, 0.74457)
 _GAMMA = 563  # u8Fixed8: 2.19921875
+
+# Display P3: its primaries adapted to D50, as in Apple's own profile, and
+# sRGB's curve.
+_P3_RED = (0.51512, 0.24120, -0.00105)
+_P3_GREEN = (0.29198, 0.69225, 0.04189)
+_P3_BLUE = (0.15710, 0.06657, 0.78407)
+_CURVE_POINTS = 4096
 
 
 def _s15f16(value: float) -> bytes:
@@ -43,17 +53,29 @@ def _curve(gamma_u8f8: int) -> bytes:
     return b"curv" + bytes(4) + struct.pack(">IH", 1, gamma_u8f8) + bytes(2)
 
 
-@cache
-def adobe_rgb_icc() -> bytes:
-    """An ICC v2 matrix/TRC display profile equivalent to Adobe RGB (1998)."""
-    trc = _curve(_GAMMA)
+def _srgb_curve() -> bytes:
+    def light(value: float) -> float:
+        return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+
+    points = [round(light(i / (_CURVE_POINTS - 1)) * 65535) for i in range(_CURVE_POINTS)]
+    return b"curv" + bytes(4) + struct.pack(f">I{_CURVE_POINTS}H", _CURVE_POINTS, *points)
+
+
+def _display_profile(
+    name: str,
+    red: tuple[float, float, float],
+    green: tuple[float, float, float],
+    blue: tuple[float, float, float],
+    trc: bytes,
+) -> bytes:
+    """An ICC v2 matrix/TRC display profile with a D65 white."""
     tags = [
-        (b"desc", _desc("Adobe RGB (1998) compatible")),
+        (b"desc", _desc(name)),
         (b"cprt", _text("No copyright, use freely")),
         (b"wtpt", _xyz(_D65_WHITE)),
-        (b"rXYZ", _xyz(_RED)),
-        (b"gXYZ", _xyz(_GREEN)),
-        (b"bXYZ", _xyz(_BLUE)),
+        (b"rXYZ", _xyz(red)),
+        (b"gXYZ", _xyz(green)),
+        (b"bXYZ", _xyz(blue)),
         (b"rTRC", trc),
         (b"gTRC", trc),
         (b"bTRC", trc),
@@ -79,3 +101,15 @@ def adobe_rgb_icc() -> bytes:
     )
     assert len(header) == 128
     return header + body
+
+
+@cache
+def adobe_rgb_icc() -> bytes:
+    """A profile equivalent to Adobe RGB (1998)."""
+    return _display_profile("Adobe RGB (1998) compatible", _RED, _GREEN, _BLUE, _curve(_GAMMA))
+
+
+@cache
+def display_p3_icc() -> bytes:
+    """A profile equivalent to Display P3."""
+    return _display_profile("Display P3 compatible", _P3_RED, _P3_GREEN, _P3_BLUE, _srgb_curve())

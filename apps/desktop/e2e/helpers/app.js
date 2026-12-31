@@ -260,6 +260,9 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
     // The map keeps to its offline base, whatever the network: only the spec
     // about the online ones (e2e/240-online-map.spec.js) lets it ask for theirs.
     AFTERFRAME_ONLINE_MAP: "off",
+    // No printer profiles but those a spec brings (e2e/249-soft-proof.spec.js):
+    // what is installed is another list on every computer.
+    AFTERFRAME_PROOF_FOLDERS: "",
     AFTERFRAME_SIDECAR_TRACE: "1",
     NODE_ENV: "test",
     ...coverageEnv(),
