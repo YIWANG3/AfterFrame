@@ -12,9 +12,15 @@ const listeners = new Set();
 const modelRequests = new Map();
 const checking = new Map();
 
-function publish(prefs, configured = snapshot?.configured || {}) {
+// `configured`: whether a provider has its key, by its id. `listing`: how its last listing goes, or
+// why it failed, by its id too: { busy }, or { reason, status } (ModelListNote.jsx).
+function publish({ prefs = snapshot.prefs, configured, listing }) {
   if (!listeners.size) return;
-  snapshot = { prefs: { ...prefs, providers: prefs.providers || [] }, configured };
+  snapshot = {
+    prefs: { ...prefs, providers: prefs.providers || [] },
+    configured: { ...snapshot?.configured, ...configured },
+    listing: { ...snapshot?.listing, ...listing },
+  };
   for (const listener of listeners) listener();
 }
 
@@ -37,7 +43,7 @@ function subscribe(listener) {
   listeners.add(listener);
   if (!snapshot && !loading) {
     loading = load().then((prefs) => {
-      if (!snapshot) publish(prefs);
+      if (!snapshot) publish({ prefs });
     }).finally(() => { loading = null; });
   }
   return () => {
@@ -52,19 +58,24 @@ export function useRepaintPreferences() {
   return useSyncExternalStore(subscribe, getSnapshot)?.prefs;
 }
 
-async function update(change) {
-  const prefs = await api.updateAiPreferences(change);
-  const configured = { ...snapshot?.configured };
-  if (change.kind === "remove") delete configured[change.id];
-  if (change.provider) delete configured[change.provider.id];
-  publish(prefs, configured);
+export function useModelListings() {
+  return useSyncExternalStore(subscribe, getSnapshot)?.listing;
 }
 
+async function update(change, configured) {
+  publish({ prefs: await api.updateAiPreferences(change), configured });
+}
+
+/** With a key, the provider is asked for its models. */
 export async function saveProvider(provider, token, mode, activate = false) {
-  checking.delete(provider.id);
-  modelRequests.delete(provider.id);
-  if (token) await api.setAiProviderToken(provider.id, token);
-  await update({ kind: mode === "new" ? "add" : "edit", provider, activate });
+  const { id } = provider;
+  if (token) {
+    checking.delete(id);
+    modelRequests.delete(id);
+    await api.setAiProviderToken(id, token);
+  }
+  await update({ kind: mode === "new" ? "add" : "edit", provider, activate }, token ? { [id]: true } : undefined);
+  if (token) void refreshModels(provider);
 }
 
 export async function removeProvider(id) {
@@ -80,29 +91,35 @@ export const selectModel = (id, model) => update({ kind: "select", id, model });
 export function modelsFor(prefs, provider) {
   const cached = prefs?.modelsCache?.[provider.id];
   const models = dedupeModels(cached?.length ? cached : getProviderType(provider.type)?.defaultModels);
-  // The one in use is among them, also where the provider hasn't listed it (yet).
-  const selected = prefs?.selectedModels?.[provider.id];
-  const isAmong = typeof selected !== "string" || !selected || models.some(({ id }) => id === selected);
-  return isAmong ? models : [...models, { id: selected, name: selected }];
+  // The one typed in and the one in use are among them, also where the provider hasn't listed them (yet).
+  for (const id of [provider.model, prefs?.selectedModels?.[provider.id]]) {
+    if (typeof id === "string" && id && !models.some((model) => model.id === id)) models.push({ id, name: id });
+  }
+  return models;
 }
 
+/** Where it fails, or there are none, the models stay as they are. */
 export async function refreshModels({ id, type }) {
-  const selectedAtStart = snapshot?.prefs.selectedModels?.[id];
-  const request = api.listAiModels(id, type);
+  if (!snapshot) return;
+  const selectedAtStart = snapshot.prefs.selectedModels?.[id];
+  const request = api.listAiModels(id, type).catch(() => ({ error: {} }));
   modelRequests.set(id, request);
+  publish({ listing: { [id]: { busy: true } } });
+  const answer = await request;
+  // A newer refresh, a key change or a deletion supersedes this request.
+  if (modelRequests.get(id) !== request) return;
   try {
-    const models = await request;
-    // A newer refresh, a key change or a deletion supersedes this request.
-    if (modelRequests.get(id) === request && Array.isArray(models) && models.length) {
-      await update({ kind: "models", id, models, selectedAtStart });
-    }
+    if (answer.length) await update({ kind: "models", id, models: answer, selectedAtStart });
   } finally {
-    if (modelRequests.get(id) === request) modelRequests.delete(id);
+    if (modelRequests.get(id) === request) {
+      modelRequests.delete(id);
+      if (snapshot) publish({ listing: { [id]: answer.length ? null : answer.error || { reason: "none" } } });
+    }
   }
 }
 
-// Only the editor needs to check which keys are configured and fetch
-// model lists automatically. Never hold credentials in the shared snapshot.
+// Only the editor needs to check which keys are configured. It asks those
+// providers for their models. Never hold credentials in the shared snapshot.
 async function checkProvider(provider) {
   const { id } = provider;
   const check = api.getAiProviderToken(id).catch(() => null);
@@ -110,7 +127,7 @@ async function checkProvider(provider) {
   try {
     const hasKey = Boolean((await check)?.token);
     if (checking.get(id) !== check || !snapshot?.prefs.providers.some((p) => p.id === id)) return;
-    publish(snapshot.prefs, { ...snapshot.configured, [id]: hasKey });
+    publish({ configured: { [id]: hasKey } });
     if (hasKey && !modelRequests.has(id)) void refreshModels(provider);
   } finally {
     if (checking.get(id) === check) checking.delete(id);

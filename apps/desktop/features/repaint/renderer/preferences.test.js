@@ -20,6 +20,11 @@ it("has the model in use among the ones offered", () => {
   const twins = [{ id: "listed-preview", name: "Listed" }, listed];
   expect(modelsFor({ selectedModels: { p: "listed-preview" }, modelsCache: { p: twins } }, provider))
     .toEqual([listed, { id: "listed-preview", name: "listed-preview" }]);
+  // One that was typed in is offered with another picked, too, and once.
+  const typed = { ...provider, model: "typed" };
+  const own = { id: "typed", name: "typed" };
+  expect(modelsFor({ selectedModels: { p: "picked" }, modelsCache: { p: [listed] } }, typed)).toEqual([listed, own, picked]);
+  expect(modelsFor({ selectedModels: { p: "typed" } }, typed)).toEqual([first, own]);
   // Older versions took anything out of a settings file.
   expect(modelsFor({ selectedModels: { p: { id: "x" } } }, provider)).toEqual([first]);
 });

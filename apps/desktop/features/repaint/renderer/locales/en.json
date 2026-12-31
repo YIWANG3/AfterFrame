@@ -7,6 +7,16 @@
   "addProvider": "Add provider",
   "editProvider": "Edit provider",
   "model": "Model",
+  "modelTyped": "Optional: a model the list doesn't have",
+  "listFailed": "The model list couldn't be updated and stays as it was.",
+  "listFailedWhy": "The model list couldn't be updated and stays as it was. Reason: {{why}}",
+  "listFailedReason": {
+    "noKey": "no key",
+    "key": "invalid key ({{status}})",
+    "refused": "error from the provider ({{status}})",
+    "offline": "the provider can't be reached",
+    "none": "the provider listed no image models"
+  },
   "prompt": "Prompt",
   "promptColon": "Prompt:",
   "onetimePrompt": "Enter a one-time prompt...",

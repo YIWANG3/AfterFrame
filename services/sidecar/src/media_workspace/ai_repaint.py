@@ -11,6 +11,7 @@ import shutil
 import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from datetime import UTC
 from email.utils import parsedate_to_datetime
 from http.client import BadStatusLine, HTTPResponse, IncompleteRead, InvalidURL
 from pathlib import Path
@@ -377,10 +378,12 @@ def _read_before(ends: float, response: HTTPResponse) -> bytes:
 
 def _seconds_until(retry_after: str) -> float:
     """What a Retry-After asks for: it has the seconds, or a date."""
+    retry_after = retry_after.strip()
     if retry_after.isdigit():
         return int(retry_after)
     with contextlib.suppress(ValueError):
-        return parsedate_to_datetime(retry_after).timestamp() - time.time()
+        when = parsedate_to_datetime(retry_after)  # always GMT, also in the old form that doesn't say so
+        return when.replace(tzinfo=when.tzinfo or UTC).timestamp() - time.time()
     return 0
 
 

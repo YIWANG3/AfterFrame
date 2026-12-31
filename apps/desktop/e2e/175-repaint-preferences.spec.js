@@ -169,7 +169,27 @@ test("Generate waits for the provider key check", async () => {
   }
 });
 
-test("the models offered are the provider's, and stay with the one picked while it can't be asked", async () => {
+const REFRESH = "Refresh model list (also verifies credentials)";
+const openRepaintSettings = async (w) => {
+  await w.keyboard.press("ControlOrMeta+,");
+  const settings = w.locator("[data-settings-overlay]");
+  await settings.getByRole("navigation").getByRole("button", { name: "AI Repaint" }).click();
+  return settings;
+};
+
+/** The service of helpers/repaint.js, added in Settings. `typed`: the model typed in, if any. */
+async function addProvider(w, settings, provider, name, typed = "") {
+  await settings.getByRole("button", { name: "Add provider" }).click();
+  await w.getByRole("combobox", { name: "Type" }).selectOption({ label: "OpenAI Compatible" });
+  await w.getByPlaceholder("Provider name").fill(name);
+  await w.getByPlaceholder("https://your-server.com/v1").fill(provider.baseUrl);
+  await w.getByPlaceholder("API Key", { exact: true }).fill("e2e");
+  await w.getByRole("textbox", { name: "Model" }).fill(typed);
+  await w.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(settings.getByText(name, { exact: true })).toBeVisible();
+}
+
+test("the models offered are the provider's, and stay with the one picked while it can't be asked, and why is said", async () => {
   const provider = await fakeRepaintProvider();
   provider.models(["gpt-6-luna", "gpt-image-2.6-flare", "Qwen/Qwen-Image-Edit"]);
   const { app, window: w, userDataDir } = await launchApp({ testName: "repaint-model-list" });
@@ -178,7 +198,8 @@ test("the models offered are the provider's, and stay with the one picked while 
     await addRepaintProvider(w, provider);
     await openPhoto(w);
     await pickTool(w, "repaint");
-    const model = w.locator('[data-editor-panel="repaint"]').getByRole("combobox", { name: "Model" });
+    const panel = w.locator('[data-editor-panel="repaint"]');
+    const model = panel.getByRole("combobox", { name: "Model" });
     // All of them, as nothing says which draw pictures. The ones known to are first, and the first is in use.
     await expect(model.locator("option")).toHaveText(["gpt-image-2.6-flare", "Qwen/Qwen-Image-Edit", "gpt-6-luna"]);
     await expect(model).toHaveValue("gpt-image-2.6-flare");
@@ -190,16 +211,104 @@ test("the models offered are the provider's, and stay with the one picked while 
 
     provider.models({ status: 401, message: "Incorrect API key provided." });
     const asked = provider.listings();
-    await w.keyboard.press("ControlOrMeta+,");
-    const settings = w.locator("[data-settings-overlay]");
-    await settings.getByRole("navigation").getByRole("button", { name: "AI Repaint" }).click();
-    const refresh = settings.getByTitle("Refresh model list (also verifies credentials)");
+    const settings = await openRepaintSettings(w);
+    const refresh = settings.getByTitle(REFRESH);
+    const why = "The model list couldn't be updated and stays as it was. Reason: invalid key (401)";
+    await expect(settings.getByRole("status")).toHaveCount(0);
     await refresh.click();
-    await expect.poll(provider.listings).toBe(asked + 1);
-    await expect(refresh).toBeEnabled(); // the answer is in
-    expect(provider.listings()).toBe(asked + 1); // and was asked for once
+    await expect(settings.getByRole("status")).toHaveText(why);
+    expect(provider.listings()).toBe(asked + 1); // asked for once
     await expect(settings.getByRole("combobox").locator("option:checked")).toHaveText("Qwen/Qwen-Image-Edit");
     expect(await prefs()).toEqual(before);
+    await w.keyboard.press("Escape");
+    await expect(settings).toHaveCount(0);
+    await expect(panel.getByRole("status")).toHaveText(why);
+    await expect(model).toHaveValue("Qwen/Qwen-Image-Edit");
+
+    provider.models(["a-new-image-model"]);
+    await openRepaintSettings(w);
+    await refresh.click();
+    await expect(settings.getByRole("status")).toHaveCount(0);
+    await w.keyboard.press("Escape");
+    await expect(panel.getByRole("status")).toHaveCount(0);
+    await expect(model.locator("option")).toHaveText(["a-new-image-model"]);
+  } finally {
+    provider.close();
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("a compatible service is asked for its models once it is added, and takes one it doesn't list", async () => {
+  const provider = await fakeRepaintProvider();
+  provider.models(["flux-2-pro"]);
+  const { app, window: w, userDataDir } = await launchApp({ testName: "repaint-model-typed" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible({ timeout: 15_000 });
+    const settings = await openRepaintSettings(w);
+    const model = (index) => settings.getByRole("combobox").nth(index);
+    await addProvider(w, settings, provider, "Listed");
+    await expect(model(0).locator("option")).toHaveText(["flux-2-pro"]);
+    await expect(model(0)).toHaveValue("flux-2-pro");
+    expect(provider.listings()).toBe(1);
+
+    await addProvider(w, settings, provider, "Typed", "my/own-model");
+    await expect(model(1).locator("option")).toHaveText(["flux-2-pro", "my/own-model"]);
+    await expect(model(1)).toHaveValue("my/own-model");
+    expect(provider.listings()).toBe(2);
+
+    // It can be typed in later, and taken out again.
+    const change = async (from, to) => {
+      const asked = provider.listings();
+      await settings.getByTitle("Edit name / credentials").nth(0).click();
+      const field = w.getByRole("textbox", { name: "Model" });
+      await expect(field).toHaveValue(from);
+      await field.fill(to);
+      await w.getByRole("button", { name: "Save", exact: true }).click();
+      await expect.poll(provider.listings).toBe(asked + 1);
+      await expect(settings.getByTitle(REFRESH).nth(0)).toBeEnabled(); // the answer is in
+    };
+    await change("", "another");
+    await expect(model(0)).toHaveValue("another");
+    await change("another", "");
+    await expect(model(0)).toHaveValue("flux-2-pro");
+    await expect(model(0).locator("option")).toHaveText(["flux-2-pro"]);
+
+    // What was entered for one provider doesn't go to another.
+    await settings.getByRole("button", { name: "Add provider" }).click();
+    const key = w.getByPlaceholder("nb_live_xxx...");
+    await key.fill("a key");
+    await w.getByRole("combobox", { name: "Type" }).selectOption({ label: "OpenAI (GPT Image)" });
+    await expect(w.getByPlaceholder("sk-xxx...")).toHaveValue("");
+    await w.getByRole("button", { name: "Cancel", exact: true }).click();
+    await w.keyboard.press("Escape");
+    await expect(settings).toHaveCount(0);
+
+    // Handwriting has it too, and a choice of its own.
+    await openPhoto(w);
+    await insertText(w);
+    await w.getByTestId("text-handwriting").click();
+    const provided = w.getByTestId("handwriting-provider-select");
+    await provided.selectOption({ label: "Typed" });
+    const written = w.getByRole("combobox").filter({ has: w.locator('option[value="my/own-model"]') });
+    await expect(written).toHaveValue("gpt-image-2");
+    await written.selectOption("my/own-model");
+    await expect(written).toHaveValue("my/own-model");
+  } finally {
+    provider.close();
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("a provider added before a catalog is opened is asked for its models", async () => {
+  const provider = await fakeRepaintProvider();
+  provider.models(["flux-2-pro"]);
+  const { app, window: w, userDataDir } = await launchApp({ testName: "repaint-no-catalog", noCatalog: true });
+  try {
+    await expect(w.getByText("Welcome to AfterFrame")).toBeVisible();
+    const settings = await openRepaintSettings(w);
+    await addProvider(w, settings, provider, "Early");
+    await expect(settings.getByRole("combobox").locator("option")).toHaveText(["flux-2-pro"]);
+    await expect(settings.getByRole("status")).toHaveCount(0);
   } finally {
     provider.close();
     await closeApp(app, userDataDir);

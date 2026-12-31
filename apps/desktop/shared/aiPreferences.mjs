@@ -1,8 +1,19 @@
 // Apply one intent to the current settings, inside the desktop settings
 // store's write queue (or synchronously in the browser). The two views can
 // stay open together. Neither gets to write its copy of the provider list.
-function metadata({ id, type, name }) {
-  return { id, type, name }; // credentials belong only in the token store
+// `model`: the one typed in, if any. Credentials belong only in the token store.
+function metadata({ id, type, name, model }) {
+  return { id, type, name, ...(model && { model }) };
+}
+
+// A model that is typed in is picked with that. Once it is taken out again, the provider's first is.
+function pickTyped({ selectedModels = {}, modelsCache = {} }, { id, model }, old) {
+  if (model === old?.model) return selectedModels;
+  const { [id]: picked, ...others } = selectedModels;
+  if (model) return { ...others, [id]: model };
+  if (picked !== old.model) return selectedModels;
+  const first = modelsCache[id]?.[0];
+  return first ? { ...others, [id]: first.id } : others;
 }
 
 function migrate(prefs, legacy) {
@@ -29,14 +40,15 @@ export function applyAiPreference(prefs = {}, change) {
   if (kind === "migrate") return migrate(prefs, change.providers);
   if (kind === "add" || kind === "edit") {
     const provider = metadata(change.provider);
-    const exists = providers.some((p) => p.id === provider.id);
-    if (exists !== (kind === "edit")) return prefs;
+    const old = providers.find((p) => p.id === provider.id);
+    if (Boolean(old) !== (kind === "edit")) return prefs;
     return {
       ...prefs,
-      providers: exists
+      providers: old
         ? providers.map((p) => p.id === provider.id ? provider : p)
         : [...providers, provider],
       activeProvider: change.activate || !prefs.activeProvider ? provider.id : prefs.activeProvider,
+      selectedModels: pickTyped(prefs, provider, old),
     };
   }
 
@@ -63,8 +75,9 @@ export function applyAiPreference(prefs = {}, change) {
       const { models, selectedAtStart } = change;
       if (!models?.length) return prefs;
       const selected = selectedModels[id];
-      const isListed = (model) => models.some((m) => m.id === model);
-      const stillAvailable = isListed(selected);
+      const typed = providers.find((p) => p.id === id).model;
+      const isOffered = (model) => Boolean(model) && (model === typed || models.some((m) => m.id === model));
+      const stillAvailable = isOffered(selected);
       // A late response doesn't get to undo a more recent choice, even if
       // that choice is missing from the old response.
       if (!stillAvailable && selected !== selectedAtStart) return prefs;
@@ -73,7 +86,7 @@ export function applyAiPreference(prefs = {}, change) {
       return {
         ...prefs,
         modelsCache: { ...modelsCache, [id]: models },
-        selectedModels: stillAvailable ? selectedModels : { ...selectedModels, [id]: isListed(released) ? released : models[0].id },
+        selectedModels: stillAvailable ? selectedModels : { ...selectedModels, [id]: isOffered(released) ? released : models[0].id },
       };
     }
     default:

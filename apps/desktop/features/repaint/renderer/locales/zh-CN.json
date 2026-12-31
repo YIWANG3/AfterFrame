@@ -7,6 +7,16 @@
   "addProvider": "添加服务商",
   "editProvider": "编辑服务商",
   "model": "模型",
+  "modelTyped": "可不填：列表里没有的模型，在这里填名称",
+  "listFailed": "没能更新模型列表，先用原来的。",
+  "listFailedWhy": "没能更新模型列表，先用原来的。原因：{{why}}",
+  "listFailedReason": {
+    "noKey": "没有密钥",
+    "key": "密钥无效（{{status}}）",
+    "refused": "服务商返回错误（{{status}}）",
+    "offline": "连不上服务商",
+    "none": "服务商没有给出图片模型"
+  },
   "prompt": "提示词",
   "promptColon": "提示词:",
   "onetimePrompt": "输入一次性提示词…",

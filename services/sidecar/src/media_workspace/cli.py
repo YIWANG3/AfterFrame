@@ -1167,6 +1167,52 @@ def _cmd_search_places(args) -> int:
     return 0
 
 
+_MODEL_LIST_ENV_KEYS = {
+    "nanobanana": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+    "openai": ("OPENAI_API_KEY",),
+    "openai_compatible": ("OPENAI_API_KEY",),
+    "ark": ("ARK_API_KEY",),
+}
+
+
+def _why_unlisted(error: Exception, provider: str) -> dict[str, Any]:
+    """What the app says of it in its own words. Not Python's: of a header or
+    an address that can't be sent they have all of it, the key with it."""
+    status = error.code if isinstance(error, HTTPError) else None
+    # Google says 400 of a wrong key.
+    if status in (401, 403) or (status == 400 and provider == "nanobanana"):
+        reason = "key"
+    elif status:
+        reason = "refused"
+    else:
+        # Not JSON, or none that is a list of models.
+        no_list = (json.JSONDecodeError, UnicodeDecodeError, AttributeError, TypeError)
+        reason = "none" if isinstance(error, no_list) else "offline"
+    return {"reason": reason, "status": status}
+
+
+def _cmd_list_ai_models(args) -> int:
+    effective_key = args.api_key
+    if not effective_key:
+        # Same dev-mode env fallback as the generation paths (keychain tokens
+        # are unreadable from the dev binary).
+        for env_name in _MODEL_LIST_ENV_KEYS.get(args.provider, ()):
+            effective_key = os.environ.get(env_name)
+            if effective_key:
+                break
+    if not effective_key and args.provider != "jimeng":
+        print(json.dumps({"error": f"No API key for {args.provider}"}))
+        return 1
+    answer: Any
+    try:
+        answer = list_provider_models(args.provider, effective_key or "", base_url=getattr(args, "base_url", None))
+    except (OSError, ValueError, HTTPException, AttributeError, TypeError) as error:
+        # No exit code: the app runs a command that has one a second time.
+        answer = {"error": _why_unlisted(error, args.provider)}
+    print(json.dumps(answer, indent=2))
+    return 0
+
+
 # The commands that need no catalog (no DB connection): they run before
 # ensure_catalog(), so providers can be configured and files decoded with
 # no catalog open. Normal catalog commands go through COMMAND_HANDLERS.
@@ -1177,6 +1223,7 @@ CATALOG_FREE_HANDLERS = {
     "video-tool": _video_tool,
     "annotation-test-connection": _cmd_annotation_test_connection,
     "annotation-list-models": _cmd_annotation_list_models,
+    "list-ai-models": _cmd_list_ai_models,
     "transcode-image": _cmd_transcode_image,
     "read-image-metadata": _cmd_read_image_metadata,
     "search-places": _cmd_search_places,
@@ -1276,52 +1323,6 @@ def _cmd_split_shared_assets(args, connection, catalog, parser):
     print(json.dumps({
         "ok": True, "split_count": count, "raw_removed": raw_removed, "previews_deduped": previews_deduped,
     }, indent=2))
-    return 0
-
-
-_MODEL_LIST_ENV_KEYS = {
-    "nanobanana": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
-    "openai": ("OPENAI_API_KEY",),
-    "openai_compatible": ("OPENAI_API_KEY",),
-    "ark": ("ARK_API_KEY",),
-}
-
-
-def _why_unlisted(error: Exception, provider: str) -> dict[str, Any]:
-    """What the app says of it in its own words. Not Python's: of a header or
-    an address that can't be sent they have all of it, the key with it."""
-    status = error.code if isinstance(error, HTTPError) else None
-    # Google says 400 of a wrong key.
-    if status in (401, 403) or (status == 400 and provider == "nanobanana"):
-        reason = "key"
-    elif status:
-        reason = "refused"
-    else:
-        # Not JSON, or none that is a list of models.
-        no_list = (json.JSONDecodeError, UnicodeDecodeError, AttributeError, TypeError)
-        reason = "none" if isinstance(error, no_list) else "offline"
-    return {"reason": reason, "status": status}
-
-
-def _cmd_list_ai_models(args, connection, catalog, parser):
-    effective_key = args.api_key
-    if not effective_key:
-        # Same dev-mode env fallback as the generation paths (keychain tokens
-        # are unreadable from the dev binary).
-        for env_name in _MODEL_LIST_ENV_KEYS.get(args.provider, ()):
-            effective_key = os.environ.get(env_name)
-            if effective_key:
-                break
-    if not effective_key and args.provider != "jimeng":
-        print(json.dumps({"error": f"No API key for {args.provider}"}))
-        return 1
-    answer: Any
-    try:
-        answer = list_provider_models(args.provider, effective_key or "", base_url=getattr(args, "base_url", None))
-    except (OSError, ValueError, HTTPException, AttributeError, TypeError) as error:
-        # No exit code: the app runs a command that has one a second time.
-        answer = {"error": _why_unlisted(error, args.provider)}
-    print(json.dumps(answer, indent=2))
     return 0
 
 
@@ -2888,7 +2889,6 @@ def _cmd_browse_collection(args, connection, catalog, parser):
 COMMAND_HANDLERS = {
     "repair-resource-sets": _cmd_repair_resource_sets,
     "split-shared-assets": _cmd_split_shared_assets,
-    "list-ai-models": _cmd_list_ai_models,
     "run-ai-repaint-job": _cmd_run_ai_repaint_job,
     "run-text-image-job": _cmd_run_text_image_job,
     "annotate-asset": _cmd_annotate_asset,

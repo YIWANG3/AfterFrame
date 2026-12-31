@@ -29,12 +29,12 @@ def _listed(provider: str, answer: dict, base_url: str | None = None) -> list[di
 
 class ListingTest(unittest.TestCase):
     def test_a_compatible_service_has_all_its_models_the_known_picture_models_first(self) -> None:
-        names = ("gpt-6-luna", "jimeng_t2v_v30", "jimeng_i2v_first_v30", "wan-image-to-video", "Qwen/Qwen-Image-Edit", "a-new-one", "black-forest-labs/FLUX.2-pro", "doubao-seedream-5-5", "nano-banana-3", "jimeng_t2i_v40")
+        names = ("gpt-6-luna", "jimeng_t2v_v30", "jimeng_i2v_first_v30", "wan-image-to-video", "Qwen/Qwen-Image-Edit", "a-new-one", "black-forest-labs/FLUX.2-pro", "doubao-seedream-5-5", "nano-banana-3", "jimeng_t2i_v40", "jimeng_i2i_seed3_tilesr_cvtob")
         answer = {"data": [{"id": name} for name in names]}
         self.assertEqual(
             [model["id"] for model in _listed("openai_compatible", answer, "https://service/v1")],
-            ["Qwen/Qwen-Image-Edit", "black-forest-labs/FLUX.2-pro", "doubao-seedream-5-5", "nano-banana-3", "jimeng_t2i_v40", "gpt-6-luna",
-             "jimeng_t2v_v30", "jimeng_i2v_first_v30", "wan-image-to-video", "a-new-one"],
+            ["Qwen/Qwen-Image-Edit", "black-forest-labs/FLUX.2-pro", "doubao-seedream-5-5", "nano-banana-3", "jimeng_t2i_v40",
+             "jimeng_i2i_seed3_tilesr_cvtob", "gpt-6-luna", "jimeng_t2v_v30", "jimeng_i2v_first_v30", "wan-image-to-video", "a-new-one"],
         )
 
     def test_openai_has_its_picture_models(self) -> None:
@@ -115,10 +115,11 @@ class ListingTest(unittest.TestCase):
     def _said(self, provider: str, key: str = "k", base_url: str = "https://service/v1") -> object:
         said = io.StringIO()
         with tempfile.TemporaryDirectory() as temp_dir, contextlib.redirect_stdout(said):
+            catalog = Path(temp_dir) / "c.afcatalog"
             code = cli.main([
-                "--catalog", str(Path(temp_dir) / "c.sqlite"), "list-ai-models", "--provider", provider,
-                "--api-key", key, "--base-url", base_url,
+                "--catalog", str(catalog), "list-ai-models", "--provider", provider, "--api-key", key, "--base-url", base_url,
             ])
+            self.assertFalse(catalog.exists())  # Settings can be opened before a catalog is
         self.assertEqual(code, 0)  # with another the app runs it again, by itself
         return json.loads(said.getvalue())
 

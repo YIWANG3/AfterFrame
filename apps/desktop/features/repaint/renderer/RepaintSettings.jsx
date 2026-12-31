@@ -3,25 +3,17 @@ import { useTranslation } from "react-i18next";
 import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { ActiveRadio, Group, Callout, IconActionButton, SecondaryButton } from "../../../src/components/settings/SettingsPrimitives";
 import { getProviderType, ProviderModal } from "./providers";
+import ModelListNote from "./ModelListNote";
 import {
-  activateProvider, modelsFor, refreshModels, removeProvider, saveProvider, selectModel, useRepaintPreferences,
+  activateProvider, modelsFor, refreshModels, removeProvider, saveProvider, selectModel, useModelListings, useRepaintPreferences,
 } from "./preferences";
 import { Select } from "../../../src/ui";
 
 export default function RepaintSettings() {
   const { t } = useTranslation("settings");
   const prefs = useRepaintPreferences();
+  const listings = useModelListings();
   const [modal, setModal] = useState(null); // { mode: "new"|"edit", instance }
-  const [refreshing, setRefreshing] = useState({});
-
-  async function refresh(inst) {
-    setRefreshing((r) => ({ ...r, [inst.id]: true }));
-    try {
-      await refreshModels(inst);
-    } finally {
-      setRefreshing((r) => ({ ...r, [inst.id]: false }));
-    }
-  }
 
   async function handleSave(inst, tokenValue) {
     await saveProvider(inst, tokenValue, modal.mode);
@@ -50,11 +42,12 @@ export default function RepaintSettings() {
           {prefs.providers.map((inst) => {
             const tmpl = getProviderType(inst.type);
             const active = prefs.activeProvider === inst.id;
+            const listing = listings[inst.id];
             return (
               <div
                 key={inst.id}
                 className={[
-                  "flex items-center gap-3 rounded-[8px] px-3 py-2.5 bg-[var(--sub-card)]",
+                  "flex flex-wrap items-center gap-x-3 rounded-[8px] px-3 py-2.5 bg-[var(--sub-card)]",
                   active ? "shadow-[inset_0_0_0_1.5px_rgb(var(--accent-color))]" : "",
                 ].join(" ")}
               >
@@ -82,11 +75,11 @@ export default function RepaintSettings() {
                   options={modelsFor(prefs, inst).map((m) => ({ value: m.id, label: m.name || m.id }))}
                 />
                 <IconActionButton
-                  onClick={() => refresh(inst)}
+                  onClick={() => refreshModels(inst)}
                   title={t("repaint:settings.refreshModels")}
-                  disabled={refreshing[inst.id]}
+                  disabled={listing?.busy}
                 >
-                  <RefreshCw className={`h-3 w-3 ${refreshing[inst.id] ? "animate-spin" : ""}`} />
+                  <RefreshCw className={`h-3 w-3 ${listing?.busy ? "animate-spin" : ""}`} />
                 </IconActionButton>
                 <IconActionButton
                   onClick={() => setModal({ mode: "edit", instance: inst })}
@@ -101,6 +94,7 @@ export default function RepaintSettings() {
                 >
                   <Trash2 className="h-3 w-3" />
                 </IconActionButton>
+                <ModelListNote listing={listing} className="mt-1.5 basis-full" />
               </div>
             );
           })}

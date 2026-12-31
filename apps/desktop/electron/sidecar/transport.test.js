@@ -239,6 +239,23 @@ test("every sidecar process gets UTF-8 pipes and no console window", async () =>
   transport.stopResident();
 });
 
+test("a provider's models are asked for without a catalog too, and its address stays out of the log", async (t) => {
+  const { transport, calls } = recordingTransport({ getCatalogPath: () => null });
+  const logged = [];
+  for (const method of ["log", "error"]) t.mock.method(console, method, (...words) => logged.push(words.join(" ")));
+  const pending = transport.callAsync(["list-ai-models", "--provider", "openai_compatible", "--api-key", "key", "--base-url", "https://service/secret"]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls[0].args.slice(-5), ["list-ai-models", "--provider", "openai_compatible", "--base-url", "https://service/secret"]);
+  assert.equal(calls[0].args.includes("--catalog"), false);
+  calls[0].child.stdout.end("[]");
+  calls[0].child.emit("close", 0);
+  assert.equal(await pending, "[]");
+  await assert.rejects(transport.callAsync(["summary"]), /No catalog is open/);
+  assert.equal(calls.length, 1);
+  assert.match(logged.join(), /list-ai-models/);
+  assert.doesNotMatch(logged.join(), /secret/);
+});
+
 test("the dev sidecar runs python on Windows, python3 elsewhere, AFTERFRAME_PYTHON over both", () => {
   assert.equal(devPython("win32", {}), "python", "python3 on Windows is the Microsoft Store stub");
   assert.equal(devPython("darwin", {}), "python3");

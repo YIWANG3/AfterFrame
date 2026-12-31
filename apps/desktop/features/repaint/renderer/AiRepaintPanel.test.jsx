@@ -29,7 +29,7 @@ vi.mock("../../../src/ui", async () => ({
 vi.mock("../../../src/hooks/usePref", () => ({ usePref: (key, fallback) => [key === "repaint.style" ? "oil" : fallback, () => {}] }));
 vi.mock("./providers", () => ({ ProviderModal: () => null, has4K: () => true }));
 vi.mock("./preferences", () => {
-  const providers = { prefs: { providers: [{ id: "p1", type: "openai", name: "Mine" }], activeProvider: "p1", selectedModels: { p1: "m1" } }, configured: { p1: true } };
+  const providers = { prefs: { providers: [{ id: "p1", type: "openai", name: "Mine" }], activeProvider: "p1", selectedModels: { p1: "m1" } }, configured: { p1: true }, listing: {} };
   return {
     useRepaintPanelProviders: () => providers, modelsFor: () => [{ id: "m1", name: "M1" }],
     activateProvider: () => {}, selectModel: () => {}, saveProvider: () => {}, removeProvider: () => {},
