@@ -139,7 +139,7 @@ export default function FontSelect({ value, onChange }) {
         type="button"
         data-testid="font-select"
         // The same field chrome as the weight Select beside it.
-        className={cx("flex w-full items-center gap-2", FIELD_SIZE.sm, FIELD_CHROME)}
+        className={cx("flex w-full items-center gap-1.5", FIELD_SIZE.sm, FIELD_CHROME)}
         onClick={() => {
           if (!open) openValueRef.current = value;
           setOpen(!open);

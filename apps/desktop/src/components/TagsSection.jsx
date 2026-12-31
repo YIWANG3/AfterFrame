@@ -198,7 +198,7 @@ function TagAdder({ onAdd, onRemove, existing, empty, groups, index, labelOf, gr
             aria-controls={pickerId}
             placeholder={t("addTag")}
             data-testid="tag-add-input"
-            className="min-w-0 flex-1"
+            className="min-w-0 flex-1 !px-2"
           />
           {/* The group picker applies to typed tags. */}
           <Select

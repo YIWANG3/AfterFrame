@@ -32,9 +32,9 @@ export default function LocalTextSection({ detail, onRead, onClear, busy, pushTo
           </p>
         )}
         <div className="flex flex-wrap items-center gap-1">
-          {text && <Button size="sm" className="gap-1.5" onClick={copy}><Copy size={16} />{t("copy")}</Button>}
+          {text && <Button size="sm" className="gap-1 !px-2" onClick={copy}><Copy size={16} />{t("copy")}</Button>}
           {onRead && (
-            <Button size="sm" disabled={busy} className="gap-1.5" data-testid="local-text-read"
+            <Button size="sm" disabled={busy} className="gap-1 !px-2" data-testid="local-text-read"
               onClick={() => onRead({ assetIds: [detail.asset_id], force: !!record })}>
               <ScanText size={16} />{t(record ? "again" : "read")}
             </Button>

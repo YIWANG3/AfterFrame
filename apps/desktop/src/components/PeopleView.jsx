@@ -618,7 +618,7 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
                     : t("people.emptyHint")}
             </p>
             {!failed && (
-              <div className="mt-4 flex items-center gap-2">
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                 <Button
                   onClick={() => void requestScan()}
                   disabled={scanDisabled}

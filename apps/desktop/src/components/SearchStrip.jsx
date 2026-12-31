@@ -43,7 +43,7 @@ export default function SearchStrip({ found, pending, prepared, onDrop, onShowWe
       <SearchTrouble found={found} pending={pending} onRetry={onRetry} />
       <Conditions conditions={found.conditions} disabled={pending} onDrop={onDrop} />
       {prepared && <span data-testid="search-prepared" className="tabular-nums text-muted2">{t("search.prepared", prepared)}</span>}
-      <span className="ml-auto flex items-center gap-1.5">
+      <span className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
         {weaker > 0 && (
           <Button size="sm" variant="ghost" data-testid="search-weaker" disabled={pending} onClick={onShowWeaker}>{t("search.showWeaker", { count: weaker })}</Button>
         )}

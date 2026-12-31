@@ -273,7 +273,7 @@ export default function AnnotationsSection({
             title={!hasProvider ? t("configureTip") : t("reanalyzeTip")}
             variant="ghost"
             size="xs"
-            className="gap-1"
+            className="gap-1 !px-1.5"
           >
             <RotateCcw className={`h-3 w-3 ${running ? "animate-spin" : ""}`} />
             {running ? t("analyzing") : t("analyzeAgain")}

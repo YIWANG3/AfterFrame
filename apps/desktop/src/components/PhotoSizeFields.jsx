@@ -29,7 +29,7 @@ export default function PhotoSizeFields({ value, rule, onChange, rows, example, 
   const valid = validSize(rule);
   const { choice } = value;
   const field = (key) => (
-    <TextInput aria-label={t(key)} inputMode="numeric" size="md" className="w-[76px] tabular-nums"
+    <TextInput aria-label={t(key)} inputMode="numeric" size="md" className="w-20 tabular-nums"
       value={value[key]} disabled={disabled} aria-invalid={!valid}
       onChange={(text) => onChange({ ...value, [key]: text })} />
   );

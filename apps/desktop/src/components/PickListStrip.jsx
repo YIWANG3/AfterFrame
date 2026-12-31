@@ -94,7 +94,7 @@ export default function PickListStrip({
           {t("findList.aside", { what: list.aside.join(t("findList.asideSeparator")) })}
         </span>
       )}
-      <span className="ml-auto flex items-center gap-1.5">
+      <span className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
         {adding ? (
           <>
             <Select size="md" value={folderId} onChange={setFolderId} aria-label={t("findList.destination")} data-testid="find-list-folder" className="max-w-[160px]">
