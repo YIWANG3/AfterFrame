@@ -30,13 +30,24 @@ async function makePreviewBlob(bmp, maxDim) {
   return await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.85));
 }
 
+// What the camera's clock said, from EXIF's "2026:06:02 06:30:00", as the sidecar has it
+// (metadata.py _normalize_capture_time): with no zone on it, also where the photo names one.
+// The day it was shot is the one it was there. Null for a clock never set, all zeros.
+function cameraClock(value) {
+  const parts = /^\s*(\d{4})[:-](\d{2})[:-](\d{2})[ T](\d{2}:\d{2}:\d{2})/.exec(value ?? "");
+  if (!parts) return null;
+  const time = `${parts[1]}-${parts[2]}-${parts[3]}T${parts[4]}`;
+  const date = new Date(`${time}Z`); // only to see that there is such a day and hour
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(time) ? time : null;
+}
+
 // EXIF → the sidecar's image_metadata field names (what Inspector, frame
 // auto-params and the capture-time sort read).
 async function readExifMetadata(file) {
   try {
-    const exif = await exifr.parse(file);
+    // reviveValues: its Dates read the camera's clock in the visitor's zone.
+    const exif = await exifr.parse(file, { reviveValues: false });
     if (!exif) return {};
-    const captureRaw = exif.DateTimeOriginal || exif.CreateDate || null;
     return {
       camera_model: exif.Model || null,
       // Sidecar field name — frame brand auto-match reads camera_make.
@@ -47,7 +58,7 @@ async function readExifMetadata(file) {
       shutter_speed: exif.ExposureTime ?? null,
       iso: exif.ISO ?? null,
       focal_length: exif.FocalLength ?? null,
-      capture_time: captureRaw instanceof Date ? captureRaw.toISOString() : captureRaw,
+      capture_time: cameraClock(exif.DateTimeOriginal) ?? cameraClock(exif.CreateDate),
       software: exif.Software || null,
       gps_latitude: exif.latitude ?? null,
       gps_longitude: exif.longitude ?? null,
