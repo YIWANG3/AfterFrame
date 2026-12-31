@@ -20,7 +20,7 @@ import { isEmptyValue,
   GOES_BY, NO_SEARCH, RELEVANCE, searchFor, foundFor, isAnswered, isSearch, questionKey, questionOf, sortOf,
 } from "./workspaceLogic";
 import { listText, pickedAssetIds } from "../utils/pickList";
-import { closeQuestion } from "../components/confirm";
+import { closeQuestion, withoutQuestions } from "../components/confirm";
 
 const PAGE_SIZE = 180;
 // How long the grid waits for a search before it shows the words' photos alone.
@@ -1566,11 +1566,9 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // (the sample library does, to import into it). Switching main again would
   // restart the resident sidecar it has just started: seconds on a slow PC.
   async function switchCatalog(nextCatalogPath, { switched = null } = {}) {
-    // A question that is open is about this one. (So is one that is asked
-    // while main switches.)
+    // A question that is open is about this one.
     closeQuestion();
-    const importJobId = (switched || await api.switchCatalog(nextCatalogPath ?? null))?.importJobId;
-    closeQuestion();
+    const importJobId = (switched || await withoutQuestions(() => api.switchCatalog(nextCatalogPath ?? null)))?.importJobId;
     const opening = ++latestOpeningRef.current;
     // Facet filters reference catalog-local entities (person groups, tags) —
     // carrying them across catalogs yields empty or nonsense views. The sort
