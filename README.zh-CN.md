@@ -158,6 +158,8 @@ AfterFrame 的核心：基于 Catalog 的工作流，原图始终留在硬盘上
 
 - **LUT**（macOS）：给照片套 `.cube` LUT，强度可调。网格里能看到照片套上每个 LUT 的样子，按包和文件夹分组，支持搜索、收藏和最近使用。应用自带一组，自己的 LUT 文件可以导入 AfterFrame 的 LUT 库，也可以直接读取原位置的 LUT 文件夹。Log 版 LUT 会被标出来，可以一键隐藏；按住看原图；RAW 用苹果的渲染来套，而不是相机内嵌的 JPEG
 
+![LUT 面板](docs/assets/cn/editor-lut.webp)
+
 - **蒙层图层**：在底部栏的「形状」里。可叠加的纯色/渐变压暗层，让标题在复杂背景上保持可读。蒙层就是普通图层：可与文字、贴纸自由排序、可叠多层，保存时画进文件
 
 - **深度感知文字**：本地 CoreML 深度推理（Depth Anything V2），让文字像 iPhone 锁屏壁纸一样落在主体后面。支持选择自定义模型，偏好设置自动持久化
@@ -234,7 +236,7 @@ codex mcp add afterframe --url http://127.0.0.1:41706/mcp
 
 然后直接说：*「找几张加州的照片，在 App 里给我看看」*
 
-![Agent 驱动的工作流（英文界面）](docs/assets/en/agent-mcp.webp)
+![在设置里接入 Agent](docs/assets/cn/agent-mcp.webp)
 
 ## 快速开始
 
