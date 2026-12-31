@@ -115,12 +115,20 @@ const live = () => ctx.app.evaluate((_electron, file) => process.getBuiltinModul
 // comes last instead of first, and in CI's window the first row is then too far away.
 async function cardOf(name) {
   const selector = byImagePath(photos[name]);
-  await ctx.window.getByTestId("gallery-scroll").evaluate(async (grid, wanted) => {
-    for (let top = 0; !grid.querySelector(wanted) && top < grid.scrollHeight; top += grid.clientHeight / 2) {
+  // More than once if need be: the grid gets the imported photos a moment after the import ends.
+  // In view, not only drawn: the grid draws a moment after it scrolls, and could take it away again.
+  await expect.poll(() => ctx.window.getByTestId("gallery-scroll").evaluate(async (grid, wanted) => {
+    const inView = () => {
+      const card = grid.querySelector(wanted)?.getBoundingClientRect(), view = grid.getBoundingClientRect();
+      return Boolean(card) && card.bottom > view.top && card.top < view.bottom;
+    };
+    for (let top = 0; !inView() && top < grid.scrollHeight; top += grid.clientHeight / 2) {
       grid.scrollTop = top;
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     }
-  }, selector);
+    if (!inView()) grid.scrollTop = 0; // the first row may need longer to be drawn than it was in view
+    return inView();
+  }, selector), { timeout: 30_000 }).toBe(true);
   return ctx.window.locator(selector).first();
 }
 async function open(name) {
