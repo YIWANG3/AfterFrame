@@ -7,16 +7,20 @@
 const { test, expect } = require("@playwright/test");
 const path = require("node:path");
 const fs = require("node:fs");
-const os = require("node:os");
 const { launchApp, closeApp, waitForEditor, insert, insertText, lacks, openTool, pickTool, panelOf } = require("./helpers/app");
+const { registerPhoto } = require("./helpers/slices");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 test.describe("Editor functional", () => {
-  let app, window, userDataDir, fixturePath;
+  let app, window, userDataDir;
 
   test.beforeAll(async () => {
-    fixturePath = await ensureFixture();
     ({ app, window, userDataDir } = await launchApp({ testName: "editor" }));
+    // A copy, in the library: the packaged app shows no file of the repository's that is not.
+    const fixturePath = path.join(fs.realpathSync.native(userDataDir), "photos", "test-image.jpg");
+    fs.mkdirSync(path.dirname(fixturePath));
+    fs.copyFileSync(await ensureFixture(), fixturePath);
+    await registerPhoto(window, fixturePath);
     // Open editor on the fixture image
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
     // Wait for editor chrome to appear (Save button is a stable marker)

@@ -14,6 +14,7 @@ const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, closeEditor, expectSoundDocument, importAndWait, mcpCall, openEditorOn, waitForEditor, galleryCards, openTool, pickTool } = require("./helpers/app");
 const { writeSyntheticDng } = require("./helpers/images");
+const { registerPhoto } = require("./helpers/slices");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -699,8 +700,12 @@ test.describe("LUTs (macOS)", () => {
       });
     }, cubeText(5, (r, g, b) => [b, g, r]));
 
-    // A 4:3 photo, turned upright, then the LUTs on it.
-    await openEditorOn(ctx.window, path.join(__dirname, "fixtures", "test-image.jpg"), "crop");
+    // A 4:3 photo, turned upright, then the LUTs on it. A copy, in the library: the packaged
+    // app shows no file of the repository's that is not.
+    const photo = path.join(work, "test-image.jpg");
+    fs.copyFileSync(path.join(__dirname, "fixtures", "test-image.jpg"), photo);
+    await registerPhoto(ctx.window, photo);
+    await openEditorOn(ctx.window, photo, "crop");
     const quarterTurns = () => ctx.window.evaluate(() => window.__afterframeTest.getState().photo.geometry.orient.q);
     await ctx.window.getByRole("button", { name: /90° L/ }).click();
     await expect.poll(quarterTurns).not.toBe(0);
