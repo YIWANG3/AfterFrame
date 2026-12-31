@@ -10,11 +10,13 @@ import api from "../../../src/api";
 import { confirm } from "../../../src/components/confirm";
 import { fileName, formatBytes } from "../../../src/utils/format";
 import { Group, FieldRow, SecondaryButton, IconActionButton } from "../../../src/components/settings/SettingsPrimitives";
+import { useLutFolders } from "./useLutFolders";
 
 export default function LutLibraryGroup() {
   const { t } = useTranslation("lut");
   const [state, setState] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [folderError, setFolderError] = useState(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -25,6 +27,11 @@ export default function LutLibraryGroup() {
     }
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
+  const reloadFolders = useCallback(() => {
+    setFolderError(null);
+    return refresh();
+  }, [refresh]);
+  const { addFolder, relocateFolder, removeFolder } = useLutFolders({ reload: reloadFolders, onError: setFolderError });
 
   const count = state?.library?.count || 0;
   const size = formatBytes(state?.library?.bytes) || "0 MB";
@@ -47,24 +54,6 @@ export default function LutLibraryGroup() {
     }
   }
 
-  async function addFolder() {
-    const res = await api.addLutFolder(null);
-    if (!res?.canceled) await refresh();
-  }
-
-  async function removeFolder(folder) {
-    await api.removeLutFolder(folder);
-    await refresh();
-  }
-
-  // A folder that moved: point at where it is now (no file is touched).
-  async function relocateFolder(folder) {
-    const res = await api.addLutFolder(null);
-    if (res?.canceled || res?.error) return;
-    if (res?.folder && res.folder !== folder) await api.removeLutFolder(folder);
-    await refresh();
-  }
-
   return (
     <Group title={t("settings.title")} subtitle={t("settings.subtitle")}>
       <FieldRow
@@ -83,6 +72,7 @@ export default function LutLibraryGroup() {
           <span className="inline-flex items-center gap-1.5"><FolderPlus className="h-4 w-4" />{t("settings.addFolder")}</span>
         </SecondaryButton>
       </FieldRow>
+      {folderError && <div role="alert" className="py-2 text-[11px] text-error">{folderError}</div>}
       {(state?.folders || []).map((folder) => (
         <FieldRow
           key={folder.path}
