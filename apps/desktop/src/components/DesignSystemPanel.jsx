@@ -8,7 +8,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { FolderPlus, Palette, Sparkles, Star, X } from "lucide-react";
 import {
   AdvancedOptions, Button, BUTTON_SIZES, BUTTON_VARIANTS, Checkbox, Chip, CHIP_LOOKS, cx, FIELD_SIZE, Modal, NUMBER_SIZES,
-  NumberInput, Select, SliderRow, Spinner, TextArea, TextInput, Toggle, Z,
+  NumberInput, ProgressBar, Select, SliderRow, Spinner, TextArea, TextInput, Toggle, Z,
 } from "../ui";
 import { confirm } from "./confirm";
 import Popover from "./filters/Popover";
@@ -200,6 +200,10 @@ function Others() {
       <Row name="AdvancedOptions">
         <AdvancedOptions label="Advanced"><SliderRow {...slider} compact /></AdvancedOptions>
       </Row>
+      <Row name="ProgressBar" specs={["Height"]}>
+        <ProgressBar label="Under way" value={value / 100} className="flex-1" />
+        <ProgressBar label="Stopped" value={value / 100} still className="flex-1" />
+      </Row>
       <Row name="Spinner"><Spinner label="Loading" /></Row>
     </Section>
   );
@@ -346,7 +350,7 @@ function Panel({ onClose }) {
     >
       <div className="flex shrink-0 items-center justify-between py-3 pl-5 pr-3">
         <h2 className="flex items-center gap-2 text-[13.5px] font-semibold text-text"><Palette className="h-4 w-4" />Design System</h2>
-        <Button variant="icon" size="sm" aria-label="Close" onClick={onClose}><X className="h-4 w-4" /></Button>
+        <Button variant="icon" size="xs" className="text-muted2" aria-label="Close" onClick={onClose}><X className="h-4 w-4" /></Button>
       </div>
       <div className="min-h-0 flex-1 space-y-7 overflow-y-auto px-5 pb-6 pt-1">
         <Section title="Buttons"><SizeTable sizes={BUTTON_SIZES} states={["on", "disabled"]} rows={BUTTONS} /></Section>
