@@ -188,3 +188,5 @@ export function Chip({ on, onClick, variant = "pill", disabled = false, title, c
     </button>
   );
 }
+
+export const CHIP_LOOKS = Object.keys(CHIP_VARIANTS);

@@ -1,418 +1,392 @@
-import { useState } from "react";
-import { cx, Modal, Z } from "../ui";
-import { CARD_FRAME } from "../ui/surfaces";
-import { Palette, X, Search, Check, Star, Sparkles, Play, FolderPlus } from "lucide-react";
+// The design system as the app draws it: every shared component in every look and size it has,
+// and the colours index.css declares. Nothing is copied here that can be read: the components
+// list their own looks and sizes, and a number beside a sample is measured on it once it is
+// drawn. What can't be read (the radius and type classes) is held to the code by
+// DesignSystemPanel.test.jsx. Development builds only (App.jsx).
 
-const SPEC_CARD = cx(CARD_FRAME, "border-border/40 bg-panel2/50");
+import { useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { FolderPlus, Palette, Sparkles, Star, X } from "lucide-react";
+import {
+  AdvancedOptions, Button, BUTTON_SIZES, BUTTON_VARIANTS, Checkbox, Chip, CHIP_LOOKS, cx, FIELD_SIZE, Modal, NUMBER_SIZES,
+  NumberInput, ProgressBar, Select, SliderRow, Spinner, TextArea, TextInput, Toggle, Z,
+} from "../ui";
+import { confirm } from "./confirm";
+import Popover from "./filters/Popover";
+import ToastStack from "./Toast";
 
-/* ── Proposed design‑token reference ────────────────────────── */
-const RADIUS_SCALE = [
-  { label: "none",  css: "0 px",   tw: "rounded-none", cls: "rounded-none" },
-  { label: "sm",    css: "4 px",   tw: "rounded-sm",   cls: "rounded-sm" },
-  { label: "base",  css: "6 px",   tw: "rounded",      cls: "rounded" },
-  { label: "md",    css: "8 px",   tw: "rounded-md",   cls: "rounded-md" },
-  { label: "app",   css: "10 px",  tw: "rounded-app",  cls: "rounded-app" },
-  { label: "lg",    css: "14 px",  tw: "rounded-lg",   cls: "rounded-lg" },
-  { label: "xl",    css: "18 px",  tw: "rounded-xl",   cls: "rounded-xl" },
-  { label: "2xl",   css: "22 px",  tw: "rounded-2xl",  cls: "rounded-2xl" },
-  { label: "full",  css: "999 px", tw: "rounded-full",  cls: "rounded-full" },
-];
+export const RADII = ["rounded-sm", "rounded", "rounded-md", "rounded-app", "rounded-lg", "rounded-xl", "rounded-2xl", "rounded-full"];
+export const TYPE_SIZES = ["text-[10px]", "text-[11px]", "text-[12px]", "text-[13px]"];
+export const TYPE_WEIGHTS = ["font-normal", "font-medium", "font-semibold"];
+export const ICON_SIZES = ["h-3 w-3", "h-4 w-4", "h-5 w-5 stroke-[1.5]", "h-6 w-6 stroke-[1.5]", "h-7 w-7 stroke-[1.5]", "h-8 w-8 stroke-[1.5]"];
 
-const COLORS = [
-  { name: "app-bg",      var: "--app-bg",       tw: "bg-app" },
-  { name: "chrome-bg",   var: "--chrome-bg",    tw: "bg-chrome" },
-  { name: "panel-bg",    var: "--panel-bg",     tw: "bg-panel" },
-  { name: "panel-bg-2",  var: "--panel-bg-2",   tw: "bg-panel2" },
-  { name: "hover-bg",    var: "--hover-bg",     tw: "bg-hover" },
-  { name: "selected-bg", var: "--selected-bg",  tw: "bg-selected" },
-  { name: "border",      var: "--border-color", tw: "border-border" },
-  { name: "text",        var: "--text-color",   tw: "text-text" },
-  { name: "muted",       var: "--muted-text",   tw: "text-muted" },
-  { name: "muted-2",     var: "--muted-text-2", tw: "text-muted2" },
-  { name: "accent",      var: "--accent-color", tw: "text-accent" },
-  { name: "accent-soft", var: "--accent-soft",  tw: "bg-accentSoft" },
-  { name: "success",     var: "--success-color",tw: "text-success" },
-  { name: "warn",        var: "--warn-color",   tw: "text-warn" },
-  { name: "error",       var: "--error-color",  tw: "text-error" },
-];
+/* ── Measuring ──────────────────────────────────────────────── */
 
-const TYPE_SCALE = [
-  { size: "11px", tw: "text-[11px]", use: "Compact labels, badges" },
-  { size: "12px", tw: "text-[12px]", use: "Default body, buttons, inputs" },
-  { size: "13px", tw: "text-[13px]", use: "Sidebar nav, section titles" },
-  { size: "14px", tw: "text-[14px]", use: "Panel headings" },
-  { size: "18px", tw: "text-[18px]", use: "Modal titles" },
-];
+const px = (length) => String(Math.round(parseFloat(length) * 100) / 100);
 
-/* ── Section wrapper ────────────────────────────────────────── */
+const SPECS = {
+  Height: (style) => px(style.height),
+  // A squircle draws about half as round as its number.
+  Radius: (style) => {
+    const radius = parseFloat(style.borderTopLeftRadius);
+    const said = radius * 2 >= Math.min(parseFloat(style.height), parseFloat(style.width)) ? "full" : px(radius);
+    return style.cornerTopLeftShape && style.cornerTopLeftShape !== "round" ? `${said} ${style.cornerTopLeftShape}` : said;
+  },
+  Font: (style, element) => (isWordless(element) ? null : px(style.fontSize)),
+  // The left one: a Select has more on the right, for its arrow.
+  Padding: (style, element) => (isWordless(element) ? null : px(style.paddingLeft)),
+};
+const SPEC_NAMES = Object.keys(SPECS);
+const isWordless = (element) => element.tagName === "BUTTON" && !element.textContent;
+
+// Where the elements of one size differ, each number they have: "14 / 10".
+function measure(elements) {
+  return Object.fromEntries(SPEC_NAMES.map((name) => {
+    const values = elements.map((element) => SPECS[name](getComputedStyle(element), element));
+    return [name, [...new Set(values.filter((value) => value !== null))].join(" / ")];
+  }));
+}
+
+// What `read` finds on the element once it is drawn, and again in the other theme.
+function useRead(read) {
+  const ref = useRef(null);
+  const [found, setFound] = useState(null);
+  useLayoutEffect(() => {
+    const update = () => setFound(read(ref.current));
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+    return () => observer.disconnect();
+  }, [read]);
+  return [ref, found];
+}
+
+/* ── Layout ─────────────────────────────────────────────────── */
+
+const NAME = "text-[11px] text-muted";
+const NUMBER = "text-[11px] tabular-nums text-muted2";
+
 function Section({ title, children }) {
   return (
-    <div className="space-y-3">
-      <h3 className="text-[11px] font-semibold uppercase tracking-widest text-muted2">{title}</h3>
+    <section>
+      <h3 className="mb-3 text-[13px] font-semibold text-text">{title}</h3>
       {children}
+    </section>
+  );
+}
+
+function measureSizes(table) {
+  const bySize = {};
+  for (const cell of table.querySelectorAll("[data-size]")) {
+    if (cell.firstElementChild) (bySize[cell.dataset.size] ??= []).push(cell.firstElementChild);
+  }
+  return Object.fromEntries(Object.entries(bySize).map(([size, elements]) => [size, measure(elements)]));
+}
+
+// Looks down and sizes across, then the states; under each size, what it measures.
+// `rows`: [{ name, sizes, draw(props) }].
+function SizeTable({ sizes, states, rows }) {
+  const [ref, specs] = useRead(measureSizes);
+  return (
+    <table ref={ref} className="w-full table-fixed border-separate border-spacing-x-0 border-spacing-y-1.5">
+      <thead>
+        <tr className={cx(NUMBER, "text-left")}>
+          <th className="w-[108px]" />
+          {[...sizes, ...states].map((name) => <th key={name} className="font-normal">{name}</th>)}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => (
+          <tr key={row.name}>
+            <td className={NAME}>{row.name}</td>
+            {sizes.map((size) => (
+              <td key={size} data-size={size} className="pr-3">{row.sizes.includes(size) && row.draw({ size })}</td>
+            ))}
+            {states.map((state) => <td key={state} className="pr-3">{row.draw({ [state]: true })}</td>)}
+          </tr>
+        ))}
+        {SPEC_NAMES.map((name) => (
+          <tr key={name} className={NUMBER}>
+            <td>{name}</td>
+            {sizes.map((size) => <td key={size}>{specs?.[size]?.[name]}</td>)}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+const measureFirst = (samples) => measure([samples.firstElementChild]);
+const measureToast = (samples) => measure([samples.querySelector("[data-testid='toast-card']")]);
+const measureDialog = (samples) => measure([samples.closest("[role='dialog']")]);
+
+// One component and, of its first sample unless `read` says otherwise, the numbers in `specs`.
+function Row({ name, specs = [], read = measureFirst, children }) {
+  const [ref, found] = useRead(read);
+  return (
+    <div className="flex items-center gap-3 py-1.5">
+      <span className={cx(NAME, "w-24 shrink-0")}>{name}</span>
+      <div ref={ref} className="flex min-w-0 flex-1 items-center gap-2">{children}</div>
+      {specs.length > 0 && <span className={cx(NUMBER, "shrink-0")}>{specs.map((spec) => `${spec} ${found?.[spec]}`).join(", ")}</span>}
     </div>
   );
 }
 
-/* ── Main panel ─────────────────────────────────────────────── */
-function Panel({ onClose }) {
-  const [inputVal, setInputVal] = useState("");
-  const [selectVal, setSelectVal] = useState("option-1");
-  const [checked, setChecked] = useState(false);
-  const [sliderVal, setSliderVal] = useState(50);
+/* ── Sections ───────────────────────────────────────────────── */
 
+const BUTTONS = BUTTON_VARIANTS.map((variant) => ({
+  name: variant,
+  sizes: BUTTON_SIZES,
+  draw: (props) => (
+    <Button variant={variant} {...props}>{variant.startsWith("icon") ? <Star className="h-4 w-4" /> : "Button"}</Button>
+  ),
+}));
+
+const OPTIONS = ["Name", "Rating"].map((label) => ({ value: label, label }));
+
+function Fields() {
+  const [text, setText] = useState("");
+  const [option, setOption] = useState(OPTIONS[0].value);
+  const [number, setNumber] = useState(50);
+  const sizes = Object.keys(FIELD_SIZE);
+  const columns = [...new Set([...NUMBER_SIZES, ...sizes])];
+  const field = { value: text, onChange: setText, placeholder: "Placeholder" };
   return (
-    <Modal z="designSystem" card={false} onClose={onClose}>
-      <div className="relative flex max-h-[85vh] w-[680px] flex-col overflow-hidden rounded-2xl border border-border/60 bg-panel shadow-overlay">
-        {/* Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-border/50 px-6 py-4">
-          <div className="flex items-center gap-2.5">
-            <Palette size={16} className="text-accent" />
-            <span className="text-[14px] font-semibold text-text">Design System</span>
-            <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-medium text-accent">DRAFT</span>
+    <Section title="Fields">
+      <SizeTable
+        sizes={columns}
+        states={["disabled"]}
+        rows={[
+          { name: "TextInput", sizes, draw: (props) => <TextInput {...field} className="w-full" {...props} /> },
+          { name: "leading", sizes, draw: (props) => <TextInput {...field} leading={<Star className="h-4 w-4" />} className="w-full" {...props} /> },
+          { name: "Select", sizes, draw: (props) => <Select value={option} onChange={setOption} options={OPTIONS} className="w-full" {...props} /> },
+          { name: "NumberInput", sizes: NUMBER_SIZES, draw: (props) => <NumberInput value={number} min={0} max={100} onChange={setNumber} {...props} /> },
+        ]}
+      />
+      <Row name="TextArea" specs={["Radius", "Font", "Padding"]}><TextArea {...field} rows={2} /></Row>
+    </Section>
+  );
+}
+
+function Choices() {
+  const [on, setOn] = useState(true);
+  const flip = () => setOn(!on);
+  return (
+    <Section title="Choices">
+      <Row name="Toggle" specs={["Height", "Radius"]}>
+        <Toggle label="Toggle" on={on} onChange={flip} />
+        <Toggle label="Toggle" on={!on} onChange={flip} />
+        <Toggle label="Toggle" on disabled />
+      </Row>
+      <Row name="Checkbox">
+        <Checkbox label="Checkbox" checked={on} onChange={flip} />
+        <Checkbox label="Checkbox" checked={!on} onChange={flip} />
+      </Row>
+      {CHIP_LOOKS.map((look) => (
+        <Row key={look} name={`Chip ${look}`} specs={SPEC_NAMES}>
+          <Chip variant={look} on={on} onClick={flip}>Chip</Chip>
+          <Chip variant={look} on={!on} onClick={flip}>Chip</Chip>
+          <Chip variant={look} disabled>Chip</Chip>
+        </Row>
+      ))}
+    </Section>
+  );
+}
+
+function Others() {
+  const [value, setValue] = useState(50);
+  const slider = { label: "Label", min: 0, max: 100, value, onChange: setValue, suffix: "%" };
+  return (
+    <Section title="Others">
+      <Row name="SliderRow"><SliderRow {...slider} compact className="flex-1" /></Row>
+      <Row name="stacked"><SliderRow {...slider} layout="stacked" className="flex-1" /></Row>
+      <Row name="AdvancedOptions">
+        <AdvancedOptions label="Advanced"><SliderRow {...slider} compact /></AdvancedOptions>
+      </Row>
+      <Row name="ProgressBar" specs={["Height"]}>
+        <ProgressBar label="Under way" value={value / 100} className="flex-1" />
+        <ProgressBar label="Stopped" value={value / 100} still className="flex-1" />
+      </Row>
+      <Row name="Spinner"><Spinner label="Loading" /></Row>
+    </Section>
+  );
+}
+
+const ask = () => confirm({ title: "ConfirmDialog", message: "Message", danger: true });
+const TOASTS = [{ id: 1, title: "Title", message: "Message", actions: [{ label: "Primary", primary: true, dismissOnClick: false }, { label: "Secondary", dismissOnClick: false }] }];
+
+function Surfaces() {
+  const [open, setOpen] = useState(false);
+  return (
+    <Section title="Surfaces">
+      <Row name="Modal" specs={["Radius"]} read={measureDialog}><Button onClick={ask}>ConfirmDialog</Button></Row>
+      <Row name="Popover">
+        <Popover label="Popover"><Checkbox label="Checkbox" checked={open} onChange={setOpen} /></Popover>
+      </Row>
+      <Row name="Toast" specs={["Radius"]} read={measureToast}><ToastStack inline toasts={TOASTS} onDismiss={() => {}} /></Row>
+    </Section>
+  );
+}
+
+const readRadii = (boxes) => [...boxes.children].map((box) => px(getComputedStyle(box.firstElementChild).borderTopLeftRadius));
+
+function Radii() {
+  const [ref, found] = useRead(readRadii);
+  return (
+    <Section title="Radius">
+      <div ref={ref} className="flex justify-between">
+        {RADII.map((name, index) => (
+          <div key={name} className="flex flex-col items-center gap-1">
+            <div className={cx("h-14 w-14 bg-[var(--fill-2)]", name)} />
+            <span className={NAME}>{name.replace("rounded-", "")}</span>
+            <span className={NUMBER}>{found?.[index]}</span>
           </div>
-          <button
-            onClick={onClose}
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-text"
-          >
-            <X size={14} />
-          </button>
-        </div>
+        ))}
+      </div>
+    </Section>
+  );
+}
 
-        {/* Scrollable body */}
-        <div className="flex-1 space-y-8 overflow-y-auto px-6 py-6">
+const readType = (rows) => ({
+  family: getComputedStyle(rows).fontFamily,
+  sizes: [...rows.children].map((row) => px(getComputedStyle(row).fontSize)),
+});
 
-          {/* ─── BUTTONS ─────────────────────────────── */}
-          <Section title="Buttons">
-            <div className="space-y-4">
-              {/* Primary / Accent */}
-              <div>
-                <p className="mb-2 text-[11px] text-muted">Primary (accent)</p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button className="flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[12px] font-medium text-app transition-opacity hover:opacity-90">
-                    <Play size={13} /> Run Task
-                  </button>
-                  <button className="flex h-7 items-center gap-1.5 rounded-lg bg-accent px-2.5 text-[11px] font-medium text-app transition-opacity hover:opacity-90">
-                    Compact
-                  </button>
-                  <button className="flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[12px] font-medium text-app opacity-40 cursor-not-allowed">
-                    Disabled
-                  </button>
-                </div>
-              </div>
+function Type() {
+  const [ref, found] = useRead(readType);
+  return (
+    <Section title="Type">
+      <div ref={ref} className="space-y-1.5">
+        {TYPE_SIZES.map((size, index) => (
+          <div key={size} className={cx("flex items-baseline gap-3 text-text", size)}>
+            <span className={cx(NUMBER, "w-24")}>{found?.sizes[index]}</span>
+            {TYPE_WEIGHTS.map((weight) => <span key={weight} className={cx("w-40", weight)}>AfterFrame 照片 2026</span>)}
+          </div>
+        ))}
+      </div>
+      <p className={cx(NUMBER, "mt-2 truncate")} title={found?.family}>{found?.family}</p>
+    </Section>
+  );
+}
 
-              {/* Secondary / Ghost */}
-              <div>
-                <p className="mb-2 text-[11px] text-muted">Secondary (ghost)</p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button className="flex h-8 items-center gap-1.5 rounded-lg border border-border/70 bg-transparent px-3 text-[12px] text-text transition-colors hover:bg-hover">
-                    <FolderPlus size={13} /> Add Folder
-                  </button>
-                  <button className="flex h-7 items-center gap-1.5 rounded-lg border border-border/70 bg-transparent px-2.5 text-[11px] text-text transition-colors hover:bg-hover">
-                    Compact
-                  </button>
-                  <button className="flex h-8 items-center gap-1.5 rounded-lg border border-border/70 bg-transparent px-3 text-[12px] text-text opacity-40 cursor-not-allowed">
-                    Disabled
-                  </button>
-                </div>
-              </div>
+const readIcons = (rows) => [...rows.children].map((row) => {
+  const style = getComputedStyle(row.querySelector("svg"));
+  return `${px(style.width)}, line ${px(style.strokeWidth)}`;
+});
 
-              {/* Subtle */}
-              <div>
-                <p className="mb-2 text-[11px] text-muted">Subtle (no border)</p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button className="flex h-8 items-center gap-1.5 rounded-lg bg-transparent px-3 text-[12px] text-muted transition-colors hover:bg-hover hover:text-text">
-                    <Sparkles size={13} /> Enrich
-                  </button>
-                  <button className="flex h-7 items-center gap-1.5 rounded-lg bg-transparent px-2.5 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text">
-                    Compact
-                  </button>
-                </div>
-              </div>
-
-              {/* Icon buttons */}
-              <div>
-                <p className="mb-2 text-[11px] text-muted">Icon buttons</p>
-                <div className="flex items-center gap-2">
-                  <button className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-text">
-                    <Star size={15} />
-                  </button>
-                  <button className="flex h-8 w-8 items-center justify-center rounded-lg bg-hover text-text transition-colors hover:bg-hover">
-                    <Sparkles size={15} />
-                  </button>
-                  <button className="flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-text">
-                    <X size={14} />
-                  </button>
-                </div>
-              </div>
-
-              {/* Spec table */}
-              <div className={SPEC_CARD}>
-                <table className="w-full text-[11px]">
-                  <thead>
-                    <tr className="text-left text-muted2">
-                      <th className="pb-1.5 font-medium">Prop</th>
-                      <th className="pb-1.5 font-medium">Standard</th>
-                      <th className="pb-1.5 font-medium">Compact</th>
-                    </tr>
-                  </thead>
-                  <tbody className="text-muted">
-                    <tr><td className="py-0.5">Height</td><td>h-8 (32px)</td><td>h-7 (28px)</td></tr>
-                    <tr><td className="py-0.5">Radius</td><td colSpan={2}>rounded-lg (8px)</td></tr>
-                    <tr><td className="py-0.5">Font</td><td>text-[12px]</td><td>text-[11px]</td></tr>
-                    <tr><td className="py-0.5">Padding</td><td>px-3</td><td>px-2.5</td></tr>
-                    <tr><td className="py-0.5">Icon btn</td><td>h-8 w-8</td><td>h-7 w-7</td></tr>
-                  </tbody>
-                </table>
-              </div>
+function Icons() {
+  const [ref, found] = useRead(readIcons);
+  return (
+    <Section title="Icons">
+      <div ref={ref} className="flex items-end justify-between">
+        {ICON_SIZES.map((size, index) => (
+          <div key={size} className="flex flex-col items-center gap-1.5 text-text">
+            <div className="flex items-center gap-2">
+              <Star className={size} /><FolderPlus className={size} /><Sparkles className={size} />
             </div>
-          </Section>
+            <span className={NUMBER}>{found?.[index]}</span>
+          </div>
+        ))}
+      </div>
+    </Section>
+  );
+}
 
-          {/* ─── INPUTS ──────────────────────────────── */}
-          <Section title="Inputs">
-            <div className="space-y-3">
-              {/* Text input */}
-              <div>
-                <label className="mb-1 block text-[11px] text-muted">Text input</label>
-                <input
-                  type="text"
-                  placeholder="Placeholder text…"
-                  value={inputVal}
-                  onChange={(e) => setInputVal(e.target.value)}
-                  className="h-8 w-full rounded-lg border border-border/70 bg-transparent px-2.5 text-[12px] text-text outline-none placeholder:text-muted2 focus:border-accent/50"
-                />
-              </div>
+// "#0e0e10", or "#ffffff 7%" for one that lets through what is under it. One that isn't sRGB
+// is left as the canvas says it.
+function hex(color) {
+  const context = document.createElement("canvas").getContext("2d");
+  context.fillStyle = color;
+  const said = context.fillStyle;
+  if (!said.startsWith("rgba(")) return said;
+  const [r, g, b, alpha] = said.match(/[\d.]+/g).map(Number);
+  return `#${[r, g, b].map((part) => part.toString(16).padStart(2, "0")).join("")} ${px(alpha * 100)}%`;
+}
 
-              {/* Search input */}
-              <div>
-                <label className="mb-1 block text-[11px] text-muted">Search input</label>
-                <div className="relative">
-                  <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted2" />
-                  <input
-                    type="text"
-                    placeholder="Search…"
-                    className="h-8 w-full rounded-lg border border-border/70 bg-transparent pl-8 pr-2.5 text-[12px] text-text outline-none placeholder:text-muted2 focus:border-accent/50"
-                  />
-                </div>
-              </div>
+// Every colour among the variables <html> has: the ones Tailwind takes, written "6 6 7", and
+// the materials, written as CSS colours.
+function readColors() {
+  const solid = [];
+  const materials = [];
+  for (const [name, [value]] of document.documentElement.computedStyleMap()) {
+    if (!name.startsWith("--") || name.startsWith("--tw-")) continue;
+    const written = String(value).trim();
+    const isTriplet = CSS.supports("color", `rgb(${written})`);
+    const color = isTriplet ? `rgb(${written})` : written;
+    if (CSS.supports("color", color)) (isTriplet ? solid : materials).push({ name: name.slice(2), color, said: hex(color) });
+  }
+  return { solid, materials };
+}
 
-              {/* Select */}
-              <div>
-                <label className="mb-1 block text-[11px] text-muted">Select</label>
-                <select
-                  value={selectVal}
-                  onChange={(e) => setSelectVal(e.target.value)}
-                  className="h-8 w-full rounded-lg border border-border/70 bg-transparent px-2.5 text-[12px] text-text outline-none focus:border-accent/50"
-                >
-                  <option value="option-1">Date Added</option>
-                  <option value="option-2">Name</option>
-                  <option value="option-3">Rating</option>
-                </select>
-              </div>
+function Swatches({ title, colors = [] }) {
+  return (
+    <Section title={title}>
+      <div className="grid grid-cols-6 gap-x-2 gap-y-3">
+        {colors.map(({ name, color, said }) => (
+          <div key={name} className="min-w-0">
+            <div className="h-8 rounded-md shadow-[inset_0_0_0_1px_rgb(var(--text-color)/0.08)]" style={{ background: color }} />
+            <div className={cx(NAME, "mt-1 truncate")} title={name}>{name}</div>
+            <div className={cx(NUMBER, "truncate")}>{said}</div>
+          </div>
+        ))}
+      </div>
+    </Section>
+  );
+}
 
-              {/* Textarea */}
-              <div>
-                <label className="mb-1 block text-[11px] text-muted">Textarea</label>
-                <textarea
-                  placeholder="Enter description…"
-                  rows={3}
-                  className="w-full rounded-lg border border-border/70 bg-transparent px-2.5 py-2 text-[12px] text-text outline-none placeholder:text-muted2 focus:border-accent/50"
-                />
-              </div>
+function Colors() {
+  const [, found] = useRead(readColors);
+  return (
+    <>
+      <Swatches title="Colors" colors={found?.solid} />
+      <Swatches title="Materials" colors={found?.materials} />
+    </>
+  );
+}
 
-              {/* Range slider */}
-              <div>
-                <label className="mb-1 block text-[11px] text-muted">Range slider — {sliderVal}%</label>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={sliderVal}
-                  onChange={(e) => setSliderVal(Number(e.target.value))}
-                  className="w-full"
-                />
-              </div>
-
-              {/* Checkbox-like toggle */}
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setChecked(!checked)}
-                  className={`flex h-4 w-4 items-center justify-center rounded-sm border transition-colors ${
-                    checked ? "border-accent bg-accent text-app" : "border-border/70 bg-transparent text-transparent"
-                  }`}
-                >
-                  <Check size={10} strokeWidth={3} />
-                </button>
-                <span className="text-[12px] text-text">Checkbox option</span>
-              </div>
-
-              {/* Spec */}
-              <div className={SPEC_CARD}>
-                <table className="w-full text-[11px]">
-                  <thead>
-                    <tr className="text-left text-muted2">
-                      <th className="pb-1.5 font-medium">Prop</th>
-                      <th className="pb-1.5 font-medium">Value</th>
-                    </tr>
-                  </thead>
-                  <tbody className="text-muted">
-                    <tr><td className="py-0.5">Height</td><td>h-8 (32px)</td></tr>
-                    <tr><td className="py-0.5">Radius</td><td>rounded-lg (8px)</td></tr>
-                    <tr><td className="py-0.5">Border</td><td>border-border/70</td></tr>
-                    <tr><td className="py-0.5">Focus</td><td>border-accent/50</td></tr>
-                    <tr><td className="py-0.5">Font</td><td>text-[12px]</td></tr>
-                    <tr><td className="py-0.5">Padding</td><td>px-2.5</td></tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </Section>
-
-          {/* ─── BORDER RADIUS ───────────────────────── */}
-          <Section title="Border Radius Scale">
-            <div className="flex flex-wrap gap-3">
-              {RADIUS_SCALE.map((r) => (
-                <div key={r.label} className="flex flex-col items-center gap-1.5">
-                  <div className={`h-12 w-12 border border-border/70 bg-panel2 ${r.cls}`} />
-                  <span className="text-[10px] font-medium text-text">{r.label}</span>
-                  <span className="text-[10px] text-muted2">{r.css}</span>
-                </div>
-              ))}
-            </div>
-            <div className={cx(SPEC_CARD, "mt-3")}>
-              <p className="text-[11px] text-muted">
-                <span className="font-medium text-text">Recommended usage:</span>{" "}
-                Buttons & inputs <span className="text-accent">rounded-lg</span> &middot;
-                Cards & panels <span className="text-accent">rounded-xl</span> &middot;
-                Modals <span className="text-accent">rounded-2xl</span> &middot;
-                Badges & pills <span className="text-accent">rounded-full</span>
-              </p>
-            </div>
-          </Section>
-
-          {/* ─── TYPOGRAPHY ──────────────────────────── */}
-          <Section title="Typography">
-            <div className="space-y-2">
-              {TYPE_SCALE.map((t) => (
-                <div key={t.size} className="flex items-baseline gap-3">
-                  <span className="w-14 shrink-0 text-right text-[10px] tabular-nums text-muted2">{t.size}</span>
-                  <span className={`${t.tw} text-text`}>Plus Jakarta Sans — {t.use}</span>
-                </div>
-              ))}
-            </div>
-            <p className="mt-2 text-[11px] text-muted">
-              Font weights: <span className="font-normal text-text">400 regular</span> &middot;{" "}
-              <span className="font-medium text-text">500 medium</span> &middot;{" "}
-              <span className="font-semibold text-text">600 semibold</span>
-            </p>
-          </Section>
-
-          {/* ─── COLORS ──────────────────────────────── */}
-          <Section title="Color Palette">
-            <div className="grid grid-cols-5 gap-2">
-              {COLORS.map((c) => (
-                <div key={c.name} className="flex flex-col items-center gap-1">
-                  <div
-                    className="h-8 w-full rounded-lg border border-white/5"
-                    style={{ background: `rgb(var(${c.var}))` }}
-                  />
-                  <span className="text-[10px] text-muted">{c.name}</span>
-                </div>
-              ))}
-            </div>
-          </Section>
-
-          {/* ─── BADGES & PILLS ──────────────────────── */}
-          <Section title="Badges & Pills">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-medium text-accent">Accent</span>
-              <span className="rounded-full bg-success/15 px-2 py-0.5 text-[10px] font-medium text-success">Success</span>
-              <span className="rounded-full bg-warn/15 px-2 py-0.5 text-[10px] font-medium text-warn">Warning</span>
-              <span className="rounded-full bg-error/15 px-2 py-0.5 text-[10px] font-medium text-error">Error</span>
-              <span className="rounded-full border border-border/70 px-2 py-0.5 text-[10px] font-medium text-muted">Neutral</span>
-            </div>
-          </Section>
-
-          {/* ─── SPACING REFERENCE ───────────────────── */}
-          <Section title="Spacing Reference">
-            <div className="space-y-1.5">
-              {[
-                { label: "4px",  tw: "w-1",  desc: "gap-1 · p-1" },
-                { label: "6px",  tw: "w-1.5", desc: "gap-1.5 · p-1.5" },
-                { label: "8px",  tw: "w-2",  desc: "gap-2 · p-2" },
-                { label: "10px", tw: "w-2.5", desc: "gap-2.5 · p-2.5" },
-                { label: "12px", tw: "w-3",  desc: "gap-3 · p-3" },
-                { label: "16px", tw: "w-4",  desc: "gap-4 · p-4" },
-                { label: "24px", tw: "w-6",  desc: "gap-6 · p-6" },
-              ].map((s) => (
-                <div key={s.label} className="flex items-center gap-3">
-                  <span className="w-10 shrink-0 text-right text-[10px] tabular-nums text-muted2">{s.label}</span>
-                  <div className={`h-2 ${s.tw} rounded-sm bg-accent/60`} />
-                  <span className="text-[10px] text-muted">{s.desc}</span>
-                </div>
-              ))}
-            </div>
-          </Section>
-
-          {/* ─── COMPOSITE EXAMPLE ───────────────────── */}
-          <Section title="Composite Example — Card">
-            <div className="rounded-xl border border-border/50 bg-panel2/80 p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <span className="text-[13px] font-medium text-text">Import Settings</span>
-                <span className="rounded-full bg-success/15 px-2 py-0.5 text-[10px] font-medium text-success">Active</span>
-              </div>
-              <div className="mb-3 space-y-2">
-                <input
-                  type="text"
-                  placeholder="Output directory…"
-                  className="h-8 w-full rounded-lg border border-border/70 bg-transparent px-2.5 text-[12px] text-text outline-none placeholder:text-muted2 focus:border-accent/50"
-                />
-                <select className="h-8 w-full rounded-lg border border-border/70 bg-transparent px-2.5 text-[12px] text-text outline-none focus:border-accent/50">
-                  <option>JPEG — Quality 90</option>
-                  <option>PNG</option>
-                  <option>WebP</option>
-                </select>
-              </div>
-              <div className="flex justify-end gap-2">
-                <button className="flex h-8 items-center rounded-lg border border-border/70 bg-transparent px-3 text-[12px] text-text transition-colors hover:bg-hover">
-                  Cancel
-                </button>
-                <button className="flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[12px] font-medium text-app transition-opacity hover:opacity-90">
-                  <Check size={13} /> Save
-                </button>
-              </div>
-            </div>
-          </Section>
-        </div>
-
-        {/* Footer */}
-        <div className="shrink-0 border-t border-border/50 px-6 py-3">
-          <p className="text-[11px] text-muted2">
-            Review these tokens, then we will unify the codebase to match.
-          </p>
-        </div>
+export function Panel({ onClose }) {
+  const { t } = useTranslation("app");
+  return (
+    <Modal
+      z="designSystem"
+      onClose={onClose}
+      size="w-full max-w-[720px]"
+      className="flex max-h-[85vh] flex-col"
+      cardProps={{ role: "dialog", "aria-label": "Design System", "data-testid": "design-system" }}
+    >
+      <div className="flex shrink-0 items-center justify-between py-3 pl-5 pr-3">
+        <h2 className="flex items-center gap-2 text-[13.5px] font-semibold text-text"><Palette className="h-4 w-4" />Design System</h2>
+        <Button variant="icon" size="xs" className="text-muted2" aria-label={t("dismiss")} onClick={onClose}><X className="h-4 w-4" /></Button>
+      </div>
+      <div className="min-h-0 flex-1 space-y-7 overflow-y-auto px-5 pb-6 pt-1">
+        <Section title="Buttons"><SizeTable sizes={BUTTON_SIZES} states={["on", "disabled"]} rows={BUTTONS} /></Section>
+        <Fields />
+        <Choices />
+        <Others />
+        <Surfaces />
+        <Radii />
+        <Type />
+        <Icons />
+        <Colors />
       </div>
     </Modal>
   );
 }
 
-/* ── Exported component with trigger button ─────────────────── */
+// The button that opens it stands above the sidebar's Settings, at the bottom left.
 export default function DesignSystemPanel() {
   const [open, setOpen] = useState(false);
-
   return (
     <>
-      {/* Trigger button — fixed bottom-left, raised above the sidebar's
-          Settings entry so the two don't overlap (dev-only panel). */}
-      <button
+      <Button
+        variant="icon"
         onClick={() => setOpen(true)}
-        className="fixed bottom-16 left-4 flex h-8 w-8 items-center justify-center rounded-md border border-border/50 bg-panel text-muted shadow-lg transition-colors hover:bg-hover hover:text-accent"
+        className="fixed bottom-16 left-4 bg-chrome shadow-menu"
         style={{ zIndex: Z.designSystem - 1 }}
         title="Design System"
       >
-        <Palette size={14} />
-      </button>
-
+        <Palette className="h-4 w-4" />
+      </Button>
       {open && <Panel onClose={() => setOpen(false)} />}
     </>
   );

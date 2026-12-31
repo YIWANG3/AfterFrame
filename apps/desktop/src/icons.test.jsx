@@ -8,6 +8,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as lucide from "lucide-react";
 import { describe, expect, it } from "vitest";
+import { ICON_SIZES } from "./components/DesignSystemPanel";
 import * as washed from "./ui/washedIcons";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -25,22 +26,24 @@ const shapes = (Icon) => [...renderToStaticMarkup(createElement(Icon)).matchAll(
   .map(([, tag, attrs]) => ({ tag, attrs, d: / d="([^"]*)"/.exec(attrs)?.[1] }));
 
 describe("icons", () => {
-  // Smaller than 12px, in a 14px box or a pill of its own height; the marks at the end of a
-  // layer's row; the keys. The design panel is the developer's.
+  // Smaller than 12px, in a 14px box, a pill of its own height or a thumbnail's corner; the
+  // marks at the end of a layer's row; the keys.
   const SMALL = [
     /<Check className="h-2\.5 w-2\.5 [^"]*stroke-\[1\.5\]"/,
     /^src\/components\/editor\/layers\/LayerRow\.jsx <(Eye|EyeOff|Lock|LockOpen) className="h-3\.5 /,
     /^src\/components\/editor\/components\/InsertBar\.jsx <Plus [^>]*h-2 /,
+    /^src\/components\/Inspector\.jsx <Icon className="h-2 /,
+    /^src\/components\/settings\/KeyCaps\.jsx <Icon /,
   ];
 
   it("are 16 or 12 px with the line of index.css, or larger with a line of 1.5", () => {
     const wrong = [];
+    const sizes = new Set();
     let seen = 0;
     for (const [file, code] of sources) {
-      if (file.endsWith("/DesignSystemPanel.jsx")) continue;
       const names = importsOf(code);
       for (const [tag, name, attrs] of code.matchAll(/<([A-Z]\w*)\b([^>]*)/g)) {
-        if (!names.has(name)) continue;
+        if (!names.has(name) && name !== "Icon") continue; // <Icon>: one that was handed in
         seen += 1;
         const px = Number(/\bsize=\{(\d+)\}/.exec(attrs)?.[1] ?? NaN);
         const unit = /\bh-(\d+(?:\.5)?)(?=[\s"`])/.exec(attrs)?.[1];
@@ -49,12 +52,16 @@ describe("icons", () => {
         const line = /stroke-\[([^\]]+)\]/.exec(attrs)?.[1];
         const said = `${file} ${tag}`;
         if (SMALL.some((allowed) => allowed.test(said))) continue;
+        if (size) sizes.add(size);
         if (/strokeWidth/.test(attrs) || /\bh-\[\d+px\]/.test(attrs) || (size && size < 20 && size !== 16 && size !== 12)
           || (large ? line !== "1.5" : line && !(line === "1.5" && (name === "Check" || !size)))) wrong.push(said);
       }
     }
     expect(seen).toBeGreaterThan(400);
     expect(wrong).toEqual([]);
+    // The design system page shows each of them, with its line.
+    const classes = [...sizes].sort((a, b) => a - b).map((size) => `h-${size / 4} w-${size / 4}${size > 16 ? " stroke-[1.5]" : ""}`);
+    expect(ICON_SIZES).toEqual(classes);
   });
 
   it("that index.css picks a path of still have a body there", () => {
