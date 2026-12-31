@@ -9,8 +9,10 @@ import { collectionMethods } from "./collections";
 import { base64ToBlob, blobToBase64, randomHex } from "./llm";
 
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
-const DEFAULT_GEMINI_MODEL = "gemini-3-pro-image-preview";
-const GEMINI_MODELS_WITH_IMAGE_SIZE = new Set(["gemini-3.1-flash-image-preview", "gemini-3-pro-image-preview"]);
+const DEFAULT_GEMINI_MODEL = "gemini-3-pro-image";
+// Both as the sidecar has them, and for its reasons (_draws_pictures and _takes_image_size).
+const drawsPictures = (model) => /image|banana/i.test(model);
+const takesImageSize = (model) => !model.startsWith("gemini-2.") && !model.includes("-lite");
 
 // The repaint running now, or the last one: one at a time, as on the desktop.
 let repaintJob = null;
@@ -30,7 +32,7 @@ async function geminiGenerateImage({ apiKey, model, prompt, sourceBlob, aspectRa
   const generationConfig = { responseModalities: ["TEXT", "IMAGE"] };
   const imageConfig = {};
   if (aspectRatio) imageConfig.aspectRatio = aspectRatio;
-  if (imageSize && GEMINI_MODELS_WITH_IMAGE_SIZE.has(model)) imageConfig.imageSize = imageSize;
+  if (imageSize && takesImageSize(model)) imageConfig.imageSize = imageSize;
   if (Object.keys(imageConfig).length) generationConfig.imageConfig = imageConfig;
   const res = await fetch(`${GEMINI_BASE}/models/${model}:generateContent`, {
     method: "POST",
@@ -125,14 +127,14 @@ export const aiMethods = {
     const key = sessionTokens.get(providerId)?.token;
     if (!key) return [];
     try {
-      const res = await fetch(`${GEMINI_BASE}/models`, { headers: { "x-goog-api-key": key } });
+      const res = await fetch(`${GEMINI_BASE}/models?pageSize=1000`, { headers: { "x-goog-api-key": key } });
       if (!res.ok) return [];
       const payload = await res.json();
       const seen = new Map();
       for (const m of payload.models || []) {
         const id = String(m.name || "").replace(/^models\//, "");
         if (!(m.supportedGenerationMethods || []).includes("generateContent")) continue;
-        if (!id.includes("image")) continue;
+        if (!drawsPictures(id)) continue;
         const label = m.displayName || id;
         // Prefer non-preview ids per display name, like list_gemini_models.
         if (!seen.has(label) || (seen.get(label).id.includes("preview") && !id.includes("preview"))) {

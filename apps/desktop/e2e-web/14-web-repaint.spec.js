@@ -28,15 +28,23 @@ async function dropPhoto(page, name) {
   }, { name, ...PHOTO });
 }
 
-// The AI Repaint page open on a photo, with a provider that answers with `picture`, once `held` is over.
-async function openRepaint(page, picture, held = null) {
+const FIRST = [{ name: "models/image-first", displayName: "First", supportedGenerationMethods: ["generateContent"] }];
+
+// The AI Repaint page open on a photo, with a provider that lists `models` and answers with
+// `picture`, once `held` is over. → the repaints it was asked for: each one's model and settings
+async function openRepaint(page, picture, { held = null, models = FIRST } = {}) {
+  const asked = [];
   await page.route("https://generativelanguage.googleapis.com/**", async (route) => {
-    const isRepaint = route.request().method() === "POST";
-    if (isRepaint) await held;
+    const request = route.request();
+    const isRepaint = request.method() === "POST";
+    if (isRepaint) {
+      asked.push({ model: /models\/(.+):generateContent$/.exec(request.url())[1], ...request.postDataJSON().generationConfig.imageConfig });
+      await held;
+    }
     await route.fulfill({
       json: isRepaint
         ? { candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: picture.toString("base64") } }] } }] }
-        : { models: [{ name: "models/image-first", displayName: "First", supportedGenerationMethods: ["generateContent"] }] },
+        : { models },
     });
   });
   await page.goto("/web.html");
@@ -55,6 +63,7 @@ async function openRepaint(page, picture, held = null) {
   await page.locator('img[alt="field"]').first().click();
   await page.keyboard.press("e");
   await pickTool(page, "repaint");
+  return asked;
 }
 
 const callIn = (page) => (name, ...args) => page.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
@@ -105,7 +114,7 @@ test("a repaint is what the photo is drawn from, in one step, and the photo is t
 
 test("a repaint that runs on after the editor was closed has a card and a row in Activity, and no Cancel, which nothing here does", async ({ page }) => {
   const { promise: held, resolve: answer } = Promise.withResolvers();
-  await openRepaint(page, await repaintPicture({ width: 1536, height: 1024, ground: BLUE }), held);
+  await openRepaint(page, await repaintPicture({ width: 1536, height: 1024, ground: BLUE }), { held });
   const card = page.getByTestId("job-dock-card");
   await page.getByPlaceholder("Enter a one-time prompt...").fill("make it blue");
   await page.getByRole("button", { name: "Generate", exact: true }).click();
@@ -120,4 +129,26 @@ test("a repaint that runs on after the editor was closed has a card and a row in
   answer();
   await expect(card).toHaveCount(0, { timeout: 15_000 });
   await expect(page.locator("[data-gallery-item='true']")).toHaveCount(2);
+});
+
+test("the models offered are those of Google's that draw pictures, the newest too, and the resolution goes to the ones that take one", async ({ page }) => {
+  const listed = (id, displayName) => ({ name: `models/${id}`, displayName, supportedGenerationMethods: ["generateContent"] });
+  const asked = await openRepaint(page, await repaintPicture(), { models: [
+    listed("gemini-2.5-flash", "Gemini 2.5 Flash"),
+    listed("gemini-2.5-flash-image", "Nano Banana"),
+    listed("gemini-nano-banana-2.1", "Nano Banana 2.1"),
+    listed("gemini-nano-banana-3", "Nano Banana 3"),
+  ] });
+  const panel = page.locator("[data-editor-panel='repaint']");
+  const model = panel.getByRole("combobox", { name: "Model" });
+  await expect(model.locator("option")).toHaveText(["Nano Banana", "Nano Banana 2.1", "Nano Banana 3"]);
+  await panel.getByRole("combobox", { name: "Resolution" }).selectOption("2K");
+  for (const [index, name] of ["Nano Banana 3", "Nano Banana"].entries()) {
+    await model.selectOption(name);
+    await page.getByPlaceholder("Enter a one-time prompt...").fill("make it blue");
+    await page.getByRole("button", { name: "Generate", exact: true }).click();
+    // The photo itself, then a repaint each time.
+    await expect(panel.getByTestId("repaint-version")).toHaveCount(index + 2, { timeout: 20_000 });
+  }
+  expect(asked.map((one) => [one.model, one.imageSize])).toEqual([["gemini-nano-banana-3", "2K"], ["gemini-2.5-flash-image", undefined]]);
 });
