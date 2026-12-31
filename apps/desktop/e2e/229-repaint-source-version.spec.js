@@ -132,7 +132,22 @@ test("an answer cut off halfway is asked for once, and the panel says the pictur
   const files = fs.readdirSync(dir);
   provider.answer({ cutOff: await repaintPicture() });
   expect((await repaint(ctx.window, "make it dusk")).status).toBe("failed");
-  await expect(aiPanel().getByText(/the connection broke off .*may have been generated and charged, but it could not be received/)).toBeVisible();
+  const said = aiPanel().getByRole("alert");
+  await expect(said).toHaveText("The picture may have been generated and charged, but it could not be received. "
+    + "OpenAI request failed: the connection broke off before the whole answer arrived.");
+  // With no pointer on it: the text is cut to two lines, and what is cut from it is there for
+  // toHaveText() and toBeVisible() too.
+  const seen = await said.evaluate((element) => {
+    const { bottom } = element.getBoundingClientRect();
+    const range = document.createRange();
+    const [text] = element.childNodes;
+    return text.data.match(/\S+/g).slice(0, 8).every((word) => {
+      range.setStart(text, text.data.indexOf(word));
+      range.setEnd(text, text.data.indexOf(word) + word.length);
+      return range.getBoundingClientRect().bottom <= bottom;
+    });
+  });
+  expect(seen).toBe(true);
   expect(provider.requests).toHaveLength(1);
   expect(await editNow()).toEqual(before);
   expect(await repaintsOf(photo)).toEqual([]);

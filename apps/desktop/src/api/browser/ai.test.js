@@ -101,6 +101,20 @@ it("a repaint Gemini refuses fails with what it says, not with the JSON that is 
   }
 });
 
+it("a repaint whose answer breaks off says it may have been charged", async () => {
+  const shot = await photo("shot.jpg");
+  const whole = await answer("repainted")().then((response) => response.text());
+  const cutOff = (end) => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode(whole.slice(0, 40))); end(controller); },
+  }));
+  for (const end of [(controller) => controller.error(new TypeError("network error")), (controller) => controller.close()]) {
+    gemini = async () => cutOff(end);
+    expect((await ended(await start(shot))).error).toBe("The picture may have been generated and charged, but it could not be received. "
+      + "Gemini request failed: the connection broke off before the whole answer arrived.");
+  }
+  expect(sent).toHaveLength(2); // once for each
+});
+
 it("offers the models that draw pictures, of all that Google lists", async () => {
   const asked = [];
   vi.stubGlobal("fetch", async (url) => {

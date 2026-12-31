@@ -11,7 +11,7 @@ import shutil
 import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from http.client import BadStatusLine, IncompleteRead
+from http.client import BadStatusLine, HTTPResponse, IncompleteRead
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -220,6 +220,10 @@ def _gemini_response_parts(payload: dict) -> list[dict]:
     return candidates[0].get("content", {}).get("parts", [])
 
 
+class _NoPictureError(RuntimeError):
+    pass
+
+
 def _require_picture(image_bytes: bytes) -> None:
     """A provider can answer with what is no picture: an error page where the
     link to one led, a download that was cut off. Such an answer is an error,
@@ -231,7 +235,7 @@ def _require_picture(image_bytes: bytes) -> None:
         with Image.open(io.BytesIO(image_bytes)) as picture:
             picture.load()
     except Exception as error:  # Pillow has an exception of its own for each format
-        raise RuntimeError("The provider's answer is not a picture that can be read.") from error
+        raise _NoPictureError("The provider's answer is not a picture that can be read.") from error
 
 
 @contextlib.contextmanager
@@ -301,12 +305,18 @@ def _said_in(body: str) -> str:
 # last two are no OSError. Not all of HTTPException, which they come under: so
 # does InvalidURL, and nothing was sent then.
 _TRANSFER_ERRORS = (OSError, IncompleteRead, BadStatusLine)
+# First in its message, as the panel has room for two lines.
 _NOT_RECEIVED = "The picture may have been generated and charged, but it could not be received."
-# The seconds between one try to download a picture and the next.
+# The seconds between one try to download a picture and the next, and those
+# after which none is begun or goes on: a job that says nothing for too long is
+# taken for dead (STALL_MINUTES_BY_JOB_TYPE).
 DOWNLOAD_PAUSES = (1, 3, 8)
+DOWNLOAD_SECONDS = 600
 
 
 def _what_went_wrong(error: Exception) -> str:
+    if isinstance(error, _NoPictureError):
+        return "what arrived is not a whole picture"
     if isinstance(error, HTTPError):
         return f"HTTP {error.code}"
     cause = error.reason if isinstance(error, URLError) else error
@@ -332,28 +342,44 @@ def _post_image_api(provider_label: str, url: str, *, data: bytes, headers: dict
         raise RuntimeError(f"{provider_label} request failed: {error.reason}") from error
     except _TRANSFER_ERRORS as error:
         raise RuntimeError(
-            f"{provider_label} request failed: {_what_went_wrong(error)} before the whole answer arrived. {_NOT_RECEIVED}"
+            f"{_NOT_RECEIVED} {provider_label} request failed: {_what_went_wrong(error)} before the whole answer arrived."
         ) from error
     return json.loads(body)
 
 
+def _read_before(ends: float, response: HTTPResponse) -> bytes:
+    """All of the answer. The timeout of a request is for one read, and never
+    met by an answer that keeps coming, however slowly."""
+    parts = []
+    while part := response.read1(1 << 16):
+        if time.monotonic() > ends:
+            raise TimeoutError
+        parts.append(part)
+    return b"".join(parts)
+
+
 def _download_picture(provider_label: str, url: str) -> tuple[bytes, str]:
     """(bytes, mime) of the picture an answer has a link to. Tried again when
-    the transfer fails, as the picture is there and to fetch it costs nothing."""
+    the transfer fails, as the picture is there and to fetch it costs nothing.
+    Also when what came is no whole picture: where its length wasn't said, one
+    that is cut off ends like any other."""
+    ends = time.monotonic() + DOWNLOAD_SECONDS
     pauses = iter(DOWNLOAD_PAUSES)
     while True:
         try:
             with urlopen(url, timeout=120) as response:
                 content_type = response.headers.get("Content-Type", "image/png")
                 mime = "image/jpeg" if "jpeg" in content_type or "jpg" in content_type else "image/png"
-                return response.read(), mime
-        except _TRANSFER_ERRORS as error:
+                picture = _read_before(ends, response)
+            _require_picture(picture)
+            return picture, mime
+        except (*_TRANSFER_ERRORS, _NoPictureError) as error:
             # A server that refuses (a link that has run out) will the next time too.
             is_refused = isinstance(error, HTTPError) and error.code < 500
-            pause = None if is_refused else next(pauses, None)
+            pause = None if is_refused or time.monotonic() > ends else next(pauses, None)
             if pause is None:
                 raise RuntimeError(
-                    f"{provider_label} request failed: the picture could not be downloaded ({_what_went_wrong(error)}). {_NOT_RECEIVED}"
+                    f"{_NOT_RECEIVED} {provider_label} request failed: the picture could not be downloaded ({_what_went_wrong(error)})."
                 ) from error
         time.sleep(pause)
 

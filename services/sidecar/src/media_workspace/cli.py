@@ -1297,7 +1297,9 @@ def _why_unlisted(error: Exception, provider: str) -> dict[str, Any]:
     elif status:
         reason = "refused"
     else:
-        reason = "none" if isinstance(error, (json.JSONDecodeError, UnicodeDecodeError)) else "offline"
+        # Not JSON, or none that is a list of models.
+        no_list = (json.JSONDecodeError, UnicodeDecodeError, AttributeError, TypeError)
+        reason = "none" if isinstance(error, no_list) else "offline"
     return {"reason": reason, "status": status}
 
 
@@ -1316,7 +1318,7 @@ def _cmd_list_ai_models(args, connection, catalog, parser):
     answer: Any
     try:
         answer = list_provider_models(args.provider, effective_key or "", base_url=getattr(args, "base_url", None))
-    except (OSError, ValueError, HTTPException) as error:
+    except (OSError, ValueError, HTTPException, AttributeError, TypeError) as error:
         # No exit code: the app runs a command that has one a second time.
         answer = {"error": _why_unlisted(error, args.provider)}
     print(json.dumps(answer, indent=2))

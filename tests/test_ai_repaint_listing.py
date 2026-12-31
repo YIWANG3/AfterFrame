@@ -96,6 +96,15 @@ class ListingTest(unittest.TestCase):
             with self.subTest(base_url):
                 self.assertEqual(self._said("openai_compatible", "a-secret\nkey", base_url), {"error": {"reason": "offline", "status": None}})
 
+    def test_a_listing_in_no_known_shape_is_none(self) -> None:
+        for provider, answer in (
+            ("nanobanana", ["a list"]), ("nanobanana", {"models": ["gemini-image"]}),
+            ("openai", ["a list"]), ("openai_compatible", {"data": ["flux"]}), ("ark", {"data": 1}),
+        ):
+            stand_in = mock.patch.object(ai_repaint, "urlopen", lambda _request, timeout, said=json.dumps(answer): io.BytesIO(said.encode()))
+            with self.subTest(provider, answer=answer), stand_in:
+                self.assertEqual(self._said(provider), {"error": {"reason": "none", "status": None}})
+
     def _said(self, provider: str, key: str = "k", base_url: str = "https://service/v1") -> object:
         said = io.StringIO()
         with tempfile.TemporaryDirectory() as temp_dir, contextlib.redirect_stdout(said):

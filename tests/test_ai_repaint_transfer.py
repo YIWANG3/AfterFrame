@@ -23,20 +23,25 @@ from PIL import Image
 from media_workspace import ai_repaint
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import connect, create_job, get_job, init_db, list_repaint_history, set_catalog_path
+from media_workspace.db.jobs import STALL_MINUTES_BY_JOB_TYPE
 from media_workspace.derived import register_image_file
 from media_workspace.jobs.ai_repaint_job import run_ai_repaint_job
 
 LINK = "https://pictures.example/repaint.jpeg?signature=s"
 NOT_RECEIVED = "The picture may have been generated and charged, but it could not be received."
-BROKE_OFF = f"request failed: the connection broke off before the whole answer arrived. {NOT_RECEIVED}"
-TIMED_OUT = f"request failed: the connection timed out before the whole answer arrived. {NOT_RECEIVED}"
+BROKE_OFF = "request failed: the connection broke off before the whole answer arrived."
+TIMED_OUT = "request failed: the connection timed out before the whole answer arrived."
 
 
-def _response(body: bytes, content_type: str, *, received: int | None = None) -> HTTPResponse:
-    """The answer with `body`, of which `received` bytes come before the connection is gone."""
-    head = f"HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {len(body)}\r\n\r\n".encode()
+def _response(
+    body: bytes, content_type: str, *, received: int | None = None, sized: bool = True, file: type[io.BytesIO] = io.BytesIO,
+) -> HTTPResponse:
+    """The answer with `body`, of which `received` bytes come before the
+    connection is gone. Not `sized`, nothing says that there was more."""
+    size = f"Content-Length: {len(body)}\r\n" if sized else ""
+    head = f"HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\n{size}\r\n".encode()
     connection = mock.Mock()
-    connection.makefile.return_value = io.BytesIO(head + body[:received])
+    connection.makefile.return_value = file(head + body[:received])
     response = HTTPResponse(connection)
     response.begin()
     return response
@@ -77,16 +82,22 @@ class TransferCase(unittest.TestCase):
         Image.effect_noise((80, 60), 80).convert("RGB").save(picture, "JPEG")
         self.picture = picture.getvalue()
         self.pauses: list[float] = []
+        self.now = 0.0
+
+    def sleep(self, seconds: float) -> None:
+        self.pauses.append(seconds)
+        self.now += seconds
 
     def through(self, provider: _Provider) -> None:
         """Every request from here on goes to `provider`, and no pause is waited for."""
-        for name, stand_in in (("urlopen", provider), ("time", mock.Mock(sleep=self.pauses.append))):
+        clock = mock.Mock(sleep=self.sleep, monotonic=lambda: self.now)
+        for name, stand_in in (("urlopen", provider), ("time", clock)):
             patcher = mock.patch.object(ai_repaint, name, stand_in)
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def cut_off(self) -> HTTPResponse:
-        return _response(self.picture, "image/jpeg", received=100)
+    def cut_off(self, *, sized: bool = True) -> HTTPResponse:
+        return _response(self.picture, "image/jpeg", received=len(self.picture) // 2, sized=sized)
 
 
 class SeedreamTest(TransferCase):
@@ -117,8 +128,10 @@ class SeedreamTest(TransferCase):
         return job
 
     def test_a_download_that_breaks_off_is_tried_again_and_the_repaint_is_a_version(self) -> None:
+        # The second one ends as a whole one does, for all that http.client can tell.
         provider = _Provider(
-            _json({"data": [{"url": LINK, "size": "80x60"}]}), self.cut_off(), _response(self.picture, "image/jpeg"),
+            _json({"data": [{"url": LINK, "size": "80x60"}]}), self.cut_off(), self.cut_off(sized=False),
+            _response(self.picture, "image/jpeg", sized=False),
         )
         self.through(provider)
         job = self.repaint()
@@ -131,12 +144,13 @@ class SeedreamTest(TransferCase):
         assert isinstance(post.data, bytes)
         self.assertEqual(json.loads(post.data)["response_format"], "url")
         # The link as it is: the key is Ark's, and the picture is elsewhere.
-        self.assertEqual(provider.links, [LINK, LINK])
-        self.assertEqual(self.pauses, [1])
+        self.assertEqual(provider.links, [LINK, LINK, LINK])
+        self.assertEqual(self.pauses, [1, 3])
 
     def test_a_download_that_keeps_breaking_off_says_the_picture_may_be_charged(self) -> None:
         failures: dict[str, Callable[[], HTTPResponse | Exception]] = {
-            "the connection broke off": self.cut_off,
+            "what arrived is not a whole picture": self.cut_off,
+            "the connection broke off": lambda: ConnectionResetError(54, "Connection reset by peer"),
             "the connection timed out": lambda: TimeoutError("The read operation timed out"),
             "HTTP 503": lambda: HTTPError(LINK, 503, "Service Unavailable", Message(), None),
             "no route to host": lambda: URLError("no route to host"),
@@ -149,7 +163,7 @@ class SeedreamTest(TransferCase):
                 job = self.repaint()
                 self.assertEqual(job["status"], "failed")
                 self.assertEqual(
-                    job["error"], f"Ark request failed: the picture could not be downloaded ({why}). {NOT_RECEIVED}",
+                    job["error"], f"{NOT_RECEIVED} Ark request failed: the picture could not be downloaded ({why}).",
                 )
                 self.assertEqual((len(provider.posts), len(provider.links)), (1, 4))
                 self.assertEqual(self.pauses, [1, 3, 8])
@@ -159,9 +173,31 @@ class SeedreamTest(TransferCase):
         provider = _Provider(_json({"data": [{"url": LINK}]}), HTTPError(LINK, 403, "Forbidden", Message(), None))
         self.through(provider)
         self.assertEqual(
-            self.repaint()["error"], f"Ark request failed: the picture could not be downloaded (HTTP 403). {NOT_RECEIVED}",
+            self.repaint()["error"], f"{NOT_RECEIVED} Ark request failed: the picture could not be downloaded (HTTP 403).",
         )
         self.assertEqual((len(provider.posts), len(provider.links), self.pauses), (1, 1, []))
+
+    def test_a_download_ends_long_before_its_job_is_taken_for_dead(self) -> None:
+        """A minute for every few bytes: never too long for the one read, and
+        with each try as long as the last."""
+        case = self
+
+        class Slow(io.BytesIO):
+            def read1(self, _size: int | None = -1) -> bytes:
+                case.now += 60
+                return super().read1(8)
+
+        def slow() -> HTTPResponse:
+            return _response(self.picture, "image/jpeg", received=200, file=Slow)
+
+        provider = _Provider(_json({"data": [{"url": LINK}]}), *(slow() for _ in range(4)))
+        self.through(provider)
+        self.assertEqual(
+            self.repaint()["error"],
+            f"{NOT_RECEIVED} Ark request failed: the picture could not be downloaded (the connection timed out).",
+        )
+        self.assertLess(self.now, STALL_MINUTES_BY_JOB_TYPE["ai_repaint"] * 60 / 2)
+        self.assertEqual(len(provider.posts), 1)
 
 
 class AnswerCutOffTest(TransferCase):
@@ -187,7 +223,7 @@ class AnswerCutOffTest(TransferCase):
                     self.through(provider)
                     with self.assertRaises(RuntimeError) as raised:
                         repaint(self.photo, self.out, "p", api_key="k")
-                    self.assertEqual(str(raised.exception), f"{label} {said}")
+                    self.assertEqual(str(raised.exception), f"{NOT_RECEIVED} {label} {said}")
                     self.assertEqual((len(provider.posts), provider.links), (1, []))
                     self.assertFalse(self.out.exists())
 
