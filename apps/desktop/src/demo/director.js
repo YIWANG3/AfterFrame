@@ -487,7 +487,8 @@ async function inFindByList() {
 const findByList = {
   title: t("贴入客户的编号清单", "Paste the client's list"),
   async run() {
-    await type(searchBox, t("要这几张：1702、1707，1712 还有 1713", "These please: 1702, 1707, 1712 and 1713"));
+    // Numbers alone: the web app takes a sentence with numbers in it for words.
+    await type(searchBox, "1702, 1707, 1712, 1713");
     await sleep(1800);
   },
 };
@@ -793,7 +794,7 @@ const LENGTHS = {
   library: [18780, 18780],
   collections: [15250, 16870],
   tags: [10900, 11260],
-  "find-by-list": [13900, 15820],
+  "find-by-list": [13700, 15140],
   collage: [19080, 19080],
   tools: [24402, 24402],
   ai: [11320, 11320],
