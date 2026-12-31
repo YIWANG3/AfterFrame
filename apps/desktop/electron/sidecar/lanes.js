@@ -23,6 +23,10 @@
 //                picture model's text half and the photos' vectors in memory,
 //                so it comes when the box is opened and goes once nothing has
 //                been asked for a while. A grid page never waits for it.
+//   proof        soft proofing. It reads printer profiles from outside, whose
+//                parser is C code: one that takes the process down takes
+//                nothing else with it. Nor does a paper chosen in the lightbox
+//                wait for a scan.
 //   background   everything that can take longer: scanning folders, statting
 //                the whole library, reading originals, AI services. It runs
 //                below normal priority and goes away once it has been idle
@@ -69,6 +73,8 @@ const BACKGROUND_COMMANDS = new Set([
   "resolve-ai-locations",
 ]);
 
+const PROOF_COMMANDS = new Set(["proof-profiles", "proof-import", "proof-table"]);
+
 const LANES = {
   // Visible contact sheets cannot wait behind a scan or hold up selection.
   thumbnails: { timeoutMs: 30_000, idleExitMs: 60_000 },
@@ -78,6 +84,7 @@ const LANES = {
   // goes away once the grid has been still for a while.
   sources: { timeoutMs: 30_000, idleExitMs: 5 * 60_000 },
   search: { timeoutMs: 30_000, idleExitMs: 5 * 60_000 },
+  proof: { timeoutMs: 30_000, idleExitMs: 60_000 },
   // A scan or a Verify of a large library on a network share takes minutes.
   background: { timeoutMs: 10 * 60_000, belowNormal: true, idleExitMs: 60_000 },
 };
@@ -86,6 +93,7 @@ function laneOf(command) {
   const verb = String(command?.[0]);
   if (verb === "year-thumbnails") return "thumbnails";
   if (verb === "find") return "search";
+  if (PROOF_COMMANDS.has(verb)) return "proof";
   if (BACKGROUND_COMMANDS.has(verb)) return "background";
   if (SOURCES_COMMANDS.has(verb)) return "sources";
   return "interactive";

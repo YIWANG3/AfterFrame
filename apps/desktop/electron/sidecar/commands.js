@@ -186,6 +186,19 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       return callJson(["search-places", `--query=${query}`]).then((rows) => rows || []);
     },
 
+    // Soft proofing (proofing.py). `folders`: the system's, read in place.
+    proofProfiles({ imported, folders }) {
+      const argv = ["proof-profiles", "--imported", imported];
+      for (const folder of folders) argv.push("--folder", folder);
+      return callJson(argv).then((rows) => rows || []);
+    },
+    proofImport({ source, imported }) {
+      return callJson(["proof-import", "--source", source, "--imported", imported]);
+    },
+    proofTable({ id, path: file, intent, paper }) {
+      return callJson(["proof-table", "--path", file, "--id", id, "--intent", intent, ...(paper ? ["--paper"] : [])]);
+    },
+
     // Several photos at one place: { placeId } of a searched one or { lat, lng };
     // `keepGps` leaves those with a camera's GPS. Resolves to { updated, kept, undo }.
     setAssetLocations(assetIds, { placeId, lat, lng, keepGps = false } = {}) {

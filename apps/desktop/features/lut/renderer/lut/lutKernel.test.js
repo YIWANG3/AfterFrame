@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseCube } from "../../../../shared/cubeLut.mjs";
-import { applyLut, prepareLut } from "./lutKernel";
+import { applyLut, prepareLut } from "../../../../shared/lutKernel.mjs";
 import { cubeText } from "./cubeLut.test";
 
 // Every 8-bit RGB triple on a coarse grid, plus some in between.

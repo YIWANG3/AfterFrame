@@ -7,14 +7,12 @@
 import {
   RotateCcw, RotateCw, FlipHorizontal2, FlipVertical2,
 } from "lucide-react";
-import AspectChoice, { inOrder } from "../../AspectChoice";
-import { ASPECT_PRESETS } from "../cropMath";
+import { CROP_ASPECTS } from "../../../../shared/aspectRatios.mjs";
+import AspectChoice from "../../AspectChoice";
 import { MAX_IMAGE_ZOOM } from "../imageMath";
 import PanelFooter from "./PanelFooter";
 import { SliderRow } from "../../../ui";
 import { CornerRoom } from "../../CornerCards";
-
-const RATIOS = inOrder(ASPECT_PRESETS.map(({ key }) => key).filter((key) => key.includes(":")));
 
 // The turns and the mirrors: each press does it once more, so none of them is "on".
 const ACTION_BUTTON = "flex items-center justify-center gap-2 rounded-md bg-app px-3 py-2 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text";
@@ -41,7 +39,7 @@ export default function CropPanel({
                 options={[
                   { key: "free", label: t("overlay.aspectFree") },
                   { key: "original", label: t("overlay.aspectOriginal") },
-                  ...RATIOS.map((key) => ({ key })),
+                  ...CROP_ASPECTS.map((key) => ({ key })),
                 ]}
                 value={aspectKey}
                 onPick={onCommitAspect}

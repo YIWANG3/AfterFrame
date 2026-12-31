@@ -6,6 +6,7 @@
 //
 // Its whole pixels are latticeOf's (R2's C4).
 
+import { aspectSides } from "../../../../shared/aspectRatios.mjs";
 import { ADJUSTMENT_KINDS, PROCESS_VERSION } from "../../../../shared/editDocument.mjs";
 import { affine, d4Dims, d4Invert, makeFrames, rasterize, sharpLattice } from "../../../../shared/editGeometry.mjs";
 import { DEFAULT_QUALITY } from "../../../../shared/saveQuality.mjs";
@@ -34,10 +35,8 @@ const LAYER_STAGES = ["geometry", "before-lut", "plain"];
 // A ratio a:b, as a document has it ("4:5", or { w, h }), whose sides compare in whole
 // numbers; null for none.
 function ratioOf(aspect) {
-  if (aspect && typeof aspect === "object") return aspect.w > 0 && aspect.h > 0 ? { a: aspect.w, b: aspect.h } : null;
-  const m = typeof aspect === "string" && aspect.match(/^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/);
-  const [a, b] = m ? [Number(m[1]), Number(m[2])] : [0, 0];
-  return a > 0 && b > 0 ? { a, b } : null;
+  const sides = typeof aspect === "string" ? aspectSides(aspect) : aspect;
+  return sides?.w > 0 && sides.h > 0 ? { a: sides.w, b: sides.h } : null;
 }
 
 // What of the extra a ratio adds to an axis goes to its near side (left, top): half, and

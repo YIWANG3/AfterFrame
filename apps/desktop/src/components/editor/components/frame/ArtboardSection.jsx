@@ -5,6 +5,7 @@
 
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ASPECTS, aspectRatioOf } from "../../../../../shared/aspectRatios.mjs";
 import AspectChoice from "../../../AspectChoice";
 import { SliderRow } from "../../../../ui";
 import ColorPickerPopover from "../../../collage/ColorPickerPopover";
@@ -12,7 +13,6 @@ import { COLOR_SWATCHES } from "../../textState";
 import { backgroundMode, isOfPhoto } from "../../doc/canvasCommands";
 import { bgToCss, gradientToCss } from "../../render/canvasHelpers";
 import { DEFAULT_BG_BLUR, paletteGradient } from "../../render/frameBackdrop";
-import { CANVAS_ASPECTS, aspectRatioOf } from "../../imageMath";
 import EdgeInputs from "./EdgeInputs";
 import Swatch from "./Swatch";
 import { EDGES } from "./edges";
@@ -22,7 +22,7 @@ const DEFAULT_GRAD = { from: "#ffffff", to: "#000000", fromOpacity: 1, toOpacity
 const SWATCHES = [["white", "#ffffff"], ["black", "#000000"], ["lightGray", "#f2f2f2"]];
 // Backgrounds made from the photo itself, in the order the row shows them.
 const PHOTO_BGS = ["palette", "blur"];
-const named = (aspect) => CANVAS_ASPECTS.find((key) => Math.abs(aspectRatioOf(key) / aspectRatioOf(aspect) - 1) < 0.002) ?? null;
+const named = (aspect) => ASPECTS.find((key) => Math.abs(aspectRatioOf(key) / aspectRatioOf(aspect) - 1) < 0.002) ?? null;
 
 export default function ArtboardSection({
   // The artboard's own (doc/commands.js boardOf): its size, of which the margins and the ratio
@@ -54,7 +54,7 @@ export default function ArtboardSection({
           <div className="mb-1.5 text-[10px] text-muted2">{t("overlay.aspectRatio")}</div>
           <AspectChoice
             label={t("overlay.aspectRatio")}
-            options={[{ key: "photo", label: t("border.aspectPhoto") }, ...CANVAS_ASPECTS.map((key) => ({ key }))]}
+            options={[{ key: "photo", label: t("border.aspectPhoto") }, ...ASPECTS.map((key) => ({ key }))]}
             value={lit}
             onPick={(key) => onAspect(key === "photo" ? null : key)}
           />

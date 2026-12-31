@@ -3,7 +3,7 @@
 // main process refuses it before a photo's pixels are read (a RAW's first render takes
 // seconds), the renderer again where it makes the document.
 //
-// Plain ESM with no imports, like editGeometry.mjs: both processes take it.
+// Plain ESM with no imports, like splitGeometry.mjs: both processes take it.
 
 /** What a lossy file is encoded at where a save asks for no quality, 1 to 100. */
 export const DEFAULT_QUALITY = 92;

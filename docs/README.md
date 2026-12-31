@@ -27,6 +27,7 @@
 |---|---|
 | [catalog-history-sync.md](catalog-history-sync.md) | 历史图库切换，Lightroom Classic 和 Capture One 导入与单向同步 |
 | [tags-redesign.md](tags-redesign.md) | 标签分组 / 同义归并 / 标签页：设计与实现备注（2026-11-09，schema 14，feat/tag-groups） |
+| [soft-proof-design.md](soft-proof-design.md) | 软打样（灯箱的校样）：第一版已实现（2026-12-30，`feat/soft-proof`）：纸张预设、ICC 配置文件、色域警告；第二版的纸张尺寸、白边和底色未开工，预设数值未校准 |
 | [geo-map-design.md](geo-map-design.md) | Phase 1（GPS）+ Phase 2（AI 地名离线解析）已实现；有网时的街道底图（第 14 节）已实现；Phase 3 未开始 |
 | [mcp-parity-plan.md](mcp-parity-plan.md) | Phase 1–2 已实现（17→34 tools）；Phase 3–4 未开始 |
 | [liquid-glass-redesign.md](liquid-glass-redesign.md) | 视觉重构的调研、原型与定调；材质规则是现行约束 |

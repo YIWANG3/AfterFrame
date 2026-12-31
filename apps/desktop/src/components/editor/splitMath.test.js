@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { isSliceRatio } from "../../../shared/editDocument.mjs";
 import {
   CROP_COUNT_SLACK,
   fitSplitRect,
@@ -96,11 +97,11 @@ describe("splitMath", () => {
 
 describe("splitMath custom aspect", () => {
   it("uses the custom W:H when selected and falls back to 3:4 when invalid", async () => {
-    const { getSplitPanelAspect, isValidCustomAspect } = await import("./splitMath");
-    expect(getSplitPanelAspect("custom", { width: 2, height: 1 })).toBeCloseTo(2);
-    expect(getSplitPanelAspect("custom", { width: 0, height: 1 })).toBeCloseTo(3 / 4);
+    const { getSplitPanelAspect } = await import("./splitMath");
+    expect(getSplitPanelAspect("custom", { w: 2, h: 1 })).toBeCloseTo(2);
+    expect(getSplitPanelAspect("custom", { w: 0, h: 1 })).toBeCloseTo(3 / 4);
     expect(getSplitPanelAspect("9:16")).toBeCloseTo(9 / 16);
-    expect(isValidCustomAspect({ width: 4, height: 5 })).toBe(true);
-    expect(isValidCustomAspect({ width: 101, height: 5 })).toBe(false);
+    expect(isSliceRatio({ w: 4, h: 5 })).toBe(true);
+    expect(isSliceRatio({ w: 101, h: 5 })).toBe(false);
   });
 });

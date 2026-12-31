@@ -4,7 +4,7 @@
 // under, which is of one version of the file: a table there is never another's.
 
 import { parseCube, CubeError } from "../../../../shared/cubeLut.mjs";
-import { applyLut, prepareLut } from "./lutKernel";
+import { applyLut, prepareLut } from "../../../../shared/lutKernel.mjs";
 
 const CACHE_MAX = 8;
 const cache = new Map(); // key → prepared LUT, in use order

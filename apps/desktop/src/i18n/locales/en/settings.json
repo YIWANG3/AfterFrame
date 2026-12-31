@@ -663,7 +663,8 @@
       "lightbox": {
         "toggle": "Open / Close Lightbox",
         "info": "Show / Hide Info",
-        "proof": "Proof Mode"
+        "proof": "Soft Proof",
+        "gamut": "Gamut Warning in Soft Proof"
       },
       "view": {
         "quickJump": "Quick Jump",
@@ -706,6 +707,7 @@
     "fixed": {
       "navigate": "Move the Selection / Previous, Next",
       "close": "Close / Back",
+      "original": "Hold to See the Original in Soft Proof",
       "undo": "Undo",
       "redo": "Redo",
       "copyLayers": "Copy / Paste Layers",

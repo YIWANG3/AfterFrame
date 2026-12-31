@@ -1,4 +1,6 @@
-// Draws one photo, a VideoFrame on the GPU, as a rectangle in a canvas.
+// Draws one photo, a VideoFrame on the GPU or an <img> that has loaded, as a
+// rectangle in a canvas; as it looks on paper, when it is given a look
+// (shared/proof.mjs).
 //
 // The frame is drawn once into a texture of the photo's own size, upright, and
 // closed: Chromium makes a copy of it to sample from anyway (importExternalTexture
@@ -7,6 +9,8 @@
 // full set of mipmaps takes, so a picture shown small is drawn from a reduced
 // copy that has them, and in between each pixel averages as many samples as it
 // covers.
+
+import { LOOK_WGSL, lookUniform } from "../../../shared/proof.mjs";
 
 // The colour space the photo is converted to and the canvas is in. Wide, so a
 // Display P3 or Adobe RGB photo keeps its colours on a screen that has them;
@@ -82,7 +86,13 @@ const MIPMAPPED = `${VERTEX}
 // photo's white, or at half of what a display shows that goes less than twice
 // as bright; below it nothing changes.
 const HDR_FROM_FRAME = FROM_FRAME.replace("return vec4f(", "return vec4f(1.0 / u.scale * ");
-const onDisplay = (code) => `${code.replace("@fragment fn fragment(v: Vertex) -> @location(0) vec4f {", "fn stored(v: Vertex) -> vec4f {")}
+const asStored = (code) => code.replace("@fragment fn fragment(v: Vertex) -> @location(0) vec4f {", "fn stored(v: Vertex) -> vec4f {");
+const onPaper = (code) => `${asStored(code)}${LOOK_WGSL}`;
+// White under what is transparent, which the paper then takes the place of.
+const WHITE = `${VERTEX}
+@fragment fn fragment(v: Vertex) -> @location(0) vec4f { return vec4f(1.0); }`;
+const UNDER = { srcFactor: "one-minus-dst-alpha", dstFactor: "one" };
+const onDisplay = (code) => `${asStored(code)}
 fn decoded(c: vec3f) -> vec3f { return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045)); }
 fn encoded(c: vec3f) -> vec3f { return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308)); }
 @fragment fn fragment(v: Vertex) -> @location(0) vec4f {
@@ -111,16 +121,17 @@ async function createGpu() {
     requiredLimits: { maxTextureDimension2D: adapter.limits.maxTextureDimension2D },
   });
   const format = navigator.gpu.getPreferredCanvasFormat();
-  const pipeline = (code, target) => {
+  const pipeline = (code, target, blend) => {
     const module = device.createShaderModule({ code });
     return device.createRenderPipeline({
       layout: "auto",
       vertex: { module, entryPoint: "vertex" },
-      fragment: { module, entryPoint: "fragment", targets: [{ format: target }] },
+      fragment: { module, entryPoint: "fragment", targets: [{ format: target, blend }] },
       primitive: { topology: "triangle-strip" },
     });
   };
-  let hdr = null;
+  let hdr = null, proof = null;
+  const papers = new WeakMap();   // a paper's table -> its texture
   const gpu = {
     device, lost: false, maxEdge: adapter.limits.maxTextureDimension2D,
     sampler: device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" }),
@@ -144,6 +155,26 @@ async function createGpu() {
       };
       return hdr;
     },
+    // Made for the first soft proof.
+    get proof() {
+      proof ||= {
+        whiteUnder: pipeline(WHITE, "rgba8unorm", { color: UNDER, alpha: UNDER }),
+        averagedToCanvas: pipeline(onPaper(AVERAGED), format),
+        mipmappedToCanvas: pipeline(onPaper(MIPMAPPED), format),
+      };
+      return proof;
+    },
+    paper({ size, table }) {
+      if (!papers.has(table)) {
+        const texture = device.createTexture({
+          size: [size, size, size], dimension: "3d", format: "rgba8unorm",
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+        });
+        device.queue.writeTexture({ texture }, table, { bytesPerRow: size * 4, rowsPerImage: size }, [size, size, size]);
+        papers.set(table, texture);
+      }
+      return papers.get(table);
+    },
     failed: new Set(),   // painters to tell when the device goes or a draw is refused
   };
   const fail = () => { for (const listener of [...gpu.failed]) listener(); };
@@ -162,7 +193,8 @@ export function acquireGpu() {
 // ── one photo ──
 
 // image: {frame, width, height, orientation, peak}, the frame now this painter's
-// to close; peak over 1 is an HDR photo. onFail: nothing more will be drawn. Throws when it can't even start;
+// to close, or {picture, width, height}, an <img> as it is shown; peak over 1 is an
+// HDR photo. onFail: nothing more will be drawn. Throws when it can't even start;
 // prepare() before draw().
 export function createPainter(gpu, canvas, image, onFail) {
   const { device } = gpu;
@@ -179,7 +211,7 @@ export function createPainter(gpu, canvas, image, onFail) {
   const [a, b, c, d, x, y] = ORIENTATIONS[image.orientation] || ORIENTATIONS[1];
   const reduction = reductionFor(Math.max(shown.width, shown.height));
   const buffers = [];
-  let photo = null, reduced = null, done = false, headroom = MAX_PEAK;
+  let photo = null, reduced = null, done = false, headroom = MAX_PEAK, look = null, lookBuffer = null;
 
   function buffer() {
     const made = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -190,12 +222,14 @@ export function createPainter(gpu, canvas, image, onFail) {
   function write(target, rect, view, taps) {
     device.queue.writeBuffer(target, 0, new Float32Array([...rect, a, b, c, d, x, y, ...view, taps, scale, peak, headroom]));
   }
-  function pass(encoder, view, pipeline, uniform, resource, clear) {
-    const p = encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: "clear", clearValue: clear, storeOp: "store" }] });
+  // clear: null to draw over what is there.
+  function pass(encoder, view, pipeline, uniform, resource, clear, more = []) {
+    const p = encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: clear ? "clear" : "load", clearValue: clear ?? undefined, storeOp: "store" }] });
     p.setPipeline(pipeline);
+    const sampled = resource ? [{ binding: 1, resource: gpu.sampler }, { binding: 2, resource }] : [];
     p.setBindGroup(0, device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: { buffer: uniform } }, { binding: 1, resource: gpu.sampler }, { binding: 2, resource }],
+      entries: [{ binding: 0, resource: { buffer: uniform } }, ...sampled, ...more],
     }));
     p.draw(4);
     p.end();
@@ -208,7 +242,7 @@ export function createPainter(gpu, canvas, image, onFail) {
   async function prepare() {
     photo = device.createTexture({
       size: [shown.width, shown.height], format: how.texture,
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | (image.picture ? GPUTextureUsage.COPY_DST : 0),
     });
     const size = { width: Math.ceil(shown.width / reduction), height: Math.ceil(shown.height / reduction) };
     const levels = 1 + Math.floor(Math.log2(Math.max(size.width, size.height)));
@@ -221,13 +255,23 @@ export function createPainter(gpu, canvas, image, onFail) {
     const encoder = device.createCommandEncoder();
     const upright = buffer();
     write(upright, [0, 0, shown.width, shown.height], [shown.width, shown.height], 1);
-    pass(encoder, photo.createView(), how.frameToPhoto, upright, device.importExternalTexture({ source: image.frame, colorSpace: COLOR_SPACE }), CLEAR);
+    if (image.picture) {
+      device.queue.copyExternalImageToTexture({ source: image.picture }, { texture: photo, colorSpace: COLOR_SPACE, premultipliedAlpha: true }, [shown.width, shown.height]);
+      pass(encoder, photo.createView(), gpu.proof.whiteUnder, upright, null, null);
+    } else {
+      pass(encoder, photo.createView(), how.frameToPhoto, upright, device.importExternalTexture({ source: image.frame, colorSpace: COLOR_SPACE }), CLEAR);
+    }
     for (let level = 0; level < levels; level++) {
       const w = edge(size.width, level), h = edge(size.height, level), uniform = buffer();
       // Each sample is the mean of four pixels already.
       write(uniform, [0, 0, w, h], [w, h], reduction / 2);
       if (level === 0) pass(encoder, levelView(0), how.averagedToTexture, uniform, photo.createView(), CLEAR);
       else pass(encoder, levelView(level), how.mipmappedToTexture, uniform, levelView(level - 1), CLEAR);
+    }
+    if (image.picture) {
+      device.queue.submit([encoder.finish()]);
+      image.picture = null;   // the page's to let go of
+      return !done;
     }
     const level = levels - 1 - Math.min(levels - 1, 5);   // at most 63 pixels across
     const w = edge(size.width, level), h = edge(size.height, level);
@@ -253,8 +297,10 @@ export function createPainter(gpu, canvas, image, onFail) {
       [canvas.width, canvas.height], Math.min(reduction, Math.max(1, Math.ceil(ratio - 0.01))));
     const small = ratio >= reduction;
     const encoder = device.createCommandEncoder();
-    pass(encoder, context.getCurrentTexture().createView(), small ? how.mipmappedToCanvas : how.averagedToCanvas, uniforms,
-      (small ? reduced : photo).createView(), CLEAR);
+    const { mipmappedToCanvas, averagedToCanvas } = look ? gpu.proof : how;
+    pass(encoder, context.getCurrentTexture().createView(), small ? mipmappedToCanvas : averagedToCanvas, uniforms,
+      (small ? reduced : photo).createView(), CLEAR,
+      look ? [{ binding: 3, resource: { buffer: lookBuffer } }, { binding: 4, resource: gpu.paper(look).createView() }] : []);
     device.queue.submit([encoder.finish()]);
   }
 
@@ -262,7 +308,7 @@ export function createPainter(gpu, canvas, image, onFail) {
     if (done) return;
     done = true;
     gpu.failed.delete(fail);
-    image.frame.close();
+    image.frame?.close();
     photo?.destroy();
     reduced?.destroy();
     for (const made of buffers) made.destroy();
@@ -286,6 +332,15 @@ export function createPainter(gpu, canvas, image, onFail) {
       const bent = Math.min(next, headroom) < peak;
       headroom = next;
       return bent;
+    },
+    // Null: as the photo is. Not for an HDR photo: paper has no more than white,
+    // so a proof is of one opened without its highlights.
+    setLook(next) {
+      if (done) return;
+      look = next;
+      if (!look) return;
+      lookBuffer ||= buffer();
+      device.queue.writeBuffer(lookBuffer, 0, lookUniform(look));
     },
     draw(rect) { try { draw(rect); } catch { fail(); } },
     destroy,

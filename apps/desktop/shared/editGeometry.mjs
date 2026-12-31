@@ -4,9 +4,9 @@
 // pixels cut are sharpLattice's, by the render plan for the preview and the file, and
 // by the main process for every file it cuts (ipc/saveFile.js), with a plan or without.
 //
-// Plain ESM with no imports and no DOM, for the same reason as
+// Plain ESM with no DOM and no imports but the crop tool's ratios, for the same reason as
 // splitGeometry.mjs: Vite bundles it into the renderer and the main process
-// loads it with require(). Keep it dependency-free.
+// loads it with require().
 //
 // Spaces (continuous coordinates, y down, pixel edges at integers):
 //   S0   the raster as stored in the file, EXIF not applied (main process only)
@@ -16,6 +16,8 @@
 //   A    the artboard, in units of R (the content's short edge)
 //   W    the crop tool's workspace: S2 turned about the crop box's centre, uncut
 // A trailing n (S1n, S2n, S3n) is the same space normalized to 0..1.
+
+import { CROP_ASPECTS } from "./aspectRatios.mjs";
 
 // ── Orientation algebra (D4) ─────────────────────────────────────────────────
 // Every combination of quarter turns and mirrors is an element of the dihedral
@@ -317,10 +319,6 @@ export function legacyFromGeometry(geometry) {
   };
 }
 
-// The W:H keys of the crop tool (cropMath.js ASPECT_PRESETS; the test keeps
-// the two lists the same).
-const RATIO_PRESETS = new Set(["1:1", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "16:9", "9:16", "2.35:1"]);
-
 // A quarter turn swaps the ratio: 3:2 → 2:3. A preset whose inverse is not one
 // (2.35:1) becomes a custom pair, and turning that pair again gives the preset
 // back; any other custom pair stays custom. "free" and "original" hold for the
@@ -329,13 +327,13 @@ function swapAspect(aspect, customAspect) {
   if (aspect === "custom" && customAspect) {
     const { w, h } = customAspect;
     const swapped = `${h}:${w}`;
-    if (RATIO_PRESETS.has(swapped) && !RATIO_PRESETS.has(`${w}:${h}`)) return { aspect: swapped, customAspect: null };
+    if (CROP_ASPECTS.includes(swapped) && !CROP_ASPECTS.includes(`${w}:${h}`)) return { aspect: swapped, customAspect: null };
     return { aspect, customAspect: { w: h, h: w } };
   }
   const pair = /^([\d.]+):([\d.]+)$/.exec(aspect || "");
   if (!pair) return { aspect, customAspect };
   const swapped = `${pair[2]}:${pair[1]}`;
-  if (RATIO_PRESETS.has(swapped)) return { aspect: swapped, customAspect };
+  if (CROP_ASPECTS.includes(swapped)) return { aspect: swapped, customAspect };
   return { aspect: "custom", customAspect: { w: Number(pair[2]), h: Number(pair[1]) } };
 }
 

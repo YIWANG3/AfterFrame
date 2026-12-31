@@ -1092,6 +1092,8 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
 .fixed.inset-0[data-layer="lightbox"]::after { bottom: -40px; height: 180px;
   background: linear-gradient(0deg, rgba(0,0,0,.6), rgba(0,0,0,.45) 55%, rgba(0,0,0,0));
   -webkit-mask-image: linear-gradient(0deg, #000 0, #000 50%, transparent 100%); mask-image: linear-gradient(0deg, #000 0, #000 50%, transparent 100%); }
+/* A soft proof's paper. Not said on the element: its motion clears what is there (usePhotoMotion.js). */
+.fixed.inset-0[data-layer="lightbox"].bg-white { background-color: var(--lightbox-paper, #fff); }
 .fixed.inset-0[data-layer="lightbox"].bg-white::before, .fixed.inset-0[data-layer="lightbox"].bg-white::after { display: none; }
 /* The space beside Details depends on both UI scale and the pane width. */
 .lightbox-header { container: lightbox-header / inline-size; }

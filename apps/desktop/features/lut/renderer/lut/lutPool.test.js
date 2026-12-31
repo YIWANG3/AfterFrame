@@ -7,7 +7,7 @@ vi.mock("../../../../src/api", () => ({ default: { readLut: (id) => readLut(id) 
 
 // The kernel on the main thread: counted, not run.
 const applyLut = vi.fn((pixels) => pixels);
-vi.mock("./lutKernel", () => ({ applyLut: (...args) => applyLut(...args), prepareLut: () => ({}) }));
+vi.mock("../../../../shared/lutKernel.mjs", () => ({ applyLut: (...args) => applyLut(...args), prepareLut: () => ({}) }));
 
 // The pool keeps its workers in module state: a fresh copy for each test.
 async function load() {

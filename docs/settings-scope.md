@@ -164,6 +164,7 @@ under `afterframe.pref.*` (`src/utils/prefs.js`, `src/hooks/usePref.js`):
 | Sticker | Cut-out outline width and colour | |
 | Gallery | Display mode, thumbnail size, library sort (not a folder-only sort) | View, search, filters |
 | Compare | Side by side or top/bottom | |
+| Soft Proof | Paper (a preset or a printer's profile), rendering intent, paper and ink, gamut warning. Imported profiles are files in app data, `afterframe/proof-profiles/` | Whether the lightbox opens in it |
 | Settings | Last tab (`models` and `people`, tabs until 0.6.0, open Photo Analysis) | |
 
 Deliberately not remembered: the crop ratio (a remembered ratio would crop the

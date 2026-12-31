@@ -38,6 +38,7 @@ const agentClientsIpc = require("./ipc/agentClients");
 const settingsTransferIpc = require("./ipc/settingsTransfer");
 const dialogsIpc = require("./ipc/dialogs");
 const appSettingsIpc = require("./ipc/appSettings");
+const proofIpc = require("./ipc/proof");
 const systemFontsIpc = require("./ipc/systemFonts");
 const videoIpc = require("./ipc/video");
 const nativeDragIpc = require("./ipc/nativeDrag");
@@ -538,6 +539,7 @@ collectionsIpc.register(host);
 // Native OS drag-out — see ./ipc/nativeDrag.js.
 nativeDragIpc.register(host);
 systemFontsIpc.register(host);
+proofIpc.register(host);
 depthIpc.register(host);
 
 app.on("open-file", (event, filePath) => {
