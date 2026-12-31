@@ -5,23 +5,19 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, Search, X } from "lucide-react";
 import { TextInput } from "../ui/fields";
+import { usePref } from "../hooks/usePref";
+import { adoptLegacyPrefs, bool } from "../utils/prefs";
 
-const OPEN_KEY = "sidebar.sectionOpen";
-
-function readSectionOpen(id) {
-  try { return localStorage.getItem(`${OPEN_KEY}:${id}`) !== "0"; } catch { return true; }
-}
-
-function writeSectionOpen(id, open) {
-  try { localStorage.setItem(`${OPEN_KEY}:${id}`, open ? "1" : "0"); } catch { /* private mode */ }
-}
+// Per section. Up to 0.6.1 bare localStorage keys, "0" for folded; they move once.
+const OPEN_PREF = "sidebar.sectionOpen:";
+adoptLegacyPrefs(OPEN_PREF, OPEN_PREF, (raw) => raw !== "0");
 
 // [open, toggle, show]: `show` unfolds for something that needs the rows on
 // screen (a new folder's name field), and is a no-op when already open.
 export function useSectionOpen(id) {
-  const [open, setOpen] = useState(() => readSectionOpen(id));
-  const toggle = () => setOpen((current) => { writeSectionOpen(id, !current); return !current; });
-  const show = () => { if (!open) { writeSectionOpen(id, true); setOpen(true); } };
+  const [open, setOpen] = usePref(OPEN_PREF + id, true, bool);
+  const toggle = () => setOpen((current) => !current);
+  const show = () => { if (!open) setOpen(true); };
   return [open, toggle, show];
 }
 

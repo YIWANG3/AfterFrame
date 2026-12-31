@@ -12,6 +12,8 @@ import api from "../api";
 import { cx, Spinner } from "../ui";
 import { formatBytes } from "../utils/format";
 import LibraryToolbar from "./LibraryToolbar";
+import { usePref } from "../hooks/usePref";
+import { adoptLegacyPref, oneOf } from "../utils/prefs";
 import { BarRows, CalendarGrid, Columns, Meter, Sparkline, TipProvider, useTip } from "./stats/StatsCharts";
 import {
   IDLE_MONTHS,
@@ -28,11 +30,12 @@ import {
   weekdayCounts,
 } from "./statsPage";
 
-const RANGE_KEY = "stats.range";
+// Up to 0.6.1 a bare localStorage key; it moves once.
+const RANGE_PREF = "stats.range";
+adoptLegacyPref(RANGE_PREF, RANGE_PREF);
 // The catalog changes many times a second during an import or annotation
 // run; the page recounts once it has been quiet this long.
 const REFRESH_QUIET_MS = 1500;
-const readRange = () => { try { const v = localStorage.getItem(RANGE_KEY); return STATS_RANGES.includes(v) ? v : "all"; } catch { return "all"; } };
 
 function Section({ id, title, subtitle, children }) {
   return (
@@ -75,8 +78,7 @@ const TD = "border-t border-[var(--edge)] py-2 pr-3 align-middle";
 
 export default function StatsView({ catalogRevision, onOpenGallery }) {
   const { t, i18n } = useTranslation("nav");
-  const [range, setRangeState] = useState(readRange);
-  const setRange = (value) => { setRangeState(value); try { localStorage.setItem(RANGE_KEY, value); } catch { /* private mode */ } };
+  const [range, setRange] = usePref(RANGE_PREF, "all", oneOf(STATS_RANGES));
   const base = useMemo(() => rangeFilters(range), [range]);
   // What was counted, and for which range: another range's numbers are never
   // shown under this one's button, while loading or after a failed load.
