@@ -34,8 +34,8 @@ test("General tab — theme selector flips the applied theme live", async () => 
   await expect(ctx.window.getByText("Appearance")).toBeVisible();
   // The 26px card comes from the settings-only styles in index.css (they
   // once keyed on the overlay's z-index and silently stopped matching when
-  // #107 raised it); the filled, borderless 8px field is the Select
-  // primitive's own chrome (src/ui/fields.jsx, the 28 px size).
+  // #107 raised it); the filled, borderless pill is the Select primitive's
+  // own chrome (src/ui/fields.jsx).
   const styles = await ctx.window.evaluate(() => {
     const root = document.querySelector("[data-settings-overlay]");
     const card = root.querySelector(":scope > .rounded-xl");
@@ -46,7 +46,7 @@ test("General tab — theme selector flips the applied theme live", async () => 
       selectBorder: getComputedStyle(select).borderTopWidth,
     };
   });
-  expect(styles).toEqual({ card: "26px", select: "8px", selectBorder: "0px" });
+  expect(styles).toEqual({ card: "26px", select: "9999px", selectBorder: "0px" });
   // Three selects on this tab: language (0), theme (1), interface scale (2).
   const themeSelect = ctx.window.getByRole("combobox").nth(1);
   await themeSelect.selectOption("light");

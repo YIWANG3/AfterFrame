@@ -6,6 +6,7 @@ import { tagLabel, useTagEdits } from "../annotation/tagStore";
 import { allTags, tagMatches } from "../tagsPage";
 import { tagKeyConflict } from "../../shortcuts/tagBindings";
 import { formatKeys, shortcutOverrides, shortcutPlatform } from "../../shortcuts/store";
+import { Button, TextInput } from "../../ui";
 import { Group } from "./SettingsPrimitives";
 import KeyCaps from "./KeyCaps";
 import KeyRecorder from "./KeyRecorder";
@@ -36,32 +37,33 @@ function PickTag({ assigned, onPick, onCancel }) {
     .sort((a, b) => Number(b.exact) - Number(a.exact) || Number(b.pinned) - Number(a.pinned) || b.count - a.count);
   return (
     <div className="pb-3 pt-1">
-      <div className="flex items-center gap-2 rounded-md border border-border bg-app px-2 focus-within:border-accent">
-        <Search className="h-4 w-4 text-muted2" />
-        <input
+      <div className="flex items-center gap-1">
+        <TextInput
+          size="lg"
+          leading={<Search className="h-4 w-4" />}
+          className="min-w-0 flex-1"
           autoFocus
           data-testid="shortcut-tag-search"
-          className="min-w-0 flex-1 bg-transparent py-1.5 text-[12px] text-text outline-none"
           placeholder={t("shortcuts.searchTag")}
           aria-label={t("shortcuts.searchTag")}
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={setQuery}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.key === "Escape") { event.stopPropagation(); onCancel(); }
             if (event.key === "Enter" && options.length) { event.preventDefault(); onPick(options[0].tag); }
           }}
         />
-        <button type="button" onClick={onCancel} aria-label={t("close")} className="text-muted2 hover:text-text">
+        <Button onClick={onCancel} aria-label={t("close")} variant="icon" size="sm">
           <X className="h-4 w-4" />
-        </button>
+        </Button>
       </div>
       <div className="mt-2 flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
         {options.slice(0, 40).map(({ tag, label }) => (
-          <button key={tag} type="button" data-shortcut-pick={tag} onClick={() => onPick(tag)}
-            className="max-w-full truncate rounded-md bg-hover px-2 py-1 text-[12px] text-text hover:bg-accent/15 hover:text-accent">
-            {label}
-          </button>
+          <Button key={tag} data-shortcut-pick={tag} onClick={() => onPick(tag)}
+            size="sm" className="max-w-full">
+            <span className="truncate">{label}</span>
+          </Button>
         ))}
         {tags === false && <span role="alert" className="text-[11px] text-error">{t("tags.loadFailed", { ns: "nav" })}</span>}
         {tags && !options.length && <span className="text-[11px] text-muted2">{t(tags.length ? "shortcuts.noMatchingTags" : "shortcuts.noTags")}</span>}
@@ -128,7 +130,7 @@ export default function TagShortcutGroup({ shortcuts, actionName }) {
                   <button type="button" aria-label={t("shortcuts.removeKey", { keys: formatKeys(binding) })}
                     disabled={!!pending}
                     onClick={() => void save(tag, null)}
-                    className="rounded p-1 text-muted2 hover:bg-hover hover:text-text">
+                    className="rounded-full p-1 text-muted2 hover:bg-hover hover:text-text">
                     <X className="h-4 w-4" />
                   </button>
                 </>
@@ -143,10 +145,10 @@ export default function TagShortcutGroup({ shortcuts, actionName }) {
       {picking ? (
         <PickTag assigned={assigned} onPick={start} onCancel={() => setPicking(false)} />
       ) : (
-        <button type="button" disabled={!!pending} data-testid="add-tag-shortcut" onClick={() => setPicking(true)}
-          className="inline-flex items-center gap-1.5 py-3 text-[12px] text-accent hover:underline">
+        <Button size="sm" disabled={!!pending} data-testid="add-tag-shortcut" onClick={() => setPicking(true)}
+          className="my-2 gap-1.5">
           <Plus className="h-4 w-4" />{t("shortcuts.chooseTag")}
-        </button>
+        </Button>
       )}
     </Group>
   );

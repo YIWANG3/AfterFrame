@@ -123,7 +123,7 @@ export default function PetRecognition({ people, catalogPath, onOpenSettings }) 
                 <Button size="sm" variant="primary" disabled={scan.active} onClick={() => run("scan")}>{t("petStart")}</Button>
               ) : (
                 <>
-                  <Button size="sm" variant="ghost" disabled={scan.active} onClick={() => run("import")}>{t("petOffline")}</Button>
+                  <Button size="sm" disabled={scan.active} onClick={() => run("import")}>{t("petOffline")}</Button>
                   <Button size="sm" variant="primary" disabled={scan.active} onClick={() => run("download")}>{t("petDownload")}</Button>
                 </>
               ))}

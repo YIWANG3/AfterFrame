@@ -21,7 +21,7 @@ export default function ExportPresetPicker({ disabled, settings = false, wide = 
     <Select
       aria-label={t("exports.preset")}
       title={preset ? [preset.name, destination, t(`exports.${preset.format}`)].join(" · ") : t("exports.preset")}
-      size={wide ? "md" : "sm"}
+      size="md"
       className={wide ? "max-w-[210px]" : "max-w-[132px] shrink truncate"}
       value={preset?.id ?? ""}
       onChange={change}

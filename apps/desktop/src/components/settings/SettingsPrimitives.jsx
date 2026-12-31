@@ -1,6 +1,7 @@
 // Small shared building blocks for Settings tabs. Mirrors the mockup
 
 import { AlertCircle } from "lucide-react";
+import { Button, cx } from "../../ui";
 
 // Field primitives now live in src/ui — re-exported here so existing
 // settings-tab imports keep working unchanged.
@@ -62,7 +63,7 @@ export function FieldRow({ label, hint, children, stack = false, ...rest }) {
         {label && <div className="text-[12px] text-text">{label}</div>}
         {hint && <div className="mt-1 text-[11px] leading-snug text-muted2">{hint}</div>}
       </div>
-      <div className="settings-actions flex shrink-0 items-center self-center gap-2">{children}</div>
+      <div className="flex shrink-0 items-center self-center gap-2">{children}</div>
     </div>
   );
 }
@@ -88,62 +89,32 @@ export function ActiveRadio({ active, onClick, title }) {
 
 export function IconActionButton({ onClick, title, children, danger = false, disabled = false }) {
   return (
-    <button
-      type="button"
+    <Button
+      variant="icon"
+      size="sm"
       onClick={onClick}
       title={title}
       aria-label={title}
       disabled={disabled}
-      className={[
-        "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors [&>svg]:h-4 [&>svg]:w-4",
-        danger ? "hover:bg-error/15 hover:text-error" : "hover:bg-hover hover:text-text",
-        disabled ? "cursor-not-allowed opacity-50" : "",
-      ].join(" ")}
+      className={cx("shrink-0 [&>svg]:h-4 [&>svg]:w-4", danger && "enabled:hover:bg-error/15 enabled:hover:text-error")}
     >
       {children}
-    </button>
+    </Button>
   );
 }
 
-
-
-
-
-
-export function PrimaryButton({ onClick, children, disabled }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className={[
-        "inline-flex h-7 items-center justify-center rounded-md border border-accent bg-accent px-3 text-[11px] font-semibold leading-none text-app",
-        "transition-colors hover:bg-accent/90",
-        disabled ? "cursor-not-allowed opacity-50" : "",
-      ].join(" ")}
-    >
-      {children}
-    </button>
-  );
+export function PrimaryButton(props) {
+  return <Button variant="primary" size="sm" {...props} />;
 }
 
-// Row actions keep their full hit area. An icon or a subtle surface
-// distinguishes them from the noninteractive status text in the same column.
-export function SecondaryButton({ onClick, children, disabled, className = "", icon: Icon }) {
+// What a row does, at the end of it. All of them are filled, with an icon or
+// without: that tells them from the status text in the same column.
+export function SecondaryButton({ icon: Icon, className, children, ...rest }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className={[
-        "settings-action inline-flex h-7 items-center justify-center rounded-md border border-transparent px-3 text-[11px] font-medium leading-none text-text transition-colors",
-        disabled ? "cursor-not-allowed opacity-50" : "",
-        className,
-      ].join(" ")}
-    >
-      {Icon && <Icon aria-hidden="true" className="mr-2 h-4 w-4 shrink-0" />}
+    <Button size="sm" className={cx("gap-1.5", className)} {...rest}>
+      {Icon && <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />}
       {children}
-    </button>
+    </Button>
   );
 }
 
