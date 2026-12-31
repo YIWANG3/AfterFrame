@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, callTool: mcpTool, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, callTool: mcpTool, galleryCards, showFacet } = require("./helpers/app");
 
 const RAW_FIXTURES = path.resolve(__dirname, "fixtures", "raw");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -139,6 +139,21 @@ test("Discover's Has Paired RAW counts the pair: it opens All Assets with Paired
   await expect(bar.getByRole("button", { name: "Has paired RAW", exact: true })).toBeVisible();
   await expect(card(jpg.asset_id)).toBeVisible({ timeout: 10_000 });
   await expect(card(rows.get("DSC_0002.DNG").asset_id)).toHaveCount(0);
+  await bar.getByRole("button", { name: /^Clear/ }).click();
+});
+
+test("the Paired RAW filter offers the pair, and as many photos as it then shows", async () => {
+  const jpg = (await shoot()).get("DSC_0001.JPG");
+  const bar = ctx.window.locator("[data-filter-bar]");
+  await showFacet(ctx.window, "has_raw");
+  await bar.getByRole("button", { name: "Paired RAW", exact: true }).click();
+  const panel = ctx.window.locator("[data-popover-panel]");
+  const paired = panel.getByRole("checkbox", { name: /^Has paired RAW/ });
+  await expect(paired).toHaveText("Has paired RAW1");
+  await paired.click();
+  await expect(card(jpg.asset_id)).toBeVisible();
+  await expect.poll(() => galleryCards(ctx.window).count()).toBe(1);
+  await ctx.window.keyboard.press("Escape");
   await bar.getByRole("button", { name: /^Clear/ }).click();
 });
 

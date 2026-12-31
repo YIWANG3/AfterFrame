@@ -21,6 +21,7 @@ from .collection_scope import members_join, members_subquery, scope_collection_i
 from .facets import (
     _LOCATION_OWNER,
     ANNOTATION_SQL,
+    HAS_RAW_SQL,
     LOCAL_TEXT_SQL,
     LOCATION_SOURCES,
     PERSON_FACES_SQL,
@@ -871,7 +872,7 @@ def get_facet_values(
             for name, col in range_col_map
             if name in facet_set
         ]
-        i_has_raw = _add_col("registry.match_status IN ('auto_bound', 'manual_confirmed')") if "has_raw" in facet_set else -1
+        i_has_raw = _add_col(HAS_RAW_SQL) if "has_raw" in facet_set else -1
         i_missing = _add_col("assets.exists_on_disk = 0") if "missing" in facet_set else -1
         count_none_location = "location_source" in facet_set and not has_locations
         i_loc_source = _add_col("COALESCE(loc.source, 'none')") if ("location_source" in facet_set and has_locations) else -1

@@ -21,7 +21,7 @@ from media_workspace.db import (
     set_catalog_path,
     summary,
 )
-from media_workspace.db.browse import count_image_assets
+from media_workspace.db.browse import count_image_assets, get_facet_values
 from media_workspace.reverse_lookup import resolve_image_batch
 
 FIXTURES = Path(__file__).resolve().parents[1] / "apps" / "desktop" / "e2e" / "fixtures"
@@ -219,6 +219,21 @@ class RawPairsTest(unittest.TestCase):
         self.imported(self.shoot / "lonely.jpg")
         with_raw = list_image_assets(self.connection, status="all", filters={"has_raw": True})
         self.assertEqual([Path(row["image_path"]).name for row in with_raw], ["DSC_0001.JPG"])
+
+    def test_the_filter_counts_what_it_finds(self) -> None:
+        self.pair()
+        self.place(JPG, "lonely.jpg")
+        self.imported(self.shoot / "lonely.jpg")
+
+        def counted_and_found() -> tuple[dict, dict]:
+            counted = {option["value"]: option["count"] for option in get_facet_values(self.connection)["has_raw"]}
+            found = {value: count_image_assets(self.connection, "all", filters={"has_raw": value}) for value in ("true", "false")}
+            return counted, found
+
+        self.assertEqual(counted_and_found(), ({"true": 1, "false": 1}, {"true": 1, "false": 1}))
+        # Shown separately, neither of the three photos has a RAW bound to it, and there is nothing to offer.
+        raw_pairs.set_mode(self.connection, "separate")
+        self.assertEqual(counted_and_found(), ({}, {"true": 0, "false": 3}))
 
     # ── separate ──
     def test_separate_shows_both_with_what_they_were_given(self) -> None:
