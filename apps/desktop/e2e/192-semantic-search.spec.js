@@ -24,9 +24,7 @@ async function pick(app, w, folder) {
     dialog.showOpenDialog = async () => ({ canceled: !selected, filePaths: selected ? [selected] : [] });
   }, folder);
   const model = w.getByTestId("semantic-model");
-  const toggle = model.getByRole("button", { name: /Search by what photos show/ });
-  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
-  await model.getByRole("button", { name: "Import folder…", exact: true }).click();
+  await model.getByRole("button", { name: "Import from file…", exact: true }).click();
 }
 
 const box = (w) => w.locator("[data-toolbar-search]");
@@ -43,8 +41,9 @@ const HASSELBLAD = (dir) => sqlite(path.join(dir, "catalog.sqlite3"), `UPDATE as
 async function indexed(app, w, count = 13) {
   await settings(w);
   await pick(app, w, weights);
-  await w.getByRole("button", { name: "Build index" }).click();
-  await expect(w.getByTestId("semantic-index")).toContainText(`Indexed ${count} of ${count}`, { timeout: 90_000 });
+  const model = w.getByTestId("semantic-model");
+  await model.getByRole("button", { name: "Analyze", exact: true }).click();
+  await expect(model).toContainText(new RegExp(`(?<!of )${count} photos analyzed`), { timeout: 90_000 });
   await w.keyboard.press("Escape");
 }
 
@@ -175,13 +174,13 @@ test("keyword search still works with no model and a failed or cancelled offline
     expect(status).toMatchObject({ installed: false, present: false, indexed: 0, total: 13 });
     if (status.available) {
       await pick(app, w, null);
-      await expect(w.getByTestId("semantic-model").getByRole("button", { name: "Download model" })).toBeEnabled();
+      await expect(w.getByTestId("semantic-model").getByRole("button", { name: "Download 1.54 GB" })).toBeEnabled();
       await expect(w.getByRole("alert")).toHaveCount(0);
       await pick(app, w, catalogDir);
-      await expect(w.getByRole("alert")).toContainText("Installation didn’t finish");
+      await expect(w.getByRole("alert")).toContainText("vision_model.onnx");
     } else {
-      await expect(w.getByTestId("semantic-model")).toContainText("runtime");
-      await expect(w.getByTestId("semantic-model").getByRole("button", { name: "Download model" })).toHaveCount(0);
+      await expect(w.getByTestId("semantic-model")).toContainText("Not in this build");
+      await expect(w.getByTestId("semantic-model").getByRole("button", { name: "Download 1.54 GB" })).toHaveCount(0);
     }
     expect(fs.existsSync(directory(userDataDir))).toBe(false);
     await w.keyboard.press("Escape");
@@ -201,7 +200,9 @@ test("photos are found by what they show, in Chinese and English, as they are de
   const ctx = await launchApp({ testName: "semantic-offline", prepareCatalog: HASSELBLAD });
   const { app, window: w, catalogDir, userDataDir, mcpPort } = ctx;
   const db = path.join(catalogDir, "catalog.sqlite3");
-  const button = (name) => w.getByRole("button", { name, exact: true });
+  const model = w.getByTestId("semantic-model");
+  const button = (name) => model.getByRole("button", { name, exact: true });
+  const asked = (name) => model.getByRole("group").getByRole("button", { name, exact: true });
   const first = async (text, stem) => {
     await box(w).fill(text);
     await expect(galleryCards(w).first()).toContainText(stem, { timeout: 15_000 });
@@ -210,7 +211,8 @@ test("photos are found by what they show, in Chinese and English, as they are de
     await expect(galleryCards(w).first()).toBeVisible();
     await settings(w);
     await pick(app, w, weights);
-    await expect(w.getByTestId("semantic-model")).toContainText("Installed", { timeout: 60_000 });
+    await expect(model).toContainText("Not analyzed yet", { timeout: 60_000 });
+    await expect(model).toContainText("Uses 1.54 GB");
     // Installing the model never starts reading the library by itself.
     expect((await w.evaluate(() => window.mediaWorkspace.semanticStatus(true))).job.active).toBe(false);
     await w.keyboard.press("Escape");
@@ -218,9 +220,9 @@ test("photos are found by what they show, in Chinese and English, as they are de
     await box(w).fill("梵高自画像");
     await expect(w.getByTestId("search-set-up")).toContainText("No pictures are ready");
     await w.getByTestId("search-set-up").click();
-    await button("Build index").click();
-    await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 90_000 });
-    await expect(button("Update index")).toBeDisabled();
+    await button("Analyze").click();
+    await expect(model).toContainText(/(?<!of )13 photos analyzed/, { timeout: 90_000 });
+    await expect(button("Analyze")).toHaveCount(0);
     if (shot) await w.screenshot({ path: path.join(shot, "semantic-settings.png") });
     await w.keyboard.press("Escape");
 
@@ -255,20 +257,23 @@ test("photos are found by what they show, in Chinese and English, as they are de
 
     sqlite(db, "UPDATE asset_semantic SET model='obsolete' WHERE asset_id='image_1f9dab80c352819829ab31a8'");
     await settings(w);
-    await expect(w.getByTestId("semantic-index")).toContainText("Indexed 12 of 13");
-    await button("Update index").click();
-    await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 60_000 });
+    await expect(model).toContainText("12 of 13 photos analyzed");
+    await button("Analyze").click();
+    await expect(model).toContainText(/(?<!of )13 photos analyzed/, { timeout: 60_000 });
+    await expect(button("Analyze")).toHaveCount(0);
     expect(sqlite(db, "SELECT json_extract(result_json,'$.indexed') FROM jobs WHERE job_type='semantic' ORDER BY rowid DESC LIMIT 1")).toBe("1");
-    await w.getByTestId("semantic-model").getByRole("button", { name: /Search by what photos show/ }).click();
     // Straight after a search: its process lets go of the files first.
-    await button("Remove model").click();
-    await button("Confirm").click();
-    await expect(w.getByTestId("semantic-model").getByRole("button", { name: "Download model" })).toBeVisible();
+    await button("Remove").click();
+    await asked("Remove").click();
+    await expect(model.getByRole("button", { name: "Download 1.54 GB" })).toBeVisible();
     expect(fs.existsSync(directory(userDataDir))).toBe(false);
     expect(sqlite(db, "SELECT COUNT(*) FROM asset_semantic")).toBe("13");
-    await button("Clear index").click();
-    await button("Confirm").click();
-    await expect(w.getByTestId("semantic-index")).toHaveCount(0);
+    // What was analyzed is still counted, until it is cleared.
+    await expect(model).toContainText(/(?<!of )13 photos analyzed/);
+    await button("Clear results").click();
+    await asked("Clear").click();
+    await expect(button("Clear results")).toHaveCount(0);
+    await expect(model).not.toContainText("analyzed");
     expect(sqlite(db, "SELECT count(*) FROM asset_semantic")).toBe("0");
     await w.keyboard.press("Escape");
     await box(w).fill("red");
@@ -288,18 +293,18 @@ test("automatic indexing is opt-in per library and picks up a new RAW without a 
     await expect(galleryCards(w).first()).toBeVisible();
     await settings(w);
     await pick(app, w, weights);
-    await expect(w.getByTestId("semantic-model")).toContainText("Installed", { timeout: 60_000 });
-    const toggle = w.getByTestId("semantic-auto").getByRole("switch");
-    const index = w.getByTestId("semantic-index");
+    const index = w.getByTestId("semantic-model");
+    const toggle = index.getByRole("switch", { name: "What photos show: Auto" });
+    await expect(index).toContainText("Not analyzed yet", { timeout: 60_000 });
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "true");
-    await expect(index).toContainText("Indexed 13 of 13", { timeout: 45_000 });
+    await expect(index).toContainText(/(?<!of )13 photos analyzed/, { timeout: 45_000 });
     const folder = path.join(userDataDir, "new-raw");
     fs.mkdirSync(folder);
     fs.copyFileSync(path.join(__dirname, "fixtures/raw/luna-evening.dng"), path.join(folder, "next.dng"));
     expect((await importAndWait(mcpPort, { image_dirs: [folder] })).status).toBe("succeeded");
-    await expect(index).toContainText("Indexed 14 of 14", { timeout: 45_000 });
+    await expect(index).toContainText(/(?<!of )14 photos analyzed/, { timeout: 45_000 });
     const db = path.join(catalogDir, "catalog.sqlite3");
     expect(sqlite(db, "SELECT group_concat(n, ',') FROM (SELECT json_extract(result_json, '$.indexed') n FROM jobs WHERE job_type='semantic' ORDER BY rowid)")).toBe("13,1");
     // Recreate a RAW that missed its thumbnail during import. The gallery
@@ -317,12 +322,13 @@ test("automatic indexing is opt-in per library and picks up a new RAW without a 
       { timeout: 45_000 }).toBe("1");
     await expect.poll(() => sqlite(db, "SELECT count(*) FROM jobs WHERE job_type='semantic' AND status='succeeded'"),
       { timeout: 30_000 }).toBe("3");
-    await expect(index).toContainText("Indexed 14 of 14", { timeout: 30_000 });
+    await expect(index).toContainText(/(?<!of )14 photos analyzed/, { timeout: 30_000 });
     if (shot) await w.screenshot({ path: path.join(shot, "automatic.png") });
-    await index.getByRole("button", { name: "Clear index" }).click();
-    await w.getByRole("button", { name: "Confirm", exact: true }).click();
+    await index.getByRole("button", { name: "Clear results" }).click();
+    await expect(index.getByRole("group")).toHaveAccessibleName(/Auto turns off/);
+    await index.getByRole("group").getByRole("button", { name: "Clear", exact: true }).click();
     await expect(toggle).toHaveAttribute("aria-checked", "false");
-    await expect(index).toContainText("Indexed 0 of 14");
+    await expect(index).toContainText("Not analyzed yet");
   } finally {
     await closeApp(app, userDataDir);
   }
@@ -346,8 +352,8 @@ test("a standalone RAW with a thumbnail is eligible even with its original offli
     await settings(w);
     if (!weights) return;
     await pick(app, w, weights);
-    await w.getByRole("button", { name: "Build index", exact: true }).click();
-    await expect(w.getByTestId("semantic-index")).toContainText("Indexed 1 of 1", { timeout: 40_000 });
+    await w.getByTestId("semantic-model").getByRole("button", { name: "Analyze", exact: true }).click();
+    await expect(w.getByTestId("semantic-model")).toContainText("1 photo analyzed", { timeout: 40_000 });
     await w.keyboard.press("Escape");
     await box(w).fill("月亮");
     await expect(galleryCards(w).first()).toContainText("alone");
@@ -537,16 +543,16 @@ test("without the model the words are searched, and one line leads to its settin
       });
     });
     const discard = model.getByRole("button", { name: "Delete the partial download" });
-    await expect(model).toContainText("SigLIP 2 · 1.54 GB");
+    await expect(model.getByRole("button", { name: "Download 1.54 GB" })).toBeEnabled();
     await expect(discard).toHaveCount(0);
     await expect(model.getByRole("progressbar")).toHaveCount(0);
     await info({ begun: 0.428 });
     await expect(model.getByRole("button", { name: "Continue download", exact: true })).toBeEnabled();
-    await expect(model).toContainText("SigLIP 2 · 659 MB / 1.54 GB");
+    await expect(model).toContainText("Downloaded 659 MB / 1.54 GB");
     await expect(model.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "43");
     if (shot) await w.screenshot({ path: path.join(shot, "resume.png") });
     await discard.click();
-    await expect(model.getByRole("button", { name: "Download model" })).toBeVisible();
+    await expect(model.getByRole("button", { name: "Download 1.54 GB" })).toBeVisible();
     await expect(model.getByRole("progressbar")).toHaveCount(0);
     expect(await app.evaluate(() => globalThis.search.actions)).toEqual(["discard"]);
   } finally {
@@ -587,10 +593,10 @@ test("a model's download draws how far it is, goes on where it stopped and says 
     const height = async () => (await model.boundingBox()).height;
     const before = await height();
 
-    await button("Download model").click();
+    await button("Download 1.54 GB").click();
     await expect(bar).toHaveAttribute("aria-valuenow", "0");
     await info({ progress: 0.25, begun: 0.25 });
-    await expect(model).toContainText("SigLIP 2 · 385 MB / 1.54 GB");
+    await expect(model).toContainText("Downloading 385 MB / 1.54 GB");
     await expect(model).toContainText("25%");
     const accent = await w.evaluate(() => "rgb(" + getComputedStyle(document.documentElement).getPropertyValue("--accent-color").trim().split(/\s+/).join(", ") + ")");
     await expect.poll(drawn).toEqual({ share: 25, colour: accent });
@@ -609,8 +615,7 @@ test("a model's download draws how far it is, goes on where it stopped and says 
     await info({ progress: 0.5, begun: 0.5 });
     await expect(bar).toHaveAttribute("aria-valuenow", "50");
     await app.evaluate(() => globalThis.search.end("socket hang up"));
-    await expect(model.getByRole("alert")).toHaveText("Download interrupted");
-    await expect(model).toContainText("770 MB / 1.54 GB");
+    await expect(model.getByRole("alert")).toHaveText("Download interrupted 770 MB / 1.54 GB");
     await expect(w.getByRole("alert")).toHaveCount(1); // said once, in the row
     expect(await height()).toBe(before);
 
@@ -618,7 +623,7 @@ test("a model's download draws how far it is, goes on where it stopped and says 
     await expect(w.getByRole("alert")).toHaveCount(0);
     await info({ installed: true, present: true, begun: 0 });
     await app.evaluate(() => globalThis.search.end());
-    await expect(model).toContainText("SigLIP 2 · Installed");
+    await expect(model).toContainText("Uses 1.54 GB");
     await expect(bar).toHaveCount(0);
   } finally {
     await closeApp(app, userDataDir);

@@ -1,100 +1,58 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertCircle, Check, Cpu, FolderPlus, LoaderCircle, PawPrint, Play, Trash2, UsersRound } from "lucide-react";
+import { LoaderCircle, PawPrint, Play, Trash2, UsersRound } from "lucide-react";
 import api from "../../api";
-import { formatBytes } from "../../utils/format";
+import { formatBytes, formatDownload } from "../../utils/format";
 import { LOCKED_HINT_KEY } from "../DesktopOnly";
-import { RunButton, RunError, RunLine, RunRow, useAnalysisRun, useRedo } from "./AnalysisRun";
-import { ConfirmAction, DownloadBar, DownloadHint, ModelItem, ModelSource, TransferButton } from "./ModelItem";
-import { ErrorNote, FieldRow, Group, SecondaryButton, Toggle } from "./SettingsPrimitives";
+import AnalysisRow, { ConfirmAction, DownloadBar, DownloadButton, DownloadStatus, FileLine, RowButton, RowSwitch, Status } from "./AnalysisRow";
+import { RunBar, RunButton, RunStatus, useAnalysisRun, useRedo } from "./AnalysisRun";
+import { ErrorNote } from "./SettingsPrimitives";
 
 function emptySettings() {
   return { activeModelKey: null, activeModel: null, models: [], autoIndexOnImport: false };
 }
 
-// A model's size, to the megabyte.
-const modelSize = (bytes) => formatBytes(bytes, { wholeMB: true }) ?? "—";
-
-function ModelRow({ model, active, busy, onActivate, onRemove, transfer, t }) {
-  const unverified = model.license === "Unverified custom model";
-  const builtIn = model.source === "bundled";
-  return (
-    <div className="flex items-center gap-3 border-b border-border/50 py-3 last:border-b-0">
-      <div className={[
-        "flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px]",
-        active ? "bg-[var(--fill-3)] text-text" : "bg-[var(--fill-2)] text-muted2",
-      ].join(" ")}
-      >
-        <Cpu className="h-4 w-4" />
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
-          <span className="truncate text-[12px] font-medium text-text">{model.name}</span>
-          {active && <Check className="h-4 w-4 shrink-0 text-accent" aria-label={t("people.active")} />}
-          {!model.available && <AlertCircle className="h-4 w-4 shrink-0 text-red-400" aria-label={t("people.modelMissing")} />}
-        </div>
-        <div className="mt-0.5 truncate text-[11px] text-muted2">
-          {builtIn && `${t("people.builtIn")} · `}
-          {t("people.modelMeta", { version: model.version || "—", size: modelSize(model.sizeBytes), dimensions: model.embeddingDimensions || "—" })}
-        </div>
-        {unverified && <div className="mt-0.5 text-[10px] text-warn">{t("people.unverified")}</div>}
-      </div>
-      {!active && model.available && (
-        <SecondaryButton disabled={busy} onClick={() => onActivate(model.key)}>{t("people.useModel")}</SecondaryButton>
-      )}
-      {model.source === "download" && transfer}
-      {!active && !builtIn && model.source !== "download" && (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => onRemove(model.key)}
-          className="rounded p-1 text-muted2 transition-colors hover:bg-hover hover:text-red-400 disabled:opacity-40"
-          title={t("people.removeModel")}
-        >
-          <Trash2 className="h-4 w-4" />
-        </button>
-      )}
-    </div>
-  );
+// "Comes with the app · 125 MB", "Your own · Studio · 60 MB"
+// `download`: the size its download says, which is what it is said to take: the
+// folder comes out a megabyte larger.
+function modelNote(model, t, download) {
+  const size = formatBytes(model.sizeBytes, { wholeMB: true });
+  if (model.source === "bundled") return [t("file.own"), size].filter(Boolean).join(" · ");
+  if (model.source === "download") return t("file.uses", { size: download ? formatDownload(download) : size });
+  return [t("file.mine"), model.name, size].filter(Boolean).join(" · ");
 }
+const unverified = (model) => model.license === "Unverified custom model";
 
-// Which other models there are to pick from. The one built in or downloaded,
-// alone and in use, is the row these options open from: not listed again.
-function hasModelChoice({ models = [], activeModelKey }) {
-  return models.length > 1 || models.some((entry) => entry.key !== activeModelKey || !["bundled", "download"].includes(entry.source));
-}
-
-// `transfer`: the downloaded model's own button, for its row in the list.
-function ModelOptions({ settings, busy, perform, transfer, pet = false }) {
-  const { t } = useTranslation("settings");
-  const install = pet ? "petInstall" : "install";
+// The model in use with what there is to do with it, then a line for each other
+// one there is. `before` and `children`: more small buttons for the one in use;
+// `official`: the buttons of the one AfterFrame offers for download, which
+// another is used instead of.
+function ModelFiles({ settings, busy, perform, pet = false, official, before, children }) {
+  const { t } = useTranslation("settings", { keyPrefix: "analysis" });
+  const { activeModel: active, models = [], activeModelKey } = settings;
+  const [install, activate, remove] = pet ? ["petInstall", "petActivate", "petRemove"] : ["install", "activate", "remove"];
+  const use = (key) => perform(activate, () => (pet ? api.setActivePetModel(key) : api.setActivePeopleModel(key)));
+  const others = models.filter((model) => model.key !== activeModelKey);
+  const builtIn = others.find((model) => model.source === "bundled");
   return (
     <>
-      <FieldRow label={t("people.installModel")} hint={t(pet ? "people.petInstallModelHint" : "people.installModelHint")}>
-        <SecondaryButton disabled={!!busy} onClick={() => perform(install, () => pet ? api.pickPetModel() : api.pickPeopleModel())}>
-          <span className="inline-flex items-center gap-1.5">
-            {busy === install ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <FolderPlus className="h-4 w-4" />}
-            {busy === install ? t("people.validating") : t("people.chooseModel")}
-          </span>
-        </SecondaryButton>
-      </FieldRow>
-      {hasModelChoice(settings) && (
-        <>
-          <h3 className="pt-3 text-[12px] font-medium text-text">{t(pet ? "people.installedPetModels" : "people.installedModels")}</h3>
-          {settings.models.map((entry) => (
-            <ModelRow
-              key={entry.key}
-              model={entry}
-              active={entry.key === settings.activeModelKey}
-              busy={!!busy}
-              transfer={transfer}
-              onActivate={(key) => perform(pet ? "petActivate" : "activate", () => pet ? api.setActivePetModel(key) : api.setActivePeopleModel(key))}
-              onRemove={(key) => perform(pet ? "petRemove" : "remove", () => pet ? api.removePetModel(key) : api.removePeopleModel(key))}
-              t={t}
-            />
-          ))}
-        </>
-      )}
+      <FileLine note={active && modelNote(active, t, settings.download?.bytes)} license={active && unverified(active)}>
+        {active && builtIn && <RowButton small disabled={!!busy} onClick={() => use(builtIn.key)}>{t("file.back")}</RowButton>}
+        {before}
+        <RowButton small disabled={!!busy} onClick={() => perform(install, () => (pet ? api.pickPetModel() : api.pickPeopleModel()))}>
+          {busy === install && <LoaderCircle aria-hidden="true" className="h-3 w-3 animate-spin" />}
+          {t(busy === install ? "file.checking" : active || pet ? "file.change" : "file.import")}
+        </RowButton>
+        {children}
+      </FileLine>
+      {official && <FileLine note={t("file.official")}>{official}</FileLine>}
+      {others.filter((model) => !["bundled", "download"].includes(model.source)).map((model) => (
+        <FileLine key={model.key} note={modelNote(model, t) + (model.available ? "" : " · " + t("file.missing"))} license={unverified(model)}>
+          {model.available && <RowButton small disabled={!!busy} onClick={() => use(model.key)}>{t("file.use")}</RowButton>}
+          <RowButton small disabled={!!busy}
+            onClick={() => perform(remove, () => (pet ? api.removePetModel(model.key) : api.removePeopleModel(model.key)))}>{t("file.remove")}</RowButton>
+        </FileLine>
+      ))}
     </>
   );
 }
@@ -142,35 +100,44 @@ function usePeopleSettings(enabled) {
   return { settings, error, busy, perform, refresh };
 }
 
-function FaceModel({ people }) {
-  const { t } = useTranslation("settings");
+function PeopleRow({ people, count, refresh }) {
+  const { t } = useTranslation("settings", { keyPrefix: "analysis" });
   const { settings, busy, perform, error } = people;
-  const model = settings?.activeModel;
-  const hint = model ? model.name + " · " + modelSize(model.sizeBytes) : settings?.builtInNeedsMacOS
-    ? t("people.builtInNeedsMacOS", { version: settings.builtInNeedsMacOS }) : t("people.modelMissing");
+  const ready = !!settings?.activeModel?.available;
+  const run = useAnalysisRun({ count, jobType: "people_index", refresh, start: ({ force }) => api.startPeopleIndex({ priority: 5, force }) });
+  const redo = useRedo(run, t("sure.redoPeople"));
+  const status = !settings ? <Status>{t(error ? "statusError" : "loading")}</Status>
+    : ready ? <RunStatus run={run} />
+      : <Status>{settings.builtInNeedsMacOS ? t("file.needsMacOS", { version: settings.builtInNeedsMacOS }) : t("file.missing")}</Status>;
   return (
-    <>
-      <ModelItem id="face-model" title={t("models.faces")} hint={settings ? hint : t(error ? "semantic.statusError" : "models.loading")} icon={UsersRound}
-        action={model && <ModelSource custom={model.source !== "bundled"} />}>
-        {settings && <ModelOptions settings={settings} busy={busy} perform={perform} />}
-      </ModelItem>
+    <AnalysisRow id="people-analysis" icon={UsersRound} feature="people" status={status}
+      action={(
+        <>
+          {ready ? <RunButton run={run} /> : settings && <RowButton icon={Play} disabled>{t("action.start")}</RowButton>}
+          <RowSwitch feature="people" word="auto" on={!!settings?.autoIndexOnImport} disabled={!!busy || !ready}
+            onChange={(value) => perform("autoIndex", () => api.setPeopleAutoIndexOnImport(value))} />
+        </>
+      )}
+      bar={ready && <RunBar progress={run.progress} label={t("people.name")} />}
+      files={settings && <ModelFiles settings={settings} busy={busy} perform={perform}>{ready && redo.button}</ModelFiles>}>
+      {ready && redo.confirm}
+      {run.error && <ErrorNote message={run.error} />}
       {error?.scope === "model" && <ErrorNote message={error.message} />}
-    </>
+    </AnalysisRow>
   );
 }
 
-// The switch and the model it needs are one row: with no model the row offers
-// the download, with one it is a switch, and the model's own file (where it
-// came from, removing it, using another) is in the details.
-function PetModel({ people, analyzing }) {
-  const { t } = useTranslation("settings");
+// Analyzed along with the people, by their switch. Its own turns looking for
+// cats and dogs on or off; with no model the row offers the download instead.
+function PetRow({ people, analyzing }) {
+  const { t } = useTranslation("settings", { keyPrefix: "analysis" });
   const { settings, busy, perform, refresh, error } = people;
   const [confirm, setConfirm] = useState(false);
   const [failure, setFailure] = useState("");
   const [cut, setCut] = useState(false);
   const [pending, setPending] = useState(false);
   const pets = settings?.pets;
-  const download = pets?.download && { ...pets.download, name: "DINOv2 Small", failed: cut && !pending };
+  const download = pets?.download && { ...pets.download, failed: cut && !pending };
   const transferring = download?.progress != null;
   const workerBusy = !!download?.inUse;
   useEffect(() => {
@@ -179,11 +146,10 @@ function PetModel({ people, analyzing }) {
     return () => clearInterval(timer);
   }, [pending, transferring, workerBusy, refresh]);
 
-  if (!pets) return <ModelItem id="pet-model-loading" icon={PawPrint} title={t("models.pets")}
-    hint={t(error ? "semantic.statusError" : "models.loading")} />;
+  if (!pets) return <AnalysisRow id="pet-model-loading" icon={PawPrint} feature="pets" status={<Status>{t(error ? "statusError" : "loading")}</Status>} />;
   const active = pets.activeModel;
   const inUse = download?.installed && pets.enabled && active?.key === download.key;
-  const blocked = !!busy || pending || (download?.present && (analyzing || workerBusy || inUse));
+  const blocked = !!busy || pending || (download?.present && (analyzing || workerBusy));
   async function run(action) {
     if (action === "remove" && !confirm) {
       setConfirm(true);
@@ -197,102 +163,91 @@ function PetModel({ people, analyzing }) {
       await api.petModelAction(action);
     } catch (err) {
       if (action === "download" && !err.spaceError) setCut(true);
-      else setFailure(err.spaceError ? err.message : t(action === "import" ? "models.petError" : "semantic.error"));
+      else setFailure(err.spaceError ? err.message : t(action === "import" ? "error.importPets" : "error.other"));
     } finally {
       window.dispatchEvent(new Event("pet-model:changed"));
       if (action !== "cancel") setPending(false);
     }
   }
 
-  let hint = active ? active.name + " · " + modelSize(active.sizeBytes) : t("people.modelMissing");
-  if (download && !download.present && (transferring || download.failed)) {
-    hint = <DownloadHint download={download} />;
-  } else if (!active && pets.builtInNeedsMacOS) {
-    hint = t("people.petBuiltInNeedsMacOS", { version: pets.builtInNeedsMacOS });
-  } else if (!active && pets.enabled) {
-    hint = t("models.restorePets");
-  } else if (!active && download) {
-    hint = download.present ? t("semantic.incomplete") : <DownloadHint download={download} />;
-  }
-  const transfer = download && <TransferButton download={download} disabled={blocked} onAction={run} />;
   const needsModel = !active || transferring;
+  const incomplete = !active && download?.present && !transferring;
+  let status = null;
+  if (download && !download.present && (transferring || download.failed)) status = <DownloadStatus download={download} />;
+  else if (!active) {
+    const says = pets.builtInNeedsMacOS ? t("file.needsMacOS", { version: pets.builtInNeedsMacOS })
+      : incomplete ? t("file.incomplete") : pets.enabled ? t("file.restorePets") : !download && t("file.missing");
+    status = says && <Status>{says}</Status>;
+  }
+  const remove = <RowButton small disabled={blocked} onClick={() => run("remove")}>{t("file.remove")}</RowButton>;
+  const source = <RowButton small disabled={pending} onClick={() => run("source")}>{t("file.source")}</RowButton>;
+  const bring = <RowButton small disabled={pending || transferring} onClick={() => run("import")}>{t("file.import")}</RowButton>;
+  const chosen = active && active.source !== "bundled" && active.source !== "download";
+  const official = chosen && download && (
+    download.installed ? (
+      <>
+        <RowButton small disabled={!!busy} onClick={() => perform("petActivate", () => api.setActivePetModel(download.key))}>{t("file.use")}</RowButton>
+        {source}
+        {remove}
+      </>
+    ) : !transferring && (download.present ? <>{source}{remove}</> : (
+      <>
+        <DownloadButton small download={download} disabled={blocked} onAction={run} />
+        {source}
+        {bring}
+      </>
+    ))
+  );
 
   return (
-    <div className="border-b border-border/50 last:border-b-0">
-      <ModelItem id="pet-model" icon={PawPrint} title={t("models.pets")} hint={hint} bar={download && <DownloadBar download={download} />}
-        action={(
-          <>
-            {needsModel && transfer}
-            {(active || pets.enabled) && (
-              <Toggle label={t("models.pets")} on={pets.enabled} disabled={!!busy || (!pets.enabled && !active)}
-                onChange={(value) => perform("petsEnabled", () => api.setPetsEnabled(value))} />
-            )}
-          </>
-        )}>
-        {!needsModel && download && !(download.present && hasModelChoice(pets)) && (
-          <FieldRow label={t(download.present ? "models.petInstalled" : "models.petName", { size: Math.round(download.bytes / 1e6) })}
-            hint={inUse ? t("models.disablePet") : undefined}>
-            {transfer}
-          </FieldRow>
-        )}
-        {download && !download.present && (
-          <div className="flex items-center gap-3 py-2">
-            <div className="flex-1 text-[11px] text-muted2">
-              <p>{t("models.petSource")}</p>
-              <button type="button" className="text-accent hover:underline" disabled={pending || transferring} onClick={() => run("source")}>
-                {t("models.archive")}
-              </button>
-            </div>
-            <SecondaryButton disabled={pending || transferring} onClick={() => run("import")}>{t("models.importPet")}</SecondaryButton>
-          </div>
-        )}
-        <ModelOptions settings={pets} busy={busy || pending || transferring} perform={perform} transfer={!needsModel && transfer} pet />
-      </ModelItem>
-      {confirm && <ConfirmAction message={t("models.removePet")} disabled={blocked} onCancel={() => setConfirm(false)} onConfirm={() => run("remove")} />}
+    <AnalysisRow id="pet-model" icon={PawPrint} feature="pets" status={status} bar={download && <DownloadBar download={download} />}
+      action={(
+        <>
+          {needsModel && download && (incomplete
+            ? <RowButton icon={Trash2} disabled={blocked} onClick={() => run("remove")}>{t("file.remove")}</RowButton>
+            : <DownloadButton download={download} disabled={blocked} onAction={run} />)}
+          {(active || pets.enabled) && (
+            <RowSwitch feature="pets" word="detect" on={pets.enabled} disabled={!!busy || (!pets.enabled && !active)}
+              onChange={(value) => perform("petsEnabled", () => api.setPetsEnabled(value))} />
+          )}
+        </>
+      )}
+      files={(
+        <ModelFiles settings={pets} busy={busy || (pending || transferring ? "transfer" : null)} perform={perform} pet official={official}
+          before={!chosen && download && <>{source}{!active && !download.present && bring}</>}>
+          {!chosen && download && active && remove}
+        </ModelFiles>
+      )}>
+      {confirm && (inUse ? <p>{t("sure.turnOffPets")}</p> : (
+        <ConfirmAction message={t("sure.removePets")} verb={t("file.remove")} disabled={blocked} onCancel={() => setConfirm(false)} onConfirm={() => run("remove")} />
+      ))}
       {failure && <ErrorNote message={failure} />}
       {error?.scope === "pets" && <ErrorNote message={error.message} />}
-    </div>
+    </AnalysisRow>
   );
 }
 
-function PeopleIndex({ settings, count, refresh }) {
-  const { t } = useTranslation("settings");
-  const ready = !!settings?.activeModel?.available;
-  const run = useAnalysisRun({ count, jobType: "people_index", refresh, start: ({ force }) => api.startPeopleIndex({ priority: 5, force }) });
-  const redo = useRedo(run, t("analysis.redoPeople"));
-  return (
-    <RunRow id="people-analysis" label={t("people.analyzeLibrary")} hint={ready && <RunLine run={run} />} progress={run.progress}
-      action={ready ? <>{redo.button}<RunButton run={run} /></> : <SecondaryButton icon={Play} disabled>{t("analysis.action.start")}</SecondaryButton>}>
-      {ready && redo.confirm}
-      <RunError run={run} />
-    </RunRow>
-  );
-}
-
-// People & Pets on Settings ▸ Photo Analysis. A desktop build without
-// recognition (Windows, the macOS 12 builds) keeps the group and says what it
-// needs; on the web the whole tab already says so (DesktopOnlyPane).
+// People, and cats and dogs. A desktop build without recognition (Windows, the
+// macOS 12 builds) keeps the rows and says what they need; on the web the whole
+// tab already says so (DesktopOnlyPane).
 export default function PeopleSettings({ count, refreshCount }) {
-  const { t } = useTranslation("settings");
+  const { t } = useTranslation("common");
   const supported = api.can("people") && api.has("getPeopleSettings");
   const people = usePeopleSettings(supported);
-  const { settings, busy, perform } = people;
   if (!supported) {
-    return api.capabilities.web ? null : (
-      <Group title={t("people.title")}>
-        <p className="pb-3 text-[11px] text-muted2">{t(LOCKED_HINT_KEY, { ns: "common" })}</p>
-      </Group>
+    if (api.capabilities.web) return null;
+    const needs = <Status>{t(LOCKED_HINT_KEY)}</Status>;
+    return (
+      <>
+        <AnalysisRow id="people-locked" icon={UsersRound} feature="people" status={needs} />
+        <AnalysisRow id="pets-locked" icon={PawPrint} feature="pets" status={needs} />
+      </>
     );
   }
   return (
-    <Group title={t("people.title")}>
-      <FaceModel people={people} />
-      <PetModel people={people} analyzing={!!count?.job?.active} />
-      <FieldRow label={t("people.autoIndexOnImport")}>
-        <Toggle label={t("people.autoIndexOnImport")} on={!!settings?.autoIndexOnImport} disabled={!!busy || !settings?.activeModel?.available}
-          onChange={(value) => perform("autoIndex", () => api.setPeopleAutoIndexOnImport(value))} />
-      </FieldRow>
-      <PeopleIndex settings={settings} count={count} refresh={refreshCount} />
-    </Group>
+    <>
+      <PeopleRow people={people} count={count} refresh={refreshCount} />
+      <PetRow people={people} analyzing={!!count?.job?.active} />
+    </>
   );
 }

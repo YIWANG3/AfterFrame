@@ -51,7 +51,7 @@ test("read a sign, copy and search its text, then remove only the local result",
     await expect(text).toContainText(/STATION/i);
     await text.scrollIntoViewIfNeeded();
     if (process.env.AF_OCR_SHOT) {
-      await expect(w.getByText("Local text recognition finished", { exact: true })).toHaveCount(0, { timeout: 10_000 });
+      await expect(w.getByText("Text in photos analyzed", { exact: true })).toHaveCount(0, { timeout: 10_000 });
       await expect(w.getByText("Text copied", { exact: true })).toHaveCount(0);
       await w.screenshot({ path: process.env.AF_OCR_SHOT });
     }
@@ -139,7 +139,7 @@ test("resuming from the dock after reopening a catalog continues at the next pho
   });
   try {
     const db = path.join(ctx.catalogDir, "catalog.sqlite3");
-    const dock = ctx.window.getByTestId("job-dock-card").filter({ hasText: "Local text recognition" });
+    const dock = ctx.window.getByTestId("job-dock-card").filter({ hasText: "Text in photos" });
     await expect(dock).toContainText("50%", { timeout: 15_000 });
     sqlite(db, `
       INSERT INTO asset_local_text (asset_id, text, engine, languages, fingerprint, file_size, modified_time)

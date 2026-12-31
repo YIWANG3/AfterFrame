@@ -1,32 +1,34 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ScanSearch } from "lucide-react";
+import { ScanSearch, Trash2 } from "lucide-react";
 import api from "../../api";
 import useSemanticStatus from "../../hooks/useSemanticStatus";
-import { RunButton, RunRow, useAnalysisRun } from "./AnalysisRun";
-import { ConfirmAction, DownloadBar, DownloadHint, ModelItem, TransferButton } from "./ModelItem";
-import { ErrorNote, FieldRow, SecondaryButton, Toggle } from "./SettingsPrimitives";
+import { formatDownload } from "../../utils/format";
+import AnalysisRow, { ConfirmAction, DownloadBar, DownloadButton, DownloadStatus, FileLine, RowButton, RowSwitch, Status } from "./AnalysisRow";
+import { RunBar, RunButton, RunStatus, useAnalysisRun } from "./AnalysisRun";
+import { ErrorNote } from "./SettingsPrimitives";
 
 const refresh = () => window.dispatchEvent(new Event("semantic:changed"));
 
 export default function SemanticSettings({ catalogPath }) {
-  const { t } = useTranslation("settings", { keyPrefix: "semantic" });
+  const { t } = useTranslation("settings", { keyPrefix: "analysis" });
   const info = useSemanticStatus(catalogPath, true);
   const [pending, setPending] = useState(null);
   const [confirm, setConfirm] = useState(null);
   const [error, setError] = useState("");
   const [failed, setFailed] = useState(false);
-  // Its own words for starting; pausing and going on are everyone's.
   const work = useAnalysisRun({
     count: info && !info.failed ? { done: info.indexed, total: info.total, job: info.job } : null, jobType: "semantic", refresh: async () => refresh(),
+    start: () => api.semanticAction({ catalogPath, action: "index" }).catch(() => { throw new Error(t("error.other")); }),
   });
-  if (!info) return <ModelItem id="semantic-loading" icon={ScanSearch} title={t("title")} hint={t(catalogPath ? "loading" : "openCatalog")} />;
+  if (!info) return <AnalysisRow id="semantic-loading" icon={ScanSearch} feature="scene" status={<Status>{t(catalogPath ? "loading" : "openCatalog")}</Status>} />;
   if (info.failed) return (
-    <ModelItem id="semantic-error" icon={ScanSearch} title={t("title")} hint={t("statusError")}
-      action={<SecondaryButton onClick={refresh}>{t("retry")}</SecondaryButton>} />
+    <AnalysisRow id="semantic-error" icon={ScanSearch} feature="scene" status={<Status>{t("statusError")}</Status>}
+      action={<RowButton onClick={refresh}>{t("action.retry")}</RowButton>} />
   );
-  const { installed, available, present, progress, indexed, total, stored, job } = info;
+  const { installed, available, present, progress, stored, job } = info;
   const busy = pending || progress != null;
+  const working = !!job?.active;
 
   async function run(action) {
     if (["remove", "clear"].includes(action) && confirm !== action) {
@@ -39,71 +41,63 @@ export default function SemanticSettings({ catalogPath }) {
     setPending(action);
     const timer = ["download", "import"].includes(action) ? setInterval(refresh, 1000) : null;
     try {
-      const result = await api.semanticAction({ catalogPath, action });
-      if (action === "index" && result?.jobId) {
-        window.dispatchEvent(new CustomEvent("semantic:started", { detail: result }));
-      }
+      await api.semanticAction({ catalogPath, action });
     } catch (err) {
       // A download that was cut off is said in the row, where it goes on.
       if (action === "download" && !err.spaceError) setFailed(true);
-      else setError(err.spaceError ? err.message : t(action === "import" ? "installError" : "error"));
+      else setError(err.spaceError ? err.message : t(action === "import" ? "error.importScene" : "error.other"));
     } finally {
       clearInterval(timer);
       setPending(null);
       refresh();
     }
   }
-  const download = { name: "SigLIP 2", bytes: info.files.reduce((sum, [, bytes]) => sum + bytes, 0), progress, begun: info.begun, present, failed: failed && !busy };
-  const transfer = (present || available) && (
-    <TransferButton download={download} disabled={!!busy || job?.active}
-      onAction={(action) => {
-        if (action !== "cancel") return run(action);
-        api.semanticAction({ action, catalogPath }).then(refresh).catch(() => setError(t("error")));
-      }} />
-  );
+  function transfer(action) {
+    if (action !== "cancel") return run(action);
+    api.semanticAction({ action, catalogPath }).then(refresh).catch(() => setError(t("error.other")));
+  }
+  const bytes = info.files.reduce((sum, [, size]) => sum + size, 0);
+  const download = { bytes, progress, begun: info.begun, present, failed: failed && !busy };
+  const downloading = !present && (progress != null || info.begun > 0 || download.failed);
+  // The results are counted all the same without the model, or where it can't
+  // run: they stay when it is removed, and come along from another computer.
+  const status = working || (installed && available) ? <RunStatus run={work} />
+    : available && present ? <Status>{t("file.incomplete")}</Status>
+      : available && downloading ? <DownloadStatus download={download} />
+        : stored > 0 ? <RunStatus run={work} />
+          : !available && <Status>{t("file.unavailable")}</Status>;
   return (
-    <div className="border-b border-border/50 last:border-b-0">
-      <ModelItem id="semantic-model" icon={ScanSearch} title={t("title")}
-        hint={available && !present ? <DownloadHint download={download} /> : t(!available ? "unavailable" : installed ? "installed" : "incomplete")}
-        action={!installed && transfer} bar={available && <DownloadBar download={download} />}>
-        <p className="text-[11px] text-muted">{t(installed ? "installedHint" : "subtitle")}</p>
-        {available && (
-          <div className="flex items-center gap-3 py-2">
-            <div className="flex-1 text-[11px] text-muted2">
-              {!installed && <p>{t("sourceHint")}</p>}
-              <button type="button" className="text-accent hover:underline" disabled={!!busy}
-                onClick={() => run("source")}>{t("source")}</button>
-            </div>
-            {!present && <SecondaryButton disabled={!!busy} onClick={() => run("import")}>{t("import")}</SecondaryButton>}
-            {installed && transfer}
-          </div>
-        )}
-        {installed && !available && <div className="py-2">{transfer}</div>}
-      </ModelItem>
-      {(stored > 0 || installed) && (
-        <RunRow id="semantic-index" label={t("count", { indexed, total })} progress={work.progress}
-          hint={t(job?.active ? "running" : job?.status === "failed" ? "failed" : "indexHint")}
-          action={<>
-            {job?.active && <RunButton run={work} disabled={!!busy} />}
-            {available && installed && <SecondaryButton disabled={!!busy || job?.active || indexed >= total} onClick={() => run("index")}>
-              {t(indexed ? "update" : "index")}
-            </SecondaryButton>}
-            {stored > 0 && <SecondaryButton disabled={!!busy || job?.active} onClick={() => run("clear")}>{t("clear")}</SecondaryButton>}
-          </>} />
+    <AnalysisRow id="semantic-model" icon={ScanSearch} feature="scene" status={status}
+      action={(
+        <>
+          {working || (installed && available) ? <RunButton run={work} disabled={!!busy} />
+            : available && (present
+              ? <RowButton icon={Trash2} disabled={!!busy} onClick={() => run("remove")}>{t("file.remove")}</RowButton>
+              : <DownloadButton download={download} disabled={!!busy} onAction={transfer} />)}
+          {available && installed && (
+            <RowSwitch feature="scene" word="auto" on={!!info.auto} disabled={!!busy || (!info.auto && working)}
+              onChange={(on) => run(on ? "auto-on" : "auto-off")} />
+          )}
+        </>
       )}
-      {available && installed && (
-        <FieldRow data-testid="semantic-auto" label={t("auto")} hint={t("autoHint")}>
-          <Toggle label={t("auto")} on={!!info.auto} disabled={!!busy || (!info.auto && !!job?.active)} onChange={(on) => run(on ? "auto-on" : "auto-off")} />
-        </FieldRow>
-      )}
-      {installed && info.waitingForPreview > 0 && (
-        <p className="pb-3 text-[11px] text-muted">{t("waiting", { total: info.waitingForPreview })}</p>
-      )}
+      bar={working ? <RunBar progress={work.progress} label={t("scene.name")} /> : available && <DownloadBar download={download} />}
+      files={(available || installed || stored > 0) && (
+        <FileLine note={installed && t("file.uses", { size: formatDownload(bytes) })}>
+          {available && <RowButton small disabled={!!busy} onClick={() => run("source")}>{t("file.source")}</RowButton>}
+          {available && !present && <RowButton small disabled={!!busy} onClick={() => run("import")}>{t("file.import")}</RowButton>}
+          {stored > 0 && <RowButton small disabled={!!busy || working} onClick={() => run("clear")}>{t("file.clear")}</RowButton>}
+          {installed && <RowButton small disabled={!!busy || working} onClick={() => run("remove")}>{t("file.remove")}</RowButton>}
+        </FileLine>
+      )}>
+      {!available && stored > 0 && <p>{t("file.unavailable")}</p>}
+      {installed && work.state === "failed" && <p>{t("sceneFailed")}</p>}
+      {installed && info.waitingForPreview > 0 && <p>{t("sceneWaiting", { count: info.waitingForPreview })}</p>}
       {confirm && (
-        <ConfirmAction message={t(confirm === "clear" ? "confirmClear" : "confirmRemove")}
-          disabled={!!busy || job?.active} onCancel={() => setConfirm(null)} onConfirm={() => run(confirm)} />
+        <ConfirmAction message={confirm === "clear" ? t("sure.clear") + (info.auto ? t("sure.clearAuto") : "") : t("sure.removeScene")}
+          verb={t(confirm === "clear" ? "file.clearVerb" : "file.remove")}
+          disabled={!!busy || working} onCancel={() => setConfirm(null)} onConfirm={() => run(confirm)} />
       )}
       {(error || work.error) && <ErrorNote message={error || work.error} />}
-    </div>
+    </AnalysisRow>
   );
 }
