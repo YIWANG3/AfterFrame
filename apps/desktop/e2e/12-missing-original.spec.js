@@ -130,6 +130,27 @@ test.describe("Missing original handling", () => {
       await expect(banner).toBeVisible();
       await expect(relink).toBeEnabled();
 
+      // Another library chosen from the menu: the question goes before main switches, or a
+      // yes to it would be about the photo of that id in the other one.
+      await relink.click();
+      await expect(question).toBeVisible();
+      await app.evaluate(({ ipcMain, BrowserWindow }) => {
+        const channel = "workspace:catalog-history";
+        const own = ipcMain._invokeHandlers.get(channel);
+        const handle = (handler) => { ipcMain.removeHandler(channel); ipcMain.handle(channel, handler); };
+        handle((event, options) => (options.action !== "open" ? own(event, options) : new Promise((resolve) => {
+          globalThis.finishOpen = () => { handle(own); resolve({ missing: true }); };
+        })));
+        BrowserWindow.getAllWindows()[0].webContents.send("workspace:menu-action", "catalog:recent:/gone.afcatalog");
+      });
+      await expect.poll(() => app.evaluate(() => typeof globalThis.finishOpen)).toBe("function");
+      await expect(question).toHaveCount(0);
+      await app.evaluate(() => globalThis.finishOpen());
+      const recents = window.getByRole("dialog", { name: "All Catalogs" });
+      await expect(recents.getByRole("alert")).toContainText("Cannot open");
+      await window.keyboard.press("Escape");
+      await expect(recents).toHaveCount(0);
+
       await window.keyboard.press("Space");
       const lightbox = window.locator("[data-layer='lightbox']");
       await expect(lightbox).toBeVisible();

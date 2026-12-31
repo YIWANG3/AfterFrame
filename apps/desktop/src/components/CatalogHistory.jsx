@@ -5,6 +5,7 @@ import api from "../api";
 import Button from "../ui/Button";
 import Modal from "../ui/Modal";
 import { fileName } from "../utils/format";
+import { closeQuestion } from "./confirm";
 
 export function showCatalogHistory() {
   window.dispatchEvent(new Event("afterframe:catalog-history"));
@@ -44,7 +45,10 @@ export default function CatalogHistory({ current, onSwitch, onShow }) {
     onShow();
     setSearch("");
     await act("list");
-    if (recent) await act("open", recent);
+    if (!recent) return;
+    // Main has switched before it answers: a question that is open is about the library left.
+    closeQuestion();
+    await act("open", recent);
   });
 
   useEffect(() => {
