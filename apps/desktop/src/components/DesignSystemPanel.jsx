@@ -16,8 +16,8 @@ import ToastStack from "./Toast";
 
 export const RADII = ["rounded-sm", "rounded", "rounded-md", "rounded-app", "rounded-lg", "rounded-xl", "rounded-2xl", "rounded-full"];
 export const TYPE_SIZES = ["text-[10px]", "text-[11px]", "text-[12px]", "text-[13px]"];
-const TYPE_WEIGHTS = ["font-normal", "font-medium", "font-semibold"];
-const ICON_SIZES = ["h-3 w-3", "h-4 w-4", "h-5 w-5 stroke-[1.5]", "h-8 w-8 stroke-[1.5]"];
+export const TYPE_WEIGHTS = ["font-normal", "font-medium", "font-semibold"];
+export const ICON_SIZES = ["h-3 w-3", "h-4 w-4", "h-5 w-5 stroke-[1.5]", "h-6 w-6 stroke-[1.5]", "h-7 w-7 stroke-[1.5]", "h-8 w-8 stroke-[1.5]"];
 
 /* ── Measuring ──────────────────────────────────────────────── */
 
@@ -32,6 +32,7 @@ const SPECS = {
     return style.cornerTopLeftShape && style.cornerTopLeftShape !== "round" ? `${said} ${style.cornerTopLeftShape}` : said;
   },
   Font: (style, element) => (isWordless(element) ? null : px(style.fontSize)),
+  // Where the text starts. A Select has more on the right, for its arrow.
   Padding: (style, element) => (isWordless(element) ? null : px(style.paddingLeft)),
 };
 const SPEC_NAMES = Object.keys(SPECS);
@@ -125,7 +126,7 @@ function Row({ name, specs = [], read = measureFirst, children }) {
     <div className="flex items-center gap-3 py-1.5">
       <span className={cx(NAME, "w-24 shrink-0")}>{name}</span>
       <div ref={ref} className="flex min-w-0 flex-1 items-center gap-2">{children}</div>
-      <span className={cx(NUMBER, "shrink-0")}>{specs.map((spec) => `${spec} ${found?.[spec]}`).join(", ")}</span>
+      {specs.length > 0 && <span className={cx(NUMBER, "shrink-0")}>{specs.map((spec) => `${spec} ${found?.[spec]}`).join(", ")}</span>}
     </div>
   );
 }
@@ -147,11 +148,12 @@ function Fields() {
   const [option, setOption] = useState(OPTIONS[0].value);
   const [number, setNumber] = useState(50);
   const sizes = Object.keys(FIELD_SIZE);
+  const columns = [...new Set([...NUMBER_SIZES, ...sizes])];
   const field = { value: text, onChange: setText, placeholder: "Placeholder" };
   return (
     <Section title="Fields">
       <SizeTable
-        sizes={sizes}
+        sizes={columns}
         states={["disabled"]}
         rows={[
           { name: "TextInput", sizes, draw: (props) => <TextInput {...field} className="w-full" {...props} /> },
@@ -289,12 +291,14 @@ function Icons() {
   );
 }
 
-// "#0e0e10", or "#ffffff 7%" for one that lets through what is under it.
+// "#0e0e10", or "#ffffff 7%" for one that lets through what is under it. One that isn't sRGB
+// is left as the canvas says it.
 function hex(color) {
   const context = document.createElement("canvas").getContext("2d");
   context.fillStyle = color;
-  if (context.fillStyle.startsWith("#")) return context.fillStyle;
-  const [r, g, b, alpha] = context.fillStyle.match(/[\d.]+/g).map(Number);
+  const said = context.fillStyle;
+  if (!said.startsWith("rgba(")) return said;
+  const [r, g, b, alpha] = said.match(/[\d.]+/g).map(Number);
   return `#${[r, g, b].map((part) => part.toString(16).padStart(2, "0")).join("")} ${px(alpha * 100)}%`;
 }
 
@@ -306,7 +310,7 @@ function readColors() {
   for (const [name, [value]] of document.documentElement.computedStyleMap()) {
     if (!name.startsWith("--") || name.startsWith("--tw-")) continue;
     const written = String(value).trim();
-    const isTriplet = /^\d+ \d+ \d+$/.test(written);
+    const isTriplet = CSS.supports("color", `rgb(${written})`);
     const color = isTriplet ? `rgb(${written})` : written;
     if (CSS.supports("color", color)) (isTriplet ? solid : materials).push({ name: name.slice(2), color, said: hex(color) });
   }
@@ -339,7 +343,7 @@ function Colors() {
   );
 }
 
-function Panel({ onClose }) {
+export function Panel({ onClose }) {
   return (
     <Modal
       z="designSystem"

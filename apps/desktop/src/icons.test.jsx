@@ -8,6 +8,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as lucide from "lucide-react";
 import { describe, expect, it } from "vitest";
+import { ICON_SIZES } from "./components/DesignSystemPanel";
 import * as washed from "./ui/washedIcons";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -35,6 +36,7 @@ describe("icons", () => {
 
   it("are 16 or 12 px with the line of index.css, or larger with a line of 1.5", () => {
     const wrong = [];
+    const sizes = new Set();
     let seen = 0;
     for (const [file, code] of sources) {
       const names = importsOf(code);
@@ -48,12 +50,16 @@ describe("icons", () => {
         const line = /stroke-\[([^\]]+)\]/.exec(attrs)?.[1];
         const said = `${file} ${tag}`;
         if (SMALL.some((allowed) => allowed.test(said))) continue;
+        if (size) sizes.add(size);
         if (/strokeWidth/.test(attrs) || /\bh-\[\d+px\]/.test(attrs) || (size && size < 20 && size !== 16 && size !== 12)
           || (large ? line !== "1.5" : line && !(line === "1.5" && (name === "Check" || !size)))) wrong.push(said);
       }
     }
     expect(seen).toBeGreaterThan(400);
     expect(wrong).toEqual([]);
+    // The design system page shows each of them, with its line.
+    const classes = [...sizes].sort((a, b) => a - b).map((size) => `h-${size / 4} w-${size / 4}${size > 16 ? " stroke-[1.5]" : ""}`);
+    expect(ICON_SIZES).toEqual(classes);
   });
 
   it("that index.css picks a path of still have a body there", () => {

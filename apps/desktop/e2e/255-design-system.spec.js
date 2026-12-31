@@ -28,48 +28,74 @@ test.afterEach(async () => {
   await expect(page()).toHaveCount(0);
 });
 
-// For each size of a table, the heights written under it and those of the samples above.
-const heights = (title) => section(title).locator("table").evaluate((table) => {
+// For each size of a table: the numbers under it, and the heights of the samples above them.
+const columns = (title) => section(title).locator("table").evaluate((table) => {
   const [head, ...rows] = table.rows;
-  const written = rows.find((row) => row.cells[0].textContent === "Height");
-  const sorted = (numbers) => [...new Set(numbers)].sort((a, b) => a - b);
+  const samples = rows.filter((row) => row.querySelector("[data-size]"));
+  const numbers = rows.filter((row) => !samples.includes(row));
+  const sorted = (heights) => [...new Set(heights)].sort((a, b) => a - b);
   return [...head.cells].flatMap((cell, column) => {
-    const samples = rows.map((row) => row.cells[column]).filter((td) => td?.dataset.size && td.firstElementChild);
-    if (!samples.length) return [];
+    const drawn = samples.map((row) => row.cells[column]).filter((td) => td.dataset.size && td.firstElementChild);
+    if (!drawn.length) return [];
+    const height = numbers.find((row) => row.cells[0].textContent === "Height").cells[column].textContent;
     return [{
       size: cell.textContent,
-      written: sorted(written.cells[column].textContent.split(" / ").map((number) => Math.round(Number(number)))),
-      drawn: sorted(samples.map((td) => td.firstElementChild.offsetHeight)),
+      numbers: numbers.map((row) => row.cells[column].textContent),
+      written: sorted(height.split(" / ").map((number) => Math.round(Number(number)))),
+      drawn: sorted(drawn.map((td) => td.firstElementChild.offsetHeight)),
     }];
   });
 });
 
-test("the heights under the buttons and the fields are those of the samples", async () => {
+test("the heights under the buttons and the fields are those of the samples, one for each size", async () => {
   for (const title of ["Buttons", "Fields"]) {
-    await expect.poll(async () => (await heights(title)).length, title).toBeGreaterThan(1);
-    for (const { size, written, drawn } of await heights(title)) expect(written, `${title}, ${size}`).toEqual(drawn);
+    await expect.poll(async () => (await columns(title)).length, title).toBeGreaterThan(1);
+    const sizes = await columns(title);
+    for (const { size, numbers, written, drawn } of sizes) {
+      expect(written, `${title}, ${size}`).toEqual(drawn);
+      expect(numbers, `${title}, ${size}`).not.toContain("");
+    }
+    expect(new Set(sizes.map(({ drawn }) => drawn.join())).size, title).toBe(sizes.length);
   }
 });
 
 test("every number is read, and nothing sticks out of the page", async () => {
-  await expect(section("Surfaces")).toContainText(/Radius \d/);
+  const numbers = page().locator("section").locator("span.tabular-nums, div.tabular-nums, p.tabular-nums");
+  await expect(numbers).not.toHaveCount(0);
+  expect(await numbers.allTextContents()).not.toContain("");
   expect(await page().innerText()).not.toMatch(/undefined|null|NaN/);
   expect(await page().locator(".overflow-y-auto").evaluate((body) => body.scrollWidth - body.clientWidth)).toBe(0);
 });
 
-test("the colours are the theme's, and follow it", async () => {
-  const written = () => section("Colors").getByTitle("app-bg", { exact: true }).locator("xpath=following-sibling::*").textContent();
-  const colours = [];
-  for (const theme of ["dark", "light"]) {
-    const [background, colour] = await window.evaluate((next) => {
-      document.documentElement.dataset.theme = next;
-      const parts = getComputedStyle(document.documentElement).getPropertyValue("--app-bg").trim();
-      return [parts, `#${parts.split(" ").map((part) => Number(part).toString(16).padStart(2, "0")).join("")}`];
-    }, theme);
-    await expect.poll(written, `${theme}: ${background}`).toBe(colour);
-    colours.push(colour);
+test("a swatch is its variable's colour, says it, and follows the theme", async () => {
+  const beside = (title, name, side) => section(title).getByTitle(name, { exact: true }).locator(`xpath=${side}-sibling::*`);
+  // As a rule of the app's own gets it, in the theme that is on.
+  const colourOf = (css) => window.evaluate((color) => {
+    const probe = document.body.appendChild(document.createElement("i"));
+    probe.style.backgroundColor = color;
+    const { backgroundColor } = getComputedStyle(probe);
+    probe.remove();
+    return backgroundColor;
+  }, css);
+  const setTheme = (theme) => window.evaluate((next) => { document.documentElement.dataset.theme = next; }, theme);
+
+  const before = await window.evaluate(() => document.documentElement.dataset.theme);
+  const seen = [];
+  try {
+    for (const theme of ["dark", "light"]) {
+      await setTheme(theme);
+      const solid = await colourOf("rgb(var(--app-bg))");
+      await expect(beside("Colors", "app-bg", "preceding"), theme).toHaveCSS("background-color", solid);
+      const hex = solid.match(/\d+/g).map((part) => Number(part).toString(16).padStart(2, "0")).join("");
+      await expect(beside("Colors", "app-bg", "following"), theme).toHaveText(`#${hex}`);
+      await expect(beside("Materials", "fill-2", "preceding"), theme).toHaveCSS("background-color", await colourOf("var(--fill-2)"));
+      await expect(beside("Materials", "fill-2", "following"), theme).toHaveText(/^#[0-9a-f]{6} \d+%$/);
+      seen.push(solid);
+    }
+  } finally {
+    await setTheme(before);
   }
-  expect(colours[0]).not.toBe(colours[1]);
+  expect(seen[0]).not.toBe(seen[1]);
 });
 
 test("a question and a popover open above the page, and Escape closes only them", async () => {
