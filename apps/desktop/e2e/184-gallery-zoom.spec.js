@@ -16,7 +16,7 @@ const primary = () => gallery().getAttribute("data-primary");
 const count = (n) => expect(gallery()).toHaveAttribute("data-selected-count", String(n));
 const selected = () => callToolOk(mcpPort, "get_selection", {});
 const requests = () => app.evaluate(() => globalThis.zoomReads.splice(0));
-const sortButton = () => window.getByRole("button", { name: /^(Imported|Captured|Added|Name|Rating)/ }).first();
+const sortButton = () => window.locator(".gallery-toolbar .toolbar-sort");
 async function sortBy(name) {
   if (await sortButton().textContent() === name) return;
   await sortButton().click();
@@ -52,6 +52,8 @@ test.beforeAll(async () => {
         INSERT INTO asset_faces (face_id, asset_id, model_id, model_version, bbox_json, landmarks_json,
           quality, detection_confidence, embedding_blob)
         VALUES ('zoom-face', 'burst-099-3', 'zoom', '1', '[0,0,1,1]', '[]', 'standard', 0.9, x'00');
+        INSERT INTO asset_tags (asset_id, tag, source) SELECT asset_id, 'zoomheadings', 'user' FROM assets
+          WHERE stem IN ('0Y1A6707-9', 'B0016108', 'IMG_0695-Enhanced-NR-3');
       `]);
     },
   }));
@@ -484,6 +486,98 @@ test("overlapping edits refresh both offscreen ratings without reading the whole
   } finally {
     await delayReads(null);
     await callToolOk(mcpPort, "update_assets", { asset_ids: [first, second], rating: 0 });
+  }
+});
+
+// Where the headings are, measured from the line they stick at: where the
+// gallery's space for the toolbar ends. `section` is the box a heading may move
+// in, `controls` the lower edge of the toolbar and the filter bar.
+const headings = () => gallery().evaluate((el) => {
+  const line = el.getBoundingClientRect().top + parseFloat(getComputedStyle(el).paddingTop);
+  const box = (node) => {
+    const { top, bottom } = node.getBoundingClientRect();
+    return { top: Math.round(top - line), bottom: Math.round(bottom - line) };
+  };
+  return {
+    labels: [...el.querySelectorAll("[data-group-labels] .sticky")].map((node) =>
+      ({ text: node.textContent, ...box(node), section: box(node.parentElement) })),
+    photos: box(el.querySelector('[data-testid="contact-sheet"]')).top,
+    controls: Math.max(...[...document.querySelectorAll(".gallery-toolbar, [data-filter-bar]")].map((node) => box(node).bottom)),
+  };
+});
+
+test("at the top of the gallery each heading starts at its own first row and covers no other", async () => {
+  await firstRow(64);
+  const search = window.locator("[data-toolbar-search]");
+  async function check(sort, texts) {
+    await sortBy(sort);
+    for (const size of [40, 64, 84, 112]) {
+      await slider().fill(String(size));
+      await slider().blur();
+      await expect(sheet()).toHaveAttribute("data-pitch", String(size));
+      await gallery().evaluate((el) => { el.scrollTop = 0; });
+      await expect.poll(async () => {
+        const { labels, photos, controls } = await headings();
+        return {
+          texts: labels.map((label) => label.text), first: labels[0]?.top, photos, clear: controls <= 0,
+          moved: labels.filter((label) => label.top !== label.section.top),
+          covered: labels.filter((label, i) => i && label.top < labels[i - 1].bottom),
+        };
+      }, { message: `${sort} at ${size}` })
+        .toEqual({ texts, first: 0, photos: 0, clear: true, moved: [], covered: [] });
+    }
+  }
+  try {
+    await check("Captured ↑", ["Undated", "2018", "Feb", "2025", "May", "Oct", "2031", "Jan"]);
+    // One photo in each of three months, so the first month is a single row.
+    // A search also shows the filter bar, which takes more room at the top.
+    await search.fill("zoomheadings");
+    await search.blur();
+    await expect(gallery()).toHaveAttribute("data-count", "3");
+    await expect(window.locator("[data-filter-bar]")).toBeVisible();
+    await check("Captured ↓", ["2025", "Oct", "May", "2018", "Feb"]);
+    await check("Name A-Z", ["0–9", "B", "I"]);
+    await check("Rating", ["5 stars", "Unrated"]);
+  } finally {
+    await search.fill("");
+    await search.blur();
+  }
+  await expect(gallery()).toHaveAttribute("data-count", "414");
+});
+
+test("headings stay below the toolbar while scrolling until the next section pushes them away", async () => {
+  await firstRow(84);
+  await sortBy("Captured ↑");
+  await expect(gallery().getByTestId("year-label")).toHaveText(["Undated", "2018", "2025", "2031"]);
+  const find = async (text) => (await headings()).labels.find((label) => label.text === text);
+  // Scrolls until the section of this heading starts `gap` pixels below the line.
+  const bring = async (text, gap) => {
+    const { section } = await find(text);
+    await gallery().evaluate((el, by) => { el.scrollTop += by; }, section.top - gap);
+    await expect.poll(async () => (await find(text)).section.top).toBe(gap);
+  };
+  try {
+    // Well into 2031: the year is at the line, with its month right below.
+    await bring("2031", -500);
+    expect((await headings()).controls).toBeLessThanOrEqual(0);
+    expect(await find("2031")).toMatchObject({ top: 0, bottom: 16 });
+    expect(await find("Jan")).toMatchObject({ top: 16, bottom: 32 });
+    // 2025 is 10 px short of the line and has pushed 2018 most of the way out.
+    await bring("2025", 10);
+    expect((await find("2025")).top).toBe(10);
+    const pushed = await find("2018");
+    expect(pushed.top).toBeLessThan(0);
+    expect(pushed.bottom).toBe(pushed.section.bottom);
+    expect(pushed.bottom).toBeLessThan(10);
+    // May gives way to October in the same manner, while the year stays.
+    await bring("Oct", 24);
+    expect(await find("2025")).toMatchObject({ top: 0, bottom: 16 });
+    expect((await find("Oct")).top).toBe(24);
+    const may = await find("May");
+    expect(may.bottom).toBe(may.section.bottom);
+    expect(may.bottom).toBeLessThanOrEqual(24);
+  } finally {
+    await gallery().evaluate((el) => { el.scrollTop = 0; });
   }
 });
 

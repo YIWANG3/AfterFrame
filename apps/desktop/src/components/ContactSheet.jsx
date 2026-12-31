@@ -5,8 +5,9 @@ import { useGraphicsBack } from "../graphicsLoss";
 import { LABEL_HEIGHT, LABEL_WIDTH } from "./contactLayout";
 
 // Sticky labels share the grid's native scroll. The next section pushes
-// the previous label away at the same boundary as its photos.
-const GroupLabels = memo(function GroupLabels({ groups, kind, inset }) {
+// the previous label away at the same boundary as its photos. They stick
+// inside the scroller's padding, which already clears the toolbar.
+const GroupLabels = memo(function GroupLabels({ groups, kind }) {
   const { t, i18n } = useTranslation("nav");
   const names = useMemo(() => Array.from({ length: 12 }, (_, m) =>
     new Date(2000, m, 1).toLocaleDateString(i18n.language, { month: "short" })), [i18n.language]);
@@ -24,7 +25,7 @@ const GroupLabels = memo(function GroupLabels({ groups, kind, inset }) {
       style={{ width: LABEL_WIDTH - 8 }}>
       {groups.map((group) => (
         <div key={group.start} className="absolute inset-x-0" style={{ top: group.top, height: group.height }}>
-          <div data-testid={kind === "date" ? "year-label" : `${kind}-label`} className="sticky z-10 bg-app font-semibold text-text" style={{ top: inset }}>
+          <div data-testid={kind === "date" ? "year-label" : `${kind}-label`} className="sticky top-0 z-10 bg-app font-semibold text-text">
             {heading(group)}
           </div>
           {group.year && group.bands.map((band, i) => {
@@ -32,7 +33,7 @@ const GroupLabels = memo(function GroupLabels({ groups, kind, inset }) {
             return (
               <div key={band.start} className="absolute inset-x-0"
                 style={{ top: band.top - group.top + offset, height: band.height - offset }}>
-                <div data-testid="month-label" className="sticky" style={{ top: inset + LABEL_HEIGHT }}>{names[band.month - 1]}</div>
+                <div data-testid="month-label" className="sticky" style={{ top: LABEL_HEIGHT }}>{names[band.month - 1]}</div>
               </div>
             );
           })}
@@ -77,7 +78,7 @@ function slotFor(cache, item, bust) {
   return matchesPreview(slot, item, bust) ? slot : null;
 }
 
-export default function ContactSheet({ layout, entries, width, height, scroll, offset, inset, selected, primary,
+export default function ContactSheet({ layout, entries, width, height, scroll, offset, selected, primary,
   catalog, tiles, transition, hitBoxes, bust }) {
   const { t } = useTranslation("nav");
   const canvas = useRef(null);
@@ -262,7 +263,7 @@ export default function ContactSheet({ layout, entries, width, height, scroll, o
 
   return (
     <>
-      <GroupLabels groups={groups} kind={kind} inset={inset} />
+      <GroupLabels groups={groups} kind={kind} />
       <canvas data-testid="contact-sheet" aria-label={t("zoom.hint")} data-pitch={pitch} ref={canvas}
         className="absolute left-0 bg-chrome text-accent" style={{ top: scroll, width, height }} />
       {transition && <canvas aria-hidden="true" ref={overlay} className="pointer-events-none absolute left-0"
