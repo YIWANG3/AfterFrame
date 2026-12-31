@@ -10,13 +10,12 @@ const path = require("node:path");
 const { launchApp, closeApp, callToolOk, importAndWait, galleryCards } = require("./helpers/app");
 const { tagPhotos, writeExif, writeUniqueJpeg } = require("./helpers/images");
 
-// The sidecar's clock reads the zone's name from TZ on a Mac or Linux only.
-test.skip(process.platform === "win32", "the C library on Windows knows no zone by its name");
-
+// California's time, under a name the C library on Windows knows as well: it takes no "America/Los_Angeles".
+const ZONE = "PST8PDT";
 const CLIP = path.join(__dirname, "fixtures", "test-videos", "z-sample-video.mp4");
 
 let ctx, dir;
-const names = () => galleryCards(ctx.window).evaluateAll((cards) => cards.map((card) => decodeURIComponent(card.dataset.imagePath).split("/").pop()).sort());
+const names = async () => (await galleryCards(ctx.window).evaluateAll((cards) => cards.map((card) => card.dataset.imagePath))).map((file) => path.basename(file)).sort();
 
 test.beforeAll(async () => {
   dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-video-day-")));
@@ -26,7 +25,7 @@ test.beforeAll(async () => {
   ]);
   fs.copyFileSync(CLIP, path.join(dir, "evening.mp4"));
   writeExif(path.join(dir, "evening.mp4"), { "QuickTime:CreateDate": "2026:06:02 06:30:00" });
-  ctx = await launchApp({ testName: "video-day", env: { TZ: "America/Los_Angeles" } });
+  ctx = await launchApp({ testName: "video-day", env: { TZ: ZONE } });
   expect((await importAndWait(ctx.mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
   await expect.poll(names, { timeout: 15_000 }).toEqual(expect.arrayContaining(["evening.mp4", "first.jpg", "second.jpg"]));
 });
