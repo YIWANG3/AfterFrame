@@ -5,6 +5,8 @@
 // them has ink is the outline's colour; the picture goes over it (docs/edit-document.md,
 // 6.7).
 
+import { fillDrawn } from "./canvasHelpers";
+
 export const OUTLINE_STAMPS = 24;
 
 /** The directions the picture is drawn in, one a 15°, as unit offsets { dx, dy }. */
@@ -32,9 +34,7 @@ function drawPicture(ctx, image, { x, y, width, height }, options) {
 // The outline's shape, in the colour, on all of ctx's canvas.
 function stampAndTint(ctx, image, box, px, color) {
   for (const { dx, dy } of OFFSETS) drawPicture(ctx, image, { ...box, x: box.x + dx * px, y: box.y + dy * px }, { silhouette: true });
-  ctx.globalCompositeOperation = "source-in";
-  ctx.fillStyle = color;
-  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  fillDrawn(ctx, ctx.canvas.width, ctx.canvas.height, color);
 }
 
 /**

@@ -5,9 +5,10 @@ import { Sparkles, Loader2, RotateCcw } from "lucide-react";
 
 import { SliderRow, TextInput } from "../../../src/ui";
 import { localFileUrl, fileName } from "../../../src/utils/format";
+import { loadImage } from "../../../src/utils/loadImage";
 import ColorPickerPopover from "../../../src/components/collage/ColorPickerPopover";
 import { sameLut } from "../../../src/components/editor/doc/same";
-import { bakeOutline, drawOutlinePreview, loadImage } from "./bakeOutline";
+import { bakeOutline, drawOutlinePreview } from "./bakeOutline";
 import { cutoutPixels } from "./cutoutLayer";
 import StickerLibrary from "./StickerLibrary";
 import { useGraphicsBack } from "../../../src/graphicsLoss";

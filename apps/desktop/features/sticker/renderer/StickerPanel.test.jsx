@@ -5,7 +5,8 @@ import { act, StrictMode, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recorder } from "../../../src/components/editor/render/testing/recordingContext";
-import { drawOutlinePreview, loadImage } from "./bakeOutline";
+import { loadImage } from "../../../src/utils/loadImage";
+import { drawOutlinePreview } from "./bakeOutline";
 import StickerPanel from "./StickerPanel";
 
 const api = vi.hoisted(() => ({

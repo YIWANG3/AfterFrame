@@ -12,7 +12,8 @@
 
 import api from "../../../api";
 import { localFileUrl } from "../../../utils/format";
-import { IN_MEMORY } from "./canvasHelpers";
+import { loadImage } from "../../../utils/loadImage";
+import { IN_MEMORY, fillDrawn } from "./canvasHelpers";
 
 export const isPersonalLogoRef = (ref) => ref?.source === "personal";
 
@@ -46,30 +47,16 @@ export function invalidatePersonalLogos() {
 
 export const personalLogoKey = (ref) => `personal:${ref.id}:${ref.color || "orig"}`;
 
-function loadImage(src) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous"; // media:// is CORS-enabled; an untainted canvas can export
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`could not load logo ${src}`));
-    img.src = src;
-  });
-}
-
 /** A logo, tinted to `color` when it can be, as an Image backed by a data: URL. */
 export async function preparePersonalLogo(logo, color) {
-  const base = await loadImage(localFileUrl(logo.path));
+  const base = await loadImage(localFileUrl(logo.path), `could not load logo ${logo.path}`);
   const canvas = document.createElement("canvas");
   canvas.width = base.naturalWidth;
   canvas.height = base.naturalHeight;
   const ctx = canvas.getContext("2d", IN_MEMORY);
   ctx.drawImage(base, 0, 0);
-  if (color && logo.tintable) {
-    ctx.globalCompositeOperation = "source-in";
-    ctx.fillStyle = color;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-  }
-  return loadImage(canvas.toDataURL("image/png"));
+  if (color && logo.tintable) fillDrawn(ctx, canvas.width, canvas.height, color);
+  return loadImage(canvas.toDataURL("image/png"), `could not draw logo ${logo.path}`);
 }
 
 /** The images for every personal logoRef given, keyed by personalLogoKey;
