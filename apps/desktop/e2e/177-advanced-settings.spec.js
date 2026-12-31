@@ -75,16 +75,15 @@ test("a custom depth model stays selected, and a text's panel says so, naming it
     await row.click();
     const item = window.getByTestId("depth-model");
     await expect(item).toContainText("Studio.mlpackage");
-    await expect(item.getByText("Custom", { exact: true })).toBeVisible();
+    await expect(item).toContainText("Your own");
     await window.keyboard.press("Escape");
     await expect(item).toHaveCount(0);
     await expect(row).toContainText("Custom");
 
     // The built-in one put back there: the panel has no more to say of it.
     await row.click();
-    await item.getByRole("button", { name: /Scene depth/ }).click();
-    await item.getByRole("button", { name: "Use built-in model", exact: true }).click();
-    await expect(item).toContainText("Depth Anything V2 Small");
+    await item.getByRole("button", { name: "Use the app’s own", exact: true }).click();
+    await expect(item).toContainText("Comes with the app");
     await window.keyboard.press("Escape");
     await expect(item).toHaveCount(0);
     await expect(row).toHaveCount(0);

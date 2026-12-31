@@ -16,7 +16,7 @@ app settings are the default and do not need a repeated label:
 | Library | Watched directories | Current Catalog | `.afcatalog/settings.json` |
 | Library | Assets, roots, tags, collections, annotations, jobs | Current Catalog | `.afcatalog/catalog.sqlite3` |
 | Library | Merge RAW+JPG with the same name (`raw_pairs`, docs/raw-jpg-pairing-plan.md) | Current Catalog | `app_settings` in `.afcatalog/catalog.sqlite3` |
-| Photo Analysis | Face embeddings, groups, index progress/model version | Current Catalog | `.afcatalog/catalog.sqlite3` |
+| Photo Analysis | People, cats and dogs: face embeddings, groups, what was analyzed and by which model version | Current Catalog | `.afcatalog/catalog.sqlite3` |
 | General | Language | Global | OS display language until a choice is saved in app `settings.json` |
 | General | Theme and panel widths | Global | renderer `localStorage` |
 | First launch | Setup in progress or complete | Global | renderer `localStorage` (`afterframe.pref.setup.complete`) |
@@ -26,9 +26,9 @@ app settings are the default and do not need a repeated label:
 | AI Annotation | Automatic sending after import | Current Catalog on this device | Matching approvals in app and Catalog `settings.json` |
 | AI Annotation | Provider credentials | Global | encrypted app `settings.json` |
 | AI Repaint | Providers, models, credentials | Global | app `settings.json` |
-| Photo Analysis | Installed models, active model, pet recognition, analysis after import (one switch: pets are included when pet recognition is on), automatic colour analysis | Global | app support + app `settings.json` |
-| Photo Analysis | Search by description: index | Current Catalog | `.afcatalog/catalog.sqlite3` |
-| Photo Analysis | Search by description: keeping the index up to date | Current Catalog | `.afcatalog/settings.json` |
+| Photo Analysis | Installed models, active model, Detect for cats and dogs, Auto for people (cats and dogs are included when Detect is on), for text in photos and for colors | Global | app support + app `settings.json` |
+| Photo Analysis | What photos show: the results | Current Catalog | `.afcatalog/catalog.sqlite3` |
+| Photo Analysis | What photos show: Auto | Current Catalog | `.afcatalog/settings.json` |
 | Library | Generate HD previews on future imports | Global | app `settings.json` |
 | Library | Depth, sticker, and video-proxy caches | Global | app support directories |
 | Library | LUT library (imported .cube copies) and the LUT folders read in place | Global | `afterframe/luts/` in app support, `lutFolders` in app `settings.json`, header cache and Log marks in `afterframe/luts-index.json` |

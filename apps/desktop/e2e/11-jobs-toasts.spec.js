@@ -49,6 +49,7 @@ test("agent-started import shows a JobDock card and self-dismisses", async () =>
     const dock = ctx.window.getByTestId("job-dock-card").first();
     await expect(dock).toHaveCSS("border-top-width", "0px");
     await expect(dock).toHaveCSS("background-color", "rgb(24, 24, 27)");
+    await expect(dock.getByRole("progressbar", { name: "Import" })).toHaveCSS("height", "4px");
     const surface = await dock.evaluate((el) => {
       const css = getComputedStyle(el);
       return { background: css.backgroundColor, radius: css.borderRadius, shadow: css.boxShadow };

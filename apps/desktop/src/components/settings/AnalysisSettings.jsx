@@ -4,115 +4,91 @@ import { Copy, Layers, ScanText } from "lucide-react";
 import api from "../../api";
 import useAnalysisStatus from "../../hooks/useAnalysisStatus";
 import { useDepthModel } from "../editor/state/useDepthModel";
-import { RunBar, RunButton, RunError, RunLine, useAnalysisRun, useRedo } from "./AnalysisRun";
+import AnalysisRow, { FileLine, RowButton, RowSwitch, Status } from "./AnalysisRow";
+import { RunRow, useAnalysisRun } from "./AnalysisRun";
 import ColorSettings from "./ColorSettings";
-import { ModelItem, ModelSource } from "./ModelItem";
 import PeopleSettings from "./PeopleSettings";
 import SemanticSettings from "./SemanticSettings";
-import { ErrorNote, FieldRow, Group, SecondaryButton, Toggle } from "./SettingsPrimitives";
+import { ErrorNote, FieldRow, Group } from "./SettingsPrimitives";
 
 function DepthModel() {
-  const { t } = useTranslation("settings");
+  const { t } = useTranslation("settings", { keyPrefix: "analysis" });
   const [error, setError] = useState("");
   const { depthModel, pickDepthModel, resetDepthModel } = useDepthModel({ onError: setError });
+  const act = (action) => { setError(""); void action(); };
   const custom = depthModel?.isCustom;
+  const usable = depthModel?.available;
   return (
-    <ModelItem id="depth-model" title={t("models.depth")} icon={Layers} action={depthModel?.available && <ModelSource custom={custom} />}
-      hint={!depthModel ? t("models.loading") : !depthModel.available ? t("people.modelMissing")
-        : custom ? depthModel.name : t("models.depthName")}>
-      <div className="flex flex-wrap gap-2 py-1">
-        <SecondaryButton onClick={() => { setError(""); void pickDepthModel(); }}>{t("models.chooseDepth")}</SecondaryButton>
-        {custom && <SecondaryButton onClick={() => { setError(""); void resetDepthModel(); }}>{t("models.reset")}</SecondaryButton>}
-      </div>
+    <AnalysisRow id="depth-model" icon={Layers} feature="depth"
+      status={!usable && <Status>{t(depthModel ? "file.missing" : "loading")}</Status>}
+      files={depthModel && (
+        <FileLine note={custom ? t("file.mine") + " · " + depthModel.name : usable && t("file.own")}>
+          {custom && <RowButton small onClick={() => act(resetDepthModel)}>{t("file.back")}</RowButton>}
+          <RowButton small onClick={() => act(pickDepthModel)}>{t("file.change")}</RowButton>
+        </FileLine>
+      )}>
       {error && <ErrorNote message={error} />}
-    </ModelItem>
-  );
-}
-
-// An analysis whose model comes with the app: one row, with how far it is and
-// its button in view, and the model and doing it all again in the details.
-function AnalysisItem({ id, icon, title, model, source, run, redoMessage, children }) {
-  const { t } = useTranslation("settings");
-  const redo = useRedo(run, redoMessage);
-  return (
-    <div className="border-b border-border/50 last:border-b-0">
-      <ModelItem id={id} icon={icon} title={title} hint={<RunLine run={run} />} action={<RunButton run={run} />}
-        below={<RunBar progress={run.progress} label={title} />}>
-        {children}
-        <FieldRow label={model ? t("analysis.model") : t("analysis.all")} hint={model}>
-          {source}
-          {redo.button}
-        </FieldRow>
-        {redo.confirm}
-      </ModelItem>
-      <RunError run={run} />
-    </div>
+    </AnalysisRow>
   );
 }
 
 function TextAnalysis({ status, refresh }) {
-  const { t } = useTranslation("settings");
+  const { t } = useTranslation("nav");
   const run = useAnalysisRun({
     count: status?.text, jobType: "local_ocr", refresh,
     start: async ({ force }) => {
       const started = await api.startLocalOcr({ library: true, force });
-      if (started?.busy) throw new Error(t("ocr.busy", { ns: "nav" }));
+      if (started?.busy) throw new Error(t("ocr.busy"));
       return started;
     },
   });
-  const mac = api.platform === "darwin";
   return (
-    <AnalysisItem id="text-analysis" icon={ScanText} title={t("models.ocr")} run={run} redoMessage={t("analysis.redoText")}
-      model={t(mac ? "models.visionName" : "models.rapid")} source={<ModelSource system={mac} />}>
-      <FieldRow label={t("analysis.autoText")}>
-        <Toggle label={t("analysis.autoText")} on={!!status?.text.auto} disabled={!status}
-          onChange={(on) => api.setTextAutoOnImport(on).then(refresh)} />
-      </FieldRow>
-    </AnalysisItem>
+    <RunRow id="text-analysis" icon={ScanText} feature="text" run={run}>
+      <RowSwitch feature="text" word="auto" on={!!status?.text.auto} disabled={!status}
+        onChange={(on) => api.setTextAutoOnImport(on).then(refresh)} />
+    </RunRow>
   );
 }
 
+// These have no switch: what is new is compared whenever the catalog opens.
 function LookalikeAnalysis({ status, refresh }) {
   const { t } = useTranslation("settings");
   const run = useAnalysisRun({
     count: status?.visual, jobType: "visual", refresh, start: ({ force }) => api.startVisualAnalysis({ force }),
   });
-  const mac = api.platform === "darwin";
   return (
-    <AnalysisItem id="lookalike-analysis" icon={Copy} title={t("analysis.lookalikes")} run={run} redoMessage={t("analysis.redoLookalikes")}
-      model={mac && t("models.visionName")} source={mac && <ModelSource system />} />
+    <RunRow id="lookalike-analysis" icon={Copy} feature="lookalikes" run={run}>
+      <span className="text-[11px] text-muted2">{t("analysis.always")}</span>
+    </RunRow>
   );
 }
 
-// Everything this computer works out about the photos by itself, one group
-// per thing it is for. A model is a detail of the feature that needs it: it
-// sits with that feature's switch and its index, never on a page of its own.
+// Everything this computer works out about the photos by itself, by what it is
+// for. A model is a detail of the feature that needs it: what there is to do
+// with it is in that feature's row, in view, and never on a page of its own.
 // What is sent to a service is on AI Annotation and AI Repaint.
 export default function AnalysisSettings({ catalogPath }) {
-  const { t } = useTranslation("settings");
+  const { t } = useTranslation("settings", { keyPrefix: "analysis" });
   const analysis = useAnalysisStatus(catalogPath);
   const { refresh } = analysis;
   const status = analysis.status?.failed ? null : analysis.status;
   const reads = ["darwin", "win32"].includes(api.platform);
   return (
-    <div>
+    <Group>
+      <p className="pb-1 pt-3 text-[11px] text-muted2">{t("note")}</p>
       {analysis.status?.failed && (
-        <FieldRow label={t("analysis.statusError")}><SecondaryButton onClick={refresh}>{t("semantic.retry")}</SecondaryButton></FieldRow>
+        <FieldRow label={t("statusError")}><RowButton onClick={refresh}>{t("action.retry")}</RowButton></FieldRow>
       )}
       <PeopleSettings key={"people:" + catalogPath} count={status?.people} refreshCount={refresh} />
-      <Group title={t("analysis.search")}>
-        <SemanticSettings key={catalogPath} catalogPath={catalogPath} />
-        {catalogPath && api.has("getAnalysisStatus") && (
-          <>
-            {reads && <TextAnalysis key={"text:" + catalogPath} status={status} refresh={refresh} />}
-            <LookalikeAnalysis key={"lookalikes:" + catalogPath} status={status} refresh={refresh} />
-          </>
-        )}
-      </Group>
-      {api.can("colors") && <ColorSettings />}
-      {api.can("depth") && api.has("getDepthModel") && (
-        <Group title={t("analysis.editing")}><DepthModel /></Group>
+      <SemanticSettings key={catalogPath} catalogPath={catalogPath} />
+      {catalogPath && api.has("getAnalysisStatus") && (
+        <>
+          {reads && <TextAnalysis key={"text:" + catalogPath} status={status} refresh={refresh} />}
+          <LookalikeAnalysis key={"lookalikes:" + catalogPath} status={status} refresh={refresh} />
+        </>
       )}
-    </div>
+      {api.can("colors") && <ColorSettings key={"colors:" + catalogPath} />}
+      {api.can("depth") && api.has("getDepthModel") && <DepthModel />}
+    </Group>
   );
 }

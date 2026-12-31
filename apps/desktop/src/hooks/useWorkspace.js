@@ -321,24 +321,13 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       const job = event.detail;
       pokeJobs(job?.jobId ? { jobId: job.jobId, jobType: "people_index" } : undefined);
     };
-    const onColorsStarted = (event) => {
-      const job = event.detail;
-      pokeJobs(job?.jobId ? { jobId: job.jobId, jobType: "colors" } : undefined);
-    };
-    const onSemanticStarted = ({ detail }) => {
-      pokeJobs({ jobId: detail.jobId, jobType: "semantic" });
-    };
     // Settings ▸ Photo Analysis, which says the type.
     const onAnalysisStarted = ({ detail }) => pokeJobs(detail);
     window.addEventListener("analysis:started", onAnalysisStarted);
-    window.addEventListener("semantic:started", onSemanticStarted);
     window.addEventListener("people-index:started", onPeopleIndexStarted);
-    window.addEventListener("colors:started", onColorsStarted);
     return () => {
       window.removeEventListener("analysis:started", onAnalysisStarted);
-      window.removeEventListener("semantic:started", onSemanticStarted);
       window.removeEventListener("people-index:started", onPeopleIndexStarted);
-      window.removeEventListener("colors:started", onColorsStarted);
     };
   }, [pokeJobs]);
 

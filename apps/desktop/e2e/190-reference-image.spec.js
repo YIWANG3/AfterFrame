@@ -192,7 +192,7 @@ test("a catalog without an index explains why it has no matches and does not imp
   sqlite(db, "DELETE FROM asset_visual;");
   const before = snapshot();
   await w.getByTestId("reference-file").setInputFiles(source);
-  await expect(w.getByTestId("search-error")).toContainText("No indexed photos", { timeout: 50_000 });
+  await expect(w.getByTestId("search-error")).toContainText("There are no photos to compare with yet", { timeout: 50_000 });
   await expect(w.getByTestId("gallery-title")).toHaveText("All Assets");
   expect(snapshot()).toBe(before);
 });

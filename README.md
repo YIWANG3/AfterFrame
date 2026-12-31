@@ -60,7 +60,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - Photos, RAW and video in the formats photographers actually shoot — JPEG, HEIF (`.heic` / `.hif`), TIFF, PSD, JPEG XL (on macOS 14 and later), 38 RAW types, AVCHD and the usual containers; the full list is in Settings → Library → Supported formats, and an import tells you which files it skipped. Anything the viewer can't decode itself is rendered on demand, so it shows at full resolution everywhere
 - Unified background-activity dock: imports, previews, annotation, and AI jobs all report progress in one place and can be cancelled
 - **Room on the disk**: imports and background jobs pause when the catalog's drive is nearly full and go on once space is freed, and saves and exports check the destination first. Settings → Library → Cache & storage shows what a catalog takes on disk
-- **Local models**: Settings → Photo Analysis has each model that runs on your computer beside the feature that uses it. Face recognition, scene depth and text recognition come with the app; pet recognition (about 40 MB) and search by what photos show (1.54 GB) are optional downloads, or can be imported from files fetched elsewhere. Models are shared by every catalog
+- **Local models**: Settings → Photo Analysis lists what your computer works out about the photos by itself, each with its progress, its switch and its model in one row. People, text in photos and scene depth come with the app; cats and dogs (about 40 MB) and what photos show (1.54 GB) are optional downloads, or can be imported from files fetched elsewhere. Models are shared by every catalog
 - Bilingual interface (English / 简体中文) — switch live in Settings → General
 - **Interface scale** from 80 % to 125 % for the whole window, in Settings → General or View → Interface Scale
 - **Keyboard shortcuts you can rebind** in Settings → Shortcuts, the menu's included
@@ -122,8 +122,8 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - Review and name suggested groups, choose a cover, merge matches by dragging one group onto another, or move incorrectly grouped faces
 - Select and delete multiple incorrect groups at once; deleted groups stay excluded from later rescans
 - Filter the gallery by person or open every matching photo directly from the People view
-- **Pets**: cats and dogs are recognized too, each animal's photos grouped on the same wall, with an All / People / Pets switch and a Pets filter. Off by default: download the pet model (about 40 MB) in Settings → Photo Analysis, then turn it on in the same row
-- Optionally analyze faces right after import, and pets when they are on (Settings → Photo Analysis)
+- **Pets**: cats and dogs are recognized too, each animal's photos grouped on the same wall, with an All / People / Pets switch and a Pets filter. Off by default: download Cats and dogs (about 40 MB) in Settings → Photo Analysis, then turn on Detect in the same row
+- Optionally analyze people right after import, and cats and dogs when they are on (Auto in Settings → Photo Analysis)
 
 ![People recognition](docs/assets/en/people.webp)
 
