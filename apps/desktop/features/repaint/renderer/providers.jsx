@@ -116,6 +116,7 @@ export function ProviderModal({
     instance?.name || (mode === "new" ? generateInstanceName(PROVIDER_TYPES[0].type, instances) : ""),
   );
   const [tokenValue, setTokenValue] = useState("");
+  const [modelId, setModelId] = useState(instance?.model || "");
   const [hasExistingToken, setHasExistingToken] = useState(false);
 
   // Load existing token when editing
@@ -136,11 +137,16 @@ export function ProviderModal({
     setSelectedType(nextType);
     if (mode === "new") {
       setName(generateInstanceName(nextType, instances));
+      // Another provider's key is not for this one to see.
+      setTokenValue("");
+      setModelId("");
     }
   }
 
   const tmpl = getProviderType(selectedType);
   const isMultiField = Boolean(tmpl?.authFields);
+  // A service may not list all it has, or anything.
+  const isAnyModel = selectedType === "openai_compatible";
 
   const parsedFields = useMemo(() => {
     if (!isMultiField) return {};
@@ -168,6 +174,7 @@ export function ProviderModal({
     const inst = mode === "edit"
       ? { ...instance, name: trimmedName }
       : { id: generateInstanceId(), type: selectedType, name: trimmedName };
+    if (isAnyModel) inst.model = modelId.trim();
 
     onSave(inst, tokenValue.trim() || null);
   }
@@ -246,6 +253,12 @@ export function ProviderModal({
           )}
           {hasExistingToken && !tokenValue.trim() && (
             <div className="mt-1 text-[11px] text-muted">{t("providers.savedNote")}</div>
+          )}
+          {isAnyModel && (
+            <label className="mt-3 block">
+              <div className="mb-1 text-[11px] text-muted">{t("repaint:model")}</div>
+              <TextInput size="lg" className="w-full" value={modelId} onChange={setModelId} placeholder={t("repaint:modelTyped")} />
+            </label>
           )}
           {api.capabilities.web && (
             <div className="mt-2 text-[11px] leading-snug text-muted2">

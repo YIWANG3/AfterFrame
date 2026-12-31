@@ -132,10 +132,13 @@ export const aiMethods = {
   deleteAiProviderToken: async (id) => { sessionTokens.delete(id); persistTokens(); },
   listAiModels: async (providerId) => {
     const key = sessionTokens.get(providerId)?.token;
-    if (!key) return [];
+    if (!key) return { error: { reason: "noKey" } };
     try {
-      const res = await fetch(`${GEMINI_BASE}/models?pageSize=1000`, { headers: { "x-goog-api-key": key } });
-      if (!res.ok) return [];
+      const res = await fetch(`${GEMINI_BASE}/models?pageSize=1000`, {
+        headers: { "x-goog-api-key": key }, signal: AbortSignal.timeout(15_000),
+      });
+      // Google says 400 of a wrong key.
+      if (!res.ok) return { error: { reason: [400, 401].includes(res.status) ? "key" : "refused", status: res.status } };
       const payload = await res.json();
       const seen = new Map();
       for (const m of payload.models || []) {
@@ -150,7 +153,9 @@ export const aiMethods = {
       }
       // The first is taken where none was picked, and Google lists them in any order.
       return [...seen.values()].sort((a, b) => (b.id === DEFAULT_GEMINI_MODEL) - (a.id === DEFAULT_GEMINI_MODEL));
-    } catch { return []; }
+    } catch (error) {
+      return { error: { reason: error instanceof SyntaxError ? "noList" : "offline" } };
+    }
   },
 
   // ── AI repaint job (one at a time, ai_repaint.py semantics) ──

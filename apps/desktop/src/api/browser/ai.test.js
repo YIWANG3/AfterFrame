@@ -158,3 +158,22 @@ it("tells a size to the models that take one", async () => {
     "gemini-3.1-flash-lite-image": undefined, "gemini-2.5-flash-image": undefined,
   });
 });
+
+it("says why there is no list", async () => {
+  expect(await aiMethods.listAiModels("nobody")).toEqual({ error: { reason: "noKey" } });
+  const answers = [
+    [() => Response.json({}, { status: 400 }), { reason: "key", status: 400 }],
+    [() => Response.json({}, { status: 503 }), { reason: "refused", status: 503 }],
+    [() => { throw new TypeError("Failed to fetch"); }, { reason: "offline" }],
+    [() => Response.json({}, { status: 403 }), { reason: "refused", status: 403 }],
+    [() => new Response("<html>"), { reason: "noList" }],
+  ];
+  for (const [answer, error] of answers) {
+    vi.stubGlobal("fetch", async () => answer());
+    expect(await aiMethods.listAiModels("g")).toEqual({ error });
+  }
+  // One that never answers is given up.
+  vi.spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort());
+  vi.stubGlobal("fetch", (_url, { signal }) => (signal?.aborted ? Promise.reject(signal.reason) : new Promise(() => {})));
+  expect(await aiMethods.listAiModels("g")).toEqual({ error: { reason: "offline" } });
+});

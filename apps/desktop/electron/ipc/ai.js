@@ -39,19 +39,19 @@ function register({
     return fs.existsSync(filePath) ? filePath : null;
   });
 
+  // → the models, or { error: { reason, status } }: why there are none (cli.py's _why_unlisted).
   ipcMain.handle("workspace:list-ai-models", async (_event, providerId, providerType) => {
     const instanceId = String(providerId || "");
     const typeKey = String(providerType || "nanobanana");
     const { apiKey, baseUrl } = await providerCredentials(instanceId, typeKey);
-    if (!apiKey) return [];
+    if (!apiKey) return { error: { reason: "noKey" } };
     try {
       const listed = await commands.listAiModels({ providerType: typeKey, apiKey, baseUrl });
-      if (!listed.error) return listed;
-      console.warn("[list-ai-models]", typeKey, listed.error.reason, listed.error.status ?? "");
-      return []; // no list: what the app has stays
+      if (listed.error) console.warn("[list-ai-models]", typeKey, listed.error.reason, listed.error.status ?? "");
+      return listed;
     } catch (err) {
       console.error("[list-ai-models] error:", err.message);
-      return [];
+      return { error: {} };
     }
   });
 

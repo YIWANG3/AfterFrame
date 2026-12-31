@@ -20,6 +20,8 @@ const { LANES, laneOf } = require("./lanes");
 const UTF8_ENV = { PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" };
 const HIDDEN = { windowsHide: true };
 const FOUND = "--found=";
+// Settings can be opened before a catalog is (cli.py CATALOG_FREE_HANDLERS).
+const CATALOG_FREE_COMMANDS = new Set(["list-ai-models"]);
 
 function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, resourcesPath, getCatalogPath, onIndexed = () => {}, spawnProcess = spawn, platform = process.platform, setPriority = os.setPriority, laneConfig = LANES }) {
   const processes = new Set();
@@ -85,7 +87,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
 
   function redactCommand(command) {
     return command
-      .map((arg, i) => (command[i - 1] === "--api-key" ? "***" : String(arg)))
+      .map((arg, i) => (["--api-key", "--base-url"].includes(command[i - 1]) ? "***" : String(arg)))
       .join(" ");
   }
 
@@ -293,6 +295,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
     const issuedCatalogPath = getCatalogPath();
     const issuedGeneration = generationOf(issuedCatalogPath);
     const assertCurrentCatalog = () => {
+      if (CATALOG_FREE_COMMANDS.has(command[0])) return;
       if (getCatalogPath() !== issuedCatalogPath || generationOf(issuedCatalogPath) !== issuedGeneration) {
         throw new Error(`catalog switched or reset while command was in flight: ${command[0]}`);
       }
@@ -331,7 +334,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
       const { sanitized, secretEnv } = extractSecretEnv(command.map((arg) => (arg === found ? `${FOUND}-` : arg)));
       const written = input ?? found?.slice(FOUND.length);
       const { cmd, args, env } = sidecarCommand(sanitized);
-      console.log("[sidecar:async]", cmd, args.join(" "));
+      console.log("[sidecar:async]", cmd, redactCommand(args));
       const t0 = Date.now();
       // The Mac worker can own a Vision helper. Give it a private group so
       // abort and timeout reach the helper as well as Python.
@@ -355,7 +358,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
         console.error("[sidecar:async] TIMEOUT after", timeoutMs, "ms — killing child");
         killGroup();
         child.kill("SIGKILL");
-        reject(new Error(`sidecar timed out after ${timeoutMs}ms: ${sanitized.join(" ")}`));
+        reject(new Error(`sidecar timed out after ${timeoutMs}ms: ${redactCommand(sanitized)}`));
       }, timeoutMs);
 
       child.stdout.on("data", (data) => chunks.push(data));
@@ -437,14 +440,15 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
 
   function sidecarCommand(command) {
     if (pausedCatalogs.has(getCatalogPath())) throw new Error("catalog reset in progress");
-    if (!getCatalogPath()) {
-      console.error("[sidecarCommand] No catalog is open! command:", command);
+    if (!getCatalogPath() && !CATALOG_FREE_COMMANDS.has(command[0])) {
+      console.error("[sidecarCommand] No catalog is open! command:", redactCommand(command));
       throw new Error("No catalog is open");
     }
+    const catalogArgs = getCatalogPath() ? ["--catalog", getCatalogPath()] : [];
     if (sidecarBin) {
       return {
         cmd: sidecarBin,
-        args: ["--catalog", getCatalogPath(), ...command],
+        args: [...catalogArgs, ...command],
         env: { ...process.env, ...UTF8_ENV, ...toolEnv },
       };
     }
@@ -464,7 +468,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
     const python = devPythonLaunch(platform);
     return {
       cmd: python.cmd,
-      args: [...coverageArgs, "-m", "media_workspace", "--catalog", getCatalogPath(), ...command],
+      args: [...coverageArgs, "-m", "media_workspace", ...catalogArgs, ...command],
       env: { ...process.env, ...UTF8_ENV, PYTHONPATH: pythonPath, ...toolEnv, ...python.env },
     };
   }

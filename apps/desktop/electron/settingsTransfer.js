@@ -8,6 +8,7 @@
 
 const crypto = require("node:crypto");
 const { promisify } = require("node:util");
+const { pickTyped } = require("../shared/aiPreferences.mjs");
 
 const pbkdf2 = promisify(crypto.pbkdf2);
 
@@ -287,13 +288,15 @@ function mergeBundle({ settings: localSettings = {}, styles: localStyles = null,
   if (wanted.has("repaint")) {
     const imported = bundle.sections.repaint;
     const prefs = isObject(settings.aiPreferences) ? settings.aiPreferences : {};
-    const providers = mergeById(prefs.providers, imported.providers);
+    const importedProviders = providerList(imported.providers)
+      .map(({ model, ...provider }) => (model && typeof model === "string" ? { ...provider, model } : provider));
+    const providers = mergeById(prefs.providers, importedProviders);
     const next = { ...prefs, providers };
     const active = pickActive(prefs.activeProvider, imported.activeProvider, providers);
     if (active) next.activeProvider = active;
-    if (isObject(imported.selectedModels)) {
-      next.selectedModels = { ...(prefs.selectedModels || {}), ...stringMap(imported.selectedModels) };
-    }
+    const local = new Map(providerList(prefs.providers).map((provider) => [provider.id, provider]));
+    for (const provider of importedProviders) next.selectedModels = pickTyped(next, provider, local.get(provider.id));
+    next.selectedModels = { ...next.selectedModels, ...stringMap(imported.selectedModels) };
     settings.aiPreferences = next;
     const importedStyles = styleList(imported.styles);
     if (importedStyles) {
