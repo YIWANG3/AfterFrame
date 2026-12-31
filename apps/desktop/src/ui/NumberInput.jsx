@@ -21,8 +21,8 @@ import { FIELD_CHROME } from "./fields";
 // TextInput / Select.
 
 const SIZE = {
-  sm: "h-6 rounded-[6px] px-1.5 text-[11px]",
-  md: "h-7 rounded-[8px] px-2 text-[12px]",
+  sm: "h-6 rounded-full px-2 text-[11px]",
+  md: "h-7 rounded-full px-2.5 text-[12px]",
 };
 const CHROME = cx(FIELD_CHROME, "tabular-nums");
 const DRAG_THRESHOLD = 3;

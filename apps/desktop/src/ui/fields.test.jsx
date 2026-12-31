@@ -14,8 +14,10 @@ describe("a chip", () => {
   it("is a button that is chosen or not", () => {
     const on = chip({ on: true, variant: "option" });
     expect(on.type).toBe("button");
-    expect(on.props.className).toContain("bg-selected");
-    expect(chip({ variant: "option" }).props.className).toContain("hover:bg-hover");
+    expect(on.props["aria-pressed"]).toBe(true);
+    const off = chip({ variant: "option" });
+    expect(off.props["aria-pressed"]).toBe(false);
+    expect(off.props.className).not.toBe(on.props.className);
     expect(on.props.disabled).toBe(false);
   });
 

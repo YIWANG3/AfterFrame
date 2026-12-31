@@ -51,6 +51,7 @@
   --success-color: 128 172 132;
   --warn-color: 212 186 128;
   --error-color: 206 132 118;
+  --danger-text: 251 113 133;    /* 浅红底上的字(Button 的 danger) */
   --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.45);
   --shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.45);
   --crop-scrim: rgba(0, 0, 0, 0.65);
@@ -111,6 +112,7 @@
   --success-color: 82 130 88;
   --warn-color: 160 124 52;
   --error-color: 178 82 70;
+  --danger-text: 200 30 60;
   --shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.12);
   --shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.12);
   --crop-scrim: rgba(60, 60, 64, 0.18);
@@ -263,7 +265,7 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
   background: none;
   color: rgb(var(--text-color));
   font-size: 12px;
-  border-radius: 6px;
+  border-radius: 999px;
 }
 .cal-dark .react-calendar__navigation button:enabled:hover,
 .cal-dark .react-calendar__navigation button:enabled:focus {
@@ -348,7 +350,6 @@ select {
   background-image: url("data:image/svg+xml,%3Csvg width='8' height='5' viewBox='0 0 8 5' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1l3 3 3-3' stroke='%23888' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 8px center;
-  padding-right: 22px !important;
 }
 
 /* AI Generate button — animated gradient while running */
@@ -464,14 +465,13 @@ select {
   .people-scan-label { display: none; }
 }
 
-/* Continuous corners only on larger cards. Preserve round pills, small
-   controls and the panel clips: changing the ancestors of the masked
-   backdrop blur turns the gallery's feathered edge into a hard line. */
+/* Continuous corners only on the photos and their cards. Preserve round
+   pills, small controls and the panel clips: changing the ancestors of the
+   masked backdrop blur turns the gallery's feathered edge into a hard line.
+   The radius written draws about half as round under it: what floats on the
+   window (dialogs, .floating-status-card) stays out, to match the panels'. */
 @supports (corner-shape: squircle) {
   .continuous-card,
-  .floating-status-card,
-  .fixed.inset-0[data-layer] > .rounded-xl.border.bg-chrome,
-  .fixed.inset-0[data-layer] > .rounded-xl.border.bg-panel,
   [data-gallery-item] > .rounded-md,
   [data-gallery-item] > .rounded-md > .overflow-hidden,
   [data-gallery-item] > .rounded-md > .overflow-hidden > img,
@@ -790,22 +790,18 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"]::-webki
 
 /* ───────── 6 · 筛选行。仅浮动栏,不改条件组对话框和弹层里的按钮。 ───────── */
 [data-filter-bar] { background: transparent; border-color: transparent; padding: 4px 12px 10px; }
-[data-filter-bar] .filter-bar-scroll .rounded-md.border,
-[data-filter-bar] .filter-bar-actions > button.rounded.border {
-  height: 28px; border-radius: 999px; border-color: transparent; background: transparent;
+[data-filter-bar] .facet-pill {
+  height: 28px; background: transparent;
   color: color-mix(in srgb, rgb(var(--muted-text)) 72%, rgb(var(--text-color)));
 }
 [data-filter-bar] .filter-bar-actions { border-left: 1px solid var(--fill-3); padding-left: 4px; }
-[data-filter-bar] .filter-bar-scroll :is(div, span).rounded-md.border > button {
-  height: 100%; border-radius: 999px;
-}
-[data-filter-bar] .filter-bar-scroll :is(div, span).rounded-md.border > button:where(:enabled:hover),
-[data-filter-bar] .filter-bar-scroll button.rounded-md.border:where(:enabled:hover, [aria-expanded="true"]),
-[data-filter-bar] .filter-bar-actions > button.rounded.border:enabled:hover {
+[data-filter-bar] .facet-item { height: 100%; }
+[data-filter-bar] .facet-item:where(:enabled:hover),
+[data-filter-bar] button.facet-pill:where(:enabled:hover, [aria-expanded="true"]) {
   background: var(--fill-2); color: rgb(var(--text-color));
 }
-[data-filter-bar] .filter-bar-scroll .rounded-md.border > button[aria-pressed="true"],
-[data-filter-bar] .filter-bar-scroll .rounded-md.border[data-filter-active="true"] {
+[data-filter-bar] .facet-item[aria-pressed="true"],
+[data-filter-bar] .facet-pill[data-filter-active="true"] {
   background: var(--fill-3); color: rgb(var(--text-color)); font-weight: 500;
 }
 [data-filter-bar] .filter-marker { display: block; }
@@ -881,16 +877,12 @@ aside.border-l .border-accent\/50 { border-color: transparent; }
 }
 [data-editor-wheel-scope="panel"]:has(> .border-t.px-3.py-2, > :not(.hidden) .border-t.px-3.py-2)
   .overflow-y-auto:not([class*="max-h-72"]):not([class*="max-h-[200px]"]):not([class*="max-h-44"]) { padding-bottom: 52px; scroll-padding-bottom: 52px; }
-/* 圆角不再在这里按高度 class 补:tailwind.config.js 的圆角表就是这套(rounded 6 / rounded-md 8 / rounded-app 10),
-   字段的圆角与底色由 src/ui/fields.jsx 自带,Button 原语的胶囊变体自己写 rounded-full */
-[data-editor-wheel-scope="panel"] .h-6.overflow-hidden > .rounded-md { border-radius: 0; }   /* 分段组内的项不各自圆角 */
+/* 圆角不在这里补:按钮和单行字段都是胶囊,由 src/ui/Button.jsx、src/ui/fields.jsx 自带 */
 /* 色板圆点:黑点在深底、白点在浅底都要靠一圈可见边;用正文色 18% 两套主题通吃。手写弹窗不在面板里,同样要 */
 [data-editor-wheel-scope="panel"] .rounded-full[class*="border-border"],
 [data-layer="editor"] .shadow-overlay.bg-chrome .rounded-full[class*="border-border"] { border-color: rgb(var(--text-color) / 0.18); }
 /* ── 8c · 面板里仍带描边 + bg-app 的整宽容器(深度模型选择器之类):无描边、fill-2 底。字段本身见 fields.jsx ── */
 [data-editor-wheel-scope="panel"] div.w-full.rounded-md.border[class*="bg-app"] { border-color: transparent; background-color: var(--fill-2); }
-/* 分段组(斜体 / 下划线 …):外框去线换 fill 底 */
-[data-editor-wheel-scope="panel"] .h-6.overflow-hidden.rounded-md.border { border-color: transparent; background: var(--fill); }
 /* 风格列表(AI 重绘「我的风格」,展开视图):不再是一张张描边卡,改成和紧凑视图同一种「行」:
    无边框、8px 圆角、hover fill、选中 fill-2;标题 + 一行说明,编辑 / 删除钮 hover 才现 */
 [data-editor-wheel-scope="panel"] [role="button"].w-full.rounded-lg.border { border-color: transparent; background: transparent; border-radius: 8px; padding: 8px 10px; }
@@ -933,7 +925,7 @@ aside.border-l .border-accent\/50 { border-color: transparent; }
    sample-library notice. Borderless, with separation supplied by shadow. */
 .floating-status-card {
   border: 0;
-  border-radius: 14px;
+  border-radius: 18px;
   background: rgb(24, 24, 27);
   box-shadow: 0 12px 32px rgba(0, 0, 0, .48), 0 2px 8px rgba(0, 0, 0, .24);
 }
@@ -942,36 +934,22 @@ aside.border-l .border-accent\/50 { border-color: transparent; }
   box-shadow: 0 12px 32px rgba(0, 0, 0, .14), 0 2px 8px rgba(0, 0, 0, .07);
 }
 /* 小对话框(新建风格 / 服务商 / 标注服务 / 手写):底栏无线、按钮靠右、主按钮最右、删除类按钮靠左(Apple 顺序);
-   底栏按钮 8px,关闭钮圆形;字段的圆角由 fields.jsx 自带 */
+   按钮和字段的圆角由 Button.jsx、fields.jsx 自带 */
 .shadow-overlay.bg-chrome .border-t.px-4.py-3 { border-color: transparent; padding-top: 4px; justify-content: flex-end; }
-.shadow-overlay.bg-chrome .border-t.px-4.py-3 > * { order: 2; border-radius: 8px; }
+.shadow-overlay.bg-chrome .border-t.px-4.py-3 > * { order: 2; }
 .shadow-overlay.bg-chrome .border-t.px-4.py-3 > [class*="accent-color"] { order: 3; }
-.shadow-overlay.bg-chrome .border-t.px-4.py-3 > [class*="rose-"] { order: 1; margin-right: auto; }
+.shadow-overlay.bg-chrome .border-t.px-4.py-3 > [class*="--danger-text"] { order: 1; margin-right: auto; }
 .shadow-overlay.bg-chrome button.p-1.rounded-md { border-radius: 999px; }
 .hover\:bg-hover:hover { background: var(--fill); }
 
 /* ───────── 10 · Modal / 设置:实色卡 18px、无边框、无分割线 ───────── */
-/* 内部浮窗圆角:窗口 26 → 设置这种大浮窗同 26(它就是窗中窗);新建风格 / 服务商 / 拼图选图这类小对话框 20;菜单 / 弹层仍 14 */
-.rounded-xl.border.bg-chrome, .rounded-xl.border.bg-panel { border-color: transparent; background: rgb(var(--chrome-bg)); border-radius: 20px; }
+/* 内部浮窗圆角:窗口 26 → 设置这种大浮窗同 26(它就是窗中窗);新建风格 / 服务商 / 拼图选图这类小对话框 18,同三块面板和右下角的卡片;菜单 / 弹层仍 14 */
+.rounded-xl.border.bg-chrome, .rounded-xl.border.bg-panel { border-color: transparent; background: rgb(var(--chrome-bg)); border-radius: 18px; }
 .fixed.inset-0[data-settings-overlay] > .rounded-xl.border.bg-chrome { border-radius: 26px; }
 .rounded-xl.border.bg-chrome .border-b, .rounded-xl.border.bg-chrome .border-r { border-color: transparent; }
 .rounded-xl.border.bg-chrome .bg-panel { background: var(--fill); border-radius: 14px; }
 .rounded-xl.border.bg-chrome .border-b.border-border\/50 { border-color: transparent; }
 .fixed.inset-0.bg-app\/80 { background: rgba(0,0,0,.45); }
-/* ───────── 10b · 设置页控件统一(用户:「统一一下,稍微偏圆一点」):
-   之前按钮 rounded(4px)、输入框 rounded-md(10px)、多行框 rounded(4px)混着。统一为 28 高、8px 圆角、无描边、fill 底;
-   主按钮 accent 底同圆角;focus 用 1px 内环。
-   设置面板按 data-settings-overlay 选中,别按 z-index 选:#107 把层级从 3000 挪到 11200 时,按 z-[3000] 写的这些规则整段失效过 ───────── */
-/* 卡片底已经是 --fill,卡内控件要再亮一档(fill-2)才分得出来 */
-.fixed.inset-0[data-settings-overlay] button.border[class*="bg-app"] { border-color: transparent; background: var(--fill-2); color: rgb(var(--text-color)); }
-.fixed.inset-0[data-settings-overlay] button.border[class*="bg-app"]:hover { background: var(--fill-3); border-color: transparent; }
-.fixed.inset-0[data-settings-overlay] button.border-accent.bg-accent { border-color: transparent; color: rgb(var(--accent-ink)); }
-/* Give text-only actions a quiet cue. At the end of a row, align the
-   icon action's label with the switches without shrinking its hit area. */
-.settings-action:not(:has(svg)) { background: var(--fill); }
-.settings-action:enabled:hover { background: var(--fill-2); }
-.settings-action:enabled:active { background: var(--fill-3); }
-.settings-actions > .settings-action:last-child:has(svg) { margin-right: -12px; }
 /* 子卡(服务商 / 模型行):深色用 fill,浅色用白底,与灰卡拉开;组件通过 --sub-card 取 */
 :root { --sub-card: var(--fill); }
 :root[data-theme="light"] { --sub-card: rgb(255 255 255 / 0.85); }
@@ -994,19 +972,6 @@ button[class*="bg-[rgb(var(--accent-color))]"] { color: rgb(var(--accent-ink)); 
 button.border.border-border\/70.bg-app { border-color: transparent; background: var(--fill); }
 button.border.border-border\/70.bg-app:hover { background: var(--fill-2); border-color: transparent; }
 
-/* ───────── 11b · 面板里的整行动作钮(检查器「用 AI 标注」、编辑器「生成场景深度」「检测主体」、裁剪的翻转 / 旋转):
-   之前四处四个样子(描边 / 无描边、accent 淡底、py 撑高、hover 亮边)。统一:32 高、8px 圆角、无边框、fill 底、正文色;
-   accent 变体(可用 / 已就绪)只是更亮一档的 fill;h-6 的整宽字段(字体选择钮)不算动作钮 ───────── */
-button.w-full:not(.flex-col):not(.h-6)[class*="border-border"][class*="bg-app"], button.w-full:not(.flex-col):not(.h-6)[class*="border-accent"],
-[data-editor-wheel-scope="panel"] button.rounded-md.bg-app.px-3.py-2 {
-  height: 32px; padding-top: 0; padding-bottom: 0; border-color: transparent; border-radius: 8px;
-  background: var(--fill); color: rgb(var(--text-color)); font-weight: 500;
-}
-button.w-full:not(.flex-col):not(.h-6)[class*="border-border"][class*="bg-app"]:hover, button.w-full:not(.flex-col):not(.h-6)[class*="border-accent"]:hover,
-[data-editor-wheel-scope="panel"] button.rounded-md.bg-app.px-3.py-2:hover { background: var(--fill-2); border-color: transparent; }
-button.w-full:not(.flex-col):not(.h-6)[class*="border-accent"] { background: var(--fill-2); }
-button.w-full:not(.flex-col):not(.h-6)[class*="border-accent"]:hover { background: var(--fill-3); }
-button.w-full:not(.flex-col):not(.h-6)[class*="cursor-not-allowed"] { color: rgb(var(--muted-text-2)); }
 /* 文字预设卡(flex-col 的整宽按钮,里面是字样 + 名称):不走上面的 32 高动作钮,只换底色去描边 */
 /* 手写风格预设卡(HandwritingModal):缩略图是白色手写体,同样固定深底 */
 button.flex-col.rounded-md.border:has(> span > img) { border-color: transparent; background: rgb(28 28 31); }
@@ -1020,8 +985,6 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
 [data-editor-wheel-scope="panel"] button.w-full.flex-col > span:last-child { color: rgb(255 255 255 / 0.55); }
 [data-editor-wheel-scope="panel"] button.w-full.flex-col[class*="border-[rgb(var(--accent-color))]"] { background: rgb(38 38 42); box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.9); }
 [data-editor-wheel-scope="panel"] button.w-full.flex-col[class*="border-[rgb(var(--accent-color))]"] > span:last-child { color: rgb(255 255 255 / 0.92); }
-/* 选择器类(模型文件、字体来源):左对齐、28 高、同 28 高字段的 8px */
-[data-editor-wheel-scope="panel"] button.w-full.h-7.rounded-md.border.bg-app { justify-content: flex-start; height: 28px; border-radius: 8px; }
 
 /* ───────── 11c · 拼图(z 10200):右侧面板与编辑器面板同一套;页面卡去掉发丝环 ───────── */
 .fixed.inset-0[data-layer="overlay"] .border-b.border-border\/60, .fixed.inset-0[data-layer="overlay"] .border-t.border-border\/60,
@@ -1172,10 +1135,10 @@ html.electron:not(.fs):not(.platform-win32) .first-run::before {
 
 /* Catalog actions: the welcome page and sample prompt share one button family. */
 .catalog-actions .catalog-action {
-  height: 32px; gap: 6px; border: 0; border-radius: 10px;
+  height: 32px; gap: 6px; border: 0;
   font-size: 12px; font-weight: 500; white-space: nowrap;
 }
-.welcome-actions .catalog-action { height: 40px; gap: 8px; border-radius: 12px; font-size: 13px; }
+.welcome-actions .catalog-action { height: 40px; gap: 8px; font-size: 13px; }
 .catalog-actions .catalog-action:disabled { cursor: default; opacity: 0.6; }
 /* The sample notice shares the bottom status surface; only layout is local. */
 .sample-catalog-dock { container: sample-banner / inline-size; }
@@ -1232,10 +1195,6 @@ section.bg-app .discover-view [data-testid="gallery-scroll"] { padding-top: 72px
 
 .discover-drag-region { position: absolute; inset: 0 0 auto; height: 48px; z-index: 40; pointer-events: none; }
 html.electron .discover-drag-region { pointer-events: auto; -webkit-app-region: drag; }
-
-.ratio-input { height: 24px; border: 0; border-radius: 999px; background: var(--fill); outline: none; box-shadow: none; transition: background .15s; }
-.ratio-input:hover { background: var(--fill-2); }
-.ratio-input:focus-visible { background: var(--fill-2); outline: 2px solid rgb(var(--text-color) / .35); outline-offset: 2px; }
 
 /* Drawn inside the row, so the sidebar that scrolls never cuts the marker off. */
 .sidebar-folder-row[data-folder-insertion]::after {

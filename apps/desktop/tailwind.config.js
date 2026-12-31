@@ -35,9 +35,9 @@ module.exports = {
         glow: "0 0 0 2.5px rgb(var(--accent-color))",
         "card-hover": "none",
       },
-      // 圆角按高度定:≤24 高的控件 `rounded` 6 / 25–34 高的按钮、列表行、菜单行 `rounded-md` 8 /
-      // 照片格、缩略图 `rounded-app` 10 / 菜单与弹层 `rounded-lg` 14 / 大面板 `rounded-xl` 18。
-      // 胶囊(999)只给工具栏、筛选芯片和主 / 次 CTA。字段(输入 / 下拉 / 数值框)在 src/ui/fields.jsx 写死 6 / 8。
+      // 按钮和单行输入框一律胶囊(`rounded-full`),只有图标的按钮是圆的:src/ui/Button.jsx、src/ui/fields.jsx。
+      // 其余按大小:小标记 `rounded` 6 / 列表行、菜单行 `rounded-md` 8 / 照片格、缩略图 `rounded-app` 10 /
+      // 多行输入框 12 / 菜单与弹层 `rounded-lg` 14 / 大面板、弹窗、右下角的卡片 `rounded-xl` 18。
       borderRadius: {
         sm: "4px",
         DEFAULT: "6px",
