@@ -10,7 +10,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronRight, Pin, PinOff, Plus, X } from "lucide-react";
 import { Section } from "./AnnotationsSection";
-import { cx, Z } from "../ui";
+import { Button, Select, TextInput, Z, cx } from "../ui";
 import { CARD_FRAME } from "../ui/surfaces";
 import useDismiss from "../ui/useDismiss";
 import { groupLabel, invalidateTagGroups, invalidateTags, setCachedTags, tagLabel, useAssetTags, useTagGroups, useTagIndex } from "./annotation/tagStore";
@@ -18,8 +18,8 @@ import { bucketByGroup } from "./tags/tagGroups";
 import { tagMatches } from "./tagsPage";
 
 const AUTO = "";
-const TAG_CHIP = "inline-flex items-center rounded-md border border-transparent px-2 py-[2px] text-[10px] transition-colors";
-const AVAILABLE_TAG = "bg-app text-muted hover:border-border hover:text-text";
+const TAG_CHIP = "inline-flex items-center rounded-full px-2 py-[3px] text-[10px] transition-colors";
+const AVAILABLE_TAG = "bg-[var(--fill)] text-muted hover:bg-[var(--fill-2)] hover:text-text";
 const TAG_PIN = "ml-0.5 h-2.5 w-2.5 shrink-0";
 // Explicit opacity keeps this surface outside the glass rule for .shadow-overlay.bg-panel.
 const TAG_PICKER_SURFACE = cx(CARD_FRAME, "border-border bg-panel/100 shadow-overlay");
@@ -165,9 +165,8 @@ function TagAdder({ onAdd, onRemove, existing, empty, groups, index, labelOf, gr
       {/* Keep the original row in flow so opening the picker reserves the same space. */}
       <div className={cx("flex flex-wrap items-center gap-1", open && "invisible")}>
         {empty && <span className="mr-1 text-[10px] text-muted2">{t("noTags")}</span>}
-        <button
+        <Button
           ref={addButtonRef}
-          type="button"
           onClick={(event) => {
             // A click the keyboard made has no pointer details (detail 0).
             openedByKeyboard.current = event.detail === 0;
@@ -176,17 +175,18 @@ function TagAdder({ onAdd, onRemove, existing, empty, groups, index, labelOf, gr
           aria-expanded={open}
           aria-controls={open ? pickerId : undefined}
           data-testid="tag-add"
-          className="inline-flex items-center gap-0.5 rounded border border-dashed border-border/60 px-2 py-[2px] text-[10px] text-muted2 transition-colors hover:border-border hover:text-text"
+          size="xs"
+          className="gap-0.5"
         >
           <Plus className="h-3 w-3" /> {t("add")}
-        </button>
+        </Button>
       </div>
       {open && (
         <div className="absolute inset-0 flex items-center gap-1">
-          <input
+          <TextInput
             ref={inputRef}
             value={q}
-            onChange={(e) => { setQ(e.target.value); panelRef.current.scrollTop = 0; }}
+            onChange={(next) => { setQ(next); panelRef.current.scrollTop = 0; }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.key !== "Enter" || pending) return;
               // close() hands focus back to the Add button; without this the same Enter clicks it and reopens the picker.
@@ -198,29 +198,30 @@ function TagAdder({ onAdd, onRemove, existing, empty, groups, index, labelOf, gr
             aria-controls={pickerId}
             placeholder={t("addTag")}
             data-testid="tag-add-input"
-            className="h-full min-w-0 flex-1 rounded-md border border-accent/50 bg-app px-2 text-[10px] leading-none text-text outline-none placeholder:text-muted2"
+            className="min-w-0 flex-1 !px-2"
           />
           {/* The group picker applies to typed tags. */}
-          <select
+          <Select
             value={group}
-            onChange={(e) => setGroup(e.target.value)}
+            onChange={setGroup}
             aria-label={t("chip.moveTo")}
             data-testid="tag-add-group"
-            className="h-full max-w-[88px] rounded-md border border-border/60 bg-app px-1 text-[10px] leading-none text-muted outline-none"
+            className="max-w-[104px]"
           >
             <option value={AUTO}>{t("group.auto")}</option>
             {groups.map((g) => <option key={g.group_id} value={g.group_id}>{groupLabelOf(g)}</option>)}
-          </select>
-          <button
-            type="button"
+          </Select>
+          <Button
             onClick={close}
             aria-controls={pickerId}
             aria-label={t("tagPicker.close")}
             title={t("tagPicker.close")}
-            className="inline-flex h-full w-[22px] shrink-0 items-center justify-center rounded-md text-muted2 hover:bg-hover hover:text-text"
+            variant="icon"
+            size="xs"
+            className="shrink-0"
           >
             <X className="h-3 w-3" />
-          </button>
+          </Button>
         </div>
       )}
       {open && (
@@ -260,17 +261,17 @@ function ChipMenu({ at, tag, info, groups, groupLabelOf, onClose, onFilter, onMo
   return createPortal(
     <div ref={ref} data-tag-chip-menu={tag} className="fixed min-w-[168px] overflow-y-auto rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ left, top, maxHeight, zIndex: Z.popover }}>
       {renaming ? (
-        <input
+        <TextInput
           autoFocus
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={setName}
           data-testid="tag-rename-input"
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             if (e.key === "Enter") { const v = name.trim(); if (v && v !== tag) onRename(v); onClose(); }
             else if (e.key === "Escape") onClose();
           }}
-          className="w-full rounded-md border border-accent/50 bg-app px-2 py-1 text-[11px] text-text outline-none"
+          className="w-full"
         />
       ) : moving ? (
         <>
@@ -368,7 +369,7 @@ export default function TagsSection({ assetId, onTagClick, pushToast }) {
         type="button"
         onClick={() => removeTag(tag)}
         title={t("removeTag")}
-        className="ml-0.5 hidden rounded p-px text-muted2 transition-colors hover:text-red-400 group-hover/tag:inline-flex"
+        className="ml-0.5 hidden rounded-full p-px text-muted2 transition-colors hover:text-red-400 group-hover/tag:inline-flex"
       >
         <X className="h-3 w-3" />
       </button>

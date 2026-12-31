@@ -4,6 +4,7 @@ import { FolderOpen, Pin, PinOff, Search, X } from "lucide-react";
 import api from "../api";
 import Button from "../ui/Button";
 import Modal from "../ui/Modal";
+import { TextInput } from "../ui/fields";
 import { fileName } from "../utils/format";
 import { closeQuestion } from "./confirm";
 
@@ -70,11 +71,8 @@ export default function CatalogHistory({ current, onSwitch, onShow }) {
         <h2 className="text-[15px] font-semibold text-text">{t("title")}</h2>
         <Button variant="icon" aria-label={t("close")} onClick={close}><X size={16} /></Button>
       </div>
-      <label className="mb-2 flex items-center gap-2 rounded-lg bg-hover px-3 text-muted">
-        <Search size={16} />
-        <input autoFocus className="h-9 flex-1 bg-transparent text-xs text-text outline-none"
-          value={search} placeholder={t("search")} onChange={(ev) => setSearch(ev.target.value)} />
-      </label>
+      <TextInput size="lg" autoFocus className="mb-2" leading={<Search size={16} />}
+        value={search} placeholder={t("search")} onChange={setSearch} />
       {missing && <p role="alert" className="break-all py-2 text-xs text-amber-600">{t("missing")} {missing}</p>}
       <div className="min-h-0 overflow-auto">
         {!shown.length && <p className="py-8 text-center text-xs text-muted">{t("empty")}</p>}
@@ -98,7 +96,7 @@ export default function CatalogHistory({ current, onSwitch, onShow }) {
       </div>
       <div className="mt-4 flex items-center justify-end gap-2 text-xs text-muted">
         {confirmClear && <>{t("clearConfirm")}<Button size="sm" onClick={() => setConfirmClear(false)}>{t("cancel")}</Button></>}
-        <Button size="sm" variant={confirmClear ? "danger" : "ghost"} disabled={busy || !rows.length}
+        <Button size="sm" variant={confirmClear ? "destroy" : "ghost"} disabled={busy || !rows.length}
           onClick={() => confirmClear ? act("clear") : setConfirmClear(true)}>{t("clear")}</Button>
       </div>
     </Modal>

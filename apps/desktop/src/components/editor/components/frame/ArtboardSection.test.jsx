@@ -109,7 +109,7 @@ describe("the background to press", () => {
   });
 
   it("is the photo's colours, or the photo blurred as much as it was; pressed again, as it is", () => {
-    const pressedOf = (fill) => ofPhoto({ fill }).map((button) => [button["data-bg-mode"], button["aria-pressed"]]);
+    const pressedOf = (fill) => ofPhoto({ fill }).map((button) => [button["data-bg-mode"], button.on]);
     const BLUR = { kind: "derived", from: "photo", mode: "blur", blur: 30 };
     expect(pressedOf(null)).toEqual([["palette", false], ["blur", false]]);
     expect(pressedOf(BLUR)).toEqual([["palette", false], ["blur", true]]);

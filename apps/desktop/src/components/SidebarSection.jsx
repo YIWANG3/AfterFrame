@@ -82,7 +82,7 @@ export function SectionSearchButton({ search, label }) {
   return (
     <button
       type="button"
-      className={`rounded p-0.5 transition-colors hover:bg-hover hover:text-text ${search.searching ? "text-text" : "text-muted2"}`}
+      className={`rounded-full p-0.5 transition-colors hover:bg-hover hover:text-text ${search.searching ? "text-text" : "text-muted2"}`}
       title={label}
       aria-label={label}
       aria-pressed={search.searching}
@@ -116,7 +116,7 @@ export function SectionSearch({ search, label, testId }) {
       {query && (
         <button
           type="button"
-          className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted2 hover:text-text"
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted2 hover:text-text"
           title={t("sidebar.clearFolderSearch")}
           aria-label={t("sidebar.clearFolderSearch")}
           onClick={() => setQuery("")}

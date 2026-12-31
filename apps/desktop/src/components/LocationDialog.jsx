@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MapPin, Search } from "lucide-react";
 import api from "../api";
-import { Button, Modal } from "../ui";
+import { Button, Modal, TextInput } from "../ui";
 import { TOP_LAYER_ATTR } from "../utils/topLayer";
 import { placeLabel } from "../utils/place";
 
@@ -81,33 +81,32 @@ export default function LocationDialog({ assetIds, onPlace, onClear, onClose }) 
           {t("setLocation.title", { count: assetIds.length })}
         </div>
 
-        <div className="mt-3 flex h-[34px] items-center gap-2 rounded-lg border border-border bg-app px-2.5 focus-within:border-accent/50">
-          <Search className="h-4 w-4 shrink-0 text-muted2" />
-          <input
-            autoFocus
-            value={text}
-            onChange={(event) => { setText(event.target.value); setEntered(false); }}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
-              const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-              if (step && found.places.length) {
-                event.preventDefault();
-                setIndex((current) => Math.min(found.places.length - 1, Math.max(0, current + step)));
-              } else if (event.key === "Enter") {
-                event.preventDefault();
-                if (query) setEntered(true);
-              }
-            }}
-            placeholder={t("setLocation.placeholder")}
-            aria-label={t("setLocation.placeholder")}
-            role="combobox"
-            aria-expanded={found.places.length > 0}
-            aria-controls={listId}
-            aria-activedescendant={place ? `${listId}-${index}` : undefined}
-            className="min-w-0 flex-1 bg-transparent text-[12px] text-text outline-none placeholder:text-muted2"
-            data-testid="location-input"
-          />
-        </div>
+        <TextInput
+          size="lg"
+          leading={<Search className="h-4 w-4" />}
+          className="mt-3"
+          autoFocus
+          value={text}
+          onChange={(next) => { setText(next); setEntered(false); }}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+            if (step && found.places.length) {
+              event.preventDefault();
+              setIndex((current) => Math.min(found.places.length - 1, Math.max(0, current + step)));
+            } else if (event.key === "Enter") {
+              event.preventDefault();
+              if (query) setEntered(true);
+            }
+          }}
+          placeholder={t("setLocation.placeholder")}
+          aria-label={t("setLocation.placeholder")}
+          role="combobox"
+          aria-expanded={found.places.length > 0}
+          aria-controls={listId}
+          aria-activedescendant={place ? `${listId}-${index}` : undefined}
+          data-testid="location-input"
+        />
 
         <div ref={listRef} id={listId} role="listbox" aria-label={t("setLocation.results")} className="popover-scroll mt-2 max-h-[240px] overflow-y-auto" data-testid="location-results">
           {found.places.map((candidate, at) => {
@@ -148,12 +147,12 @@ export default function LocationDialog({ assetIds, onPlace, onClear, onClose }) 
 
         <div className="mt-4 flex items-center justify-end gap-2">
           {counts?.manual + counts?.ai > 0 && (
-            <Button variant="ghost" className="mr-auto" disabled={busy} onClick={() => void run(onClear)} data-testid="location-clear">
+            <Button className="mr-auto" disabled={busy} onClick={() => void run(onClear)} data-testid="location-clear">
               {t("setLocation.clear")}
             </Button>
           )}
           <Button onClick={onClose}>{t("setLocation.cancel")}</Button>
-          <Button variant="primary" className="disabled:cursor-default disabled:opacity-40" disabled={!ready || busy} onClick={apply} data-testid="location-apply">{t("setLocation.apply")}</Button>
+          <Button variant="primary" disabled={!ready || busy} onClick={apply} data-testid="location-apply">{t("setLocation.apply")}</Button>
         </div>
       </div>
     </Modal>

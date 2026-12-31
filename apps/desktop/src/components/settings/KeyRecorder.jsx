@@ -23,7 +23,7 @@ export default function KeyRecorder({ onRecord, onCancel }) {
       type="button"
       data-shortcut-recorder="true"
       data-keep-focus
-      className="inline-flex h-6 min-w-[96px] items-center justify-center rounded border border-accent bg-accent/10 px-2 text-[11px] text-accent outline-none"
+      className="inline-flex h-6 min-w-[96px] items-center justify-center rounded-full bg-accent/15 px-2.5 text-[11px] text-accent outline-none"
       onBlur={onCancel}
       onKeyDown={(event) => {
         // Every key is the recorder's: Settings must not close on Escape or

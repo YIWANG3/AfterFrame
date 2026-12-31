@@ -208,14 +208,14 @@ test("after a restart, everything comes back", async () => {
 
   await openCollage();
   await expect(canvasSlider("Gap")).toHaveValue("24");
-  await expect(ctx.window.getByRole("button", { name: "2048px", exact: true })).toHaveClass(/bg-selected/);
-  await expect(ctx.window.getByRole("button", { name: "3:4", exact: true })).toHaveClass(/bg-selected/);
+  await expect(ctx.window.getByRole("button", { name: "2048px", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(ctx.window.getByRole("button", { name: "3:4", exact: true })).toHaveAttribute("aria-pressed", "true");
   // "Defaults" puts the canvas back and is gone until something changes.
   await ctx.window.getByTestId("collage-canvas-reset").click();
   await expect(canvasSlider("Gap")).toHaveValue("0");
-  await expect(ctx.window.getByRole("button", { name: "1:1", exact: true })).toHaveClass(/bg-selected/);
+  await expect(ctx.window.getByRole("button", { name: "1:1", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(ctx.window.getByTestId("collage-canvas-reset")).toHaveCount(0);
   // The export width is not part of the canvas.
-  await expect(ctx.window.getByRole("button", { name: "2048px", exact: true })).toHaveClass(/bg-selected/);
+  await expect(ctx.window.getByRole("button", { name: "2048px", exact: true })).toHaveAttribute("aria-pressed", "true");
   await closeCollage();
 });

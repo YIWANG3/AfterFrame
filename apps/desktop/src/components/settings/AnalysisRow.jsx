@@ -40,7 +40,7 @@ export function Status({ failed = false, children, ...rest }) {
 // The page's buttons: the row's main one, and the `small` ones under it.
 export function RowButton({ icon: Icon, small = false, className, children, ...rest }) {
   return (
-    <Button variant="soft" size={small ? "xs" : "sm"} pill className={cx("gap-1.5 disabled:cursor-not-allowed disabled:opacity-50", small && "!px-2.5", className)} {...rest}>
+    <Button size={small ? "xs" : "sm"} className={cx("gap-1.5", className)} {...rest}>
       {Icon && <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />}
       {children}
     </Button>

@@ -244,7 +244,7 @@ describe("the panel", () => {
     expect(host.tree.props).toMatchObject({ "data-testid": "layers-panel-open", "aria-label": "layers.expand" });
     expect(host.tree.props.style).toEqual({ left: 8, top: 8 });
     // A button's corners, not the card's.
-    expect(host.tree.props.className).toContain("!rounded-md");
+    expect(host.tree.props.className).toContain("!rounded-full");
     click(host.tree);
     expect(onOpen).toHaveBeenCalledTimes(1);
   });

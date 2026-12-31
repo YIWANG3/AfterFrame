@@ -177,6 +177,30 @@ test("T adds every tag to every selected photo", async () => {
   await ctx.window.keyboard.press("Escape");
 });
 
+test("however many tags are typed, the buttons and the box to type in stay in sight", async () => {
+  await card(await idAt(6)).click();
+  await card(await idAt(7)).click({ modifiers: ["ControlOrMeta"] });
+  await ctx.window.keyboard.press("t");
+  const dialog = ctx.window.getByTestId("tag-batch-dialog");
+  const input = ctx.window.getByTestId("tag-batch-input");
+  for (let i = 1; i <= 24; i++) {
+    await input.fill(`Summer wedding reception ${i}`);
+    await input.press("Enter");
+  }
+  await expect(dialog.locator("[data-batch-tag]")).toHaveCount(24);
+  for (const shown of [ctx.window.getByTestId("tag-batch-apply"), input, dialog.locator("[data-batch-tag]").last()]) {
+    await expect(shown).toBeInViewport({ ratio: 1 });
+  }
+  // It is the field that scrolls, and it stays where it is when an early tag goes.
+  const chosen = dialog.locator("[data-batch-tag]");
+  await expect(chosen.first()).not.toBeInViewport();
+  await chosen.first().getByRole("button").click();
+  await expect(chosen).toHaveCount(23);
+  await expect(chosen.first()).toBeInViewport({ ratio: 1 });
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
 test("the Inspector's Tags are there without AI, and one more is added by hand", async () => {
   const tagged = await idAt(6);
   // A photo never annotated, never tagged (the fixture's 004-green has an

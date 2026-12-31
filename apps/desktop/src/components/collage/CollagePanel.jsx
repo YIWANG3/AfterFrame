@@ -47,13 +47,13 @@ export default function CollagePanel({
         {leftOut > 0 && (
           <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-warn" data-testid="collage-single-limit">
             <span className="min-w-0">{t("singleLimit", { max: MAX_TEMPLATE_COUNT })}</span>
-            <button
-              type="button"
-              className="shrink-0 rounded px-1.5 py-0.5 text-text transition-colors hover:bg-hover"
+            <Button
+              size="xs"
+              className="shrink-0"
               onClick={onSwitchToBatch}
             >
               {t("switchToBatch")}
-            </button>
+            </Button>
           </div>
         )}
       </ImagesSection>
@@ -64,7 +64,7 @@ export default function CollagePanel({
             <PanelLabel>{t("cell", { n: selectedCellIdx + 1 })}</PanelLabel>
             <button
               type="button"
-              className="rounded p-0.5 text-muted2 hover:bg-hover hover:text-text"
+              className="rounded-full p-0.5 text-muted2 hover:bg-hover hover:text-text"
               onClick={onDeselect}
               title={t("deselect")}
             >
@@ -104,24 +104,24 @@ export default function CollagePanel({
             </div>
           </div>
           <div className="mt-3 flex gap-1.5">
-            <button
-              type="button"
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-app py-1.5 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text"
+            <Button
+              size="sm"
+              className="flex-1 gap-1.5"
               onClick={onCenterSelected}
               title={t("centerInCell")}
             >
               <Crosshair className="h-3 w-3" />
               {t("center")}
-            </button>
-            <button
-              type="button"
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-app py-1.5 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text"
+            </Button>
+            <Button
+              size="sm"
+              className="flex-1 gap-1.5"
               onClick={onResetSelected}
               title={t("resetPosZoom")}
             >
               <RotateCcw className="h-3 w-3" />
               {t("reset")}
-            </button>
+            </Button>
           </div>
           <div className="mt-2 text-[10px] leading-relaxed text-muted2">
             {t("panHint")}

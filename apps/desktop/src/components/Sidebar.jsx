@@ -583,7 +583,7 @@ export default function Sidebar({
               <SectionSearchButton search={folderSearch} label={t("sidebar.searchFolders")} />
               <button
                 type="button"
-                className="rounded p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
+                className="rounded-full p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
                 title={t("sidebar.newFolder")}
                 aria-label={t("sidebar.newFolder")}
                 onClick={() => {
@@ -672,7 +672,7 @@ export default function Sidebar({
                   data-folder-toggle={expanded ? "open" : "closed"}
                   aria-label={expanded ? t("sidebar.collapse") : t("sidebar.expand")}
                   aria-expanded={expanded}
-                  className="-mr-1 flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted2 hover:bg-hover hover:text-text"
+                  className="-mr-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-muted2 hover:bg-hover hover:text-text"
                   onClick={(e) => { e.stopPropagation(); toggleExpanded(col.collection_id); }}
                 >
                   {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}

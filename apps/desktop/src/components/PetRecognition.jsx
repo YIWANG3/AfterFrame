@@ -89,7 +89,7 @@ export default function PetRecognition({ people, catalogPath, onOpenSettings }) 
         ? t("petDownloading", { percent: Math.floor(progress * 100) })
         : t(scan.active ? "petScanning" : petModelMissing ? "petFilesMissing" : "peopleOnly")}</span>
       {petModelMissing && (
-        <Button size="sm" variant="ghost" onClick={() => onOpenSettings?.("analysis")}>{t("settings:models.manage", { keyPrefix: "" })}</Button>
+        <Button size="sm" onClick={() => onOpenSettings?.("analysis")}>{t("settings:models.manage", { keyPrefix: "" })}</Button>
       )}
       {(activeModel || download) && (
         <Button size="sm" variant="tint" disabled={scan.active || busy}
@@ -116,14 +116,14 @@ export default function PetRecognition({ people, catalogPath, onOpenSettings }) 
             <div className="flex flex-wrap justify-end gap-2">
               <Button size="sm" autoFocus onClick={close}>{t(pending === "download" || pending === "import" ? "petCancel" : "petsPromptDismiss")}</Button>
               {!busy && (incomplete ? (
-                <Button size="sm" variant={remove ? "danger" : "secondary"} disabled={scan.active} onClick={() => remove ? run("remove-incomplete") : setRemove(true)}>
+                <Button size="sm" variant={remove ? "destroy" : "secondary"} disabled={scan.active} onClick={() => remove ? run("remove-incomplete") : setRemove(true)}>
                   {t("petRemove")}
                 </Button>
               ) : activeModel ? (
                 <Button size="sm" variant="primary" disabled={scan.active} onClick={() => run("scan")}>{t("petStart")}</Button>
               ) : (
                 <>
-                  <Button size="sm" variant="ghost" disabled={scan.active} onClick={() => run("import")}>{t("petOffline")}</Button>
+                  <Button size="sm" disabled={scan.active} onClick={() => run("import")}>{t("petOffline")}</Button>
                   <Button size="sm" variant="primary" disabled={scan.active} onClick={() => run("download")}>{t("petDownload")}</Button>
                 </>
               ))}

@@ -26,7 +26,7 @@ export default function SelectionSection({ t, align = null, opacity = null }) {
   return (
     <div className="space-y-2 border-b border-border/60 px-4 py-3">
       {align && (
-        <div className="flex items-center gap-0.5 rounded bg-app p-1">
+        <div className="flex items-center gap-0.5 rounded-full bg-[var(--fill)] p-1">
           {ALIGN.flatMap((ways, i) => [
             i > 0 && <div key={i} className="mx-0.5 h-3.5 w-px bg-border/60" />,
             ...ways.map(([how, Icon]) => (
@@ -37,7 +37,7 @@ export default function SelectionSection({ t, align = null, opacity = null }) {
                 data-align={how}
                 // Two have but one gap between them.
                 disabled={i === 2 && align.count < 3}
-                className="flex h-6 w-6 items-center justify-center rounded text-muted2 transition-colors hover:bg-hover hover:text-text disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted2"
+                className="flex h-6 w-6 items-center justify-center rounded-full text-muted2 transition-colors hover:bg-hover hover:text-text disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted2"
                 onClick={() => align.onAlign(how)}
               >
                 <Icon className="h-4 w-4" />

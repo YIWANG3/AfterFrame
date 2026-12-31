@@ -48,7 +48,7 @@ export default function FramePanel({ templates, info, isChanged, onRestoreAll, d
           <MoreMenu
             title={t("border.more")}
             data={{ "data-testid": "frame-more" }}
-            className="flex h-7 w-7 flex-none items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-text"
+            className="flex h-7 w-7 flex-none items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-text"
             items={actions}
           >
             <MoreHorizontal className="h-4 w-4" />

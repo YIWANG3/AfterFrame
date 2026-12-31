@@ -19,7 +19,8 @@ vi.mock("../../../src/api", () => ({ default: api }));
 // What is typed in a field, by its placeholder, and what else it was given.
 const fields = vi.hoisted(() => ({}));
 const fieldProps = vi.hoisted(() => ({}));
-vi.mock("../../../src/ui", () => ({
+vi.mock("../../../src/ui", async () => ({
+  Button: (await vi.importActual("../../../src/ui/Button")).default,
   SliderRow: () => null,
   TextInput: (props) => { fields[props.placeholder] = props.onChange; fieldProps[props.placeholder] = props; return `[${props.placeholder}]`; },
 }));

@@ -107,7 +107,7 @@ export default function WatermarkSettings() {
             </div>
             <div className="min-w-0 flex-1">
               {renaming === logo.id ? (
-                <div className="rounded border border-border bg-app text-[12px]">
+                <div>
                   <InlineEdit
                     initial={logo.name}
                     onConfirm={async (name) => { setRenaming(null); logosChanged(await api.renamePersonalLogo(logo.id, name)); }}

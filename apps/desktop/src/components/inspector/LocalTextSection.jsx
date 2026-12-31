@@ -1,6 +1,7 @@
 import { Copy, ScanText, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import api from "../../api";
+import { Button } from "../../ui";
 import { formatBytes } from "../../utils/format";
 import { Section } from "./InspectorPrimitives";
 
@@ -9,7 +10,6 @@ export default function LocalTextSection({ detail, onRead, onClear, busy, pushTo
   const record = detail.local_ocr;
   const stale = record && (record.stale || detail.source_changed);
   const text = !stale && record?.text;
-  const action = "inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] font-medium text-text hover:bg-hover disabled:opacity-50";
 
   async function copy() {
     try {
@@ -32,15 +32,15 @@ export default function LocalTextSection({ detail, onRead, onClear, busy, pushTo
           </p>
         )}
         <div className="flex flex-wrap items-center gap-1">
-          {text && <button type="button" className={action} onClick={copy}><Copy size={16} />{t("copy")}</button>}
+          {text && <Button size="sm" className="gap-1 !px-2" onClick={copy}><Copy size={16} />{t("copy")}</Button>}
           {onRead && (
-            <button type="button" disabled={busy} className={action} data-testid="local-text-read"
+            <Button size="sm" disabled={busy} className="gap-1 !px-2" data-testid="local-text-read"
               onClick={() => onRead({ assetIds: [detail.asset_id], force: !!record })}>
               <ScanText size={16} />{t(record ? "again" : "read")}
-            </button>
+            </Button>
           )}
-          {record && <button type="button" aria-label={t("clear")} title={t("clear")} disabled={busy}
-            className={action + " ml-auto text-muted"} onClick={() => onClear(detail.asset_id)}><Trash2 size={16} /></button>}
+          {record && <Button variant="icon" size="sm" aria-label={t("clear")} title={t("clear")} disabled={busy}
+            className="ml-auto" onClick={() => onClear(detail.asset_id)}><Trash2 size={16} /></Button>}
         </div>
         {busy && <p className="text-[11px] leading-relaxed text-muted">{t("locked")}</p>}
         {record && <div className="text-[10px] leading-normal text-muted2">

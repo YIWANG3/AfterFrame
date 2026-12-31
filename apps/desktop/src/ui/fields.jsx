@@ -4,20 +4,21 @@
 //
 // Every field (TextInput, Select, TextArea, NumberInput, the SliderRow's
 // value box) wears the same chrome: no border, fill-2, a 1px inset ring on
-// focus. The radius follows the height — 24 px fields are 6 px, 28 and 32 px
-// fields 8 px — so a row of mixed controls stays concentric. Panels used to
-// force this on with container CSS (index.css §8c / §10b); it lives here now.
+// focus. One line is a pill, as the buttons beside it are, at the same three
+// heights (24, 28, 32); the one of several lines (TextArea) is 12 px. Panels
+// used to force this on with container CSS (index.css §8c / §10b); it lives
+// here now.
 
 import cx from "./cx";
 import { pressedByKeys } from "./layers";
 
 export const FIELD_SIZE = {
-  sm: "h-6 rounded-[6px] px-2 text-[11px]",   // the editor's tool panels, popovers
-  md: "h-7 rounded-[8px] px-2.5 text-[12px]", // Settings rows
-  lg: "h-8 rounded-[8px] px-2.5 text-[12px]", // dialogs, the AI panel
+  sm: "h-6 rounded-full px-2.5 text-[11px]", // the editor's tool panels, popovers
+  md: "h-7 rounded-full px-3 text-[12px]",   // Settings rows
+  lg: "h-8 rounded-full px-3 text-[12px]",   // dialogs, the AI panel
 };
 export const FIELD_CHROME =
-  "bg-[var(--fill-2)] text-text outline-none placeholder:text-muted2/60 focus:shadow-[inset_0_0_0_1px_var(--fill-3)] focus-within:shadow-[inset_0_0_0_1px_var(--fill-3)] disabled:opacity-50";
+  "bg-[var(--fill-2)] text-text outline-none placeholder:text-muted2 focus:shadow-[inset_0_0_0_1px_var(--fill-3)] focus-within:shadow-[inset_0_0_0_1px_var(--fill-3)] disabled:opacity-50";
 
 export function Toggle({ on, onChange, disabled, label }) {
   return (
@@ -79,7 +80,7 @@ export function TextInput({ value, onChange, type = "text", placeholder, monospa
       onChange={(e) => onChange?.(e.target.value)}
       placeholder={placeholder}
       className={cx(
-        leading ? "h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted2/60" : cx(FIELD_SIZE[size], FIELD_CHROME),
+        leading ? "h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted2" : cx(FIELD_SIZE[size], FIELD_CHROME),
         monospace && "font-mono",
         !leading && className,
       )}
@@ -87,17 +88,26 @@ export function TextInput({ value, onChange, type = "text", placeholder, monospa
     />
   );
   if (!leading) return input;
-  // An icon inside the field (a key, a magnifier): the wrapper wears the chrome.
+  // An icon inside the field (a key, a magnifier): the wrapper wears the chrome, and a press
+  // anywhere on it is a press on the field.
   return (
-    <div className={cx("flex items-center gap-2", FIELD_SIZE[size], FIELD_CHROME, className)}>
+    <div
+      onMouseDown={(e) => {
+        if (e.target.tagName === "INPUT") return;
+        e.preventDefault();
+        e.currentTarget.querySelector("input").focus();
+      }}
+      className={cx("flex items-center gap-2", FIELD_SIZE[size], FIELD_CHROME, className)}
+    >
       <span className="flex shrink-0 items-center text-muted2">{leading}</span>
       {input}
     </div>
   );
 }
 
-// A multi-line field. Grows with `rows`; the radius is the 28 px fields'. The keys coming to one
-// bring all of it into sight: the browser scrolls to its caret alone.
+// A multi-line field. As tall as `rows`, with no handle to drag. The keys
+// coming to one bring all of it into sight: the browser scrolls to its caret
+// alone.
 export function TextArea({ value, onChange, onFocus, className = "", rows = 3, ...rest }) {
   return (
     <textarea
@@ -108,7 +118,7 @@ export function TextArea({ value, onChange, onFocus, className = "", rows = 3, .
         if (pressedByKeys(e.currentTarget)) e.currentTarget.scrollIntoView({ block: "nearest" });
         onFocus?.(e);
       }}
-      className={cx("w-full resize-y rounded-[8px] px-2.5 py-2 text-[12px] leading-relaxed", FIELD_CHROME, className)}
+      className={cx("w-full resize-none rounded-[12px] px-3 py-2 text-[12px] leading-relaxed", FIELD_CHROME, className)}
       {...rest}
     />
   );
@@ -124,7 +134,7 @@ export function Select({ value, onChange, options, size = "sm", className = "", 
       value={value ?? ""}
       onChange={(e) => onChange?.(e.target.value)}
       className={cx(FIELD_SIZE[size], FIELD_CHROME, "cursor-pointer appearance-none pr-7", className)}
-      style={{ backgroundImage: CHEVRON, backgroundRepeat: "no-repeat", backgroundPosition: "right 8px center", backgroundSize: "12px 12px" }}
+      style={{ backgroundImage: CHEVRON, backgroundRepeat: "no-repeat", backgroundPosition: "right 10px center", backgroundSize: "12px 12px" }}
       {...rest}
     >
       {children ?? options.map((opt, i) =>
@@ -142,9 +152,9 @@ export function Select({ value, onChange, options, size = "sm", className = "", 
   );
 }
 
-// A choice among a few (a size, a mode). `pill` (default) is the accent
-// pill; `option` is the tool panels' flat rounded-md chip, lit with the
-// selection colour (the collage panel's ratios, export widths, grouping).
+// A choice among a few (a size, a mode). `pill` (default) is lit with the
+// accent; `option` is the tool panels', 24 px and filled like the fields
+// there, a shade lighter when it is the one (ratios, export widths, grouping).
 const CHIP_VARIANTS = {
   pill: {
     base: "inline-flex h-7 items-center rounded-full px-3 text-[11px] transition-colors",
@@ -152,9 +162,9 @@ const CHIP_VARIANTS = {
     off: "bg-[var(--fill-2)] text-muted hover:bg-[var(--fill-3)] hover:text-text",
   },
   option: {
-    base: "rounded-md px-2.5 py-1 text-[11px] transition-colors",
-    on: "bg-selected text-text",
-    off: "bg-app text-muted hover:bg-hover hover:text-text",
+    base: "inline-flex h-6 items-center rounded-full px-2.5 text-[11px] transition-colors",
+    on: "bg-[var(--fill-3)] text-text",
+    off: "bg-[var(--fill)] text-muted hover:bg-[var(--fill-2)] hover:text-text",
   },
 };
 
@@ -171,6 +181,7 @@ export function Chip({ on, onClick, variant = "pill", disabled = false, title, c
       disabled={disabled}
       title={title}
       className={[v.base, on ? v.on : disabled ? dimmed(v.off) : v.off].join(" ")}
+      aria-pressed={!!on}
       {...rest}
     >
       {children}

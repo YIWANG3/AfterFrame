@@ -255,7 +255,7 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
           (error || rows.some((row) => row.problem !== "multiple")) &&
             <Button variant="primary" onClick={recheck}>{t("exportPhotos.checkAgain")}</Button>
         ) : (
-          <Button variant="primary" autoFocus onClick={run} disabled={busy || !valid || waiting}
+          <Button variant="primary" autoFocus onClick={run} disabled={busy || !valid || waiting} aria-busy={busy || !rows || undefined}
             aria-disabled={!ready || busy || !valid || waiting}>
             {busy ? t("exportingProgress", { ns: "collage", done: progress, total: count })
               : !rows ? t("exportPhotos.checking") : ask ? t("exportPhotos.choose")
