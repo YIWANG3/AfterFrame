@@ -26,6 +26,8 @@ export default function CatalogHistory({ current, onSwitch, onShow }) {
     running.current = true;
     setBusy(true);
     setConfirmClear(false);
+    // Main has switched before it answers: a question that is open is about the library left.
+    if (action === "open" || action === "locate") closeQuestion();
     try {
       const result = await api.catalogHistory({ action, path });
       if (result?.missing) setMissing(path);
@@ -45,10 +47,7 @@ export default function CatalogHistory({ current, onSwitch, onShow }) {
     onShow();
     setSearch("");
     await act("list");
-    if (!recent) return;
-    // Main has switched before it answers: a question that is open is about the library left.
-    closeQuestion();
-    await act("open", recent);
+    if (recent) await act("open", recent);
   });
 
   useEffect(() => {

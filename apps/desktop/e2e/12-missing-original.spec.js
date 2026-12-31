@@ -130,26 +130,41 @@ test.describe("Missing original handling", () => {
       await expect(banner).toBeVisible();
       await expect(relink).toBeEnabled();
 
-      // Another library chosen from the menu: the question goes before main switches, or a
-      // yes to it would be about the photo of that id in the other one.
-      await relink.click();
-      await expect(question).toBeVisible();
-      await app.evaluate(({ ipcMain, BrowserWindow }) => {
+      // Another library is opened, from the menu or by the keys in the list of all of them,
+      // which is under the question: that goes before main switches, or a yes to it would be
+      // about the photo of that id in the other one.
+      const recents = window.getByRole("dialog", { name: "All Catalogs" });
+      const choose = (action) => app.evaluate(({ BrowserWindow }, name) => {
+        BrowserWindow.getAllWindows()[0].webContents.send("workspace:menu-action", name);
+      }, action);
+      await app.evaluate(({ ipcMain }) => {
         const channel = "workspace:catalog-history";
         const own = ipcMain._invokeHandlers.get(channel);
-        const handle = (handler) => { ipcMain.removeHandler(channel); ipcMain.handle(channel, handler); };
-        handle((event, options) => (options.action !== "open" ? own(event, options) : new Promise((resolve) => {
-          globalThis.finishOpen = () => { handle(own); resolve({ missing: true }); };
-        })));
-        BrowserWindow.getAllWindows()[0].webContents.send("workspace:menu-action", "catalog:recent:/gone.afcatalog");
+        ipcMain.removeHandler(channel);
+        ipcMain.handle(channel, async (event, options) => {
+          if (options.action === "open") return new Promise((resolve) => { globalThis.finishOpen = () => resolve({ missing: true }); });
+          const answer = await own(event, options);
+          return options.action === "list" ? [...answer, { path: "/Other.afcatalog" }] : answer;
+        });
       });
-      await expect.poll(() => app.evaluate(() => typeof globalThis.finishOpen)).toBe("function");
-      await expect(question).toHaveCount(0);
-      await app.evaluate(() => globalThis.finishOpen());
-      const recents = window.getByRole("dialog", { name: "All Catalogs" });
-      await expect(recents.getByRole("alert")).toContainText("Cannot open");
-      await window.keyboard.press("Escape");
-      await expect(recents).toHaveCount(0);
+      for (const open of [
+        () => choose("catalog:recent:/Other.afcatalog"),
+        async () => {
+          await choose("catalog:history");
+          await expect(question).toBeVisible();
+          await recents.getByTitle("/Other.afcatalog").press("Enter");
+        },
+      ]) {
+        await relink.click();
+        await expect(question).toBeVisible();
+        await open();
+        await expect.poll(() => app.evaluate(() => typeof globalThis.finishOpen)).toBe("function");
+        await expect(question).toHaveCount(0);
+        await app.evaluate(() => { globalThis.finishOpen(); delete globalThis.finishOpen; });
+        await expect(recents.getByRole("alert")).toContainText("Cannot open");
+        await window.keyboard.press("Escape");
+        await expect(recents).toHaveCount(0);
+      }
 
       await window.keyboard.press("Space");
       const lightbox = window.locator("[data-layer='lightbox']");
