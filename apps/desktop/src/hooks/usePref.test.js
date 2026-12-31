@@ -39,4 +39,18 @@ describe("a choice kept once per library", () => {
     host.render({ key: "open:/a" });
     expect(host.result[0]).toEqual(["f1", "f2"]);
   });
+
+  it("a set from before the change goes to the library it was made in", () => {
+    const host = effectHost(useOpenIn, { key: "open:/a" });
+    const [, setInA, resetInA] = host.result;
+    host.render({ key: "open:/b" });
+    setInA((ids) => [...ids, "f2"]);
+    expect(host.result[0]).toEqual(["g1"]);
+    expect([kept("open:/a"), kept("open:/b")]).toEqual([["f1", "f2"], ["g1"]]);
+    host.result[1]((ids) => [...ids, "g2"]);
+    expect(kept("open:/b")).toEqual(["g1", "g2"]);
+    resetInA();
+    expect(host.result[0]).toEqual(["g1", "g2"]);
+    expect([kept("open:/a"), kept("open:/b")]).toEqual([null, ["g1", "g2"]]);
+  });
 });

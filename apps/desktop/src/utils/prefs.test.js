@@ -43,6 +43,7 @@ describe("remembered choices", () => {
     localStorage.setItem = () => { throw new Error("the quota is used up"); };
     adoptLegacyPref("tags.sort", "tags.sort");
     expect(store.get("tags.sort")).toBe("name");
+    expect(readPref("tags.sort", "usage")).toBe("name");
     localStorage.setItem = setItem;
     adoptLegacyPref("tags.sort", "tags.sort");
     expect(readPref("tags.sort", "usage")).toBe("name");
@@ -50,6 +51,42 @@ describe("remembered choices", () => {
     store.set("afterframe.filterBar.hidden", "[not json");
     adoptLegacyPref("afterframe.filterBar.hidden", "filterBar.hidden", JSON.parse);
     expect([...store.keys()]).toEqual(["afterframe.pref.tags.sort"]);
+  });
+
+  it("a value that could not be moved gives way to a new choice, and to a clear", () => {
+    const setItem = localStorage.setItem;
+    const full = () => { throw new Error("the quota is used up"); };
+    store.set("tags.sort", "name");
+    localStorage.setItem = full;
+    adoptLegacyPref("tags.sort", "tags.sort");
+    localStorage.setItem = setItem;
+    writePref("tags.sort", "newest");
+    expect(readPref("tags.sort", "usage")).toBe("newest");
+    adoptLegacyPref("tags.sort", "tags.sort");
+    expect([...store]).toEqual([["afterframe.pref.tags.sort", '"newest"']]);
+
+    store.set("stats.range", "12m");
+    localStorage.setItem = full;
+    adoptLegacyPref("stats.range", "stats.range");
+    localStorage.setItem = setItem;
+    clearPref("stats.range");
+    expect(readPref("stats.range", "all")).toBe("all");
+    expect(store.has("stats.range")).toBe(false);
+  });
+
+  it("of two bare keys for one choice the first keeps it, moved or not", () => {
+    const setItem = localStorage.setItem;
+    const adopt = () => ["shared", "older"].forEach((key) => adoptLegacyPref(key, "box", (raw) => raw !== "0"));
+    store.set("shared", "0");
+    store.set("older", "1");
+    // Only the first write fails.
+    let writes = 0;
+    localStorage.setItem = (key, value) => { if (!writes++) throw new Error("the quota is used up"); setItem(key, value); };
+    adopt();
+    expect(readPref("box", true, bool)).toBe(false);
+    adopt();
+    expect(readPref("box", true, bool)).toBe(false);
+    expect([...store]).toEqual([["afterframe.pref.box", "false"]]);
   });
 
   it("forgets on clear, so the default comes back", () => {

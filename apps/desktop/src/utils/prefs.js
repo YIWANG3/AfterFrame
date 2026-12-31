@@ -12,9 +12,13 @@
 
 const PREFIX = "afterframe.pref.";
 
+// Values of an older version that would not fit under their pref key yet
+// (adoptLegacyPref, storage full): pref key → { legacyKey, raw }.
+const unmoved = new Map();
+
 export function readPref(key, fallback, check = (value) => value) {
   let raw = null;
-  try { raw = localStorage.getItem(PREFIX + key); } catch { /* storage blocked */ }
+  try { raw = localStorage.getItem(PREFIX + key) ?? unmoved.get(key)?.raw; } catch { /* storage blocked */ }
   if (raw == null) return fallback;
   try {
     const value = check(JSON.parse(raw));
@@ -31,25 +35,37 @@ export function writePref(key, value) {
 // Back to the built-in default: forget the value rather than store the
 // default, so a later version can still change that default.
 export function clearPref(key) {
-  try { localStorage.removeItem(PREFIX + key); } catch { /* nothing stored */ }
+  try {
+    localStorage.removeItem(PREFIX + key);
+    if (unmoved.has(key)) localStorage.removeItem(unmoved.get(key).legacyKey);
+  } catch { /* nothing stored */ }
+  unmoved.delete(key);
 }
 
 // A value an older version kept under a bare localStorage key (the theme,
 // a pane width) moves under its pref key once, so it is not forgotten by the
-// move; the bare key is removed once the value is kept, or there is nothing
-// in it to keep. `parse` turns the stored string into the pref's value, and
-// the usual check applies on the next read.
+// move. `parse` turns the stored string into the pref's value, and the usual
+// check applies on the next read. The bare key is removed once the value is
+// kept, or there is nothing in it to keep; while storage is too full for the
+// move, it stays for the next start and the pref reads its value all the same.
 export function adoptLegacyPref(legacyKey, key, parse = (raw) => raw) {
   try {
-    const raw = localStorage.getItem(legacyKey);
-    if (raw == null) return;
+    const old = localStorage.getItem(legacyKey);
+    if (old == null) return;
     if (localStorage.getItem(PREFIX + key) == null) {
+      // Of two bare keys for one pref, the first with a value has it.
+      if (unmoved.has(key) && unmoved.get(key).legacyKey !== legacyKey) return;
       let value;
-      try { value = parse(raw); } catch { /* not a value this key ever held */ }
-      if (value !== undefined) localStorage.setItem(PREFIX + key, JSON.stringify(value));
+      try { value = parse(old); } catch { /* not a value this key ever held */ }
+      if (value !== undefined) {
+        const raw = JSON.stringify(value);
+        unmoved.set(key, { legacyKey, raw });
+        localStorage.setItem(PREFIX + key, raw);
+      }
     }
+    unmoved.delete(key);
     localStorage.removeItem(legacyKey);
-  } catch { /* storage blocked or full: the bare key stays, for the next start */ }
+  } catch { /* storage blocked or full */ }
 }
 
 // The same for a choice kept once per library (or per section): every bare key
