@@ -198,9 +198,9 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
     const ids = new Set(cached.map((m) => m.id));
     const merged = [...cached];
     if (fallback && !ids.has(fallback)) merged.unshift({ id: fallback, name: fallback });
+    const options = dedupeModels(merged);
     const typed = provider?.model;
-    if (typed && !merged.some((m) => m.id === typed)) merged.push({ id: typed, name: typed });
-    return dedupeModels(merged);
+    return !typed || options.some((m) => m.id === typed) ? options : [...options, { id: typed, name: typed }];
   }, [modelsByProvider, providerId, providerType, provider?.model]);
 
   // If the prompt still references {text}, the text field must be filled;

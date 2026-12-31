@@ -228,6 +228,8 @@ test("the models offered are the provider's, and stay with the one picked while 
     provider.models(["a-new-image-model"]);
     await openRepaintSettings(w);
     await refresh.click();
+    await expect(settings.getByRole("combobox").locator("option")).toHaveText(["a-new-image-model"]);
+    await expect(refresh).toBeEnabled();
     await expect(settings.getByRole("status")).toHaveCount(0);
     await w.keyboard.press("Escape");
     await expect(panel.getByRole("status")).toHaveCount(0);
@@ -275,10 +277,16 @@ test("a compatible service is asked for its models once it is added, and takes o
 
     // What was entered for one provider doesn't go to another.
     await settings.getByRole("button", { name: "Add provider" }).click();
-    const key = w.getByPlaceholder("nb_live_xxx...");
-    await key.fill("a key");
-    await w.getByRole("combobox", { name: "Type" }).selectOption({ label: "OpenAI (GPT Image)" });
+    const type = w.getByRole("combobox", { name: "Type" });
+    const fields = [
+      w.getByPlaceholder("https://your-server.com/v1"), w.getByPlaceholder("API Key", { exact: true }), w.getByRole("textbox", { name: "Model" }),
+    ];
+    await type.selectOption({ label: "OpenAI Compatible" });
+    for (const field of fields) await field.fill("entered");
+    await type.selectOption({ label: "OpenAI (GPT Image)" });
     await expect(w.getByPlaceholder("sk-xxx...")).toHaveValue("");
+    await type.selectOption({ label: "OpenAI Compatible" });
+    for (const field of fields) await expect(field).toHaveValue("");
     await w.getByRole("button", { name: "Cancel", exact: true }).click();
     await w.keyboard.press("Escape");
     await expect(settings).toHaveCount(0);
