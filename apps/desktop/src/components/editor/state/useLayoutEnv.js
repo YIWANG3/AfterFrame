@@ -71,9 +71,10 @@ function sidOf(doc) {
  *   fonts: how many times fonts have loaded, after which `measure` answers otherwise.
  *     Rendered again when it goes up, also while nothing is laid out
  *   measured(): how many widths were asked of the DOM so far
- *   settle({ limit, isWanted }) → Promise<boolean>: until what is laid out is as it will
+ *   settle({ limit, isWanted, isLet }) → Promise<boolean>: until what is laid out is as it will
  *     be (everything it needs come, or failed, and laid out with), true; false when that
- *     took longer than `limit` ms, or it is not wanted any more
+ *     took longer than `limit` ms, it is not wanted any more, or something failed of an
+ *     error that isLet(error) is false of (by default none is)
  *   prepare(make, { limit, isWanted }) → Promise<{ exif, pictures, env } | null>: until what a
  *     command makes of the edit can be drawn whole (prepare's own comment)
  *   readPhoto({ limit, isWanted }) → Promise<boolean>: until the photo as it is seen is
@@ -126,7 +127,8 @@ export function useLayoutEnv({
   const all = sid ? [...new Set([...sids, sid])] : [];
   const sized = Object.fromEntries(all.map((of) => [of, sizes[of] ?? (of === sid ? { w, h } : null)]));
   // In a colour that was chosen it is another picture: until that has come, it is drawn as it
-  // was, and not gone from the frame with every step of a drag in the picker.
+  // was, and not gone from the frame with every step of a drag in the picker. So is one that can't
+  // be had in that colour, which logoError says.
   const drawnLogos = useMemo(() => new Map(), [frame]); // eslint-disable-line react-hooks/exhaustive-deps
   const logoImage = useCallback((need) => {
     const image = frame.get("logos", need);
@@ -134,11 +136,12 @@ export function useLayoutEnv({
     if (image) drawnLogos.set(mark, image);
     return image ?? (need.own ? drawnLogos.get(mark) ?? null : null);
   }, [frame, drawnLogos]);
+  const logoError = useCallback((need) => frame.failed("logos", need), [frame]);
   const pictureSize = useCallback((source) => naturalSize(frame.get("stickers", source)), [frame]);
   const partsWith = (registry, exifAs) => envOf({
-    sizes: sized, exif, labelled: exifAs, profile, logos: registry, logoImage, pictureSize, samples,
+    sizes: sized, exif, labelled: exifAs, profile, logos: registry, logoImage, logoError, pictureSize, samples,
   });
-  const parts = useMemo(() => partsWith(logos, labelled), [JSON.stringify(sized), labelled, profile, logos, logoImage, pictureSize, samples]); // eslint-disable-line react-hooks/exhaustive-deps
+  const parts = useMemo(() => partsWith(logos, labelled), [JSON.stringify(sized), labelled, profile, logos, logoImage, logoError, pictureSize, samples]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A picture came, or a font a text is in (every width measured before its font had is
   // measured again). Fonts that nobody waited for are told by the page, later. One that
@@ -254,7 +257,7 @@ export function useLayoutEnv({
     committed.current = { open, laid, env, made, resources, plainReady, plainKey, cut, whenGraded, labelled, parts, logos };
   });
 
-  const settle = useCallback(async ({ limit = SETTLE_LIMIT_MS, isWanted = () => true } = {}) => {
+  const settle = useCallback(async ({ limit = SETTLE_LIMIT_MS, isWanted = () => true, isLet = () => true } = {}) => {
     const deadline = performance.now() + limit;
     for (;;) {
       if (!isWanted()) return false;
@@ -268,14 +271,15 @@ export function useLayoutEnv({
       // What it needs, and what came of it rendered: looked at again as soon as any came.
       const { frame: had } = now.resources;
       const missing = now.made.missing ?? had.during(() => layOutColoured(now.laid, now.env)).missing;
-      const left = had.pending(needsResources(now.laid, now.env), missing);
+      const needs = needsResources(now.laid, now.env);
+      const left = had.pending(needs, missing);
       if (left.length) waits.push(Promise.race(left.map(({ settling }) => settling)));
       if (now.resources.frame.isTelling() || now.env !== store.env) waits.push(NOTHING);
       if (typeof document !== "undefined" && document.fonts?.status === "loading") waits.push(document.fonts.ready);
       // The photo as it is seen, and the pixels read of it.
       if (!now.plainReady) waits.push(now.whenGraded());
       else if (samples.isBehind()) waits.push(samples.settle());
-      if (!waits.length) return true;
+      if (!waits.length) return had.errorsOf(needs, missing).every(isLet);
       const remaining = deadline - performance.now();
       if (remaining <= 0) return false;
       let timer;

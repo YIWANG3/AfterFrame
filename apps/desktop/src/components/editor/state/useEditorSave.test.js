@@ -25,6 +25,7 @@ import { initialSlices } from "../doc/slices";
 import { margins, opened, put } from "../doc/testing/edit";
 import { EXIF, envOf, stubbedDocument } from "../doc/testing/todaysFrame";
 import { OverwriteRefused } from "../overwriteRefused";
+import { LogoNotDrawn } from "../render/frameLogos";
 import { LayerTooLarge } from "../render/layerCut";
 import { outputOf } from "./savedOutput";
 import { useEditorSave } from "./useEditorSave";
@@ -326,6 +327,24 @@ describe("Overwrite", () => {
     host.render({ layers: [layer("two")] });
     await host.result.handleOverwrite();
     expect(pushToast.mock.calls.map(([{ title, message }]) => [title, message])).toEqual([["overlay.savedMissing", "overlay.overwriteNotInLibraryMsg"]]);
+  });
+
+  // What becomes of one with a logo that is lost is not changed by what Save As says of it.
+  it("with a logo that could not be read is written, and with one that could not be drawn it is not", async () => {
+    let failed = new Error("unread");
+    const settle = async ({ isLet = () => true }) => isLet(failed);
+    const host = mount({ layers: [layer("one")], settle });
+    await host.result.handleOverwrite();
+    expect(saveDocument).toHaveBeenCalledTimes(1);
+    expect(onSaveComplete.mock.calls).toEqual([[photo.image_path, null]]);
+    failed = new LogoNotDrawn("undrawn");
+    host.render({ layers: [layer("two")] });
+    await host.result.handleOverwrite();
+    expect(saveDocument).toHaveBeenCalledTimes(1);
+    expect(pushToast.mock.calls.map(([{ title }]) => title)).toEqual(["overlay.saveNotReady"]);
+    // A new file is, all the same.
+    await host.result.handleSaveAs();
+    expect(saveDocument).toHaveBeenCalledTimes(2);
   });
 
   it("is one at a time, the question included", async () => {

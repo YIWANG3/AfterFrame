@@ -79,6 +79,26 @@ describe("createFrameResources", () => {
     resources.get("logos", LOGO);
     await promises();
     expect(resources.pending({ logos: [LOGO] })).toEqual([]);
+    expect(resources.failed("logos", LOGO)).toEqual(new Error("no"));
+  });
+
+  it("one that failed is told from one there is none of, one that is on its way and one nobody asked for", async () => {
+    const { resources, load, settle } = open();
+    expect(resources.failed("logos", LOGO)).toBe(null);
+    expect(load.logos).not.toHaveBeenCalled();
+    resources.pending({ logos: [LOGO, WHITE] });
+    expect(resources.failed("logos", LOGO)).toBe(null);
+    await settle(LOGO, new Error("no"));
+    await settle(WHITE, null);
+    expect([LOGO, WHITE].map((logo) => resources.failed("logos", logo))).toEqual([new Error("no"), null]);
+    // Of what is needed and of what a layout asked for and did without.
+    const { missing } = resources.during(() => [LOGO, WHITE].map((logo) => resources.get("logos", logo)));
+    expect(resources.errorsOf({}, missing)).toEqual([new Error("no")]);
+    expect(resources.errorsOf({ logos: [LOGO, WHITE] }, missing)).toEqual([new Error("no")]);
+    expect(resources.errorsOf({ logos: [WHITE] })).toEqual([]);
+    expect(resources.pending({ logos: [LOGO] }, missing)).toEqual([]);
+    resources.forget("logos");
+    expect(resources.failed("logos", LOGO)).toBe(null);
   });
 
   describe("during", () => {

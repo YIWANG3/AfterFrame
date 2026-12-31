@@ -28,13 +28,15 @@ import { isOverPhoto } from "./resolveInstance";
  * @param {object} doc, layout, env  resolveArtboard's, and of `env`
  *   marginLight({ x, y, w, h }, { fill, layout }) → 0..1 | null: how light a background made from the photo is there;
  *     a box turned about its middle is given as it is before that. Null leaves what is there as it is
- *   logoImage: a logo in another colour is another picture, and the logo is as it was until that is there
+ *   logoImage: a logo in another colour is another picture, and the logo is as it was until that is there. Where that
+ *     can't be had it stays so
  * @returns {object} the layout: in `resolved` what a template draws with its colours, the very nodes where there are
- *   none to give, and
+ *   none to give, in `wantedLogos` the logos in theirs, and
  *   colors: { [nodeId]: { fillColor, shadowColor } | { tint, src } } of the stored nodes
  */
 export function withColors(doc, layout, env) {
   const colors = {};
+  const recolored = {}; // the logos that are another picture in their colour: what each is drawn of
   if (!layout.photo) return { ...layout, colors };
   const [{ fill }] = doc.artboards;
   const { photo: { box: photo }, derivedFill } = layout;
@@ -50,7 +52,12 @@ export function withColors(doc, layout, env) {
     if (light === null) return null;
     const ref = logoRefOfPicture(node);
     const color = readableLogoColor(ref.color, light);
-    const image = color && logoImage(logoNeed({ ...ref, color }, env, sidOf(node.source.bind)), env);
+    if (!color) return null;
+    const sid = sidOf(node.source.bind);
+    const need = logoNeed({ ...ref, color }, env, sid);
+    const image = logoImage(need, env);
+    const stored = Object.hasOwn(layout.wantedLogos, node.id) ? layout.wantedLogos[node.id] : null;
+    if (stored && stored.key !== need.key) recolored[node.id] = need;
     return image ? { tint: { color }, src: image.src } : null;
   }
   const sidOf = (from) => layout.sids[(from ?? "driver") === "driver" ? layout.driver : from];
@@ -86,7 +93,8 @@ export function withColors(doc, layout, env) {
     const given = ofOwn(node);
     if (given) colors[node.id] = given;
   });
-  return { ...layout, resolved, colors };
+  const wantedLogos = Object.keys(recolored).length ? { ...layout.wantedLogos, ...recolored } : layout.wantedLogos;
+  return { ...layout, resolved, colors, wantedLogos };
 }
 
 /**

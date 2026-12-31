@@ -8,7 +8,7 @@
 // the tinted pixels as a data: URL, like a brand logo; a template keeps only
 // the ref. A ref whose logo is gone (deleted, or a template imported from
 // another machine: settings export does not carry logo files) resolves to
-// nothing and the layer is left out.
+// nothing and the layer is left out. One whose file cannot be read is an error.
 
 import api from "../../../api";
 import { localFileUrl } from "../../../utils/format";
@@ -18,7 +18,7 @@ import { IN_MEMORY, fillDrawn } from "./canvasHelpers";
 export const isPersonalLogoRef = (ref) => ref?.source === "personal";
 
 let listPromise = null;
-const imageCache = new Map(); // key → Promise<HTMLImageElement|null>
+const imageCache = new Map(); // key → Promise<HTMLImageElement|null>, rejected where it cannot be read
 
 /** The logo list, read once; `fresh` after an import, a rename or a delete. */
 export function loadPersonalLogos({ fresh = false } = {}) {
@@ -59,21 +59,26 @@ export async function preparePersonalLogo(logo, color) {
   return loadImage(canvas.toDataURL("image/png"), `could not draw logo ${logo.path}`);
 }
 
+/** The image of a personal logoRef; null where the user has that logo no more. Throws where it
+ *  cannot be read. */
+export async function personalLogoImage(ref) {
+  const logos = await loadPersonalLogos();
+  const key = personalLogoKey(ref);
+  if (!imageCache.has(key)) {
+    const logo = logos.find((l) => l.id === ref.id);
+    imageCache.set(key, logo ? preparePersonalLogo(logo, ref.color) : Promise.resolve(null));
+  }
+  return imageCache.get(key);
+}
+
 /** The images for every personal logoRef given, keyed by personalLogoKey;
- *  refs whose logo no longer exists are simply absent. */
+ *  refs whose logo no longer exists, or cannot be read, are simply absent. */
 export async function ensurePersonalLogos(refs) {
   const wanted = (refs || []).filter(isPersonalLogoRef);
   const out = new Map();
-  if (!wanted.length) return out;
-  const logos = await loadPersonalLogos();
   for (const ref of wanted) {
-    const key = personalLogoKey(ref);
-    if (!imageCache.has(key)) {
-      const logo = logos.find((l) => l.id === ref.id);
-      imageCache.set(key, logo ? preparePersonalLogo(logo, ref.color).catch(() => null) : Promise.resolve(null));
-    }
-    const img = await imageCache.get(key);
-    if (img) out.set(key, img);
+    const img = await personalLogoImage(ref).catch(() => null);
+    if (img) out.set(personalLogoKey(ref), img);
   }
   return out;
 }

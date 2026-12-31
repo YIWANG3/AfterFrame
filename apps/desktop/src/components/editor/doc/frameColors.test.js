@@ -8,6 +8,7 @@ import { logoImage, logoNeed } from "./bindings";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
 import { keepColors, withColors } from "./frameColors";
 import { fillOfBg } from "./frameCommands";
+import { lostLogosOf } from "./boardLayers";
 import { resolveArtboard } from "./layout";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 import { logoRefOfPicture } from "./pictures";
@@ -242,6 +243,7 @@ function colored(id, { bg = FLAT.white, exif = CANON, env: more, luminance = 0.1
   const parts = Object.fromEntries((layout.resolved.frame ?? []).map((part) => [part.element, part]));
   return { doc, env, plain, layout, parts, colors: layout.colors };
 }
+const lostOf = ({ layout, env }) => lostLogosOf(layout, env.logoError);
 const isOnPhoto = ({ layout: { boxes, photo: { box } } }, id) => {
   const [x, y] = affine.apply(boxes[id].matrix, [0.5, 0.5]);
   return x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h;
@@ -344,10 +346,48 @@ describe("a built-in template's", () => {
 
   it("logo is as it was while there is no picture of it in the other colour", () => {
     const logoImage = (need) => (need.color === "#ffffff" ? null : { src: "data:dark", naturalWidth: 300, naturalHeight: 100 });
-    const { plain, layout, parts } = colored("bar-id", { bg: FLAT.black, exif: IPHONE, env: { logoImage } });
+    const { plain, layout, env, parts } = colored("bar-id", { bg: FLAT.black, exif: IPHONE, env: { logoImage } });
     expect(parts.logo).toBe(plain.resolved.frame.find(({ element }) => element === "logo"));
     expect(parts.logo.src).toBe("data:dark");
     expect(layout.resolved.frame).not.toBe(plain.resolved.frame); // the texts are theirs already
+    expect(lostOf({ layout, env })).toEqual([]);
+  });
+
+  // Dark on black it would be on the file, and nothing said.
+  it("logo stays as it was where the picture of it in the other colour cannot be had, and is told of", () => {
+    const env = {
+      logoImage: (need) => (need.color === "#ffffff" ? null : { src: "data:dark", naturalWidth: 300, naturalHeight: 100 }),
+      logoError: (need) => (need.color === "#ffffff" ? new Error("unread") : null),
+    };
+    const black = colored("bar-id", { bg: FLAT.black, exif: IPHONE, env });
+    expect(black.parts.logo.src).toBe("data:dark");
+    expect(lostOf(black)).toEqual(["frame/logo"]);
+    const hidden = colored("bar-id", { bg: FLAT.black, exif: IPHONE, env, instance: { overrides: { logo: { visible: false } } } });
+    expect(lostOf(hidden)).toEqual([]);
+    // On white it is dark, as the template has it.
+    expect(lostOf(colored("bar-id", { bg: FLAT.white, exif: IPHONE, env }))).toEqual([]);
+    // One the user put there the same: it is told of only where it does not read as it is stored.
+    const placed = (bg, patch) => colored("bar-id", { bg, exif: IPHONE, env, instance: { hidden: ["logo"] }, children: [ownLogo({ tint: { color: "#141414" }, ...patch })] });
+    const of = (made) => [made.colors, lostOf(made)];
+    expect(of(placed(FLAT.black))).toEqual([{}, ["logo"]]);
+    expect(lostOf(placed(FLAT.white))).toEqual([]);
+    expect(lostOf(placed(FLAT.black, { visible: false }))).toEqual([]);
+    // White as it is stored, which can't be had: there is the dark one that is given it on white.
+    const white = { tint: { color: "#ffffff" } };
+    expect(of(placed(FLAT.black, white))).toEqual([{}, ["logo"]]);
+    expect(of(placed(FLAT.white, white))).toMatchObject([{ logo: { src: "data:dark" } }, []]);
+  });
+
+  it("logo a template of the user's has in a colour they chose is told of by the one it is to have here", () => {
+    // Until one of a chosen colour comes, and where it can't, the last one there was is drawn (useLayoutEnv).
+    const was = { naturalWidth: 300, naturalHeight: 100 };
+    const lostIn = (bg, failed, src) => {
+      const tpl = savedTemplate();
+      const env = { logoImage: () => ({ ...was, src }), logoError: (need) => (need.color === failed ? new Error("unread") : null) };
+      return lostOf(colored(tpl, { bg, component: componentFromUserTemplate(tpl), exif: IPHONE, env }));
+    };
+    expect(lostIn(FLAT.black, "#ffffff", "data:dark")).toContain("frame/l4");
+    expect(lostIn(FLAT.black, "#141414", "data:white")).not.toContain("frame/l4");
   });
 });
 

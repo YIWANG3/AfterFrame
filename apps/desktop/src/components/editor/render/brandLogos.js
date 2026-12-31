@@ -6,11 +6,12 @@
 import api from "../../../api";
 import { loadCameraNameTables } from "./cameraNames";
 import { buildLogoRegistry, cameraNamer, labelExif, prepareLogo, withBrandLogos } from "./frameLogos";
-import { ensurePersonalLogos, loadPersonalLogos, personalLogoKey, subscribePersonalLogos } from "./personalLogos";
+import { loadPersonalLogos, personalLogoImage, subscribePersonalLogos } from "./personalLogos";
 
 /**
- * @returns {Promise<{ base: object, registry: object, svgs: object, brandLogos: object, cameraNames: object, namer: object, personal: Array }>}
+ * @returns {Promise<{ base: object, registry: object, svgs: object, isUnread: boolean, brandLogos: object, cameraNames: object, namer: object, personal: Array }>}
  *   base: the built-in brands only; registry: with the user's choices;
+ *   isUnread: the list of the built-in brands could not be read, or has none in it;
  *   cameraNames: the user's names for models and unknown brands;
  *   namer: frameLogos.cameraNamer over those names and the name tables
  */
@@ -26,7 +27,7 @@ export async function loadLogoRegistry() {
   const cameraNames = profile?.cameraNames || {};
   const namer = cameraNamer(base, cameraNames, tables);
   return {
-    base, registry: withBrandLogos(base, brandLogos, personal, namer), svgs: res?.svgs || {},
+    base, registry: withBrandLogos(base, brandLogos, personal, namer), svgs: res?.svgs || {}, isUnread: !!res && !base.byId.size,
     brandLogos, cameraNames, namer, personal,
   };
 }
@@ -37,14 +38,14 @@ export function labelledExif(exif, logos) {
 }
 
 /** The image for one collectLogoNeeds() need: a built-in mark drawn from its
- *  SVG, or my logo tinted as the need asks. Null when it cannot be had. */
+ *  SVG, or my logo tinted as the need asks. Null when the user has that logo no
+ *  more. Throws where one that should be there cannot be read or drawn. */
 export async function prepareLogoNeed(need, svgs) {
   if (need.personal) {
-    const ref = { source: "personal", id: need.personal, color: need.colorLocked ? null : need.color };
-    return (await ensurePersonalLogos([ref])).get(personalLogoKey(ref)) || null;
+    return personalLogoImage({ source: "personal", id: need.personal, color: need.colorLocked ? null : need.color });
   }
   const svg = svgs?.[need.file];
-  if (!svg) return null;
+  if (!svg) throw new Error(`could not read the logo ${need.file}`);
   return prepareLogo(svg, {
     color: need.color,
     colorLocked: need.colorLocked,

@@ -76,7 +76,7 @@ const grade = async (canvas) => {
   return graded;
 };
 
-/** Its layout, but for the nodes and its key, which say where a picture is; and every call
+/** Its layout, but for the nodes, its logos and its key, which say where a picture is; and every call
  *  that draws it. */
 async function drawn({ s1, depth, exif }, doc, blobs) {
   const r = recorder();
@@ -92,7 +92,7 @@ async function drawn({ s1, depth, exif }, doc, blobs) {
     picture: r.picture("photo", s1.w, s1.h), depth: field, pictures: drawer, blobs, mockupImage: async () => r.picture("camera", 1143, 849),
     grade: photoOf(doc).adjustments.length ? grade : null,
   }, { kind: "raster" });
-  const { key: _key, resolved: _nodes, ...boxes } = layout;
+  const { key: _key, resolved: _nodes, wantedLogos: _refs, ...boxes } = layout;
   return { boxes, log: r.log, missing: drawer.missing() };
 }
 

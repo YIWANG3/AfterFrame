@@ -12,6 +12,7 @@ import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../t
 import { docFromAgentRecipe } from "./agentRecipe";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
 import { withColors } from "./frameColors";
+import { lostLogosOf } from "./boardLayers";
 import { boundSidOf, cameraOf, effectiveScale, layoutKey, needsResources, resolveArtboard, resolveInstance, savedScaleOf } from "./layout";
 import { newPicture, placedAt } from "./newNodes";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
@@ -839,6 +840,25 @@ describe("a camera's logo of one's own", () => {
     const { boxes, logos } = laidOut(node, { logoImage: () => AS_STORED });
     expect(boxes).toEqual(laidOut(node, { registry: undefined }).boxes);
     expect(logos).toEqual({ k: { src: "data:stored", natural: STORED, height: 0.0713 } });
+  });
+
+  it("is where it is stored where its picture cannot be had, not there where the list of them could not be read, and is told of", () => {
+    const lost = { logoImage: () => null, logoError: () => new Error("unread") };
+    const lostOf = (node, env) => lostLogosOf(laidOut(node, env), env.logoError);
+    const { boxes, logos } = laidOut(logo(), lost);
+    expect([boxes, logos]).toEqual([laidOut(logo(), { logoImage: () => AS_STORED }).boxes, { k: { src: undefined, natural: STORED, height: 0.08 } }]);
+    expect(lostOf(logo(), lost)).toEqual(["k"]);
+    // Also where it has pixels, which may be another logo's; not where it is hidden or may still come.
+    expect(lostOf(logo({ pixels: { kind: "asset", sha1: "a".repeat(40), ext: "png" } }), lost)).toEqual(["k"]);
+    expect(lostOf(logo({ visible: false }), lost)).toEqual([]);
+    expect(lostOf(logo(), { logoImage: () => null })).toEqual([]);
+    const list = { registry: { byId: new Map(), match: {} }, areLogosUnread: true };
+    expect(laidOut(logo(), list)).toMatchObject({ logos: { k: null }, wantedLogos: { k: null } });
+    expect(lostOf(logo(), list)).toEqual(["k"]);
+    expect(lostOf(logo({ visible: false }), list)).toEqual([]);
+    expect(lostOf(logo(), { ...list, areLogosUnread: false })).toEqual([]);
+    // Its brand is known by what the cameras are matched by, where that came and the logos did not.
+    expect(lostOf(logo(), { ...list, registry: { ...list.registry, match: { sony: "sony", canon: "canon", apple: "apple" } } })).toEqual(["k"]);
   });
 
   it("is as it is stored while its picture is not loaded, and while the logos or the photo's EXIF are not at hand", () => {

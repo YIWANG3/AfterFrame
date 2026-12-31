@@ -15,6 +15,7 @@ import api from "../../../api";
 import { graphicsMark, throwIfLost } from "../../../graphicsLoss";
 import { testHooks } from "../../../testHooks";
 import { exportFormatForTarget } from "../../../../shared/formats.mjs";
+import { isOffBoard, lostLogosOf } from "../doc/boardLayers";
 import { lutOf } from "../doc/canvasCommands";
 import { boardOf, photoOf } from "../doc/commands";
 import { isNativeScale } from "../doc/layout";
@@ -75,10 +76,14 @@ async function registeredWithRecipe(bridge, savePath, originPath, register, prep
   return { ...record, recipe: doc ? record.asset.edit_recipe : { stored: false, reason } };
 }
 
-// How many stickers are not on the file (drawLayers.layerDrawer), where there are any.
-function leftOut(pictures) {
-  const count = pictures?.missing?.().stickers.length ?? 0;
-  return count ? { missing: count } : null;
+// How many stickers are not on the file (drawLayers.layerDrawer), and how many logos (the
+// layout's: a template's may never have been in the plan), where there are any. Of an
+// overwrite the logos are not said, but as stickers where they were drawn as those.
+function leftOut(pictures, { layout, logoError }, overwrite = null) {
+  const lost = overwrite ? [] : lostLogosOf(layout, logoError);
+  const stickers = (pictures?.missing?.().stickers ?? []).filter((id) => !lost.includes(id));
+  const logos = lost.filter((id) => !isOffBoard(layout, id));
+  return { ...(stickers.length ? { missing: stickers.length } : null), ...(logos.length ? { missingLogos: logos.length } : null) };
 }
 
 /**
@@ -106,6 +111,8 @@ function leftOut(pictures) {
  *     not read or there is no stage (a batch, an agent's): sampled from the photo drawn. The
  *     slices of a graded photo are sampled too, as the split tool's stage is of the photo it
  *     cuts and grades itself (useSplitPicture)
+ *   logoError: the layout's env has it: which of the logos could not be had is asked once all
+ *     is drawn
  *   mockupImage: (id) => Promise of a camera's picture; api: the bridge (src/api)
  *   capabilities: this build's flags, by default the bridge's
  *   measure: a text's width, as the layout's env has it: what is attached to the photo
@@ -146,7 +153,8 @@ function leftOut(pictures) {
  *   or "original"; encode { format, quality }; smaller { w, h }, the file's size where it
  *   is smaller than the photo's own pixels make it (drawn on a canvas, which is not that
  *   large, or at the photo's own size of a smaller picture of it), else null. Where there is
- *   something to say of them: `missing`, how many stickers were left out; with a recipe asked
+ *   something to say of them: `missing`, how many stickers were left out; `missingLogos`, how
+ *   many logos could not be read or drawn (not said of an overwrite); with a recipe asked
  *   for, `unregistered: true` where the file could not be put in the library that is open,
  *   else `recipe`, { stored: true } or { stored: false, reason } (NOT_STORED). Throws where
  *   it was not saved. Of the slices, saveSlices's
@@ -240,7 +248,7 @@ export async function saveDocument(doc, env, target) {
   if (slices) {
     return await saveSlices({
       doc, layout, slices, output, plan, planOf, picture, pixelPath, version, metadataPath, encode, grade, record, limit, trace,
-      bridge, capabilities, graphics, res: { ...res, view: { palette: grade ? null : palette } },
+      bridge, capabilities, graphics, res: { ...res, view: { palette: grade ? null : palette } }, env,
     });
   }
 
@@ -276,7 +284,7 @@ export async function saveDocument(doc, env, target) {
     if (written) {
       const path = saved?.path ?? savePath;
       const size = { width: saved?.width ?? null, height: saved?.height ?? null };
-      return { ...(await record(path, { route: "sharp", ...size, fingerprint: saved?.fingerprint ?? null })), catalog: null, path, ...made, ...size };
+      return { ...(await record(path, { route: "sharp", ...size, fingerprint: saved?.fingerprint ?? null })), catalog: null, path, ...made, ...size, ...leftOut(null, env) };
     }
   }
 
@@ -299,7 +307,7 @@ export async function saveDocument(doc, env, target) {
   // at the photo's own size the file is smaller than the photo, at a size in px it is not.
   const smaller = drawn !== plan || (picture.downsampled && isNativeScale(plan.exportScale)) ? { w: drawn.size.w, h: drawn.size.h } : null;
   const size = { width: drawn.size.w, height: drawn.size.h };
-  const made = { ...size, route: "canvas", encode, smaller, ...leftOut(pictures) };
+  const made = { ...size, route: "canvas", encode, smaller, ...leftOut(pictures, env, overwrite) };
   if (overwrite) {
     const saved = await (from ? overSaved : overwritten)({ bytes, quality: encode.quality }, made);
     trace("written");
@@ -335,10 +343,11 @@ function heldToPicture(doc, plan) {
  *   canvas's; smaller, where they are smaller than the photo's own pixels make them (drawn
  *   smaller on a canvas, or of a smaller picture of the photo): { w, h } the artboard
  *   drawn, panel { w: [narrowest, widest], h }; else null; and what saveDocument's has to say:
- *   `missing`, `unregistered` where one of them is, `recipe` the first that was not stored
+ *   `missing`, `missingLogos`, `unregistered` where one of them is, `recipe` the first that was
+ *   not stored
  */
 async function saveSlices(on) {
-  const { doc, layout, output, slices: { savePaths, onProgress = null }, plan, planOf, picture, pixelPath, version, metadataPath, encode, grade, record, limit, trace, bridge, capabilities, graphics, res } = on;
+  const { doc, layout, output, slices: { savePaths, onProgress = null }, plan, planOf, picture, pixelPath, version, metadataPath, encode, grade, record, limit, trace, bridge, capabilities, graphics, res, env } = on;
   // What the caller greys out first (the Export button); here, so that no file is half a set.
   if (!picture) throw new Error("Image not loaded");
   const { region, count } = resolveSlices(doc, layout);
@@ -383,7 +392,7 @@ async function saveSlices(on) {
       trace("written");
       const panels = [...cut.panels].sort((a, b) => a.index - b.index);
       for (const [i, panel] of panels.entries()) await written(i, panel.path, panel, "sharp");
-      return { files, route: "sharp", windows: panels.map(({ window }) => window), board: cut.size, smaller: null, encode, ...said };
+      return { files, route: "sharp", windows: panels.map(({ window }) => window), board: cut.size, smaller: null, encode, ...leftOut(null, env), ...said };
     }
   }
 
@@ -415,7 +424,7 @@ async function saveSlices(on) {
     releaseCanvasImage(canvas);
   }
   trace("written");
-  return { files, route: "canvas", windows, board: { w: drawn.size.w, h: drawn.size.h }, smaller, encode, ...leftOut(res.pictures), ...said };
+  return { files, route: "canvas", windows, board: { w: drawn.size.w, h: drawn.size.h }, smaller, encode, ...leftOut(res.pictures, env), ...said };
 }
 
 // The plan drawn as large as a canvas draws it: its export scale times the square root of

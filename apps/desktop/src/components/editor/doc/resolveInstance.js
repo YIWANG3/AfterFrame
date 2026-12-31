@@ -24,7 +24,7 @@ import { coveredFieldsFromLogoVariants, fitLogoBounds, formatExif, layoutRef, re
 import { withMockupFor } from "../render/mockupRender";
 import { lookOfKind } from "../shapes";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer, withStoredFill } from "../textState";
-import { boundWords, exifFields, exifOf, inFont, logoImage, logoNeed, naturalSize, profileOf } from "./bindings";
+import { boundWords, exifFields, exifOf, inFont, isLogoUnread, logoImage, logoNeed, naturalSize, profileOf } from "./bindings";
 import { PX_PER_R, nodeSize, placedCentre } from "./boxes";
 import { scaledNodeSizes } from "./nodeSizes";
 import { isHandwriting, logoPicture, logoRefOfPicture, pictureFromTemplate } from "./pictures";
@@ -114,6 +114,31 @@ export function instanceNeeds(node, component, { driver, sids }, env) {
   return needs;
 }
 
+// The logos of a template: { key, picture, style }, the picture as the template has it.
+function logosOf(component) {
+  if (component?.format === BUILTIN_FRAME_FORMAT) {
+    return elementsOf(component.def).flatMap((el) => (el.type === "logo" ? [{ key: el.key, picture: logoPicture(logoRefOf(el)), style: el.style }] : []));
+  }
+  if (component?.format !== USER_FRAME_FORMAT) return [];
+  return layersOf(component.def).flatMap(({ logoRef }, i) => (logoRef ? [{ key: `l${i}`, picture: logoPicture(logoRef) }] : []));
+}
+
+/**
+ * What each of an instance's logos that are to be seen is drawn of, by its key: a layout's
+ * wantedLogos. Takes what instanceNeeds does.
+ */
+export function wantedLogos(node, component, { driver, sids }, env) {
+  const ctx = { env, photo: { sid: sids[driver] ?? null }, layout: { sids } };
+  return Object.fromEntries(logosOf(component).flatMap(({ key, picture, style }) => {
+    const override = overrideOf(node, key);
+    if (node.hidden.includes(key) || node.detached?.includes(key) || override?.visible === false) return [];
+    const chosen = chosenPicture(picture, override);
+    if (!logoRefOfPicture(chosen)) return []; // of a kind of a later version
+    const need = needOf(chosen, ctx, style);
+    return need || isLogoUnread(env, sidOf(chosen.source.bind, ctx)) ? [[key, need]] : [];
+  }));
+}
+
 /** The keys of a template's elements, deleted ones too: a built-in one's scrim is one. */
 export function elementKeys(component) {
   if (component?.format === BUILTIN_FRAME_FORMAT) {
@@ -129,12 +154,8 @@ export function elementKeys(component) {
  * or not they are deleted.
  */
 export function cameraLogoKeys(node, component) {
-  const isCameras = (picture, key) => chosenPicture(picture, overrideOf(node, key)).source?.kind === "brand-logo";
-  if (component?.format === BUILTIN_FRAME_FORMAT) {
-    return elementsOf(component.def).filter((el) => el.type === "logo" && isCameras(logoPicture(logoRefOf(el)), el.key)).map(({ key }) => key);
-  }
-  if (component?.format !== USER_FRAME_FORMAT) return [];
-  return layersOf(component.def).flatMap(({ logoRef }, i) => (logoRef && isCameras(logoPicture(logoRef), `l${i}`) ? [`l${i}`] : []));
+  const isCameras = ({ key, picture }) => chosenPicture(picture, overrideOf(node, key)).source?.kind === "brand-logo";
+  return logosOf(component).filter(isCameras).map(({ key }) => key);
 }
 
 // ── Built-in templates ───────────────────────────────────────────────────────

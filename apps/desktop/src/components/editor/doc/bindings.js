@@ -4,6 +4,7 @@
 import { BIND_EXIF_FIELDS } from "../../../../shared/editDocument.mjs";
 import { collectLogoNeeds } from "../render/frameRender";
 import { textForFont } from "../render/frameGlyphs";
+import { brandIdForExif } from "../render/frameLogos";
 import { isPersonalLogoRef } from "../render/personalLogos";
 import { logoElementOf, resolveSource } from "../frameUserTemplates";
 
@@ -49,6 +50,16 @@ export function logoNeed(ref, env, sid, style) {
 }
 
 export const logoImage = (need, env) => (need && env.logoImage?.(need)) || null;
+
+/**
+ * Whether a camera's logo was not found (logoNeed's null) as the list they are looked up in could
+ * not be read. Not of a photo that doesn't say its camera, nor where that has one of the user's:
+ * it is found without the list, and a template's second logo is left out for it.
+ */
+export function isLogoUnread(env, sid) {
+  const exif = exifOf(env, sid);
+  return !!env.areLogosUnread && !!exif.make && !env.registry.byId.has(brandIdForExif(exif, env.registry));
+}
 
 /** An image's natural size { w, h }, or null when it has not said. */
 export function naturalSize(image) {

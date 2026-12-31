@@ -24,7 +24,8 @@ export function createTestHooks() {
   let depthEngine = false;
   let blockDecode = false;
   let nextSaveLog = null;
-  const holds = {}; // a frame resource's kind → ms | "fail"
+  const holds = {}; // a frame resource's kind → ms | "fail" | "wait"
+  const waiting = {}; // a kind → what lets go of those that wait
 
   // ── What a test counts ────────────────────────────────────────────────────
   const workerReads = new Map(); // who asked → how many
@@ -83,18 +84,21 @@ export function createTestHooks() {
      *  that has one. */
     capabilitiesFor: (capabilities) => (depthEngine && capabilities?.depth === false ? { ...capabilities, depth: true } : capabilities),
 
-    // What a frame's resource of `kind` is asked for from now on comes `how` ms late, or
-    // fails ("fail"); null, as it comes again (state/useFrameResources.js).
+    // What a frame's resource of `kind` is asked for from now on comes `how` ms late, fails
+    // ("fail"), or comes at the next call of this ("wait"); null, as it comes again
+    // (state/useFrameResources.js).
     hold(kind, how) {
       if (!RESOURCE_KINDS.includes(kind)) throw new RangeError(`No such resource: ${kind}`);
-      if (how !== null && how !== "fail" && !(Number.isFinite(how) && how >= 0)) throw new RangeError(`Hold ${kind} for ms, "fail" or null`);
+      if (how !== null && how !== "fail" && how !== "wait" && !(Number.isFinite(how) && how >= 0)) throw new RangeError(`Hold ${kind} for ms, "fail", "wait" or null`);
       holds[kind] = how;
+      waiting[kind]?.splice(0).forEach((come) => come());
     },
     /** The product's: a promise to wait for before a resource of `kind` is loaded, which
      *  rejects where it is to fail; null where nothing holds it. */
     heldBack(kind) {
       const how = holds[kind];
       if (how === "fail") return Promise.reject(new Error(`The test held ${kind} back`));
+      if (how === "wait") return new Promise((resolve) => { (waiting[kind] ??= []).push(resolve); });
       return how ? new Promise((resolve) => { setTimeout(resolve, how); }) : null;
     },
 

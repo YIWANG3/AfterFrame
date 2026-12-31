@@ -362,9 +362,12 @@ export function recolorSvgColors(svgText, colors, color) {
   }, svgText);
 }
 
+/** A logo that was read, but whose pixels could not be made a picture. */
+export class LogoNotDrawn extends Error {}
+
 /**
- * Rasterize + tint a logo variant.
- * @returns {Promise<HTMLCanvasElement>} an RGBA canvas, height ≈ `heightPx`.
+ * Rasterize + tint a logo variant. Throws where the SVG cannot be read, and LogoNotDrawn.
+ * @returns {Promise<HTMLImageElement>} a picture, height ≈ `heightPx`.
  *   When `colorLocked` (or no `color`), original colors are kept.
  */
 export async function prepareLogo(svgText, {
@@ -388,9 +391,6 @@ export async function prepareLogo(svgText, {
   if (!colorLocked && color && !partiallyTinted) fillDrawn(ctx, w, h, color);
 
   // Return an HTMLImageElement (drawLayers' sticker path checks .complete /
-  // .naturalWidth, which a canvas lacks). One that fails never comes, and is not an error:
-  // a frame is laid out without a logo that failed (doc/frameResources.js) and would be
-  // saved so, while for one that has not come a save says so and writes nothing
-  // (state/frameEnv.js).
-  return loadImage(canvas.toDataURL()).catch(() => new Promise(() => {}));
+  // .naturalWidth, which a canvas lacks).
+  return loadImage(canvas.toDataURL()).catch(() => { throw new LogoNotDrawn("could not draw a logo"); });
 }

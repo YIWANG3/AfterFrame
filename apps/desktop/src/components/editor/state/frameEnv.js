@@ -33,10 +33,11 @@ export const SETTLE_LIMIT_MS = 10_000;
  *     from, turned upright; null or 0 where that is not known
  *   exif: the photo's (exifFromItem's); labelled: as a frame has it (labelledExif's)
  *   profile: the watermark profile; logos: loadLogoRegistry()'s, null until it is read
- *   logoImage(need), pictureSize(source): what is loaded of them, null until it is
+ *   logoImage(need), pictureSize(source): what is loaded of them, null until it is;
+ *   logoError(need): why one could not be, null where it is or may still be
  *   samples: createSampleBase's
  */
-export function envOf({ sizes, exif, labelled = exif, profile, logos, logoImage, pictureSize, samples }) {
+export function envOf({ sizes, exif, labelled = exif, profile, logos, logoImage, logoError, pictureSize, samples }) {
   const sids = Object.keys(sizes);
   if (!sids.length) return {};
   const ofEach = (value) => Object.fromEntries(sids.map((sid) => [sid, value]));
@@ -48,6 +49,8 @@ export function envOf({ sizes, exif, labelled = exif, profile, logos, logoImage,
     label: logos ? ofEach(cameraLabel(exif, logos) ?? null) : undefined,
     renditions: known.length ? Object.fromEntries(known.map(([sid, { w, h }]) => [sid, { w, h }])) : undefined,
     logoImage,
+    logoError,
+    areLogosUnread: !!logos?.isUnread,
     pictureSize,
     hasGlyph: fontHasGlyph,
     sampleBase: samples.sampleBase,
@@ -104,6 +107,7 @@ export function envFor({
       if (image?.src) pictures.set(image.src, image);
       return image;
     },
+    logoError: (need) => resources.failed("logos", need),
     pictureSize: (from) => naturalSize(resources.get("stickers", from)),
   }));
 
