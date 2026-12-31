@@ -611,7 +611,7 @@ app.whenReady().then(async () => {
       appShell.queueExternalImport(file);
     }
   }
-  watchTrackpad({ BrowserWindow, nativeBin });
+  watchTrackpad({ BrowserWindow, ipcMain, nativeBin });
   try { services.watcher.start(); } catch (err) { console.warn("[watcher] start failed:", err?.message || err); }
   services.pipeline.start();
   updater.start();

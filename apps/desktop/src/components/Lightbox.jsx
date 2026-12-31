@@ -547,10 +547,7 @@ export default function Lightbox({
     }
     if (previewDuringMotion) settleDetailInteraction();
   }
-  // The wheel listener must run the newest applyView (it closes over detail state).
-  const applyLatestView = useEffectEvent(applyView);
   const canTurn = () => slides && !isZoomedRef.current;
-  const swipedSideways = useEffectEvent((event) => canTurn() && photos.strip.swipe(event));
 
   function hideDetail() {
     detailVisibleRef.current = false;
@@ -766,8 +763,9 @@ export default function Lightbox({
 
   // A Mac's trackpad has the pinch to zoom with, so two fingers scrolling do
   // what they do in Photos.
-  const trackpad = useTrackpadSwipe({
+  const scrolled = useTrackpadSwipe({
     open,
+    photo: currentItem?.asset_id,
     canMove: () => {
       const rect = viewportRef.current?.getBoundingClientRect();
       return Boolean(rect && viewRef.current && logicalSizeRef.current) && reachesOut(viewRef.current, logicalSizeRef.current, rect);
@@ -783,9 +781,30 @@ export default function Lightbox({
     onUp: () => { if (info && !showInfo && !proofMode) onToggleInfo?.(); },
     canTurn,
     strip: photos.strip,
+    onWheel: zoomByWheel,
+    onPinch: zoomByWheel,
+    onHeld: () => ({ glide: glideRef.current, view: viewRef.current }),
   });
-  const trackpadScrolled = useEffectEvent(trackpad.scrolled);
-  const trackpadPinched = useEffectEvent(trackpad.pinched);
+
+  // To where the pointer is: a mouse wheel's scroll, or a pinch, which comes as one too.
+  // `seen`: how things were as it came. Where the same glide is still on, it goes on from there.
+  function zoomByWheel(event, seen) {
+    const current = seen?.glide && seen.glide === glideRef.current ? seen.view : viewRef.current;
+    const rect = viewportRef.current?.getBoundingClientRect();
+    if (!rect || !current || !naturalSize) return;
+    const mx = event.clientX - rect.left;
+    const my = event.clientY - rect.top;
+    const factor = wheelZoomFactor(event, rect.height);
+    const nextScale = clamp(current.scale * factor, MIN_SCALE, MAX_SCALE);
+    if (Math.abs(nextScale - current.scale) < 0.0001) return;
+    const ratio = nextScale / current.scale;
+    applyView({
+      scale: nextScale,
+      tx: mx - ratio * (mx - current.tx),
+      ty: my - ratio * (my - current.ty),
+    }, { previewDuringMotion: true });
+  }
+  const wheeled = useEffectEvent(scrolled);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -794,22 +813,7 @@ export default function Lightbox({
 
     function handleWheel(event) {
       event.preventDefault();
-      if (event.ctrlKey) trackpadPinched();
-      else if (trackpadScrolled(event) || swipedSideways(event)) return;
-      const current = viewRef.current;
-      if (!current || !naturalSize) return;
-      const rect = viewport.getBoundingClientRect();
-      const mx = event.clientX - rect.left;
-      const my = event.clientY - rect.top;
-      const factor = wheelZoomFactor(event, rect.height);
-      const nextScale = clamp(current.scale * factor, MIN_SCALE, MAX_SCALE);
-      if (Math.abs(nextScale - current.scale) < 0.0001) return;
-      const ratio = nextScale / current.scale;
-      applyLatestView({
-        scale: nextScale,
-        tx: mx - ratio * (mx - current.tx),
-        ty: my - ratio * (my - current.ty),
-      }, { previewDuringMotion: true });
+      wheeled(event);
     }
 
     viewport.addEventListener("wheel", handleWheel, { passive: false });
