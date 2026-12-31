@@ -16,7 +16,7 @@ import {
   ANNOTATION_KEY_REQUIRED, DEFAULT_HOST_URL, DEFAULT_MODEL, PROVIDER_TYPE_LABEL,
   activeAnnotationProvider, annotationSettings, requiresAnnotationKey,
 } from "../../../shared/annotationProviders.mjs";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, AlertCircle, RefreshCw, Plus, Pencil, Trash2, X } from "lucide-react";
 import { AdvancedOptions, Button, cx, Modal, TextArea } from "../../ui";
@@ -74,7 +74,7 @@ function newProviderTemplate(type = "anthropic") {
 
 function notifySettingsChanged(settings) {
   const hasProvider = !!activeAnnotationProvider(settings);
-  window.dispatchEvent(new CustomEvent("annotation-settings:changed", { detail: { hasProvider } }));
+  window.dispatchEvent(new CustomEvent("annotation-settings:changed", { detail: { hasProvider, settings } }));
 }
 
 // Apply bridge replies in the order of the user's changes. One failed
@@ -121,13 +121,28 @@ export default function AnnotationSettings({ catalogPath, initialConnection, onR
     setSettings(Object.assign({}, saved.current, ...pending.current));
   }
 
+  // What was saved is taken from the event, by whichever panel is open: "Delete
+  // provider?" outlives the one that asked it when Settings is closed and opened again.
+  // Not before the first read, which waits for all that is still being saved: shown
+  // earlier, what is typed would be written over by it.
+  const onSaved = useEffectEvent(({ detail }) => {
+    if (!detail?.settings || !saved.current) return;
+    saved.current = detail.settings;
+    showPending();
+  });
+  useEffect(() => {
+    const take = (event) => onSaved(event);
+    window.addEventListener("annotation-settings:changed", take);
+    return () => window.removeEventListener("annotation-settings:changed", take);
+  }, []);
+
   async function persist(patch) {
     pending.current.add(patch);
     showPending();
     try {
-      saved.current = annotationSettings(await enqueue(() => api.saveAnnotationSettings(patch)));
+      const stored = annotationSettings(await enqueue(() => api.saveAnnotationSettings(patch)));
       setWriteError(null);
-      notifySettingsChanged(saved.current);
+      notifySettingsChanged(stored);
     } catch {
       setWriteError(t("annotation.settingsSaveFailed"));
     } finally {
@@ -157,8 +172,6 @@ export default function AnnotationSettings({ catalogPath, initialConnection, onR
   async function commitProvider(change) {
     const next = await enqueue(() => api.updateAnnotationProvider(change));
     if (!Array.isArray(next?.providers)) throw new Error("Annotation provider was not saved.");
-    saved.current = next;
-    showPending();
     setWriteError(null);
     notifySettingsChanged(next);
   }
