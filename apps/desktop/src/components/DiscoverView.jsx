@@ -12,7 +12,7 @@ import { coverImagePath } from "./galleryRepair";
 import { useEffect, useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import api from "../api";
-import { lastDayOfMonth } from "../utils/dates";
+import { lastDayOfMonth, parseStamp } from "../utils/dates";
 import { formatDayRange, localFileUrl, pad2 } from "../utils/format";
 import FaceCrop from "./FaceCrop";
 import { folderPhotoCount } from "./foldersPage";
@@ -97,12 +97,7 @@ export function prefetchDiscover({ catalogKey, catalogRevision }) {
   return entry.promise;
 }
 
-function captureDate(item) {
-  const v = item?.image_metadata?.capture_time || item?.capture_time || item?.created_at;
-  if (!v) return null;
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? null : d;
-}
+const captureDate = (item) => parseStamp(item?.image_metadata?.capture_time || item?.capture_time || item?.created_at);
 
 function groupMonths(items) {
   const map = new Map();

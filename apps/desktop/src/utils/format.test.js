@@ -157,6 +157,7 @@ describe("formatTimestamp", () => {
 
   it("passes through what it can't read, and says Unknown for nothing", () => {
     expect(formatTimestamp("not a date", { zoneless: "utc" })).toBe("not a date");
+    expect(formatTimestamp("2025:03:02T10:00:00")).toBe("2025:03:02T10:00:00");
     expect(formatTimestamp(null)).toBe("Unknown");
   });
 });

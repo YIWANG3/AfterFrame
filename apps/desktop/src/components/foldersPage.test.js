@@ -134,6 +134,11 @@ describe("labels", () => {
     expect([0, 1, 2, 3, 4, 9].map(coverLayout)).toEqual([0, 1, 2, 3, 4, 4]);
   });
 
+  it("reads a capture time as EXIF writes it, too", () => {
+    expect(formatMonthRange("2025:03:02 10:00:00", "2025:06:30T18:00:00", "en-US")).toBe("Mar – Jun 2025");
+    expect(formatMonthRange("0000:00:00 00:00:00", null, "en-US")).toBeNull();
+  });
+
   it("formats the capture span as months", () => {
     expect(formatMonthRange("2025-03-02T10:00:00", "2025-06-30T18:00:00", "en-US")).toBe("Mar – Jun 2025");
     expect(formatMonthRange("2024-11-20T10:00:00", "2025-08-01T18:00:00", "en-US")).toBe("Nov 2024 – Aug 2025");

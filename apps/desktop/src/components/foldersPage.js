@@ -49,6 +49,8 @@ export function selectedPhotoCount(collections, selectedIds) {
   ), 0);
 }
 
+// A capture time, which can still be as EXIF writes it ("2025:03:02 10:00:00").
+const capturedDate = (value) => parseStamp(String(value ?? "").trim().replace(/^(\d{4}):(\d{2}):(\d{2})(?=[ T])/, "$1-$2-$3"));
 const lastAddedDate = (folder) => parseStamp(folder.last_added_at, { zoneless: "utc" });
 
 function matchesFilters(folder, filters, now) {
@@ -66,8 +68,8 @@ function matchesFilters(folder, filters, now) {
     if (!added || now - added.getTime() > Number(f.added_within_days) * DAY_MS) return false;
   }
   if (f.date_within_days || f.date_from || f.date_to) {
-    const from = parseStamp(folder.captured_from);
-    const to = parseStamp(folder.captured_to);
+    const from = capturedDate(folder.captured_from);
+    const to = capturedDate(folder.captured_to);
     if (!from || !to) return false;
     // The folder's span and the asked range overlap (dates compared as days).
     const spanFrom = isoDay(from);
@@ -86,7 +88,7 @@ export function visibleFolderCards(collections, { sort = DEFAULT_FOLDER_PAGE_SOR
   const collator = new Intl.Collator(locale, { numeric: true, sensitivity: "base" });
   const byName = (a, b) => collator.compare(a.name || "", b.name || "");
   const needle = query.trim().toLocaleLowerCase(locale);
-  const stamp = (value, zoneless) => parseStamp(value, { zoneless })?.getTime() || 0;
+  const time = (date) => date?.getTime() || 0;
   const folders = (collections || []).filter((c) => c.kind === "manual"
     && (!needle || (c.name || "").toLocaleLowerCase(locale).includes(needle))
     && matchesFilters(c, filters, now));
@@ -96,8 +98,8 @@ export function visibleFolderCards(collections, { sort = DEFAULT_FOLDER_PAGE_SOR
     newest: (a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")) || byName(a, b),
     largest: (a, b) => folderPhotoCount(b) - folderPhotoCount(a) || byName(a, b),
     // Folders nothing was ever added to sink to the end, by name.
-    lastAdded: (a, b) => stamp(b.last_added_at, "utc") - stamp(a.last_added_at, "utc") || byName(a, b),
-    captured: (a, b) => stamp(b.captured_to, "local") - stamp(a.captured_to, "local") || byName(a, b),
+    lastAdded: (a, b) => time(lastAddedDate(b)) - time(lastAddedDate(a)) || byName(a, b),
+    captured: (a, b) => time(capturedDate(b.captured_to)) - time(capturedDate(a.captured_to)) || byName(a, b),
   }[FOLDER_PAGE_SORTS.includes(sort) ? sort : DEFAULT_FOLDER_PAGE_SORT];
   return [...folders].sort(compare);
 }
@@ -131,8 +133,8 @@ export function coverLayout(previewCount) {
 // month as "Jun 2025"; CJK joined by hand like formatDayRange, the year said
 // once when both ends share it ("2025年3月–6月").
 export function formatMonthRange(from, to, locale) {
-  const start = parseStamp(from);
-  const end = parseStamp(to) || start;
+  const start = capturedDate(from);
+  const end = capturedDate(to) || start;
   if (!start) return null;
   const format = new Intl.DateTimeFormat(locale, { year: "numeric", month: "short" });
   const sameMonth = start.getFullYear() === end.getFullYear() && start.getMonth() === end.getMonth();

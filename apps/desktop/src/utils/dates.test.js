@@ -25,6 +25,8 @@ describe("a day", () => {
   it("ends a month: 28, 29, 30 or 31, and December in its own year", () => {
     expect(["2026-02", "2024-02", "2026-11", "2026-03", "2026-12"].map(lastDayOfMonth))
       .toEqual(["2026-02-28", "2024-02-29", "2026-11-30", "2026-03-31", "2026-12-31"]);
+    // Kiritimati went over the date line that night, and never had a 31st.
+    inZone("Pacific/Kiritimati", () => expect(lastDayOfMonth("1994-12")).toBe("1994-12-31"));
   });
 });
 
@@ -43,10 +45,10 @@ describe("a stored time", () => {
     }
   });
 
-  it("is the camera's clock when a photo has it: the same hour in any zone, from ISO or EXIF", () => {
+  it("is the camera's clock when a photo has it: the same hour in any zone", () => {
     for (const zone of ZONES) {
       inZone(zone, () => {
-        for (const value of ["2025-03-02T10:00:00", "2025-03-02 10:00:00", "2025:03:02 10:00:00"]) {
+        for (const value of ["2025-03-02T10:00:00", "2025-03-02 10:00:00"]) {
           const date = parseStamp(value);
           expect([isoDay(date), date.getHours(), date.getMinutes()]).toEqual(["2025-03-02", 10, 0]);
         }
@@ -66,7 +68,7 @@ describe("a stored time", () => {
   });
 
   it("is none when it is empty or no time", () => {
-    for (const value of [null, undefined, "", "  ", "not a date", "0000:00:00 00:00:00"]) {
+    for (const value of [null, undefined, "", "  ", "not a date", "2025:03:02 10:00:00"]) {
       expect([parseStamp(value), parseStamp(value, utc)]).toEqual([null, null]);
     }
   });
