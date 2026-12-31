@@ -87,9 +87,10 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
   // Relink a missing asset to a new on-disk location. With no newPath we open a
   // native file picker. Returns the sidecar result verbatim, including the
   // {status:"fingerprint_mismatch"} case so the renderer can confirm + retry.
-  ipcMain.handle("workspace:relink-asset", async (_event, options) => {
+  ipcMain.handle("workspace:relink-asset", withCatalog(getCatalogState, null, async (_event, options) => {
     const opts = options || {};
     if (!opts.assetId) return null;
+    const catalogPath = getCatalogState().currentCatalogPath;
     let newPath = opts.newPath;
     if (!newPath) {
       const parent = BrowserWindow.getFocusedWindow();
@@ -100,6 +101,9 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
         message: translate("dialog.relinkMessage"),
       });
       if (result.canceled || !result.filePaths?.length) return { status: "cancelled" };
+      // Another library was opened meanwhile, and may hold the same photo under the same id:
+      // the file was picked for the first one's.
+      if (getCatalogState().currentCatalogPath !== catalogPath) return { status: "cancelled" };
       newPath = result.filePaths[0];
     }
     const outcome = await commands.relinkAsset({ assetId: opts.assetId, newPath, force: !!opts.force });
@@ -108,7 +112,7 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
       addAllowedMediaDir(path.dirname(outcome.new_path));
     }
     return outcome;
-  });
+  }));
 
   // The Missing view's batch relink: the given assets, looked for under a
   // folder the user picks (or `folder`, when the caller has one). Returns the
