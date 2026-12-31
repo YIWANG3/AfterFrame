@@ -12,6 +12,7 @@ import tempfile
 import traceback
 import unittest
 from collections.abc import Callable
+from datetime import UTC, datetime
 from email.message import Message
 from http.client import HTTPResponse, IncompleteRead, InvalidURL, RemoteDisconnected
 from pathlib import Path
@@ -84,6 +85,7 @@ class TransferCase(unittest.TestCase):
         self.picture = picture.getvalue()
         self.pauses: list[float] = []
         self.now = 0.0
+        self.today = 0.0
 
     def sleep(self, seconds: float) -> None:
         self.pauses.append(seconds)
@@ -91,7 +93,7 @@ class TransferCase(unittest.TestCase):
 
     def through(self, provider: _Provider) -> None:
         """Every request from here on goes to `provider`, and no pause is waited for."""
-        clock = mock.Mock(sleep=self.sleep, monotonic=lambda: self.now)
+        clock = mock.Mock(sleep=self.sleep, monotonic=lambda: self.now, time=lambda: self.today)
         for name, stand_in in (("urlopen", provider), ("time", clock)):
             patcher = mock.patch.object(ai_repaint, name, stand_in)
             patcher.start()
@@ -193,9 +195,14 @@ class SeedreamTest(TransferCase):
             headers["Retry-After"] = seconds
             return HTTPError(LINK, 429, "Later", headers, None)
 
-        for said, pauses, status in (("30", [30], "succeeded"), ("Thu, 31 Dec 2026", [1], "succeeded"), ("3600", [], "failed")):
+        self.today = datetime(2026, 12, 31, 12, tzinfo=UTC).timestamp()
+        for said, pauses, status in (
+            ("30", [30], "succeeded"), ("Thu, 31 Dec 2026 12:00:30 GMT", [30], "succeeded"), ("soon", [1], "succeeded"),
+            ("Thu, 31 Dec 2026 11:00:00 GMT", [1], "succeeded"), ("3600", [], "failed"),
+        ):
             with self.subTest(said):
-                provider = _Provider(_json({"data": [{"url": LINK}]}), later(said), _response(self.picture, "image/jpeg"))
+                after = [_response(self.picture, "image/jpeg")] if pauses else []
+                provider = _Provider(_json({"data": [{"url": LINK}]}), later(said), *after)
                 self.through(provider)
                 self.pauses.clear()
                 self.out.unlink(missing_ok=True)

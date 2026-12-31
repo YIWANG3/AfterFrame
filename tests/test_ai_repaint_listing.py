@@ -29,11 +29,12 @@ def _listed(provider: str, answer: dict, base_url: str | None = None) -> list[di
 
 class ListingTest(unittest.TestCase):
     def test_a_compatible_service_has_all_its_models_the_known_picture_models_first(self) -> None:
-        names = ("gpt-6-luna", "jimeng-video", "wan-image-to-video", "Qwen/Qwen-Image-Edit", "a-new-one", "black-forest-labs/FLUX.2-pro", "doubao-seedream-5-5", "nano-banana-3", "jimeng_t2i_v40")
+        names = ("gpt-6-luna", "jimeng_t2v_v30", "jimeng_i2v_first_v30", "wan-image-to-video", "Qwen/Qwen-Image-Edit", "a-new-one", "black-forest-labs/FLUX.2-pro", "doubao-seedream-5-5", "nano-banana-3", "jimeng_t2i_v40")
         answer = {"data": [{"id": name} for name in names]}
         self.assertEqual(
             [model["id"] for model in _listed("openai_compatible", answer, "https://service/v1")],
-            ["Qwen/Qwen-Image-Edit", "black-forest-labs/FLUX.2-pro", "doubao-seedream-5-5", "nano-banana-3", "jimeng_t2i_v40", "gpt-6-luna", "jimeng-video", "wan-image-to-video", "a-new-one"],
+            ["Qwen/Qwen-Image-Edit", "black-forest-labs/FLUX.2-pro", "doubao-seedream-5-5", "nano-banana-3", "jimeng_t2i_v40", "gpt-6-luna",
+             "jimeng_t2v_v30", "jimeng_i2v_first_v30", "wan-image-to-video", "a-new-one"],
         )
 
     def test_openai_has_its_picture_models(self) -> None:
@@ -41,8 +42,10 @@ class ListingTest(unittest.TestCase):
         self.assertEqual([model["id"] for model in _listed("openai", answer)], ["gpt-image-2.6-flare"])
 
     def test_the_default_comes_first(self) -> None:
-        for provider, default in (("openai", ai_repaint.DEFAULT_OPENAI_MODEL), ("ark", ai_repaint.DEFAULT_ARK_MODEL)):
-            others = ("gpt-image-2", "gpt-image-2.6-flare") if provider == "openai" else ("doubao-seedream-9-0-990101", "doubao-seedream-9-1-990101")
+        for provider, default in (
+            ("openai", ai_repaint.DEFAULT_OPENAI_MODEL), ("openai_compatible", ai_repaint.DEFAULT_OPENAI_MODEL), ("ark", ai_repaint.DEFAULT_ARK_MODEL),
+        ):
+            others = ("gpt-image-2", "gpt-image-2.6-flare") if provider != "ark" else ("doubao-seedream-9-0-990101", "doubao-seedream-9-1-990101")
             answer = {"data": [{"id": others[0]}, {"id": default}, {"id": others[1]}]}
             with self.subTest(provider):
                 self.assertEqual([model["id"] for model in _listed(provider, answer)], [default, *others])

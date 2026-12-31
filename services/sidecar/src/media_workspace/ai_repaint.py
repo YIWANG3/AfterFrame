@@ -11,6 +11,7 @@ import shutil
 import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from http.client import BadStatusLine, HTTPResponse, IncompleteRead, InvalidURL
 from pathlib import Path
 from typing import Any
@@ -167,7 +168,7 @@ def list_compatible_models(api_key: str, base_url: str) -> list[dict[str, str]]:
     """All that the service has: any maker's, under names of its own, and
     nothing in the answer says which draw pictures. Those that are known to are
     first. Raises what urlopen raises."""
-    makers = ("flux", "seedream", "dall-e", "stable-diffusion", "sdxl", "imagen", "kolors", "ideogram", "recraft", "jimeng")
+    makers = ("flux", "seedream", "dall-e", "stable-diffusion", "sdxl", "imagen", "kolors", "ideogram", "recraft", "jimeng_t2i", "jimeng_i2i")
 
     def is_known(model: str) -> bool:
         name = model.lower()
@@ -374,13 +375,22 @@ def _read_before(ends: float, response: HTTPResponse) -> bytes:
     return b"".join(parts)
 
 
+def _seconds_until(retry_after: str) -> float:
+    """What a Retry-After asks for: it has the seconds, or a date."""
+    if retry_after.isdigit():
+        return int(retry_after)
+    with contextlib.suppress(ValueError):
+        return parsedate_to_datetime(retry_after).timestamp() - time.time()
+    return 0
+
+
 def _download_picture(provider_label: str, url: str) -> tuple[bytes, str]:
     """(bytes, mime) of the picture an answer has a link to. Tried again when
     the transfer fails, as the picture is there and to fetch it costs nothing.
     Also when what came is no whole picture: where its length wasn't said, one
     that is cut off ends like any other."""
     ends = time.monotonic() + DOWNLOAD_SECONDS
-    pauses = iter(DOWNLOAD_PAUSES)
+    pauses: Iterator[float] = iter(DOWNLOAD_PAUSES)
     while True:
         try:
             with urlopen(url, timeout=120) as response:
@@ -396,9 +406,8 @@ def _download_picture(provider_label: str, url: str) -> tuple[bytes, str]:
                 isinstance(error, HTTPError) and error.code < 500 and error.code not in (408, 429)
             )
             pause = next(pauses, None)
-            said = error.headers.get("Retry-After", "") if isinstance(error, HTTPError) else ""
-            if pause and said.isdigit():
-                pause = max(pause, int(said))
+            if pause and isinstance(error, HTTPError):
+                pause = max(pause, _seconds_until(error.headers.get("Retry-After", "")))
             if is_refused or pause is None or time.monotonic() + pause > ends:
                 raise RuntimeError(
                     f"{_NOT_RECEIVED} {provider_label} request failed: the picture could not be downloaded ({_what_went_wrong(error)})."
