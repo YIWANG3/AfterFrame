@@ -2,6 +2,7 @@
 // where the image rect lives, how to fit it to the stage, and where the
 // layers and the margins go around what the crop keeps of it.
 
+import { aspectRatioOf } from "../../../shared/aspectRatios.mjs";
 import { clamp } from "../../utils/math";
 import { mockupById } from "./mockups";
 import { mockupBodyPad } from "./render/mockupLayout";
@@ -64,26 +65,6 @@ export function stageCenterX(viewportSize) {
 // viewport code all key off the same predicate.
 export function hasPad(pad) {
   return !!(pad && (pad.top || pad.right || pad.bottom || pad.left));
-}
-
-// Canvas ratios the frame can be set to (null = the photo's own shape).
-export const CANVAS_ASPECTS = ["1:1", "4:5", "5:4", "3:4", "4:3", "2:3", "3:2", "9:16", "16:9"];
-
-// An artboard's ratio is words ("4:5") or, turned the other way round, numbers ({ w, h },
-// doc/artboardCommands.js): both are read here, and two ratios are the same by their words.
-
-/** What a ratio is called: "4:5" for { w: 4, h: 5 }, words as they are, null for none. */
-export function aspectWords(aspect) {
-  if (aspect && typeof aspect === "object") return `${aspect.w}:${aspect.h}`;
-  return typeof aspect === "string" ? aspect : null;
-}
-
-/** Its width over its height, of words and of numbers; null where it is no ratio. */
-export function aspectRatioOf(aspect) {
-  const m = aspectWords(aspect)?.match(/^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/);
-  if (!m) return null;
-  const w = Number(m[1]), h = Number(m[2]);
-  return w > 0 && h > 0 ? w / h : null;
 }
 
 export function padEquals(a, b) {

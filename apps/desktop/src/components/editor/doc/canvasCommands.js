@@ -6,9 +6,10 @@
 // already changes nothing. One that says what the history's current step has (`head`, its
 // document) is that step's very object again: so there and back is no step.
 
+import { aspectWords } from "../../../../shared/aspectRatios.mjs";
 import { valueEquals } from "../../../../shared/editDocument.mjs";
 import { d4SwapsAxes } from "../../../../shared/editGeometry.mjs";
-import { aspectWords, hasPad, padEquals } from "../imageMath";
+import { hasPad, padEquals } from "../imageMath";
 import { photoStyleEquals } from "../photoStyle";
 import { boardOf, frameOf, patchBoard, patchPhoto, photoOf, setGeometry } from "./commands";
 import { sameCrop, sameGradient, sameLut } from "./same";

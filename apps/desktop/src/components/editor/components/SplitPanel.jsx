@@ -8,16 +8,14 @@ import { useEffect, useRef } from "react";
 import { Minus, Plus, RotateCcw, FolderOpen } from "lucide-react";
 import AspectChoice, { RatioInputs, inOrder } from "../../AspectChoice";
 import FooterButton from "./FooterButton";
-import {
-  SPLIT_ASPECT_KEYS, CUSTOM_SPLIT_ASPECT_KEY, MIN_SPLIT_COUNT, MAX_SPLIT_COUNT,
-  MIN_CUSTOM_ASPECT_SIDE, MAX_CUSTOM_ASPECT_SIDE, isValidCustomAspect, panelSizeLabel,
-} from "../splitMath";
+import { CUSTOM_SLICE_ASPECT, SLICE_ASPECT_KEYS, SLICE_COUNTS, SLICE_SIDES, isSliceRatio } from "../../../../shared/editDocument.mjs";
+import { panelSizeLabel } from "../splitMath";
 import api from "../../../api";
 import { shortcutLabel, useShortcuts } from "../../../shortcuts/store";
 import { Button, Checkbox, cx } from "../../../ui";
 import { CornerRoom } from "../../CornerCards";
 
-const RATIOS = inOrder(SPLIT_ASPECT_KEYS);
+const RATIOS = inOrder(SLICE_ASPECT_KEYS);
 
 // The characters at the end of a path that are always shown (the folder name is what
 // matters): in a line too narrow for the whole of it, what is before them is cut. A
@@ -66,7 +64,7 @@ export default function SplitPanel({
 }) {
   useShortcuts();
   const exportKey = shortcutLabel("app.export");
-  const isCustom = aspectKey === CUSTOM_SPLIT_ASPECT_KEY;
+  const isCustom = aspectKey === CUSTOM_SLICE_ASPECT;
   // Each panel's window on the stage picture, which is the artboard drawn smaller.
   const scaled = picture?.size && board?.w ? { x: picture.size.w / board.w, y: picture.size.h / board.h } : null;
   const previewPanels = (windows ?? []).map(({ left, top, width, height }) => (scaled
@@ -90,11 +88,11 @@ export default function SplitPanel({
             <RatioInputs
               value={isCustom ? customAspect : null}
               isOn={isCustom}
-              isValid={isValidCustomAspect}
-              onCommit={(next) => onCommitAspect(CUSTOM_SPLIT_ASPECT_KEY, next)}
+              isValid={({ width, height }) => isSliceRatio({ w: width, h: height })}
+              onCommit={(next) => onCommitAspect(CUSTOM_SLICE_ASPECT, next)}
               labels={{ width: t("split.customWidth"), height: t("split.customHeight") }}
-              min={MIN_CUSTOM_ASPECT_SIDE}
-              max={MAX_CUSTOM_ASPECT_SIDE}
+              min={SLICE_SIDES[0]}
+              max={SLICE_SIDES[1]}
               testId="split-custom"
             />
           </div>
@@ -107,7 +105,7 @@ export default function SplitPanel({
               <button
                 type="button"
                 className="flex h-7 w-8 items-center justify-center text-muted transition-colors hover:bg-hover hover:text-text disabled:opacity-35"
-                disabled={count <= MIN_SPLIT_COUNT}
+                disabled={count <= SLICE_COUNTS[0]}
                 onClick={() => onCommitCount(count - 1)}
                 aria-label={t("split.fewer")}
               >
@@ -117,7 +115,7 @@ export default function SplitPanel({
               <button
                 type="button"
                 className="flex h-7 w-8 items-center justify-center text-muted transition-colors hover:bg-hover hover:text-text disabled:opacity-35"
-                disabled={count >= MAX_SPLIT_COUNT}
+                disabled={count >= SLICE_COUNTS[1]}
                 onClick={() => onCommitCount(count + 1)}
                 aria-label={t("split.more")}
               >

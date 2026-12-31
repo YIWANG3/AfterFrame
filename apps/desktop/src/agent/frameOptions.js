@@ -5,10 +5,10 @@
 // panel does (setBackground). The frame's text and logos then have the colours the editor gives
 // them on it: the layout's (doc/frameColors.js).
 
+import { ASPECTS, aspectRatioOf } from "../../shared/aspectRatios.mjs";
 import { backgroundMode, setBackground } from "../components/editor/doc/canvasCommands";
 import { boardOf, patchBoard, patchPhoto, photoOf } from "../components/editor/doc/commands";
 import { componentOf, frameOf, setMockup } from "../components/editor/doc/frameCommands";
-import { CANVAS_ASPECTS, aspectRatioOf } from "../components/editor/imageMath";
 import { MOCKUPS, mockupById } from "../components/editor/mockups";
 import { DEFAULT_BG_BLUR } from "../components/editor/render/frameBackdrop";
 
@@ -36,8 +36,6 @@ export function hasFrameOptions(options) {
 export function frameCameras() {
   return MOCKUPS.map((m) => ({ id: m.id, brand: m.brand, name: m.name }));
 }
-
-export const FRAME_RATIOS = CANVAS_ASPECTS;
 
 // The background the panel's buttons and slider give for `o`, of the one there is.
 function backgroundOf(o, fill) {
@@ -91,7 +89,7 @@ export function frameOptionsToCommands(doc, options = {}, { exif } = {}) {
     const ratio = String(o.ratio).trim().toLowerCase();
     const aspect = NO_RATIO.has(ratio) ? null : ratio;
     if (aspect !== null && aspectRatioOf(aspect) == null) {
-      throw new Error(`ratio must be W:H such as ${CANVAS_ASPECTS.join(", ")}, or 'none' for the photo's own shape (got '${o.ratio}').`);
+      throw new Error(`ratio must be W:H such as ${ASPECTS.join(", ")}, or 'none' for the photo's own shape (got '${o.ratio}').`);
     }
     next = patchBoard(next, { size: { ...boardOf(next).size, aspect } });
   }

@@ -771,6 +771,14 @@ export default function App() {
     else if (direction && viewMode === "assets" && !featureView) stepThumbSize(direction);
   };
 
+  // Whether the menu's deletes may ask about the photos: in the grid and in the
+  // lightbox, not from under the editor, a dialog or anything else open over them. The
+  // menu can be reached over a question, and asking another would cancel that one.
+  const photosInFront = () => {
+    const owner = keyOwner();
+    return !owner || owner.options.name === "lightbox";
+  };
+
   // Fresh-closure handle so the menu subscription below can stay a one-time
   // effect (mirrors useWorkspace's menuActionRef pattern).
   const editMenuRef = useRef(null);
@@ -788,16 +796,13 @@ export default function App() {
       }
       selectAllAssets();
     } else if (action === "edit:delete") {
-      if (editable || editorItem || viewMode !== "assets") return;
+      if (editable || editorItem || viewMode !== "assets" || !photosInFront()) return;
       void deleteAssets(shownTargetIds());
     } else if (action === "edit:trash") {
-      if (editable || viewMode !== "assets") return;
-      // Not from under the editor, a dialog or anything else open over the photos.
-      const owner = keyOwner();
-      if (owner && owner.options.name !== "lightbox") return;
+      if (editable || viewMode !== "assets" || !photosInFront()) return;
       void deleteFromDisk(trashTargetIds());
     } else if (action === "edit:delete-rejected") {
-      if (editorItem) return;
+      if (editorItem || !photosInFront()) return;
       deleteRejected();
     } else if (action === "edit:copy") {
       // Edit › Copy (the menu item, or ⌘C the renderer left to it).

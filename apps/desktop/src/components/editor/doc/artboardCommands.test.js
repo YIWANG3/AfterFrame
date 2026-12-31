@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, turnGeometry } from "../../../../shared/editGeometry.mjs";
-import { CANVAS_ASPECTS } from "../imageMath";
+import { ASPECTS } from "../../../../shared/aspectRatios.mjs";
 import { followTurn, orientationOf, setExportScale } from "./artboardCommands";
 import { setCrop, setMargins, setRatio } from "./canvasCommands";
 import { boardOf, patchBoard, photoOf } from "./commands";
@@ -152,7 +152,7 @@ describe("the photo's own ratio the other way round, through what is written aft
 });
 
 describe("orientationOf", () => {
-  it.each(CANVAS_ASPECTS)("%s is what is lit, in words and in numbers", (aspect) => {
+  it.each(ASPECTS)("%s is what is lit, in words and in numbers", (aspect) => {
     const [w, h] = aspect.split(":").map(Number);
     expect(orientation(withSize(bare(), { aspect }))).toEqual({ cell: aspect, inverted: false });
     // In numbers the photo's own is meant first: 3:2 here, and that the other way round.

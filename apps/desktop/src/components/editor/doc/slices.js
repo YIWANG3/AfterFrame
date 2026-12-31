@@ -10,17 +10,13 @@
 // read as exactly the shape of its panels on the artboard there is; a step that puts it
 // more than KEEP_WITHIN off that makes it the default again (keepSlices).
 
-import { SLICE_ASPECT_KEYS, valueEquals } from "../../../../shared/editDocument.mjs";
+import { CUSTOM_SLICE_ASPECT, SLICE_ASPECT_KEYS, SLICE_COUNTS, isSliceRatio, valueEquals } from "../../../../shared/editDocument.mjs";
 import { boxToPx } from "../../../../shared/editGeometry.mjs";
 import { windowsOf } from "../../../../shared/splitGeometry.mjs";
 import { clamp } from "../../../utils/math";
-import {
-  CROP_COUNT_SLACK, CUSTOM_SPLIT_ASPECT_KEY, MAX_SPLIT_COUNT, MIN_SPLIT_COUNT,
-  getSplitPanelAspect, isValidCustomAspect, resolveSplitCount, splitCountOfRegion,
-} from "../splitMath";
+import { CROP_COUNT_SLACK, DEFAULT_SPLIT_ASPECT_KEY, getSplitPanelAspect, resolveSplitCount, splitCountOfRegion } from "../splitMath";
 import { boardOf, patchBoard } from "./commands";
 
-const DEFAULT_ASPECT_KEY = "3:4";
 const DEFAULT_CUSTOM = { w: 3, h: 4 };
 
 // What a ratio or a normalized side worked out in R loses to float: a 3:1 artboard can be
@@ -33,7 +29,6 @@ const FLOAT = 1e-9;
 export const KEEP_WITHIN = 0.005;
 
 const isDragged = (slices) => !slices.auto && slices.region != null;
-const asLegacyCustom = (custom) => custom && { width: custom.w, height: custom.h };
 
 /** Whether a crop ({ cx, cy, w, h }) is all of the photo. */
 export const isWholeCrop = ({ cx, cy, w, h }) => cx === 0.5 && cy === 0.5 && w === 1 && h === 1;
@@ -46,18 +41,19 @@ export const isWholeCrop = ({ cx, cy, w, h }) => cx === 0.5 && cy === 0.5 && w =
  */
 export function initialSlices(remembered) {
   const known = !!remembered && typeof remembered === "object"
-    && (remembered.aspectKey === CUSTOM_SPLIT_ASPECT_KEY || SLICE_ASPECT_KEYS.includes(remembered.aspectKey));
-  const custom = known && isValidCustomAspect(remembered.custom)
-    ? { w: remembered.custom.width, h: remembered.custom.height }
-    : { ...DEFAULT_CUSTOM };
-  return { kind: "row", aspectKey: known ? remembered.aspectKey : DEFAULT_ASPECT_KEY, custom, count: null, auto: true, region: null };
+    && (remembered.aspectKey === CUSTOM_SLICE_ASPECT || SLICE_ASPECT_KEYS.includes(remembered.aspectKey));
+  const custom = known ? { w: remembered.custom?.width, h: remembered.custom?.height } : null;
+  return {
+    kind: "row", aspectKey: known ? remembered.aspectKey : DEFAULT_SPLIT_ASPECT_KEY, custom: isSliceRatio(custom) ? custom : { ...DEFAULT_CUSTOM },
+    count: null, auto: true, region: null,
+  };
 }
 
 /** A board's slices. One that has none (an agent's) has those a photo opens with. */
 export const slicesOf = (board) => board.slices ?? initialSlices(null);
 
 /** A panel's width over its height: a custom ratio's own, else the preset's, else 3:4's. */
-export const panelAspectOf = ({ aspectKey, custom }) => getSplitPanelAspect(aspectKey, asLegacyCustom(custom));
+export const panelAspectOf = ({ aspectKey, custom }) => getSplitPanelAspect(aspectKey, custom);
 
 /**
  * What the count and the default region go by, the same wherever they are read: the
@@ -200,8 +196,8 @@ function reshaped(slices, { aspect, cropped }) {
 /** Panels of another ratio: one of SLICE_ASPECT_KEYS, or "custom" of `custom` ({ w, h }, 1
  *  to 100 each; left out, the one there is). A dragged region is given their shape. */
 export function setSliceAspect(doc, aspectKey, custom, layout) {
-  if (aspectKey !== CUSTOM_SPLIT_ASPECT_KEY && !SLICE_ASPECT_KEYS.includes(aspectKey)) throw new RangeError(`Not a ratio of slices: ${aspectKey}`);
-  if (custom != null && !isValidCustomAspect(asLegacyCustom(custom))) throw new RangeError(`Not a ratio of slices: ${JSON.stringify(custom)}`);
+  if (aspectKey !== CUSTOM_SLICE_ASPECT && !SLICE_ASPECT_KEYS.includes(aspectKey)) throw new RangeError(`Not a ratio of slices: ${aspectKey}`);
+  if (custom != null && !isSliceRatio(custom)) throw new RangeError(`Not a ratio of slices: ${JSON.stringify(custom)}`);
   const slices = slicesOf(boardOf(doc));
   const next = { ...slices, aspectKey, custom: custom ? { w: custom.w, h: custom.h } : slices.custom };
   return withSlices(doc, reshaped(next, sliceInputsOf(doc, layout)));
@@ -211,7 +207,7 @@ export function setSliceAspect(doc, aspectKey, custom, layout) {
  *  their shape. */
 export function setSliceCount(doc, count, layout) {
   if (count != null && !Number.isInteger(count)) throw new RangeError(`Not a count of slices: ${count}`);
-  const next = { ...slicesOf(boardOf(doc)), count: count == null ? null : clamp(count, MIN_SPLIT_COUNT, MAX_SPLIT_COUNT) };
+  const next = { ...slicesOf(boardOf(doc)), count: count == null ? null : clamp(count, ...SLICE_COUNTS) };
   return withSlices(doc, reshaped(next, sliceInputsOf(doc, layout)));
 }
 

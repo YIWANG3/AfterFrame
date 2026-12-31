@@ -9,10 +9,11 @@
 // it, by its name in the document, or another rendition of the photo itself, where the file
 // has the one it was saved on.
 
+import { aspectWords } from "../../../../shared/aspectRatios.mjs";
 import { DEFAULT_GEOMETRY } from "../../../../shared/editDocument.mjs";
 import { backgroundMode } from "../doc/canvasCommands";
 import { isNativeScale } from "../doc/layout";
-import { aspectWords, isFramed } from "../imageMath";
+import { isFramed } from "../imageMath";
 
 // A crop moved by less than this, in fractions of the photo, is the same one:
 // turned there and back, its centre and size can come out rounded differently.

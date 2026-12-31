@@ -168,6 +168,7 @@ These are conveniences, global to this Mac unless the table says per library
 | Sidebar | Folded sections, the collections' order and covers, and, per library, the collections open to show those in them and the target collection | Searches in it |
 | Collections, Tags, Statistics and People pages | Order, grid or list, level by level; the Tags page's order; the statistics' time range; per library, the pets prompt once closed | Search, filters, selection |
 | Editor, split, AI Repaint and collage | Whether what they make joins the collection they were opened from | |
+| Soft Proof | Paper (a preset or a printer's profile), rendering intent, paper and ink, gamut warning. Imported profiles are files in app data, `afterframe/proof-profiles/` | Whether the lightbox opens in it |
 | Settings | Last tab (`models` and `people`, tabs until 0.6.0, open Photo Analysis) | |
 
 Deliberately not remembered: the crop ratio (a remembered ratio would crop the
