@@ -1,5 +1,25 @@
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { matchesRules, matchesSearch, sortAssets } from "./query";
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
+
+it("counts the last days back from the day it is here", () => {
+  const first = (now, zone, days) => {
+    vi.stubEnv("TZ", zone);
+    vi.useFakeTimers({ now: new Date(now), toFake: ["Date"] });
+    const shot = Array.from({ length: 12 }, (_, i) => new Date(Date.UTC(2026, 2, 1 + i)).toISOString().slice(0, 10));
+    return shot.find((day) => matchesRules({ image_metadata: { capture_time: `${day}T12:00:00` } }, { filters: { date_within_days: days } }));
+  };
+  // Eight in the evening of the 9th in California, one in the morning of the 10th in Shanghai.
+  expect(first("2026-03-10T03:00:00Z", "America/Los_Angeles", 7)).toBe("2026-03-02");
+  expect(first("2026-03-09T17:00:00Z", "Asia/Shanghai", 7)).toBe("2026-03-03");
+  expect(first("2026-03-09T17:00:00Z", "UTC", 7)).toBe("2026-03-02");
+  // Half past midnight, a week after California's clocks went an hour ahead: that day is not a day longer.
+  expect(first("2026-03-12T07:30:00Z", "America/Los_Angeles", 7)).toBe("2026-03-05");
+});
 
 it("reverses only capture times, keeping ties in stem and asset id order like SQLite", () => {
   const shot = { capture_time: "2026-06-01T12:00:00" };
