@@ -251,7 +251,7 @@ export default function Gallery({
     return () => observer.disconnect();
   }, [!!header, items.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
   // The floating toolbar and filter bar change the actual top padding.
-  // Paint through the scroll-edge fade, but keep labels below the controls.
+  // The contact sheet still paints under them, through the scroll-edge fade.
   const [insets, setInsets] = useState({ top: 0, bottom: 0 });
   const contentScrollTop = Math.max(0, scrollTop - headerHeight - insets.top);
   const selectionBaseRef = useRef([]);
@@ -619,7 +619,7 @@ export default function Gallery({
       <div ref={contentRef} className="relative" style={{ height: totalHeight }} {...contactEvents}>
         {dense && layout ? (
           <ContactSheet layout={layout} entries={visibleItems} width={(sheet || containerWidth) - 2 * VIEW_PADDING} height={Math.max(0, Math.min(totalHeight - contentScrollTop, viewportHeight))}
-            offset={scrollTop - headerHeight} inset={insets.top}
+            offset={scrollTop - headerHeight}
             scroll={contentScrollTop} selected={selectedIdSet} primary={selectedAssetId} catalog={catalog}
             tiles={tiles} transition={transition} hitBoxes={hitBoxes} bust={previewBust} />
         ) : visibleItems.map((entry) => {

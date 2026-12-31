@@ -5,6 +5,12 @@ import { pad2 } from "./math";
 // The day a Date is on here, "2026-03-08": how the date filters store one, and compare them.
 export const isoDay = (date) => `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 
+// The day it is here, so many whole days back on the calendar: one the clocks change on counts as
+// one, and so does one a zone skipped.
+export function dayBefore(days, now = new Date()) {
+  return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() - Math.trunc(days))).toISOString().slice(0, 10);
+}
+
 // "2024-02" → "2024-02-29": the calendar's, whatever day a zone's clock once skipped.
 export function lastDayOfMonth(month) {
   const [year, number] = month.split("-").map(Number);

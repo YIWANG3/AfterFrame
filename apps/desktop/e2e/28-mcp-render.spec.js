@@ -307,6 +307,20 @@ test.describe("MCP render bridge tools", () => {
     expect(detail.asset_id).toBe(page.new_asset_id);
   });
 
+  test("get_asset says where a collage's photos and a photo's other versions are", async () => {
+    const [first, second] = photoIds;
+    const pathOf = async (asset_id) => (await callToolOk(ctx.mcpPort, "get_asset", { asset_id })).image_path;
+    const where = (related) => Object.fromEntries(related.map((one) => [one.asset_id, one.image_path]));
+    const { results: [collage] } = await callToolOk(ctx.mcpPort, "render_collage", { asset_ids: [first, second], export_width: 400 });
+    const made = await callToolOk(ctx.mcpPort, "get_asset", { asset_id: collage.new_asset_id });
+    expect(where(made.collage_sources)).toEqual({ [first]: await pathOf(first), [second]: await pathOf(second) });
+
+    const lettered = await callToolOk(ctx.mcpPort, "add_text", { asset_id: first, text: "Harbour" });
+    const photo = await callToolOk(ctx.mcpPort, "get_asset", { asset_id: first });
+    expect(where(photo.used_in_collages)).toMatchObject({ [collage.new_asset_id]: await pathOf(collage.new_asset_id) });
+    expect(where(photo.version_siblings)).toMatchObject({ [lettered.new_asset_id]: await pathOf(lettered.new_asset_id) });
+  });
+
   test("render_collage batch mode: per_page chunks into multiple pages", async () => {
     const ids = photoIds.slice(0, 6);
     const out = await callToolOk(ctx.mcpPort, "render_collage", {

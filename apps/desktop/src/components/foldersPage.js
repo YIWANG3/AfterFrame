@@ -6,7 +6,7 @@
 
 import { FOLDER_SORTS } from "./folderList";
 import { ancestorIds } from "./folderTree";
-import { isoDay, parseStamp } from "../utils/dates";
+import { dayBefore, isoDay, parseStamp } from "../utils/dates";
 
 // The sidebar's four plus the two only the page's columns make possible.
 export const FOLDER_PAGE_SORTS = ["lastAdded", ...FOLDER_SORTS, "captured"];
@@ -75,7 +75,7 @@ function matchesFilters(folder, filters, now) {
     const spanFrom = isoDay(from);
     const spanTo = isoDay(to);
     if (f.date_within_days) {
-      if (spanTo < isoDay(new Date(now - Number(f.date_within_days) * DAY_MS))) return false;
+      if (spanTo < dayBefore(Number(f.date_within_days), new Date(now))) return false;
     } else {
       if (f.date_from && spanTo < String(f.date_from).slice(0, 10)) return false;
       if (f.date_to && spanFrom > String(f.date_to).slice(0, 10)) return false;
