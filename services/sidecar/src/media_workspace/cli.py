@@ -6,8 +6,10 @@ import os
 import re
 import sys
 import time
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError
 
 from . import formats, raw_sources
 from .ai_repaint import list_provider_models
@@ -1285,6 +1287,22 @@ _MODEL_LIST_ENV_KEYS = {
 }
 
 
+def _why_unlisted(error: Exception, provider: str) -> dict[str, Any]:
+    """What the app says of it in its own words. Not Python's: of a header or
+    an address that can't be sent they have all of it, the key with it."""
+    status = error.code if isinstance(error, HTTPError) else None
+    # Google says 400 of a wrong key.
+    if status in (401, 403) or (status == 400 and provider == "nanobanana"):
+        reason = "key"
+    elif status:
+        reason = "refused"
+    else:
+        # Not JSON, or none that is a list of models.
+        no_list = (json.JSONDecodeError, UnicodeDecodeError, AttributeError, TypeError)
+        reason = "none" if isinstance(error, no_list) else "offline"
+    return {"reason": reason, "status": status}
+
+
 def _cmd_list_ai_models(args, connection, catalog, parser):
     effective_key = args.api_key
     if not effective_key:
@@ -1297,8 +1315,13 @@ def _cmd_list_ai_models(args, connection, catalog, parser):
     if not effective_key and args.provider != "jimeng":
         print(json.dumps({"error": f"No API key for {args.provider}"}))
         return 1
-    models = list_provider_models(args.provider, effective_key or "", base_url=getattr(args, "base_url", None))
-    print(json.dumps(models, indent=2))
+    answer: Any
+    try:
+        answer = list_provider_models(args.provider, effective_key or "", base_url=getattr(args, "base_url", None))
+    except (OSError, ValueError, HTTPException, AttributeError, TypeError) as error:
+        # No exit code: the app runs a command that has one a second time.
+        answer = {"error": _why_unlisted(error, args.provider)}
+    print(json.dumps(answer, indent=2))
     return 0
 
 

@@ -6,9 +6,13 @@ import io
 import json
 import mimetypes
 import os
+import re
 import shutil
+import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
+from http.client import BadStatusLine, HTTPResponse, IncompleteRead, InvalidURL
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -18,8 +22,11 @@ from uuid import uuid4
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 OPENAI_API_BASE = "https://api.openai.com/v1"
 ARK_API_BASE = "https://ark.cn-beijing.volces.com/api/v3"
-DEFAULT_GEMINI_MODEL = "gemini-3-pro-image-preview"
-DEFAULT_OPENAI_MODEL = "gpt-image-1"
+DEFAULT_GEMINI_MODEL = "gemini-3-pro-image"
+# A default is what is asked where no model was picked. It is the first of those
+# the app offers until the provider has listed its own, too:
+# features/repaint/renderer/providers.jsx. This one is OpenAI's own for an edit.
+DEFAULT_OPENAI_MODEL = "gpt-image-2.6-sunburst"
 NANOBANANA_PROVIDER = "nanobanana"
 OPENAI_PROVIDER = "openai"
 OPENAI_COMPATIBLE_PROVIDER = "openai_compatible"
@@ -28,28 +35,26 @@ ARK_PROVIDER = "ark"
 
 # Ark (方舟) serves the newer Seedream models over an OpenAI-style JSON API
 # (Bearer key), unlike the legacy AK/SK-signed jimeng CV channel. GET /models
-# works with the same key (validated 2026-08) — this list is only the fallback.
-ARK_MODELS = [
-    {"id": "doubao-seedream-4-5-251128", "name": "Seedream 4.5"},
-    {"id": "doubao-seedream-5-0-pro-260628", "name": "Seedream 5.0 Pro"},
-    {"id": "doubao-seedream-5-0-260128", "name": "Seedream 5.0 Lite"},
-    {"id": "doubao-seedream-4-0-250828", "name": "Seedream 4.0"},
-]
-DEFAULT_ARK_MODEL = "doubao-seedream-4-5-251128"
+# works with the same key (validated 2026-08).
+DEFAULT_ARK_MODEL = "doubao-seedream-5-5-261028"
+
+
+def _default_first(models: list[dict[str, str]], default: str) -> list[dict[str, str]]:
+    """The app takes the first of them where none was picked, and a provider
+    lists them in any order."""
+    return sorted(models, key=lambda model: model["id"] != default)
 
 
 def list_ark_models(api_key: str) -> list[dict[str, str]]:
-    """Fetch Seedream image models from Ark's /models listing."""
+    """Fetch Seedream image models from Ark's /models listing. Raises what
+    urlopen raises."""
     request = Request(
         url=f"{ARK_API_BASE}/models",
         headers={"Authorization": f"Bearer {api_key}"},
         method="GET",
     )
-    try:
-        with urlopen(request, timeout=15) as response:
-            body = json.loads(response.read().decode("utf-8"))
-    except (OSError, ValueError):  # network/timeout + malformed JSON
-        return ARK_MODELS
+    with urlopen(request, timeout=15) as response:
+        body = json.loads(response.read().decode("utf-8"))
 
     def snapshot_key(model_id: str) -> str:
         # Trailing date snapshot: either YYMMDD or YYYYMMDD — normalize so
@@ -68,14 +73,14 @@ def list_ark_models(api_key: str) -> list[dict[str, str]]:
             continue
         if m.get("status") == "Shutdown":
             continue
-        # "doubao-seedream-4-5" → "Seedream 4.5"
-        base = (m.get("name") or model_id).replace("doubao-", "")
-        pretty = base.replace("seedream-", "Seedream ").replace("-", ".").replace(".pro", " Pro").replace(".lite", " Lite")
+        # "doubao-seedream-5-0-flash" → "Seedream 5.0 Flash"
+        words = re.split(r"-(?!\d)|(?<!\d)-", (m.get("name") or model_id).replace("doubao-", ""))
+        pretty = " ".join(word.replace("-", ".").capitalize() for word in words)
         prev = by_name.get(pretty)
         if prev is None or snapshot_key(model_id) > snapshot_key(prev["id"]):
             by_name[pretty] = {"id": model_id, "name": pretty}
-    results = list(by_name.values())
-    return results if results else ARK_MODELS
+    return _default_first(list(by_name.values()), DEFAULT_ARK_MODEL)
+
 
 def jimeng_credentials(token: str | None) -> tuple[str | None, str | None]:
     """Jimeng's token field holds an ak/sk pair as JSON; (None, None) when it does not parse."""
@@ -94,39 +99,33 @@ JIMENG_MODELS = [
     {"id": "jimeng_i2i_seed3_tilesr_cvtob", "name": "即梦 智能超清"},
 ]
 DEFAULT_JIMENG_MODEL = "jimeng_t2i_v40"
-GEMINI_MODELS_WITH_IMAGE_SIZE = {
-    "gemini-3.1-flash-image-preview",
-    "gemini-3-pro-image-preview",
-}
 
 
-GEMINI_FALLBACK_MODELS = [
-    {"id": "gemini-2.0-flash-exp-image-generation", "name": "Gemini 2.0 Flash (Image)"},
-    {"id": "gemini-2.0-flash-preview-image-generation", "name": "Gemini 2.0 Flash Preview"},
-    {"id": "gemini-3-pro-image-preview", "name": "Gemini 3 Pro (Image)"},
-    {"id": "gemini-3.1-flash-image-preview", "name": "Gemini 3.1 Flash (Image)"},
-]
+def _draws_pictures(model: str) -> bool:
+    """By its name, as Google's listing has no field for what a model answers
+    with. The newest are gemini-nano-banana-*, with no "image" in it."""
+    return any(word in model.lower() for word in ("image", "banana"))
 
-OPENAI_FALLBACK_MODELS = [
-    {"id": "gpt-image-2", "name": "GPT Image 2"},
-    {"id": "gpt-image-1.5", "name": "GPT Image 1.5"},
-    {"id": "gpt-image-1", "name": "GPT Image 1"},
-    {"id": "gpt-image-1-mini", "name": "GPT Image 1 Mini"},
-]
+
+def _takes_image_size(gemini_model: str) -> bool:
+    """Google's image models draw at 1K unless they are told 2K or 4K. These
+    draw at nothing but 1K, and a size they don't know is an error. Not a list
+    of the ones that take a size: a model too new to be on it drew at 1K, and
+    nobody was told. src/api/browser/ai.js has the same rule."""
+    return not gemini_model.startswith("gemini-2.") and "-lite" not in gemini_model
 
 
 def list_gemini_models(api_key: str) -> list[dict[str, str]]:
-    """Fetch Gemini models that support image generation."""
+    """Fetch Gemini models that support image generation. Raises what urlopen
+    raises."""
     request = Request(
-        url=f"{GEMINI_API_BASE}/models",
+        # All of them: 50 come on a page unless more are asked for.
+        url=f"{GEMINI_API_BASE}/models?pageSize=1000",
         headers={"x-goog-api-key": api_key},
         method="GET",
     )
-    try:
-        with urlopen(request, timeout=15) as response:
-            body = json.loads(response.read().decode("utf-8"))
-    except (OSError, ValueError):
-        return GEMINI_FALLBACK_MODELS
+    with urlopen(request, timeout=15) as response:
+        body = json.loads(response.read().decode("utf-8"))
 
     # Google lists several ids under one displayName (e.g. gemini-3-pro-image
     # AND gemini-3-pro-image-preview are both "Nano Banana Pro") — dedupe by
@@ -136,15 +135,14 @@ def list_gemini_models(api_key: str) -> list[dict[str, str]]:
         name = m.get("name", "")
         model_id = name.split("/")[-1] if "/" in name else name
         methods = m.get("supportedGenerationMethods", [])
-        if "generateContent" not in methods or "image" not in model_id.lower():
+        if "generateContent" not in methods or not _draws_pictures(model_id):
             continue
         display = m.get("displayName", model_id)
         entry = {"id": model_id, "name": display}
         prev = by_name.get(display)
         if prev is None or (prev["id"].endswith("-preview") and not model_id.endswith("-preview")):
             by_name[display] = entry
-    results = list(by_name.values())
-    return results if results else GEMINI_FALLBACK_MODELS
+    return _default_first(list(by_name.values()), DEFAULT_GEMINI_MODEL)
 
 
 def fetch_openai_model_ids(api_key: str | None, base_url: str | None = None, *, timeout: float = 15) -> list[str]:
@@ -156,25 +154,39 @@ def fetch_openai_model_ids(api_key: str | None, base_url: str | None = None, *, 
     request = Request(url=(base_url or OPENAI_API_BASE).rstrip("/") + "/models", headers=headers, method="GET")
     with urlopen(request, timeout=timeout) as response:
         body = json.loads(response.read().decode("utf-8"))
-    return [str(entry["id"]) for entry in body.get("data") or [] if entry.get("id")]
+    ids = [entry.get("id") for entry in body.get("data") or []]
+    return [model_id for model_id in ids if isinstance(model_id, str) and model_id.strip()]
 
 
-def list_openai_models(api_key: str, base_url: str = OPENAI_API_BASE) -> list[dict[str, str]]:
-    """Fetch OpenAI models that are image-related."""
-    try:
-        ids = fetch_openai_model_ids(api_key, base_url)
-    except (OSError, ValueError):
-        return OPENAI_FALLBACK_MODELS
-    results = [{"id": mid, "name": mid} for mid in ids if "image" in mid or "dall-e" in mid]
-    return results if results else OPENAI_FALLBACK_MODELS
+def list_openai_models(api_key: str) -> list[dict[str, str]]:
+    """Fetch OpenAI models that are image-related. Raises what urlopen raises."""
+    models = [{"id": mid, "name": mid} for mid in fetch_openai_model_ids(api_key) if _draws_pictures(mid)]
+    return _default_first(models, DEFAULT_OPENAI_MODEL)
+
+
+def list_compatible_models(api_key: str, base_url: str) -> list[dict[str, str]]:
+    """All that the service has: any maker's, under names of its own, and
+    nothing in the answer says which draw pictures. Those that are known to are
+    first. Raises what urlopen raises."""
+    makers = ("flux", "seedream", "dall-e", "stable-diffusion", "sdxl", "imagen", "kolors", "ideogram", "recraft", "jimeng_t2i", "jimeng_i2i")
+
+    def is_known(model: str) -> bool:
+        name = model.lower()
+        return "video" not in name and (_draws_pictures(name) or any(maker in name for maker in makers))
+
+    ids = fetch_openai_model_ids(api_key, base_url)
+    ids.sort(key=lambda mid: not is_known(mid))
+    return _default_first([{"id": mid, "name": mid} for mid in ids], DEFAULT_OPENAI_MODEL)
 
 
 def list_provider_models(provider: str, api_key: str, base_url: str | None = None) -> list[dict[str, str]]:
-    """Return available models for a given provider."""
+    """The models of a provider. Raises where it can't be asked: the app would
+    take a list made up here for the provider's own, and put it in place of the
+    one it has."""
     if provider == OPENAI_PROVIDER:
         return list_openai_models(api_key)
     if provider == OPENAI_COMPATIBLE_PROVIDER:
-        return list_openai_models(api_key, base_url=base_url or OPENAI_API_BASE)
+        return list_compatible_models(api_key, base_url or OPENAI_API_BASE)
     if provider == JIMENG_PROVIDER:
         return JIMENG_MODELS
     if provider == ARK_PROVIDER:
@@ -215,6 +227,10 @@ def _gemini_response_parts(payload: dict) -> list[dict]:
     return candidates[0].get("content", {}).get("parts", [])
 
 
+class _NoPictureError(RuntimeError):
+    pass
+
+
 def _require_picture(image_bytes: bytes) -> None:
     """A provider can answer with what is no picture: an error page where the
     link to one led, a download that was cut off. Such an answer is an error,
@@ -226,7 +242,7 @@ def _require_picture(image_bytes: bytes) -> None:
         with Image.open(io.BytesIO(image_bytes)) as picture:
             picture.load()
     except Exception as error:  # Pillow has an exception of its own for each format
-        raise RuntimeError("The provider's answer is not a picture that can be read.") from error
+        raise _NoPictureError("The provider's answer is not a picture that can be read.") from error
 
 
 @contextlib.contextmanager
@@ -291,18 +307,112 @@ def _said_in(body: str) -> str:
     return next((words for words in said if words and isinstance(words, str)), body)
 
 
+# What a transfer that breaks off is raised as. While the request is still being
+# sent, `urlopen` makes a URLError of it; after that it comes as it is, and the
+# last two are no OSError. Not all of HTTPException, which they come under: so
+# does InvalidURL, and nothing was sent then.
+_TRANSFER_ERRORS = (OSError, IncompleteRead, BadStatusLine)
+# What `urlopen` says of a link it can't follow. It has all of the link, and the
+# signature in it.
+_NO_ADDRESS = (InvalidURL, ValueError)
+# First in its message, as the panel has room for two lines.
+_NOT_RECEIVED = "The picture may have been generated and charged, but it could not be received."
+# The seconds between one try to download a picture and the next, and those
+# after which none is begun or goes on: a job that says nothing for too long is
+# taken for dead (STALL_MINUTES_BY_JOB_TYPE).
+DOWNLOAD_PAUSES = (1, 3, 8)
+DOWNLOAD_SECONDS = 600
+
+
+def _what_went_wrong(error: Exception) -> str:
+    if isinstance(error, _NoPictureError):
+        return "what arrived is not a whole picture"
+    if isinstance(error, _NO_ADDRESS):
+        return "the link to it is no address"
+    if isinstance(error, HTTPError):
+        return f"HTTP {error.code}"
+    cause = error.reason if isinstance(error, URLError) else error
+    if isinstance(cause, TimeoutError):
+        return "the connection timed out"
+    return str(cause) if isinstance(error, URLError) else "the connection broke off"
+
+
 def _post_image_api(provider_label: str, url: str, *, data: bytes, headers: dict[str, str]) -> dict:
-    """POST to a provider image endpoint, wrapping transport errors uniformly."""
+    """POST to a provider image endpoint, wrapping transport errors uniformly.
+    Sent once, whatever becomes of it: each one can cost money."""
     request = Request(url=url, data=data, headers=headers, method="POST")
     try:
         with urlopen(request, timeout=300) as response:
-            body = response.read().decode("utf-8")
+            body = response.read()
+        if body.lstrip()[:1] not in (b"{", b""):  # a page, where a base URL is wrong
+            raise RuntimeError(f"{provider_label} request failed: the answer is not JSON.")
+        return json.loads(body)
     except HTTPError as error:
-        said = _said_in(error.read().decode("utf-8", errors="replace"))
+        try:
+            said = _said_in(error.read().decode("utf-8", errors="replace"))
+        except _TRANSFER_ERRORS:
+            said = str(error.reason)
         raise RuntimeError(f"{provider_label} request failed: HTTP {error.code}: {said}") from error
     except URLError as error:
         raise RuntimeError(f"{provider_label} request failed: {error.reason}") from error
-    return json.loads(body)
+    except (*_TRANSFER_ERRORS, json.JSONDecodeError, UnicodeDecodeError) as error:
+        # Where its length wasn't said, an answer that is cut off ends like any other.
+        why = "the connection broke off" if isinstance(error, ValueError) else _what_went_wrong(error)
+        raise RuntimeError(f"{_NOT_RECEIVED} {provider_label} request failed: {why} before the whole answer arrived.") from error
+
+
+def _read_before(ends: float, response: HTTPResponse) -> bytes:
+    """All of the answer. The timeout of a request is for one read, and never
+    met by an answer that keeps coming, however slowly."""
+    parts = []
+    while part := response.read1(1 << 16):
+        if time.monotonic() > ends:
+            raise TimeoutError
+        parts.append(part)
+    missing = getattr(response, "length", None)  # none for a data: link
+    if missing:
+        raise IncompleteRead(b"", missing)
+    return b"".join(parts)
+
+
+def _seconds_until(retry_after: str) -> float:
+    """What a Retry-After asks for: it has the seconds, or a date."""
+    if retry_after.isdigit():
+        return int(retry_after)
+    with contextlib.suppress(ValueError):
+        return parsedate_to_datetime(retry_after).timestamp() - time.time()
+    return 0
+
+
+def _download_picture(provider_label: str, url: str) -> tuple[bytes, str]:
+    """(bytes, mime) of the picture an answer has a link to. Tried again when
+    the transfer fails, as the picture is there and to fetch it costs nothing.
+    Also when what came is no whole picture: where its length wasn't said, one
+    that is cut off ends like any other."""
+    ends = time.monotonic() + DOWNLOAD_SECONDS
+    pauses: Iterator[float] = iter(DOWNLOAD_PAUSES)
+    while True:
+        try:
+            with urlopen(url, timeout=120) as response:
+                content_type = response.headers.get("Content-Type", "image/png")
+                mime = "image/jpeg" if "jpeg" in content_type or "jpg" in content_type else "image/png"
+                picture = _read_before(ends, response)
+            _require_picture(picture)
+            return picture, mime
+        except (*_TRANSFER_ERRORS, *_NO_ADDRESS, _NoPictureError) as error:
+            # A server that refuses (a link that has run out) will the next time
+            # too, unless it is the time that was wrong.
+            is_refused = isinstance(error, _NO_ADDRESS) or (
+                isinstance(error, HTTPError) and error.code < 500 and error.code not in (408, 429)
+            )
+            pause = next(pauses, None)
+            if pause and isinstance(error, HTTPError):
+                pause = max(pause, _seconds_until(error.headers.get("Retry-After", "")))
+            if is_refused or pause is None or time.monotonic() + pause > ends:
+                raise RuntimeError(
+                    f"{_NOT_RECEIVED} {provider_label} request failed: the picture could not be downloaded ({_what_went_wrong(error)})."
+                ) from None if isinstance(error, _NO_ADDRESS) else error
+        time.sleep(pause)
 
 
 def _extract_data_image(payload: dict, provider_label: str) -> tuple[bytes, str]:
@@ -316,10 +426,7 @@ def _extract_data_image(payload: dict, provider_label: str) -> tuple[bytes, str]
     if b64:
         return base64.b64decode(b64), "image/png"
     if img_url:
-        with urlopen(img_url, timeout=120) as dl_resp:
-            output_bytes = dl_resp.read()
-            ct = dl_resp.headers.get("Content-Type", "image/png")
-        return output_bytes, ("image/jpeg" if "jpeg" in ct or "jpg" in ct else "image/png")
+        return _download_picture(provider_label, img_url)
     raise RuntimeError(f"{provider_label} response missing both b64_json and url.")
 
 
@@ -401,7 +508,7 @@ def _gemini_generate(
     image_config: dict[str, Any] = {}
     if aspect_ratio:
         image_config["aspectRatio"] = aspect_ratio
-    if image_size and model in GEMINI_MODELS_WITH_IMAGE_SIZE:
+    if image_size and _takes_image_size(model):
         image_config["imageSize"] = image_size
     if image_config:
         payload["generationConfig"]["imageConfig"] = image_config
@@ -714,7 +821,7 @@ def run_openai_repaint(
 
     body = b"".join(parts) + f"--{boundary}--\r\n".encode()
     return _openai_images_call(
-        f"{base_url}/images/edits",
+        f"{base_url.rstrip('/')}/images/edits",
         api_key=effective_key,
         content_type=f"multipart/form-data; boundary={boundary}",
         data=body,
@@ -805,8 +912,6 @@ def _jimeng_submit_poll_extract(vs, submit_body: dict[str, Any], req_key: str) -
         raise RuntimeError(f"Jimeng submit failed ({code}): {msg}")
     task_id = submit_resp["data"]["task_id"]
 
-    import time
-
     poll_resp: dict[str, Any] = {}
     consecutive_errors = 0
     for attempt in range(180):  # up to ~6 minutes (plus 50430 backoff)
@@ -844,11 +949,7 @@ def _jimeng_submit_poll_extract(vs, submit_body: dict[str, Any], req_key: str) -
     if b64_list and b64_list[0]:
         return base64.b64decode(b64_list[0]), "image/png"
     if url_list:
-        with urlopen(url_list[0], timeout=60) as resp:
-            output_bytes = resp.read()
-            content_type = resp.headers.get("Content-Type", "image/png")
-        mime = "image/jpeg" if "jpeg" in content_type or "jpg" in content_type else "image/png"
-        return output_bytes, mime
+        return _download_picture("Jimeng", url_list[0])
     raise RuntimeError("Jimeng returned no image data")
 
 
@@ -908,7 +1009,8 @@ def run_jimeng_repaint(
         size_params = _jimeng_size_params(aspect_ratio, image_size)
         submit_body.update(size_params)
         if scale is not None:
-            submit_body["scale"] = scale
+            # 4.0 takes 0 to 1, 4.6 a whole number from 1 to 100.
+            submit_body["scale"] = max(1, round(scale * 100)) if req_key == "jimeng_seedream46_cvtob" else scale
 
     output_bytes, output_mime = _jimeng_submit_poll_extract(vs, submit_body, req_key)
 
@@ -1074,7 +1176,7 @@ def run_openai_text_image(
         body["quality"] = quality
 
     return _openai_images_call(
-        f"{base_url}/images/generations",
+        f"{base_url.rstrip('/')}/images/generations",
         api_key=effective_key,
         content_type="application/json",
         data=json.dumps(body).encode("utf-8"),
@@ -1085,9 +1187,9 @@ def run_openai_text_image(
 
 
 def _ark_size(aspect_ratio: str | None, image_size: str | None = None) -> str:
-    # Ark wants 'WIDTHxHEIGHT' (or the '1K'/'2K'/'4K' presets) and ≥3,686,400
-    # total pixels (Seedream 4.5's floor — validated 2026-08); ratio strings
-    # are rejected. An explicit aspect band wins (pixel dims, ~2K tier);
+    # Ark wants 'WIDTHxHEIGHT' (or a preset: '1K', '1.5K' and '2K', and for
+    # Seedream 4.0 '1K', '2K' and '4K'); ratio strings are rejected. An
+    # explicit aspect band wins (pixel dims, ~2K tier);
     # without one the requested size tier passes through as a preset — the
     # repaint path's common case (preserve input aspect, user-picked size).
     mapping = {
@@ -1123,7 +1225,9 @@ def _ark_generate(
         "model": model or DEFAULT_ARK_MODEL,
         "prompt": prompt,
         "size": _ark_size(aspect_ratio, image_size),
-        "response_format": "b64_json",
+        # A link (good for 24 hours) and not the picture itself: a transfer that
+        # breaks off can then be tried again without generating it again.
+        "response_format": "url",
         "watermark": False,
     }
     # Seedream takes one image as a string and several as a list (the photo

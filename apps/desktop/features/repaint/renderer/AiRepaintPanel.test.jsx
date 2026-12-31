@@ -27,7 +27,7 @@ vi.mock("../../../src/ui", async () => ({
   Checkbox: () => null, Chip: () => null, Modal: () => null, Select: () => null, SliderRow: () => null, TextArea: () => null, TextInput: () => null,
 }));
 vi.mock("../../../src/hooks/usePref", () => ({ usePref: (key, fallback) => [key === "repaint.style" ? "oil" : fallback, () => {}] }));
-vi.mock("./providers", () => ({ ProviderModal: () => null }));
+vi.mock("./providers", () => ({ ProviderModal: () => null, has4K: () => true }));
 vi.mock("./preferences", () => {
   const providers = { prefs: { providers: [{ id: "p1", type: "openai", name: "Mine" }], activeProvider: "p1", selectedModels: { p1: "m1" } }, configured: { p1: true } };
   return {

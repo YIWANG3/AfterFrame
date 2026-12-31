@@ -159,6 +159,13 @@ test("merge keeps local-only entries and a valid local active provider", async (
   assert.equal(merged.locale, null, "general not selected");
 });
 
+test("a picked model that is no name is not imported", () => {
+  const providers = [{ id: "a", type: "openai", name: "A" }];
+  const bundle = { sections: { repaint: { providers, selectedModels: { a: "gpt-image-2", b: 5, c: { id: "x" }, d: "" } } } };
+  const merged = mergeBundle({ settings: { aiPreferences: { selectedModels: { local: "own" } } }, styles: null, bundle, sections: ["repaint"] });
+  assert.deepEqual(merged.settings.aiPreferences.selectedModels, { local: "own", a: "gpt-image-2" });
+});
+
 test("unselected sections neither merge nor unlock their tokens", async () => {
   const { bundle } = await exportAll();
   const merged = mergeBundle({ settings: {}, styles: null, bundle, sections: ["annotation"] });

@@ -45,7 +45,10 @@ function register({
     const { apiKey, baseUrl } = await providerCredentials(instanceId, typeKey);
     if (!apiKey) return [];
     try {
-      return await commands.listAiModels({ providerType: typeKey, apiKey, baseUrl });
+      const listed = await commands.listAiModels({ providerType: typeKey, apiKey, baseUrl });
+      if (!listed.error) return listed;
+      console.warn("[list-ai-models]", typeKey, listed.error.reason, listed.error.status ?? "");
+      return []; // no list: what the app has stays
     } catch (err) {
       console.error("[list-ai-models] error:", err.message);
       return [];

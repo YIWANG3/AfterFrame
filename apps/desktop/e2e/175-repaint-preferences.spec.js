@@ -3,6 +3,7 @@
 // editor. A session that never uses AI shouldn't initialize providers at all.
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, waitForEditor, galleryCards, insertText, pickTool } = require("./helpers/app");
+const { fakeRepaintProvider, addRepaintProvider } = require("./helpers/repaint");
 
 async function openPhoto(w) {
   await w.evaluate(async () => {
@@ -26,7 +27,7 @@ test("AI starts on first use and keeps Settings changes across a late model list
         if (id !== "p_migrated_openai") return [{ id: "new-model", name: "New model" }];
         return new Promise((resolve) => {
           globalThis.finishFirstList = () => resolve([
-            { id: "gpt-image-2", name: "Updated 2" }, { id: "gpt-image-1.5", name: "Updated 1.5" },
+            { id: "gpt-image-2", name: "Updated 2" }, { id: "gpt-image-2.6-flare", name: "Updated Flare" },
           ]);
         });
       });
@@ -80,12 +81,12 @@ test("AI starts on first use and keeps Settings changes across a late model list
 
     await provider.selectOption("p_migrated_openai");
     await expect(provider).toHaveValue("p_migrated_openai");
-    await model.selectOption("gpt-image-1.5");
-    await expect(model).toHaveValue("gpt-image-1.5");
+    await model.selectOption("gpt-image-2.6-flare");
+    await expect(model).toHaveValue("gpt-image-2.6-flare");
     await app.evaluate(() => globalThis.finishFirstList());
-    await expect(model.locator("option:checked")).toHaveText("Updated 1.5");
+    await expect(model.locator("option:checked")).toHaveText("Updated Flare");
     expect(await lists()).toEqual(["p_migrated_openai", second]);
-    expect((await prefs()).selectedModels).toEqual({ p_migrated_openai: "gpt-image-1.5", [second]: "new-model" });
+    expect((await prefs()).selectedModels).toEqual({ p_migrated_openai: "gpt-image-2.6-flare", [second]: "new-model" });
 
     await openSettings();
     await expect(settings.getByText("Second provider", { exact: true })).toBeVisible();
@@ -163,6 +164,135 @@ test("Generate waits for the provider key check", async () => {
     await expect.poll(() => app.evaluate(() => typeof globalThis.finishKeyCheck)).toBe("function");
     await app.evaluate(() => globalThis.finishKeyCheck());
     await expect(generate).toBeEnabled();
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("the models offered are the provider's, and stay with the one picked while it can't be asked", async () => {
+  const provider = await fakeRepaintProvider();
+  provider.models(["gpt-6-luna", "gpt-image-2.6-flare", "Qwen/Qwen-Image-Edit"]);
+  const { app, window: w, userDataDir } = await launchApp({ testName: "repaint-model-list" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible({ timeout: 15_000 });
+    await addRepaintProvider(w, provider);
+    await openPhoto(w);
+    await pickTool(w, "repaint");
+    const model = w.locator('[data-editor-panel="repaint"]').getByRole("combobox", { name: "Model" });
+    // All of them, as nothing says which draw pictures. The ones known to are first, and the first is in use.
+    await expect(model.locator("option")).toHaveText(["gpt-image-2.6-flare", "Qwen/Qwen-Image-Edit", "gpt-6-luna"]);
+    await expect(model).toHaveValue("gpt-image-2.6-flare");
+    await model.selectOption("Qwen/Qwen-Image-Edit");
+    await expect(model).toHaveValue("Qwen/Qwen-Image-Edit");
+    const prefs = () => w.evaluate(() => window.mediaWorkspace.getAiPreferences());
+    await expect.poll(async () => (await prefs()).selectedModels).toEqual({ p_fake: "Qwen/Qwen-Image-Edit" });
+    const before = await prefs();
+
+    provider.models({ status: 401, message: "Incorrect API key provided." });
+    const asked = provider.listings();
+    await w.keyboard.press("ControlOrMeta+,");
+    const settings = w.locator("[data-settings-overlay]");
+    await settings.getByRole("navigation").getByRole("button", { name: "AI Repaint" }).click();
+    const refresh = settings.getByTitle("Refresh model list (also verifies credentials)");
+    await refresh.click();
+    await expect.poll(provider.listings).toBe(asked + 1);
+    await expect(refresh).toBeEnabled(); // the answer is in
+    expect(provider.listings()).toBe(asked + 1); // and was asked for once
+    await expect(settings.getByRole("combobox").locator("option:checked")).toHaveText("Qwen/Qwen-Image-Edit");
+    expect(await prefs()).toEqual(before);
+  } finally {
+    provider.close();
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("a saved preview is shown and sent as it is, until the list has the model it became", async () => {
+  const { app, window: w, userDataDir } = await launchApp({ testName: "repaint-saved-preview" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible({ timeout: 15_000 });
+    await app.evaluate(({ ipcMain }) => {
+      globalThis.repaints = [];
+      ipcMain.removeHandler("workspace:list-ai-models");
+      ipcMain.handle("workspace:list-ai-models", () => new Promise((resolve) => { globalThis.list = resolve; }));
+      ipcMain.removeHandler("workspace:ai-repaint-start"); // no request leaves the machine
+      ipcMain.handle("workspace:ai-repaint-start", (_event, options) => {
+        globalThis.repaints.push(options.model);
+        throw new Error("not in this test");
+      });
+    });
+    // As an import leaves them: the model that was picked, and no list.
+    await w.evaluate(async () => {
+      await window.mediaWorkspace.setAiProviderToken("p_gem", "test-token");
+      await window.mediaWorkspace.updateAiPreferences({ kind: "add", provider: { id: "p_gem", type: "nanobanana", name: "Gemini" } });
+      await window.mediaWorkspace.updateAiPreferences({ kind: "select", id: "p_gem", model: "gemini-3.1-flash-image-preview" });
+    });
+    await openPhoto(w);
+    await pickTool(w, "repaint");
+    const panel = w.locator('[data-editor-panel="repaint"]');
+    const model = panel.getByRole("combobox", { name: "Model" });
+    const generate = panel.getByRole("button", { name: "Generate", exact: true });
+    const repaints = () => app.evaluate(() => globalThis.repaints);
+    await panel.getByPlaceholder("Enter a one-time prompt...").fill("make it blue");
+    await expect.poll(() => app.evaluate(() => typeof globalThis.list)).toBe("function");
+    await expect(model.locator("option:checked")).toHaveText("gemini-3.1-flash-image-preview");
+    await generate.click();
+    await expect.poll(repaints).toEqual(["gemini-3.1-flash-image-preview"]);
+
+    await app.evaluate(() => globalThis.list([
+      { id: "gemini-3-pro-image", name: "Nano Banana Pro" }, { id: "gemini-3.1-flash-image", name: "Nano Banana 2" },
+    ]));
+    await expect(model.locator("option")).toHaveText(["Nano Banana Pro", "Nano Banana 2"]);
+    await expect(model.locator("option:checked")).toHaveText("Nano Banana 2");
+    await expect(generate).toBeEnabled();
+    await generate.click();
+    await expect.poll(repaints).toEqual(["gemini-3.1-flash-image-preview", "gemini-3.1-flash-image"]);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("4K is offered, and asked for, where Ark's model has it", async () => {
+  const { app, window: w, userDataDir } = await launchApp({ testName: "repaint-ark-4k" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible({ timeout: 15_000 });
+    await app.evaluate(({ ipcMain }) => {
+      globalThis.repaints = [];
+      ipcMain.removeHandler("workspace:list-ai-models");
+      ipcMain.handle("workspace:list-ai-models", () => [
+        { id: "doubao-seedream-5-5-261028", name: "Seedream 5.5" }, { id: "doubao-seedream-4-0-260415", name: "Seedream 4.0" },
+      ]);
+      ipcMain.removeHandler("workspace:ai-repaint-start"); // no request leaves the machine
+      ipcMain.handle("workspace:ai-repaint-start", (_event, options) => {
+        globalThis.repaints.push([options.model, options.resolution]);
+        throw new Error("not in this test");
+      });
+    });
+    await w.evaluate(async () => {
+      await window.mediaWorkspace.setAiProviderToken("p_ark", "test-token");
+      await window.mediaWorkspace.updateAiPreferences({ kind: "add", provider: { id: "p_ark", type: "ark", name: "Ark" } });
+    });
+    await openPhoto(w);
+    await pickTool(w, "repaint");
+    const panel = w.locator('[data-editor-panel="repaint"]');
+    const model = panel.getByRole("combobox", { name: "Model" });
+    const resolution = panel.getByRole("combobox", { name: "Resolution" });
+    const repaints = () => app.evaluate(() => globalThis.repaints);
+    const generate = panel.getByRole("button", { name: "Generate", exact: true });
+    await panel.getByPlaceholder("Enter a one-time prompt...").fill("make it blue");
+
+    await expect(model).toHaveValue("doubao-seedream-5-5-261028");
+    await expect(resolution.locator("option")).toHaveText(["1K", "2K"]);
+    await expect(resolution).toHaveValue("2k");
+    await generate.click();
+    await expect.poll(repaints).toEqual([["doubao-seedream-5-5-261028", "2k"]]);
+
+    // The 4K that is the panel's own default was never given up.
+    await model.selectOption("doubao-seedream-4-0-260415");
+    await expect(resolution.locator("option")).toHaveText(["1K", "2K", "4K"]);
+    await expect(resolution).toHaveValue("4k");
+    await expect(generate).toBeEnabled();
+    await generate.click();
+    await expect.poll(repaints).toEqual([["doubao-seedream-5-5-261028", "2k"], ["doubao-seedream-4-0-260415", "4k"]]);
   } finally {
     await closeApp(app, userDataDir);
   }

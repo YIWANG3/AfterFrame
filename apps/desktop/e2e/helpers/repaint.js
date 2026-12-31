@@ -27,26 +27,41 @@ async function repaintPicture({ width = 1536, height = 1024, ground = [20, 40, 1
 /**
  * The provider. `answer(next)`, once for each repaint to come and in their order, says what
  * it gets: the bytes of a picture, bytes that are none, an empty buffer for an answer with
- * no picture in it, or { status, message } for an HTTP error. A repaint nothing was said for
- * gets an error that says so. Between `hold()` and `release()` a repaint that was asked for
- * waits for its answer. `requests` is what was sent, in order: { picture, prompt, size },
- * the picture as the bytes of its file.
+ * no picture in it, { status, message } for an HTTP error, { cutOff } for an answer with that
+ * picture whose connection is gone halfway, or { link, breaks } for a link to the picture,
+ * whose download breaks off that many times first. A repaint nothing was said for gets an
+ * error that says so. Between `hold()` and `release()` a repaint that was asked for waits for
+ * its answer. `requests` is what was sent, in order: { picture, prompt, size }, the picture as
+ * the bytes of its file. `fetched` is how many times the link was followed.
+ * `models` is what it lists from now on: their ids, or an HTTP error as above.
+ * `listings()` says how many times it was asked for them.
  */
 function fakeRepaintProvider() {
+  let models = ["gpt-image-1"];
+  let listings = 0;
   const requests = [];
   const answers = [];
   let held = null;
+  let linked = null;
+  let fetched = 0;
 
   const server = http.createServer(async (req, res) => {
     const json = (body, status = 200) => {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
     };
+    // Said to be whole, and half of it sent.
+    const half = (body, type) => {
+      res.writeHead(200, { "content-type": type, "content-length": body.length });
+      res.write(body.subarray(0, body.length >> 1), () => res.destroy());
+    };
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const route = `${req.method} ${req.url}`;
     if (route === "GET /v1/models") {
-      json({ data: [{ id: "gpt-image-1" }] });
+      listings += 1;
+      if (Array.isArray(models)) json({ data: models.map((id) => ({ id })) });
+      else json({ error: { message: models.message } }, models.status);
     } else if (route === "POST /v1/images/edits") {
       const form = await new Response(Buffer.concat(chunks), { headers: { "content-type": req.headers["content-type"] } }).formData();
       // Of several images the first is the photo, the others are style references.
@@ -55,8 +70,21 @@ function fakeRepaintProvider() {
       });
       const next = answers.shift() ?? { status: 500, message: "the spec gave no answer for this repaint" };
       await held?.promise;
-      if (Buffer.isBuffer(next)) json({ data: [{ b64_json: next.toString("base64") }] });
+      if (next.cutOff) half(Buffer.from(JSON.stringify({ data: [{ b64_json: next.cutOff.toString("base64") }] })), "application/json");
+      else if (next.link) {
+        linked = { ...next };
+        json({ data: [{ url: `http://${req.headers.host}/linked.png` }] });
+      } else if (Buffer.isBuffer(next)) json({ data: [{ b64_json: next.toString("base64") }] });
       else json({ error: { message: next.message } }, next.status);
+    } else if (route === "GET /linked.png" && linked) {
+      fetched += 1;
+      if (linked.breaks > 0) {
+        linked.breaks -= 1;
+        half(linked.link, "image/png");
+      } else {
+        res.writeHead(200, { "content-type": "image/png" });
+        res.end(linked.link);
+      }
     } else {
       json({ error: { message: `no route ${route}` } }, 404);
     }
@@ -71,12 +99,15 @@ function fakeRepaintProvider() {
     await expect.poll(async () => (await latestRepaint(window)).running, { timeout: 30_000 }).toBe(false);
     answers.length = 0;
     requests.length = 0;
+    linked = null;
+    fetched = 0;
   };
   const close = () => { release(); server.close(); };
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve({
       baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
-      requests, answer: (next) => { answers.push(next); }, hold, release, settle, close,
+      requests, get fetched() { return fetched; }, answer: (next) => { answers.push(next); }, hold, release, settle, close,
+      models: (next) => { models = next; }, listings: () => listings,
     }));
   });
 }

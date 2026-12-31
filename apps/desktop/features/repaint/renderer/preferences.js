@@ -3,6 +3,7 @@
 // the preferences that actually made it to disk.
 import { useEffect, useSyncExternalStore } from "react";
 import api from "../../../src/api";
+import { dedupeModels } from "../../../src/utils/aiModels";
 import { getProviderType } from "./providers";
 
 let snapshot = null;
@@ -78,7 +79,11 @@ export const selectModel = (id, model) => update({ kind: "select", id, model });
 
 export function modelsFor(prefs, provider) {
   const cached = prefs?.modelsCache?.[provider.id];
-  return cached?.length ? cached : getProviderType(provider.type)?.defaultModels || [];
+  const models = dedupeModels(cached?.length ? cached : getProviderType(provider.type)?.defaultModels);
+  // The one in use is among them, also where the provider hasn't listed it (yet).
+  const selected = prefs?.selectedModels?.[provider.id];
+  const isAmong = typeof selected !== "string" || !selected || models.some(({ id }) => id === selected);
+  return isAmong ? models : [...models, { id: selected, name: selected }];
 }
 
 export async function refreshModels({ id, type }) {

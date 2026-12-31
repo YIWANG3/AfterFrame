@@ -125,6 +125,48 @@ test("a provider that fails leaves the edit as it was, and the panel says so", a
   expect(fs.readdirSync(dir)).toEqual(files);
 });
 
+test("an answer cut off halfway is asked for once, and the panel says the picture may have been charged", async () => {
+  const photo = await photoFor("groyne");
+  await openEdited(photo);
+  const before = await editNow();
+  const files = fs.readdirSync(dir);
+  provider.answer({ cutOff: await repaintPicture() });
+  expect((await repaint(ctx.window, "make it dusk")).status).toBe("failed");
+  const said = aiPanel().getByRole("alert");
+  await expect(said).toHaveText("The picture may have been generated and charged, but it could not be received. "
+    + "OpenAI request failed: the connection broke off before the whole answer arrived.");
+  // With no pointer on it: the text is cut to two lines, and what is cut from it is there for
+  // toHaveText() and toBeVisible() too.
+  const seen = await said.evaluate((element) => {
+    const { bottom } = element.getBoundingClientRect();
+    const range = document.createRange();
+    const [text] = element.childNodes;
+    return text.data.match(/\S+/g).slice(0, 8).every((word) => {
+      range.setStart(text, text.data.indexOf(word));
+      range.setEnd(text, text.data.indexOf(word) + word.length);
+      return range.getBoundingClientRect().bottom <= bottom;
+    });
+  });
+  expect(seen).toBe(true);
+  expect(provider.requests).toHaveLength(1);
+  expect(await editNow()).toEqual(before);
+  expect(await repaintsOf(photo)).toEqual([]);
+  expect(fs.readdirSync(dir)).toEqual(files);
+});
+
+test("a picture whose download is cut off is fetched again, and not generated again", async () => {
+  const photo = await photoFor("weir");
+  const picture = await repaintPicture();
+  provider.answer({ link: picture, breaks: 1 });
+  await openEditorOn(ctx.window, photo, "repaint");
+  const { status, result } = await repaint(ctx.window, "make it dusk");
+  expect(status).toBe("succeeded");
+  expect(provider.requests).toHaveLength(1);
+  expect(provider.fetched).toBe(2);
+  expect(await repaintsOf(photo)).toMatchObject([{ asset_id: result.asset_id }]);
+  expect(fs.readFileSync(result.output_path).equals(picture)).toBe(true);
+});
+
 test("an answer that is no picture leaves the edit as it was", async () => {
   const photo = await photoFor("reef");
   await openEdited(photo);

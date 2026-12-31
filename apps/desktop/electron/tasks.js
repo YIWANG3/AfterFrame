@@ -485,7 +485,7 @@ function createTaskStarters({
     // editor can close meanwhile.
     pinRepaintInput(sourcePath);
     const model = String(options?.model || "");
-    const isUpscale = model === "jimeng_i2i_seed3_tilesr_cvtob";
+    const isUpscale = providerType === "jimeng" && model === "jimeng_i2i_seed3_tilesr_cvtob";
     if (!prompt.trim() && !isUpscale) {
       throw new Error("Missing prompt");
     }

@@ -80,3 +80,33 @@ test("one migration maps legacy choices by type and never revives a removed prov
   const existing = applyAiPreference({}, { kind: "add", provider: b });
   assert.equal(applyAiPreference(existing, migrate), existing);
 });
+
+test("a preview that is no longer listed is changed for the model it became, and not for the first", () => {
+  const listed = [{ id: "gemini-2.5-flash-image", name: "Nano Banana" }, { id: "gemini-3-pro-image", name: "Nano Banana Pro" }];
+  const prefs = { providers: [a], selectedModels: { a: "gemini-3-pro-image-preview" } };
+  const list = (models, selectedAtStart = "gemini-3-pro-image-preview") =>
+    applyAiPreference(prefs, { kind: "models", id: "a", models, selectedAtStart });
+  assert.deepEqual(list(listed), { ...prefs, selectedModels: { a: "gemini-3-pro-image" }, modelsCache: { a: listed } });
+  assert.equal(list(listed.slice(0, 1)).selectedModels.a, "gemini-2.5-flash-image");
+  assert.equal(list(listed, "gemini-2.5-flash-image"), prefs); // picked while the list was on its way
+  const odd = { ...prefs, selectedModels: { a: 5 } }; // older versions took anything out of a settings file
+  assert.equal(applyAiPreference(odd, { kind: "models", id: "a", models: listed, selectedAtStart: 5 }).selectedModels.a, "gemini-2.5-flash-image");
+  const unpicked = applyAiPreference({ providers: [a] }, { kind: "models", id: "a", models: [...listed, { id: "undefined" }] });
+  assert.equal(unpicked.selectedModels.a, "gemini-2.5-flash-image");
+  const both = [...listed, { id: "gemini-3-pro-image-preview", name: "Preview" }];
+  assert.deepEqual(list(both).selectedModels, prefs.selectedModels);
+});
+
+test("a provider that could not be asked for its models has none for an answer", async () => {
+  const handlers = new Map();
+  let answer = models;
+  register({
+    ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
+    commands: { listAiModels: async () => answer },
+    catalog: {}, tasks: {}, tokens: { providerCredentials: async () => ({ apiKey: "k" }) },
+  });
+  const list = () => handlers.get("workspace:list-ai-models")(null, "a", "openai");
+  assert.deepEqual(await list(), models);
+  answer = { error: { reason: "key", status: 401 } };
+  assert.deepEqual(await list(), []);
+});

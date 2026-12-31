@@ -641,7 +641,8 @@ says which files the notes don't link.
 
 ### AI Repaint (`ai_repaint.py`)
 - BYOK model — user provides their own API keys
-- Supports Gemini, OpenAI, Jimeng, and OpenAI-compatible endpoints
+- Supports Gemini, OpenAI, Jimeng, Ark, and OpenAI-compatible endpoints
+- The models offered are the ones saved from the provider's last listing (`modelsCache`), and where none are the `defaultModels` in `apps/desktop/features/repaint/renderer/providers.jsx`. A listing that fails or is empty changes nothing. The model in use is always offered, also where it isn't among them. Jimeng has no listing: its models are `JIMENG_MODELS` in the sidecar's `ai_repaint.py`
 - API keys stored encrypted via Electron safeStorage
 - Style prompts stored in `~/Library/Application Support/afterframe/ai-styles.json`
 

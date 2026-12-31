@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 
-import { ProviderModal } from "./providers";
+import { has4K, ProviderModal } from "./providers";
 import {
   activateProvider, modelsFor, removeProvider, saveProvider, selectModel, useRepaintPanelProviders,
 } from "./preferences";
@@ -271,7 +271,7 @@ export default function AiRepaintPanel({
   const activeModelId = prefs?.selectedModels?.[activeProviderId] || availableModels[0]?.id;
   const providerConfigured = providers?.configured[activeProviderId];
   const checkingKey = Boolean(activeInstance && providerConfigured === undefined);
-  const isUpscaleModel = activeModelId === "jimeng_i2i_seed3_tilesr_cvtob";
+  const isUpscaleModel = activeInstance?.type === "jimeng" && activeModelId === "jimeng_i2i_seed3_tilesr_cvtob";
   const [styles, setStyles] = useState(null);
   // Remembered; a style that no longer exists falls back once the list loads.
   const [selectedStyleId, setSelectedStyleId] = usePref(STYLE_PREF, null, text(200));
@@ -283,6 +283,9 @@ export default function AiRepaintPanel({
   const [temperature, setTemperature] = usePref("repaint.temperature", 1, numberIn(0, 1));
   const [aspectRatio, setAspectRatio] = usePref("repaint.aspect", "auto", oneOf(ASPECT_OPTIONS.map((o) => o.value)));
   const [resolution, setResolution] = usePref("repaint.resolution", "4k", oneOf(RESOLUTION_OPTIONS.map((o) => o.value)));
+  // Of the ones the model has. The one picked is kept, for a model that has it.
+  const resolutions = RESOLUTION_OPTIONS.filter(({ value }) => value !== "4k" || has4K(activeInstance?.type, activeModelId));
+  const usedResolution = resolutions.some(({ value }) => value === resolution) ? resolution : resolutions.at(-1).value;
   const [customPrompt, setCustomPrompt] = useState("");
   // This photo's style references (file paths); not remembered across photos.
   const [refPaths, setRefPaths] = useState([]);
@@ -436,7 +439,7 @@ export default function AiRepaintPanel({
       outputBasePath,
       prompt: isUpscaleModel ? "" : effectivePrompt,
       aspectRatio: aspectRatio === "auto" ? null : aspectRatio,
-      resolution,
+      resolution: usedResolution,
       temperature,
       model: activeModelId || null,
       collectionId: targetCollectionId || null,
@@ -551,12 +554,12 @@ export default function AiRepaintPanel({
             <div className="text-[12px] text-text">{t("resolution")}</div>
             <Select
               size="lg"
-              value={resolution}
+              value={usedResolution}
               onChange={setResolution}
               className="mt-2 w-full"
               aria-label={t("resolution")}
             >
-              {RESOLUTION_OPTIONS.map((option) => (
+              {resolutions.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>

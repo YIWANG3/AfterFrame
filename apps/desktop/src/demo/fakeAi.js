@@ -13,7 +13,7 @@ import { ingestFile } from "../api/browser/files";
 import { blobToBase64 } from "../api/browser/llm";
 
 const PROVIDER = { id: "p_demo", type: "nanobanana", name: "Gemini" };
-const MODEL = "gemini-3-pro-image-preview";
+const MODEL = "gemini-3-pro-image";
 const GEMINI = "https://generativelanguage.googleapis.com/";
 
 export const REPAINT_STEM = "capitol";
@@ -44,7 +44,7 @@ export function fakeRepaint() {
       return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/jpeg", data } }] } }] });
     }
     return Response.json({
-      models: [{ name: `models/${MODEL}`, displayName: "Gemini 3 Pro (Image)", supportedGenerationMethods: ["generateContent"] }],
+      models: [{ name: `models/${MODEL}`, displayName: "Nano Banana Pro", supportedGenerationMethods: ["generateContent"] }],
     });
   };
 }
