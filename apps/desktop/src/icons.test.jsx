@@ -26,12 +26,14 @@ const shapes = (Icon) => [...renderToStaticMarkup(createElement(Icon)).matchAll(
   .map(([, tag, attrs]) => ({ tag, attrs, d: / d="([^"]*)"/.exec(attrs)?.[1] }));
 
 describe("icons", () => {
-  // Smaller than 12px, in a 14px box or a pill of its own height; the marks at the end of a
-  // layer's row; the keys.
+  // Smaller than 12px, in a 14px box, a pill of its own height or a thumbnail's corner; the
+  // marks at the end of a layer's row; the keys.
   const SMALL = [
     /<Check className="h-2\.5 w-2\.5 [^"]*stroke-\[1\.5\]"/,
     /^src\/components\/editor\/layers\/LayerRow\.jsx <(Eye|EyeOff|Lock|LockOpen) className="h-3\.5 /,
     /^src\/components\/editor\/components\/InsertBar\.jsx <Plus [^>]*h-2 /,
+    /^src\/components\/Inspector\.jsx <Icon className="h-2 /,
+    /^src\/components\/settings\/KeyCaps\.jsx <Icon /,
   ];
 
   it("are 16 or 12 px with the line of index.css, or larger with a line of 1.5", () => {
@@ -41,7 +43,7 @@ describe("icons", () => {
     for (const [file, code] of sources) {
       const names = importsOf(code);
       for (const [tag, name, attrs] of code.matchAll(/<([A-Z]\w*)\b([^>]*)/g)) {
-        if (!names.has(name)) continue;
+        if (!names.has(name) && name !== "Icon") continue; // <Icon>: one that was handed in
         seen += 1;
         const px = Number(/\bsize=\{(\d+)\}/.exec(attrs)?.[1] ?? NaN);
         const unit = /\bh-(\d+(?:\.5)?)(?=[\s"`])/.exec(attrs)?.[1];

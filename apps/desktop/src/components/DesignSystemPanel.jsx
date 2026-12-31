@@ -5,6 +5,7 @@
 // DesignSystemPanel.test.jsx. Development builds only (App.jsx).
 
 import { useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { FolderPlus, Palette, Sparkles, Star, X } from "lucide-react";
 import {
   AdvancedOptions, Button, BUTTON_SIZES, BUTTON_VARIANTS, Checkbox, Chip, CHIP_LOOKS, cx, FIELD_SIZE, Modal, NUMBER_SIZES,
@@ -32,7 +33,7 @@ const SPECS = {
     return style.cornerTopLeftShape && style.cornerTopLeftShape !== "round" ? `${said} ${style.cornerTopLeftShape}` : said;
   },
   Font: (style, element) => (isWordless(element) ? null : px(style.fontSize)),
-  // Where the text starts. A Select has more on the right, for its arrow.
+  // The left one: a Select has more on the right, for its arrow.
   Padding: (style, element) => (isWordless(element) ? null : px(style.paddingLeft)),
 };
 const SPEC_NAMES = Object.keys(SPECS);
@@ -344,6 +345,7 @@ function Colors() {
 }
 
 export function Panel({ onClose }) {
+  const { t } = useTranslation("app");
   return (
     <Modal
       z="designSystem"
@@ -354,7 +356,7 @@ export function Panel({ onClose }) {
     >
       <div className="flex shrink-0 items-center justify-between py-3 pl-5 pr-3">
         <h2 className="flex items-center gap-2 text-[13.5px] font-semibold text-text"><Palette className="h-4 w-4" />Design System</h2>
-        <Button variant="icon" size="xs" className="text-muted2" aria-label="Close" onClick={onClose}><X className="h-4 w-4" /></Button>
+        <Button variant="icon" size="xs" className="text-muted2" aria-label={t("dismiss")} onClick={onClose}><X className="h-4 w-4" /></Button>
       </div>
       <div className="min-h-0 flex-1 space-y-7 overflow-y-auto px-5 pb-6 pt-1">
         <Section title="Buttons"><SizeTable sizes={BUTTON_SIZES} states={["on", "disabled"]} rows={BUTTONS} /></Section>

@@ -77,6 +77,12 @@ test("a swatch is its variable's colour, says it, and follows the theme", async 
     probe.remove();
     return backgroundColor;
   }, css);
+  // "rgba(255, 255, 255, 0.11)" as the page writes it: "#ffffff 11%".
+  const written = (color) => {
+    const [r, g, b, alpha] = color.match(/[\d.]+/g).map(Number);
+    const hex = `#${[r, g, b].map((part) => part.toString(16).padStart(2, "0")).join("")}`;
+    return alpha === undefined ? hex : `${hex} ${Math.round(alpha * 1e4) / 100}%`;
+  };
   const setTheme = (theme) => window.evaluate((next) => { document.documentElement.dataset.theme = next; }, theme);
 
   const before = await window.evaluate(() => document.documentElement.dataset.theme);
@@ -84,18 +90,17 @@ test("a swatch is its variable's colour, says it, and follows the theme", async 
   try {
     for (const theme of ["dark", "light"]) {
       await setTheme(theme);
-      const solid = await colourOf("rgb(var(--app-bg))");
-      await expect(beside("Colors", "app-bg", "preceding"), theme).toHaveCSS("background-color", solid);
-      const hex = solid.match(/\d+/g).map((part) => Number(part).toString(16).padStart(2, "0")).join("");
-      await expect(beside("Colors", "app-bg", "following"), theme).toHaveText(`#${hex}`);
-      await expect(beside("Materials", "fill-2", "preceding"), theme).toHaveCSS("background-color", await colourOf("var(--fill-2)"));
-      await expect(beside("Materials", "fill-2", "following"), theme).toHaveText(/^#[0-9a-f]{6} \d+%$/);
-      seen.push(solid);
+      for (const [title, name, css] of [["Colors", "app-bg", "rgb(var(--app-bg))"], ["Materials", "fill-2", "var(--fill-2)"]]) {
+        const colour = await colourOf(css);
+        await expect(beside(title, name, "preceding"), `${theme}, ${name}`).toHaveCSS("background-color", colour);
+        await expect(beside(title, name, "following"), `${theme}, ${name}`).toHaveText(written(colour));
+        seen.push(colour);
+      }
     }
   } finally {
     await setTheme(before);
   }
-  expect(seen[0]).not.toBe(seen[1]);
+  expect(new Set(seen).size).toBe(4); // two colours, neither the same in both themes
 });
 
 test("a question and a popover open above the page, and Escape closes only them", async () => {
