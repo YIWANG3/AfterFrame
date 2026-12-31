@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { enterAction, isField, isTextField, shouldIgnoreKey } from "./keys";
+import { enterAction, isField, isTextField, shouldIgnoreKey, takeFocus } from "./keys";
 
 describe("a control that has the focus", () => {
   class FakeElement {
@@ -34,6 +34,22 @@ describe("a control that has the focus", () => {
 });
 
 const actions = (event) => ["crop", "split", "properties"].map((mode) => enterAction(mode, event));
+
+describe("a press on a canvas", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("takes the focus from what has it, unless that is what is pressed", () => {
+    const words = {};
+    const focused = { blur: vi.fn(), contains: (target) => target === words };
+    vi.stubGlobal("document", { activeElement: focused });
+    takeFocus({ target: words });
+    expect(focused.blur).not.toHaveBeenCalled();
+    takeFocus({ target: {} });
+    expect(focused.blur).toHaveBeenCalledOnce();
+    vi.stubGlobal("document", { activeElement: null });
+    takeFocus({ target: {} });
+  });
+});
 
 describe("Return", () => {
   it("is Done in Crop and exports in Split; in Properties, whatever its page, it does nothing", () => {

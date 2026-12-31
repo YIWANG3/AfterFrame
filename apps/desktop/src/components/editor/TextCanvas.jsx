@@ -16,6 +16,7 @@ import SelectionHandles, { EndHandles } from "./components/SelectionHandles";
 import { naturalSize } from "./doc/bindings";
 import { boxAbout } from "./doc/boxes";
 import { pictureShapeOf } from "./doc/layout";
+import { takeFocus } from "./keys";
 import { boundsOf, boxDrag, boxScale, commonLimit, endDrag, snapAngle, resizeRatio, snapAxis } from "./selectionMath";
 import { shapeSize } from "./shapes";
 import { textFill } from "./render/layerRaster";
@@ -361,16 +362,6 @@ function movedWith(box, from, to) {
 }
 
 const NONE = Object.freeze([]);
-
-// A press here takes the focus from what has it and is not pressed itself, as any press on a page
-// does; the ones below, which drag, prevent that. So what is being typed ends, a number in the
-// right card, a layer's name in its row or the words of a text here: as it loses the focus it
-// is written to what it was typed for, and drawn, before the press gets to what it is on and
-// selects that or begins to move it. The keys are the canvas's from then on.
-function takeFocus(e) {
-  const focused = document.activeElement;
-  if (focused && !focused.contains(e.target)) focused.blur();
-}
 
 export default function TextCanvas({
   layers,
