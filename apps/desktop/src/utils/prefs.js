@@ -36,15 +36,30 @@ export function clearPref(key) {
 
 // A value an older version kept under a bare localStorage key (the theme,
 // a pane width) moves under its pref key once, so it is not forgotten by the
-// move; the bare key is removed either way. `parse` turns the stored string
-// into the pref's value, and the usual check applies on the next read.
+// move; the bare key is removed once the value is kept, or there is nothing
+// in it to keep. `parse` turns the stored string into the pref's value, and
+// the usual check applies on the next read.
 export function adoptLegacyPref(legacyKey, key, parse = (raw) => raw) {
   try {
     const raw = localStorage.getItem(legacyKey);
     if (raw == null) return;
+    if (localStorage.getItem(PREFIX + key) == null) {
+      let value;
+      try { value = parse(raw); } catch { /* not a value this key ever held */ }
+      if (value !== undefined) localStorage.setItem(PREFIX + key, JSON.stringify(value));
+    }
     localStorage.removeItem(legacyKey);
-    if (localStorage.getItem(PREFIX + key) == null) writePref(key, parse(raw));
-  } catch { /* storage blocked */ }
+  } catch { /* storage blocked or full: the bare key stays, for the next start */ }
+}
+
+// The same for a choice kept once per library (or per section): every bare key
+// that begins with `legacyPrefix` moves under `prefix` and the rest of its name.
+export function adoptLegacyPrefs(legacyPrefix, prefix, parse) {
+  let keys = [];
+  try { keys = Object.keys(localStorage); } catch { /* storage blocked */ }
+  for (const key of keys) {
+    if (key.startsWith(legacyPrefix)) adoptLegacyPref(key, prefix + key.slice(legacyPrefix.length), parse);
+  }
 }
 
 // ── checks ──
@@ -66,6 +81,9 @@ export const hexColor = (value) => (
 );
 
 export const text = (maxLength) => (value) => (typeof value === "string" ? value.slice(0, maxLength) : undefined);
+
+// A list of names or ids: what is not a string is dropped.
+export const strings = (value) => (Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : undefined);
 
 // An object whose fields each have their own check. A field that fails is
 // dropped, so the caller's default fills it; the others are kept.

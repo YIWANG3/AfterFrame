@@ -11,14 +11,17 @@ import { Check, ChevronDown, MoreHorizontal, Pin, Plus, Sparkles, Tags, X } from
 import api from "../api";
 import { Button, cx, Z } from "../ui";
 import useDismiss from "../ui/useDismiss";
+import { usePref } from "../hooks/usePref";
+import { adoptLegacyPref, oneOf } from "../utils/prefs";
 import { groupLabel, invalidateTagGroups, invalidateTags, tagLabel } from "./annotation/tagStore";
 import InlineEdit from "./InlineEdit";
 import LibraryToolbar from "./LibraryToolbar";
 import { confirm } from "./confirm";
 import { DEFAULT_TAG_PAGE_SORT, TAG_PAGE_SORTS, allTags, otherSpellings, tagSections } from "./tagsPage";
 
-const SORT_KEY = "tags.sort";
-const readSort = () => { try { const v = localStorage.getItem(SORT_KEY); return TAG_PAGE_SORTS.includes(v) ? v : DEFAULT_TAG_PAGE_SORT; } catch { return DEFAULT_TAG_PAGE_SORT; } };
+// Up to 0.6.1 a bare localStorage key; it moves once.
+const SORT_PREF = "tags.sort";
+adoptLegacyPref(SORT_PREF, SORT_PREF);
 
 // A small anchored menu, dismissed by a click elsewhere or Esc.
 function Menu({ anchor, onClose, children, testId }) {
@@ -73,8 +76,7 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
   const { t, i18n } = useTranslation("nav");
   const [listed, setListed] = useState(null);
   const [query, setQuery] = useState("");
-  const [sort, setSortState] = useState(readSort);
-  const setSort = (value) => { setSortState(value); try { localStorage.setItem(SORT_KEY, value); } catch { /* private mode */ } };
+  const [sort, setSort] = usePref(SORT_PREF, DEFAULT_TAG_PAGE_SORT, oneOf(TAG_PAGE_SORTS));
   const [selected, setSelected] = useState(() => new Set());
   const [renaming, setRenaming] = useState(null); // a tag name
   const [renamingGroup, setRenamingGroup] = useState(null); // a group id

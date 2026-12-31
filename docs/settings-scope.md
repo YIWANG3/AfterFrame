@@ -142,8 +142,9 @@ names that could start a spreadsheet formula get a leading apostrophe.
 ## Remembered choices
 
 A tool opens on what it was last set to rather than on its built-in default.
-These are conveniences, global to this Mac, kept in renderer `localStorage`
-under `afterframe.pref.*` (`src/utils/prefs.js`, `src/hooks/usePref.js`):
+These are conveniences, global to this Mac unless the table says per library
+(the library's path is then in the key), kept in renderer `localStorage` under
+`afterframe.pref.*` (`src/utils/prefs.js`, `src/hooks/usePref.js`):
 
 - No IPC: nothing to add to `shared/ipcChannels.mjs` or the web bridge.
 - Every read is checked. A value the check rejects falls back to the
@@ -164,6 +165,9 @@ under `afterframe.pref.*` (`src/utils/prefs.js`, `src/hooks/usePref.js`):
 | Sticker | Cut-out outline width and colour | |
 | Gallery | Display mode, thumbnail size, library sort (not a folder-only sort) | View, search, filters |
 | Compare | Side by side or top/bottom | |
+| Sidebar | Folded sections, the collections' order and covers, and, per library, the collections open to show those in them and the target collection | Searches in it |
+| Collections, Tags, Statistics and People pages | Order, grid or list, level by level; the Tags page's order; the statistics' time range; per library, the pets prompt once closed | Search, filters, selection |
+| Editor, split, AI Repaint and collage | Whether what they make joins the collection they were opened from | |
 | Settings | Last tab (`models` and `people`, tabs until 0.6.0, open Photo Analysis) | |
 
 Deliberately not remembered: the crop ratio (a remembered ratio would crop the

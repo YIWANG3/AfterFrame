@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, Fragment } from "react";
+import { useState, useRef, useEffect, useMemo, Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import api from "../api";
 import { SearchCode, Images, Clock, Star, Copy, CornerDownRight, Download, FileSpreadsheet, FolderInput, FolderPlus, FolderCog, Trash2, Pencil, Sparkles, UsersRound, Image as ImageIcon, List, Compass, ChevronDown, ChevronRight, Tags, BarChart3, Album, EyeOff, Settings2, Plus, Unlink } from "lucide-react";
@@ -14,6 +14,8 @@ import FaceMenu from "./FaceMenu";
 import InlineEdit from "./InlineEdit";
 import { SectionHeading, SectionSearch, SectionSearchButton, useRevealRow, useSectionOpen, useSectionSearch } from "./SidebarSection";
 import { edgeScroll } from "../utils/edgeScroll";
+import { usePref } from "../hooks/usePref";
+import { adoptLegacyPref, adoptLegacyPrefs, oneOf, strings } from "../utils/prefs";
 import { shortcutLabel, useShortcuts } from "../shortcuts/store";
 import { FOLDER_SORTS, canReorderFolders } from "./folderList";
 import { ancestorIds, canDropInto, parentIdOf, siblingIds, visibleTreeRows } from "./folderTree";
@@ -22,25 +24,19 @@ import { draggedCollections, endCollectionDrag, startCollectionDrag } from "./co
 // The feature modules' library views (manifest `sidebarView`), listed below the browse rows.
 import { sidebarViews } from "../../features/index.js";
 
-const FOLDER_VIEW_KEY = "sidebar.folderView"; // "list" | "covers"
-const FOLDER_SORT_KEY = "sidebar.folderSort"; // one of FOLDER_SORTS
+const FOLDER_VIEW_PREF = "sidebar.folderView"; // "list" | "covers"
+const FOLDER_SORT_PREF = "sidebar.folderSort"; // one of FOLDER_SORTS
 // Which folders are open to show the folders under them, per catalog.
-const FOLDER_EXPANDED_KEY = "sidebar.folderExpanded";
+const FOLDER_EXPANDED_PREF = "sidebar.folderExpanded:";
+// Up to 0.6.1 these were bare localStorage keys; they move once.
+for (const key of [FOLDER_VIEW_PREF, FOLDER_SORT_PREF]) adoptLegacyPref(key, key);
+adoptLegacyPrefs(FOLDER_EXPANDED_PREF, FOLDER_EXPANDED_PREF, JSON.parse);
+const NONE_EXPANDED = [];
 // Dragging a folder over a closed one opens it after this long.
 const HOVER_EXPAND_MS = 600;
 // A drag this near the top or bottom of what scrolls moves it: less than a
 // row's height, so the rows beyond stay still to drop on.
 const DRAG_EDGE_PX = 32;
-
-function readExpanded(key) {
-  try {
-    const saved = JSON.parse(localStorage.getItem(key) || "[]");
-    return new Set(Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : []);
-  } catch { return new Set(); }
-}
-function writeExpanded(key, ids) {
-  try { localStorage.setItem(key, JSON.stringify([...ids])); } catch { /* private mode */ }
-}
 
 const ICON_MAP = { Archive: Images, Clock, Star, Copy };
 
@@ -132,41 +128,22 @@ export default function Sidebar({
   const [rowMenu, setRowMenu] = useState(null);
   const [foldersOpen, toggleFolders, showFolders] = useSectionOpen("folders");
   // Folder list view: plain rows, or rows with a cover thumbnail (demo C's library list).
-  const [folderView, setFolderView] = useState(() => {
-    try { return localStorage.getItem(FOLDER_VIEW_KEY) === "covers" ? "covers" : "list"; } catch { return "list"; }
-  });
-  const toggleFolderView = () => {
-    setFolderView((v) => {
-      const next = v === "covers" ? "list" : "covers";
-      try { localStorage.setItem(FOLDER_VIEW_KEY, next); } catch { /* private mode */ }
-      return next;
-    });
-  };
+  const [folderView, setFolderView] = usePref(FOLDER_VIEW_PREF, "list", oneOf(["list", "covers"]));
+  const toggleFolderView = () => setFolderView((v) => (v === "covers" ? "list" : "covers"));
   // Covers: the newest photo added to the folder, which the collection rows
   // carry (cover_preview_paths, db/collections.py collection_stats).
   const coverOf = (c) => c.cover_preview_paths?.[0] || null;
   const manualCollections = (collections || []).filter((c) => c.kind === "manual");
-  const [folderSort, setFolderSort] = useState(() => {
-    try {
-      const saved = localStorage.getItem(FOLDER_SORT_KEY);
-      return FOLDER_SORTS.includes(saved) ? saved : "custom";
-    } catch { return "custom"; }
-  });
-  const changeFolderSort = (next) => {
-    setFolderSort(next);
-    try { localStorage.setItem(FOLDER_SORT_KEY, next); } catch { /* private mode */ }
-  };
+  const [folderSort, setFolderSort] = usePref(FOLDER_SORT_PREF, "custom", oneOf(FOLDER_SORTS));
   const folderSearch = useSectionSearch(foldersOpen, showFolders);
   const { query: folderQuery, close: closeFolderSearch } = folderSearch;
   // The tree: which folders are open, remembered per catalog.
-  const expandedKey = `${FOLDER_EXPANDED_KEY}:${info?.catalogPath || ""}`;
-  const [expandedIds, setExpandedIds] = useState(() => readExpanded(expandedKey));
-  useEffect(() => { setExpandedIds(readExpanded(expandedKey)); }, [expandedKey]);
-  const expand = (ids, open = true) => setExpandedIds((current) => {
+  const [expandedList, setExpandedList] = usePref(FOLDER_EXPANDED_PREF + (info?.catalogPath || ""), NONE_EXPANDED, strings);
+  const expandedIds = useMemo(() => new Set(expandedList), [expandedList]);
+  const expand = (ids, open = true) => setExpandedList((current) => {
     const next = new Set(current);
     for (const id of ids) { if (open) next.add(id); else next.delete(id); }
-    writeExpanded(expandedKey, next);
-    return next;
+    return [...next];
   });
   const toggleExpanded = (id) => expand([id], !expandedIds.has(id));
   // The folder on screen is never hidden inside a closed one.
@@ -625,7 +602,7 @@ export default function Sidebar({
                 sort={{
                   value: folderSort,
                   options: FOLDER_SORTS.map((value) => ({ value, label: t(`sidebar.folderSort.${value}`) })),
-                  onChange: changeFolderSort,
+                  onChange: setFolderSort,
                   testId: "folder-sort-menu",
                 }}
                 items={[

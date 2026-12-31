@@ -11,6 +11,8 @@ import LibraryToolbar from "./LibraryToolbar";
 import NamePersonPopover from "./NamePersonPopover";
 import { confirm } from "./confirm";
 import { ownsKeys } from "../ui/layers";
+import { usePref } from "../hooks/usePref";
+import { adoptLegacyPrefs, bool } from "../utils/prefs";
 import { draggedPeople, draggedPeopleOrigin, endPeopleDrag, planGroupMerge, startPeopleDrag } from "./peopleDrag";
 
 // Unnamed groups this small sort behind the frequent faces — the two-face
@@ -23,10 +25,9 @@ const PAGE_SIZE = 80;
 const isPet = (group) => group?.subject === "cat" || group?.subject === "dog";
 const SHOW_FILTERS = { all: () => true, people: (group) => !isPet(group), pets: isPet };
 // Per catalog, per viewer: the "analyze pets" prompt once dismissed stays away.
-const petsPromptKey = (catalogKey) => `afterframe.petsPromptDismissed.${catalogKey || "default"}`;
-function readDismissed(catalogKey) {
-  try { return window.localStorage.getItem(petsPromptKey(catalogKey)) === "1"; } catch { return false; }
-}
+// Up to 0.6.1 bare localStorage keys, "1" for dismissed; they move once.
+const PETS_PROMPT_PREF = "people.petsPromptDismissed:";
+adoptLegacyPrefs("afterframe.petsPromptDismissed.", PETS_PROMPT_PREF, (raw) => raw === "1");
 
 function PersonTile({
   group, selected, dragging, dropTarget,
@@ -138,8 +139,7 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
     () => (hasPets ? allGroups.filter(SHOW_FILTERS[show] || SHOW_FILTERS.all) : allGroups),
     [allGroups, hasPets, show],
   );
-  const [petsPromptDismissed, setPetsPromptDismissed] = useState(() => readDismissed(catalogKey));
-  useEffect(() => { setPetsPromptDismissed(readDismissed(catalogKey)); }, [catalogKey]);
+  const [petsPromptDismissed, setPetsPromptDismissed] = usePref(PETS_PROMPT_PREF + (catalogKey || "default"), false, bool);
   const [query, setQuery] = useState("");
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [naming, setNaming] = useState(null); // { group, anchorRect }
@@ -188,10 +188,7 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
   // rescanning on its own.
   const showPetsPrompt = petsReady && !scanning && !petsPromptDismissed && allGroups.length > 0
     && !!scan?.result && !("pets" in scan.result);
-  function dismissPetsPrompt() {
-    setPetsPromptDismissed(true);
-    try { window.localStorage.setItem(petsPromptKey(catalogKey), "1"); } catch { /* still hidden for now */ }
-  }
+  const dismissPetsPrompt = () => setPetsPromptDismissed(true);
 
   // Shared by the header and empty-state scan buttons. Release builds include
   // the face model; a build without it can't scan until one is chosen in

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  adoptLegacyPref, bool, clearPref, fields, hexColor, intIn, numberIn, oneOf, readPref, recordOf, text, writePref,
+  adoptLegacyPref, bool, clearPref, fields, hexColor, intIn, numberIn, oneOf, readPref, recordOf, strings, text, writePref,
 } from "./prefs";
 
 describe("remembered choices", () => {
@@ -35,6 +35,21 @@ describe("remembered choices", () => {
     // Nothing stored: nothing written.
     adoptLegacyPref("afterframe-theme", "theme");
     expect(store.has("afterframe.pref.theme")).toBe(false);
+  });
+
+  it("keeps the bare key while its value could not be moved, and drops one with nothing in it", () => {
+    store.set("tags.sort", "name");
+    const setItem = localStorage.setItem;
+    localStorage.setItem = () => { throw new Error("the quota is used up"); };
+    adoptLegacyPref("tags.sort", "tags.sort");
+    expect(store.get("tags.sort")).toBe("name");
+    localStorage.setItem = setItem;
+    adoptLegacyPref("tags.sort", "tags.sort");
+    expect(readPref("tags.sort", "usage")).toBe("name");
+    expect(store.has("tags.sort")).toBe(false);
+    store.set("afterframe.filterBar.hidden", "[not json");
+    adoptLegacyPref("afterframe.filterBar.hidden", "filterBar.hidden", JSON.parse);
+    expect([...store.keys()]).toEqual(["afterframe.pref.tags.sort"]);
   });
 
   it("forgets on clear, so the default comes back", () => {
@@ -72,7 +87,7 @@ describe("remembered choices", () => {
       expect(intIn(2, 12)(40)).toBe(12);
     });
 
-    it("accept only listed values, booleans, hex colours and strings", () => {
+    it("accept only listed values, booleans, hex colours, strings and lists of them", () => {
       expect(oneOf(["side", "stack"])("stack")).toBe("stack");
       expect(oneOf(["side", "stack"])("diagonal")).toBeUndefined();
       expect(bool(false)).toBe(false);
@@ -82,6 +97,8 @@ describe("remembered choices", () => {
       expect(hexColor("red")).toBeUndefined();
       expect(text(5)("collage-prefix")).toBe("colla");
       expect(text(5)(5)).toBeUndefined();
+      expect(strings(["a", 2, "b"])).toEqual(["a", "b"]);
+      expect(strings("ab")).toBeUndefined();
     });
 
     it("keep an object's good fields and drop the bad ones", () => {

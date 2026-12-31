@@ -27,6 +27,8 @@ import { ChoicePopover, CoverMosaic, ManagerSelectionBar } from "./managerChrome
 import CollectionMoveMenu from "./CollectionMoveMenu";
 import { draggedCollections, endCollectionDrag, startCollectionDrag } from "./collectionDrag";
 import useManagerSelection from "../hooks/useManagerSelection";
+import { usePref } from "../hooks/usePref";
+import { adoptLegacyPref, oneOf } from "../utils/prefs";
 import {
   DEFAULT_FOLDER_PAGE_SORT,
   FOLDER_PAGE_SORTS,
@@ -42,21 +44,15 @@ import { parseStamp } from "../utils/dates";
 
 // This page's own habits, apart from the sidebar's (a sidebar in custom order
 // next to a page by last addition is a sensible pair).
-const SORT_KEY = "folders.sort";
-const VIEW_KEY = "folders.view"; // "grid" | "list"
+const SORT_PREF = "folders.sort";
+const VIEW_PREF = "folders.view"; // "grid" | "list"
 // "all": every collection as one wall; "levels": the ones right in one, a
 // trail back up (the Folders tab's way, DiskFoldersManager.jsx).
-const BROWSE_KEY = "folders.browse";
+const BROWSE_PREF = "folders.browse";
+// Up to 0.6.1 these were bare localStorage keys; they move once.
+for (const key of [SORT_PREF, VIEW_PREF, BROWSE_PREF]) adoptLegacyPref(key, key);
 // Tiles are appended in pages as the wall scrolls (PeopleView's pattern).
 const PAGE_SIZE = 80;
-
-const readPref = (key, allowed, fallback) => {
-  try {
-    const saved = localStorage.getItem(key);
-    return allowed.includes(saved) ? saved : fallback;
-  } catch { return fallback; }
-};
-const writePref = (key, value) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } };
 
 const IconButton = ToolbarIconButton;
 
@@ -102,12 +98,9 @@ export default function FoldersView({
   const canAnnotate = api.can("annotation");
 
   const [query, setQuery] = useState("");
-  const [sort, setSortState] = useState(() => readPref(SORT_KEY, FOLDER_PAGE_SORTS, DEFAULT_FOLDER_PAGE_SORT));
-  const setSort = (next) => { setSortState(next); writePref(SORT_KEY, next); };
-  const [view, setViewState] = useState(() => readPref(VIEW_KEY, ["grid", "list"], "grid"));
-  const setView = (next) => { setViewState(next); writePref(VIEW_KEY, next); };
-  const [browse, setBrowseState] = useState(() => readPref(BROWSE_KEY, ["all", "levels"], "all"));
-  const setBrowse = (next) => { setBrowseState(next); writePref(BROWSE_KEY, next); };
+  const [sort, setSort] = usePref(SORT_PREF, DEFAULT_FOLDER_PAGE_SORT, oneOf(FOLDER_PAGE_SORTS));
+  const [view, setView] = usePref(VIEW_PREF, "grid", oneOf(["grid", "list"]));
+  const [browse, setBrowse] = usePref(BROWSE_PREF, "all", oneOf(["all", "levels"]));
   const [level, setLevel] = useState(null);
   const [filters, setFilters] = useState({});
   const [showFilters, setShowFilters] = useState(false);
