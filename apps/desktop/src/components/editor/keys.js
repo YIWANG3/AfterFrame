@@ -31,6 +31,20 @@ export function isTextField(element) {
   return element.tagName === "INPUT" && TEXT_INPUT_TYPES.has(element.type);
 }
 
+/**
+ * A press on a canvas takes the focus from what has it and is not pressed itself, as any press
+ * on a page does; those that begin a drag prevent that. So what is being typed ends, a number in
+ * the panel, a layer's name in its row or the words of a text on the stage: as it loses the focus
+ * it is written to what it was typed for. The keys are the canvas's from then on.
+ *
+ * The editor's stage does it before the press gets to what it is on and selects that or begins to
+ * move it, so that what was typed is drawn by then; the collage, once the photo is let go of.
+ */
+export function takeFocus({ target }) {
+  const focused = document.activeElement;
+  if (focused && !focused.contains(target)) focused.blur();
+}
+
 // What a bare Return does in a mode of the right card: Done in Crop, the panels in Split,
 // nothing in Properties. Held down it is one press: what it opens is not exported by it.
 export function enterAction(mode, event) {
