@@ -3,7 +3,7 @@
 // and the folders read in place. The editor's LUT panel imports; this is
 // where the space they take is seen and given back.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderOpen, FolderPlus, Trash2, X } from "lucide-react";
 import api from "../../../src/api";
@@ -18,13 +18,17 @@ export default function LutLibraryGroup() {
   const [busy, setBusy] = useState(false);
   const [folderError, setFolderError] = useState(null);
 
+  // Two reads can be under way, and the later one through first: only its answer counts.
+  const reads = useRef(0);
   const refresh = useCallback(async () => {
+    reads.current += 1;
+    const read = reads.current;
+    let next = null;
     try {
       const res = await api.listLuts();
-      setState({ library: res.library, folders: res.folders });
-    } catch {
-      setState(null);
-    }
+      next = { library: res.library, folders: res.folders };
+    } catch { /* shown as not read yet */ }
+    if (read === reads.current) setState(next);
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
   const reloadFolders = useCallback(() => {
