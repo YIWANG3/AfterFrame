@@ -1282,7 +1282,10 @@ html.electron .discover-drag-region { pointer-events: auto; -webkit-app-region: 
 .pockets[data-up="true"] .pocket { pointer-events: auto; }
 @starting-style { .pockets[data-up="true"] { transform: translateY(calc(100% + 24px)); } }
 .noise-overlay .pocket-shelf { padding: 6px; border-radius: 18px; }   /* 卡片之间不留缝:从一张移到下一张,高亮不断 */
-.pocket { width: 148px; min-width: 0; padding: 6px 6px 7px; border-radius: 13px; overflow: hidden; color: rgb(var(--text-color)); transition: background-color var(--motion-feedback), color var(--motion-feedback); }
+.pocket { container-type: inline-size; width: 148px; min-width: 0; padding: 6px 6px 7px; border-radius: 13px; overflow: hidden; color: rgb(var(--text-color)); transition: background-color var(--motion-feedback), color var(--motion-feedback); }
+/* 窗口窄,卡片被压窄:名字多给一两行,平常放得下的名字这时也放得下 */
+@container (max-width: 116px) { .pocket > .line-clamp-2 { -webkit-line-clamp: 3; } }
+@container (max-width: 88px) { .pocket > .line-clamp-2 { -webkit-line-clamp: 4; } }
 .pocket-count { color: rgb(var(--muted-text)); }
 .pocket-cover { height: 102px; background-color: rgb(var(--chrome-bg)); }
 .pocket-cover:not([data-cover-count]) { background-color: var(--fill-2); color: rgb(var(--muted-text)); }
