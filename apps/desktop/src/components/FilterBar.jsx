@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { X, Map as MapIcon, Split, CircleMinus, ListChecks, FileX } from "lucide-react";
 import { activeFilterCount, isEmptyValue } from "../hooks/workspaceLogic";
 import { usePref } from "../hooks/usePref";
-import { ACTION_CHIP } from "./filters/Popover";
+import { ACTION_CHIP, FACET_OFF, FACET_ON, FACET_PILL } from "./filters/Popover";
 import { setOrDelete, toList, fromList } from "./filters/filterValues";
 import TextContainsPopover from "./filters/TextContainsPopover";
 import ListPopover from "./filters/ListPopover";
@@ -231,8 +231,9 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
           data-filter-active={missingAsked ? "true" : undefined}
           onClick={() => onChange(setFacet("missing", "missing", missingAsked || !isEmptyValue(f.missing) ? undefined : true))}
           className={[
-            "flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors",
-            missingAsked ? "border-accent/50 bg-accent/10 text-text" : "border-border/70 bg-app text-muted hover:border-border hover:text-text",
+            FACET_PILL,
+            "gap-1 px-2",
+            missingAsked ? FACET_ON : `${FACET_OFF} hover:bg-[var(--fill-2)] hover:text-text`,
           ].join(" ")}
         >
           <FileX className="h-3 w-3" />
@@ -435,7 +436,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
           it there again, the cross takes it off. */}
       {names.length > 0 && (
         <span
-          className="flex h-6 shrink-0 items-center rounded-md border border-accent/50 bg-accent/10 text-[11px] text-text"
+          className={`${FACET_PILL} ${FACET_ON} shrink-0`}
           data-testid="name-filter-chip"
           data-filter-active="true"
           data-excluded={excludedFacets.includes("name_contains") ? "true" : undefined}
@@ -445,7 +446,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
             onClick={() => onEditNames(names)}
             disabled={!onEditNames || excludedFacets.includes("name_contains")}
             title={names.join(", ")}
-            className="flex h-full items-center gap-1 pl-2 pr-1 disabled:cursor-default"
+            className="flex h-full items-center gap-1 rounded-full pl-2 pr-1 disabled:cursor-default"
           >
             <NamesIcon aria-hidden="true" className="h-3 w-3 shrink-0" />
             <span className="max-w-[160px] truncate tabular-nums">
@@ -471,7 +472,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
         return (
           <span
             key={id}
-            className="flex shrink-0 rounded-md"
+            className="flex shrink-0 rounded-full"
             style={{
               opacity: dragging ? 0.5 : undefined,
               boxShadow: dropBefore ? "-4px 0 0 -1px rgb(var(--accent-color))" : dropAfter ? "4px 0 0 -1px rgb(var(--accent-color))" : undefined,
@@ -491,7 +492,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
           data-testid="geo-filter-chip"
           data-filter-active="true"
           onClick={() => onChange(setOrDelete(f, "geo", undefined))}
-          className="flex h-6 items-center gap-1 rounded-md border border-accent/50 bg-accent/10 px-2 text-[11px] text-text transition-colors hover:border-accent"
+          className={`${FACET_PILL} ${FACET_ON} gap-1 px-2`}
           title={t("filter.mapAreaRemove")}
         >
           <MapIcon className="h-3 w-3" />
@@ -507,7 +508,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
           data-filter-groups="true"
           data-filter-active="true"
           onClick={() => onEditGroups?.()}
-          className="flex h-6 items-center gap-1 rounded-md border border-accent/50 bg-accent/10 px-2 text-[11px] text-text transition-colors hover:border-accent"
+          className={`${FACET_PILL} ${FACET_ON} gap-1 px-2`}
         >
           <Split className="h-3 w-3" />
           {t("filter.groups.chip", { count: toList(f.any_of).length })}

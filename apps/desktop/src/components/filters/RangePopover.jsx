@@ -2,7 +2,7 @@
 
 import { useTranslation } from "react-i18next";
 import Popover, { EmptyNote } from "./Popover";
-import { SliderRow } from "../../ui";
+import { Button, cx, SliderRow } from "../../ui";
 import { setOrDelete, fmtNum } from "./filterValues";
 
 // Whether the photos in view spread over a range the sliders can cover: some
@@ -47,13 +47,14 @@ export default function RangePopover({ label, bounds, step, minKey, maxKey, filt
           onChange={(v) => emit(vMin, Math.max(v, vMin))} />
       </div>}
       {active && (
-        <button
-          type="button"
-          className={`${spread ? "mt-2 " : ""}w-full rounded-md py-1 text-[11px] text-muted2 hover:bg-hover hover:text-text`}
+        <Button
+          variant="ghost"
+          size="xs"
+          className={cx("w-full", spread && "mt-2")}
           onClick={() => onChange(setOrDelete(setOrDelete(filters, minKey, undefined), maxKey, undefined))}
         >
           {t("filter.reset")}
-        </button>
+        </Button>
       )}
     </Popover>
   );

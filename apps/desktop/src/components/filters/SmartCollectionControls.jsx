@@ -41,7 +41,7 @@ export default function SmartCollectionControls({ smart }) {
   if (!smart.canSave) return null;
   if (naming) {
     return (
-      <span className="w-40 rounded-md border border-border/70 bg-app" data-smart-name-input="true">
+      <span className="flex w-40 items-center" data-smart-name-input="true">
         <InlineEdit
           initial=""
           onConfirm={async (name) => { setNaming(false); await smart.onSave?.(name); }}

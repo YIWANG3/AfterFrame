@@ -94,15 +94,15 @@ export default function ColorPopover({ filters, onChange, emptyNote }) {
           ))}
         </div>
       )}
-      <div className="mt-2 flex gap-1 rounded bg-app p-0.5" data-color-tolerance="true">
+      <div className="mt-2 flex gap-1 rounded-full bg-[var(--fill)] p-0.5" data-color-tolerance="true">
         {COLOR_TOLERANCES.map((level) => (
           <button
             key={level}
             type="button"
             onClick={() => picked.length && set(picked, { tolerance: level })}
             className={[
-              "h-5 flex-1 rounded text-[10px] transition-colors",
-              tolerance === level ? "bg-selected text-text" : "text-muted2 hover:text-text",
+              "h-5 flex-1 rounded-full text-[10px] transition-colors",
+              tolerance === level ? "bg-[var(--fill-3)] text-text" : "text-muted2 hover:text-text",
             ].join(" ")}
           >
             {t(`filter.colorTolerance.${level}`)}

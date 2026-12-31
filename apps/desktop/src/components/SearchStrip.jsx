@@ -12,7 +12,7 @@ export function Conditions({ conditions, disabled, onDrop }) {
       {conditions.map(({ kind, label }) => (
         <button key={kind + label} type="button" data-search-condition={kind} disabled={disabled} onClick={() => onDrop({ kind, label })}
           aria-label={t("search.dropCondition", { label })} title={t("search.dropCondition", { label })}
-          className="group inline-flex items-center gap-1 rounded-md border border-accent/40 bg-accent/10 px-1.5 py-px text-[11px] text-text">
+          className="group inline-flex h-6 items-center gap-1 rounded-full bg-accent/15 px-2 text-[11px] text-text">
           {label}
           <X aria-hidden="true" className="h-3 w-3 opacity-50 group-hover:opacity-100" />
         </button>
