@@ -110,7 +110,8 @@ async function pictures() {
   await select(null);
   await window().mouse.move(1, 1);
   await rendered();
-  await expect.poll(async () => (await call("getPlanCanvas")).settled, { timeout: 10_000 }).toBe(true);
+  // The texts and the logo are on a canvas of their own, whose pictures are made over several frames.
+  await expect.poll(async () => [(await call("getPlanCanvas")).settled, (await call("getLayerCanvas"))?.settled ?? true], { timeout: 10_000 }).toEqual([true, true]);
   expect((await call("getPlanCanvas")).failed, "the plan").toBeFalsy();
   // What the page has now is on the screen: the outline of what was selected can still be.
   await window().evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));

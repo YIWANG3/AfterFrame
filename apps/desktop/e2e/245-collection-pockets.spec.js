@@ -154,8 +154,12 @@ test("a card shows a collection the way the collections page does, with its name
   await send("dragover", card);
   await expect(card).toHaveAttribute("data-over", "true");
   await expect.poll(() => card.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(plain);
-  const [coverBox, labelBox] = [await cover.boundingBox(), await label.boundingBox()];
-  expect(labelBox.y).toBeGreaterThanOrEqual(coverBox.y + coverBox.height);
+  // Both measured in one frame: the tray can still be sliding up.
+  const [labelBox, coverBox] = await label.evaluate(
+    (el, over) => [el, over].map((it) => it.getBoundingClientRect().toJSON()), await cover.elementHandle(),
+  );
+  for (const box of [labelBox, coverBox]) expect(Math.min(box.width, box.height)).toBeGreaterThan(0);
+  expect(labelBox.top).toBeGreaterThanOrEqual(coverBox.bottom);
 
   await send("dragleave", w().locator("body"));
   await expect(pockets()).toHaveCount(0);
