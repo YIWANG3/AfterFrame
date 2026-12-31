@@ -12,6 +12,7 @@ import { coverImagePath } from "./galleryRepair";
 import { useEffect, useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import api from "../api";
+import { lastDayOfMonth, parseStamp } from "../utils/dates";
 import { formatDayRange, localFileUrl, pad2 } from "../utils/format";
 import FaceCrop from "./FaceCrop";
 import { folderPhotoCount } from "./foldersPage";
@@ -96,12 +97,7 @@ export function prefetchDiscover({ catalogKey, catalogRevision }) {
   return entry.promise;
 }
 
-function captureDate(item) {
-  const v = item?.image_metadata?.capture_time || item?.capture_time || item?.created_at;
-  if (!v) return null;
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? null : d;
-}
+const captureDate = (item) => parseStamp(item?.image_metadata?.capture_time || item?.capture_time || item?.created_at);
 
 function groupMonths(items) {
   const map = new Map();
@@ -241,10 +237,7 @@ export default function DiscoverView({
   ].filter((tile) => tile.cover);
 
   const openMemory = (m) => onOpen?.({ filters: { date_from: m.date_from, date_to: m.date_to, geo: geoFilterFor(m, nameOf(m)) } });
-  const openMonth = (g) => {
-    const last = new Date(g.year, g.month, 0).getDate();
-    onOpen?.({ filters: { date_from: `${g.year}-${pad2(g.month)}-01`, date_to: `${g.year}-${pad2(g.month)}-${pad2(last)}` } });
-  };
+  const openMonth = (g) => onOpen?.({ filters: { date_from: `${g.key}-01`, date_to: lastDayOfMonth(g.key) } });
   const openPlace = (p) => onOpen?.({ filters: { geo: geoFilterFor(p, nameOf(p)) } });
   const sections = [
     { id: "memories", label: t("discover.memories"), visible: memories.length || months.length },

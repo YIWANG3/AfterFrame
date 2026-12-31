@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, Check, Cpu, FolderPlus, LoaderCircle, PawPrint, Play, Trash2, UsersRound } from "lucide-react";
 import api from "../../api";
+import { formatBytes } from "../../utils/format";
 import { LOCKED_HINT_KEY } from "../DesktopOnly";
 import { RunButton, RunError, RunLine, RunRow, useAnalysisRun, useRedo } from "./AnalysisRun";
 import { ConfirmAction, ModelItem, ModelSource, TransferButton } from "./ModelItem";
@@ -11,11 +12,8 @@ function emptySettings() {
   return { activeModelKey: null, activeModel: null, models: [], autoIndexOnImport: false };
 }
 
-function formatSize(bytes) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "—";
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(bytes >= 1024 * 1024 * 1024 ? 1 : 0)} MB`;
-}
+// A model's size, to the megabyte.
+const modelSize = (bytes) => formatBytes(bytes, { wholeMB: true }) ?? "—";
 
 function ModelRow({ model, active, busy, onActivate, onRemove, transfer, t }) {
   const unverified = model.license === "Unverified custom model";
@@ -37,7 +35,7 @@ function ModelRow({ model, active, busy, onActivate, onRemove, transfer, t }) {
         </div>
         <div className="mt-0.5 truncate text-[11px] text-muted2">
           {builtIn && `${t("people.builtIn")} · `}
-          {t("people.modelMeta", { version: model.version || "—", size: formatSize(model.sizeBytes), dimensions: model.embeddingDimensions || "—" })}
+          {t("people.modelMeta", { version: model.version || "—", size: modelSize(model.sizeBytes), dimensions: model.embeddingDimensions || "—" })}
         </div>
         {unverified && <div className="mt-0.5 text-[10px] text-warn">{t("people.unverified")}</div>}
       </div>
@@ -148,7 +146,7 @@ function FaceModel({ people }) {
   const { t } = useTranslation("settings");
   const { settings, busy, perform, error } = people;
   const model = settings?.activeModel;
-  const hint = model ? model.name + " · " + formatSize(model.sizeBytes) : settings?.builtInNeedsMacOS
+  const hint = model ? model.name + " · " + modelSize(model.sizeBytes) : settings?.builtInNeedsMacOS
     ? t("people.builtInNeedsMacOS", { version: settings.builtInNeedsMacOS }) : t("people.modelMissing");
   return (
     <>
@@ -203,7 +201,7 @@ function PetModel({ people, analyzing }) {
     }
   }
 
-  let hint = active ? active.name + " · " + formatSize(active.sizeBytes) : t("people.modelMissing");
+  let hint = active ? active.name + " · " + modelSize(active.sizeBytes) : t("people.modelMissing");
   if (!active && pets.builtInNeedsMacOS) {
     hint = t("people.petBuiltInNeedsMacOS", { version: pets.builtInNeedsMacOS });
   } else if (!active && pets.enabled) {

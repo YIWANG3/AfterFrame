@@ -6,7 +6,6 @@ import {
   folderPhotoCount,
   formatMonthRange,
   formatRelativeTime,
-  parseStamp,
   selectRange,
   selectedPhotoCount,
   statusCounts,
@@ -135,11 +134,9 @@ describe("labels", () => {
     expect([0, 1, 2, 3, 4, 9].map(coverLayout)).toEqual([0, 1, 2, 3, 4, 4]);
   });
 
-  it("reads SQLite's zoneless UTC stamps and EXIF's colon dates", () => {
-    expect(parseStamp("2026-10-15 05:00:00", { zoneless: "utc" }).toISOString()).toBe("2026-10-15T05:00:00.000Z");
-    expect(parseStamp("2025:03:02 10:00:00").getMonth()).toBe(2);
-    expect(parseStamp("")).toBeNull();
-    expect(parseStamp("not a date")).toBeNull();
+  it("reads a capture time as EXIF writes it, too", () => {
+    expect(formatMonthRange("2025:03:02 10:00:00", "2025:06:30T18:00:00", "en-US")).toBe("Mar – Jun 2025");
+    expect(formatMonthRange("0000:00:00 00:00:00", null, "en-US")).toBeNull();
   });
 
   it("formats the capture span as months", () => {

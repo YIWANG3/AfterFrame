@@ -5,7 +5,8 @@ import { Star, AlertTriangle, Link2, UserRoundX, UserRoundPen, Images, Flag, Map
 import { FlagOff } from "../ui/washedIcons";
 import { shortcutLabel, useShortcuts } from "../shortcuts/store";
 import { fileName, formatDuration, escapePathLabel, formatBytes, formatTimestamp, localFileUrl, formatShutterSpeed, formatAperture, formatFocalLength, formatISO, displaySize } from "../utils/format";
-import { coordinatesLabel, placeLabel } from "../utils/place";
+import { parentDir } from "../utils/pathParts";
+import { compassLabel, coordinatesLabel, placeLabel } from "../utils/place";
 import AudioArtwork from "./AudioArtwork";
 import { AuditionButton } from "./AuditionControl";
 import { confirm, timesClosed } from "./confirm";
@@ -74,13 +75,6 @@ function FlagControl({ value, onChange }) {
       })}
     </div>
   );
-}
-
-function formatGPS(lat, lon) {
-  if (lat == null || lon == null) return null;
-  const latDir = lat >= 0 ? "N" : "S";
-  const lonDir = lon >= 0 ? "E" : "W";
-  return `${Math.abs(lat).toFixed(4)}° ${latDir}, ${Math.abs(lon).toFixed(4)}° ${lonDir}`;
 }
 
 // `idAttribute`: the Similar strip names its asset under another attribute,
@@ -172,9 +166,6 @@ function SimilarStrip({ assetId, onSelect }) {
 // (palette, faces) are left out, as are the strips that lead to another photo
 // and the blocks about the file's place in the catalog; what was shot, and
 // when, comes before what was written about it.
-
-// The directory a file is in, either separator.
-const parentDir = (path) => String(path || "").replace(/[\\/][^\\/]*$/, "");
 
 // Chromium also sends a click after selecting text inside a button. Keep
 // the selection without following the path, opening the map or editing.
@@ -309,7 +300,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
   // The catalog's rating only. Import already seeded it from the stars the
   // file carries; falling back to those here brought them back on a clear.
   const rating = Number(detail.app_rating ?? 0);
-  const gps = formatGPS(
+  const gps = compassLabel(
     rawMeta.gps_latitude ?? imageMeta.gps_latitude,
     rawMeta.gps_longitude ?? imageMeta.gps_longitude,
   );

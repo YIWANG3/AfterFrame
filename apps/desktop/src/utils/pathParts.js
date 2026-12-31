@@ -1,7 +1,7 @@
-// The parts of a file path, for naming what the editor writes next to it.
+// The parts of a file path: the folder it is in, and what names a file written next to it.
 // Either separator: a catalog made on Windows keeps its backslashes.
 
-import { fileName } from "../../utils/format";
+import { fileName } from "./format";
 
 // The folder part, "" when the path has none.
 export function parentDir(filePath) {

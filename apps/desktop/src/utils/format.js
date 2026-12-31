@@ -1,5 +1,7 @@
 import justifiedLayout from "justified-layout";
 import api from "../api";
+import { parseStamp } from "./dates";
+import { pad2 } from "./math";
 import { timesReplaced } from "./replacedFiles";
 
 // The media:// URL of a file on disk. A URL already shown is answered from
@@ -91,29 +93,23 @@ export function escapePathLabel(value) {
   return `...${separator}${segments.slice(-3).join(separator)}`;
 }
 
-export function formatBytes(value) {
+// `wholeMB`: megabytes without the decimal.
+export function formatBytes(value, { wholeMB = false } = {}) {
   const bytes = Number(value ?? 0);
   if (!bytes || Number.isNaN(bytes) || bytes < 0) return null;
   if (bytes >= 1024 ** 4) return `${(bytes / 1024 ** 4).toFixed(2)} TB`;
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(wholeMB ? 0 : 1)} MB`;
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${bytes} B`;
 }
 
-// A date and time with no zone written on it ("2026-10-05 03:37:05").
-const ZONELESS_TIME = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
-
-// `zoneless` says what a time without a zone means. Capture times are the
-// camera's own clock (#147): shown as written, in any zone ("local"). Times the
-// catalog stamps itself — an import, a record's update — come from SQLite's
-// CURRENT_TIMESTAMP, which is UTC without saying so ("utc"); read as local
-// they were off by the viewer's offset, 7 hours in California.
+// A stored time (parseStamp says how `zoneless` ones are read) as the viewer's language
+// writes it; one that is no time, as it is.
 export function formatTimestamp(value, { zoneless = "local" } = {}) {
   if (!value) return "Unknown";
-  const text = String(value);
-  const date = new Date(zoneless === "utc" && ZONELESS_TIME.test(text) ? `${text.replace(" ", "T")}Z` : text);
-  if (Number.isNaN(date.getTime())) return value;
+  const date = parseStamp(value, { zoneless });
+  if (!date) return value;
   return date.toLocaleString([], {
     year: "numeric",
     month: "short",
@@ -225,15 +221,14 @@ export function navItems(summary) {
   return items;
 }
 
-// mm:ss (or h:mm:ss) for the media duration.
-export function formatDuration(seconds) {
-  const total = Math.round(Number(seconds) || 0);
+// m:ss (or h:mm:ss) for a media duration, to the nearest second; `round` takes another rounding.
+export function formatDuration(seconds, { round = Math.round } = {}) {
+  const total = round(Number(seconds) || 0);
   if (total <= 0) return "0:00";
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
-  const mm = h > 0 ? String(m).padStart(2, "0") : String(m);
-  return `${h > 0 ? `${h}:` : ""}${mm}:${String(s).padStart(2, "0")}`;
+  return h > 0 ? `${h}:${pad2(m)}:${pad2(s)}` : `${m}:${pad2(s)}`;
 }
 
 export function galleryInfoLabel(item) {

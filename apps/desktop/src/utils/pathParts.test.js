@@ -5,6 +5,10 @@ describe("parentDir", () => {
   it("takes the folder off either kind of path", () => {
     expect(parentDir("/Users/me/Photos/IMG_0001.jpg")).toBe("/Users/me/Photos");
     expect(parentDir("C:\\Photos\\IMG_0001.jpg")).toBe("C:\\Photos");
+    expect(parentDir("C:\\IMG_0001.jpg")).toBe("C:");
+    expect(parentDir("\\\\nas\\photos\\IMG_0001.jpg")).toBe("\\\\nas\\photos");
+    // A backslash can be in a folder's name on a Mac.
+    expect(parentDir("/a\\b/IMG_0001.jpg")).toBe("/a\\b");
   });
   it("is empty for a bare name or a root file", () => {
     expect(parentDir("IMG_0001.jpg")).toBe("");

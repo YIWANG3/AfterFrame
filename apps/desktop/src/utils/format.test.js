@@ -10,6 +10,7 @@ import {
   fileName,
   formatBytes,
   formatDayRange,
+  formatDuration,
   formatTimestamp,
   localFileUrl,
   navItems,
@@ -112,6 +113,20 @@ describe("formatBytes", () => {
     expect(formatBytes(0)).toBeNull();
     expect(formatBytes(-1)).toBeNull();
   });
+
+  it("leaves the decimal off megabytes when asked, and off nothing else", () => {
+    const sizes = [undefined, 1536, 1024 ** 2, 125.4 * 1024 ** 2, 125.6 * 1024 ** 2, 1.5 * 1024 ** 3];
+    expect(sizes.map((size) => formatBytes(size))).toEqual([null, "2 KB", "1.0 MB", "125.4 MB", "125.6 MB", "1.5 GB"]);
+    expect(sizes.map((size) => formatBytes(size, { wholeMB: true }))).toEqual([null, "2 KB", "1 MB", "125 MB", "126 MB", "1.5 GB"]);
+  });
+});
+
+describe("formatDuration", () => {
+  it("rounds to the nearest second, or as it is told", () => {
+    const seconds = [null, NaN, -1, 0.4, 0.5, 59.4, 59.5, 61.7, 3599.5, 3725.9];
+    expect(seconds.map((s) => formatDuration(s))).toEqual(["0:00", "0:00", "0:00", "0:00", "0:01", "0:59", "1:00", "1:02", "1:00:00", "1:02:06"]);
+    expect(seconds.map((s) => formatDuration(s, { round: Math.floor }))).toEqual(["0:00", "0:00", "0:00", "0:00", "0:00", "0:59", "0:59", "1:01", "59:59", "1:02:05"]);
+  });
 });
 
 describe("All Assets count", () => {
@@ -142,6 +157,7 @@ describe("formatTimestamp", () => {
 
   it("passes through what it can't read, and says Unknown for nothing", () => {
     expect(formatTimestamp("not a date", { zoneless: "utc" })).toBe("not a date");
+    expect(formatTimestamp("2025:03:02T10:00:00")).toBe("2025:03:02T10:00:00");
     expect(formatTimestamp(null)).toBe("Unknown");
   });
 });

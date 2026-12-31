@@ -3,16 +3,10 @@ import { Play, Pause, Volume2, VolumeX, Maximize2 } from "lucide-react";
 import { keyPressesControl, useOwnsKeys } from "../ui/layers";
 import useNativeVideo from "../hooks/useNativeVideo";
 import api from "../api";
+import { formatDuration } from "../utils/format";
 
-// mm:ss (or h:mm:ss) for the scrubber readout.
-function fmtTime(seconds) {
-  const total = Math.max(0, Math.floor(Number(seconds) || 0));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  const mm = h > 0 ? String(m).padStart(2, "0") : String(m);
-  return `${h > 0 ? `${h}:` : ""}${mm}:${String(s).padStart(2, "0")}`;
-}
+// The scrubber counts whole seconds that have passed, as players do: 0:12 until 13 s are up.
+const playerTime = (seconds) => formatDuration(seconds, { round: Math.floor });
 
 // Custom video player — replaces Chromium's default controls with an
 // app-styled bar (play/pause, scrubber, time, volume, fullscreen). Click the
@@ -128,7 +122,7 @@ export default function VideoPlayer({ src, nativePath, onError }) {
           {playback.playing ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current" />}
         </button>
 
-        <span className="w-12 shrink-0 text-right text-[11px] tabular-nums text-white/70">{fmtTime(playback.time)}</span>
+        <span className="w-12 shrink-0 text-right text-[11px] tabular-nums text-white/70">{playerTime(playback.time)}</span>
 
         {/* Div-based bar (solid accent fill, round thumb, no border); the native
             range sits transparent on top for drag + keyboard seeking. */}
@@ -149,7 +143,7 @@ export default function VideoPlayer({ src, nativePath, onError }) {
           />
         </div>
 
-        <span className="w-12 shrink-0 text-[11px] tabular-nums text-white/70">{fmtTime(playback.duration)}</span>
+        <span className="w-12 shrink-0 text-[11px] tabular-nums text-white/70">{playerTime(playback.duration)}</span>
 
         <button type="button" onClick={toggleMute} className="flex h-8 w-8 items-center justify-center rounded-md text-white/85 transition-colors hover:bg-white/10 hover:text-white">
           {playback.muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}

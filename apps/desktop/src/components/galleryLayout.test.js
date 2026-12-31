@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { contactLayout, groupRuns, LABEL_WIDTH } from "./contactLayout";
 import {
   CAPTION_HEIGHT, GAP, VIEW_PADDING,
@@ -38,6 +38,27 @@ describe("dense gallery rows", () => {
     expect(totalHeight).toBeLessThanOrEqual(512);
     expect(last.top + last.imgHeight).toBeLessThanOrEqual(totalHeight);
     expect(totalHeight - last.top - last.imgHeight).toBeLessThanOrEqual(2);
+  });
+});
+
+describe("the months of the sheet", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const months = (zone, sort, item) => {
+    vi.stubEnv("TZ", zone);
+    return groupRuns([item], sort).map(({ year, month }) => `${year}-${month}`)[0];
+  };
+
+  it("are the reader's for what the catalog stamped in UTC, and the camera's for a photo", () => {
+    const at = "2026-12-31 20:00:00";
+    const early = "2027-01-01 01:00:00";
+    for (const [sort, key] of [["imported-desc", "imported_at"], ["added-desc", "added_at"]]) {
+      expect([months("Asia/Shanghai", sort, { [key]: at }), months("America/Los_Angeles", sort, { [key]: at })]).toEqual(["2027-1", "2026-12"]);
+      expect([months("Asia/Shanghai", sort, { [key]: early }), months("America/Los_Angeles", sort, { [key]: early })]).toEqual(["2027-1", "2026-12"]);
+    }
+    const captured = (capture_time) => ["Asia/Shanghai", "America/Los_Angeles"].map((zone) => months(zone, "captured-desc", { image_metadata: { capture_time } }));
+    expect(captured("2026-12-31T20:00:00")).toEqual(["2026-12", "2026-12"]);
+    // A clip's time is an instant.
+    expect(captured("2026-12-31T20:00:00Z")).toEqual(["2027-1", "2026-12"]);
   });
 });
 

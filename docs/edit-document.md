@@ -1992,7 +1992,7 @@ RC1 起 Agent 能读出一次保存的编辑、改了再交回来。每个工具
 - R5 在 U3 之前：编组、裁切、多选变换要预览和导出用同一套画法才可信。
 - T1、T2 紧跟 R5、在 RC1 之前：R5 往测试后门里又加了不少（`getLayerCanvas`、`renderPreviewAt` 的 `layers`、合成器的计数），在它之后收一次；T2 查的失败种子在 main 和 R5 上是同一批，R5 重写过调用哈希，在它之后查才不白查。两步都小，不拖住 RC1。
 - 裁剪取整、没有窗口的 `add_text`、手写字的形状放进 RC1：RC1 本来就要改 `crop_assets` 和 MCP 的工具；手写字的形状要在 recipe 开始存之前定下来，不然要迁移（见 RC1）。
-- R6 在最后：工具、面板和渲染器从 v1 换到节点都在 R6 里做（U3 只换了画布手势、微移和对齐），U4、U6 先把图片面板的动作和工具栏的去留定下来，面板和渲染器的输入就只换了一次，过渡层也才能整个去掉。R6 没有等 U5（2026-12-20 起 U5 暂缓）：拼图用自己的 `src/components/collage/collageRender.js` 画，它不 import 编辑器的代码；拼图用到的编辑器代码只有两处，都不读图层也不读 v1：取色器 `src/components/collage/ColorPickerPopover.jsx` 用 `render/canvasHelpers.js` 的 `gradientStops`、`gradientWithStops`、`gradientColorAt`、`hexToRgba`（只算渐变和颜色的值），拼图界面 `CollageOverlay.jsx` 用 `editor/keys.js` 的 `shouldIgnoreKey` 和 `editor/pathParts.js` 的 `parentDir`（反过来编辑器的面板用拼图的取色器，传的也只是值），所以拼图存不存成文档都不影响 R6。
+- R6 在最后：工具、面板和渲染器从 v1 换到节点都在 R6 里做（U3 只换了画布手势、微移和对齐），U4、U6 先把图片面板的动作和工具栏的去留定下来，面板和渲染器的输入就只换了一次，过渡层也才能整个去掉。R6 没有等 U5（2026-12-20 起 U5 暂缓）：拼图用自己的 `src/components/collage/collageRender.js` 画，它不 import 编辑器的代码；拼图用到的编辑器代码只有两处，都不读图层也不读 v1：取色器 `src/components/collage/ColorPickerPopover.jsx` 用 `render/canvasHelpers.js` 的 `gradientStops`、`gradientWithStops`、`gradientColorAt`、`hexToRgba`（只算渐变和颜色的值），拼图界面 `CollageOverlay.jsx` 用 `editor/keys.js` 的 `shouldIgnoreKey`（反过来编辑器的面板用拼图的取色器，传的也只是值），所以拼图存不存成文档都不影响 R6。
 
 ### PR0a 拆图 Enter 守卫（F16）
 - 文件：`state/useSplitExport.js` 导出 `canExportSplit(ctx)`，条件今天等于按钮的禁用条件（`splitBlockedReason` 为空、有区域、分片数 ≥ 2、不在导出中）；`exportSplit` 入口、`EditorOverlay.jsx` 的 Enter、`components/SplitPanel.jsx` 的按钮都用它。

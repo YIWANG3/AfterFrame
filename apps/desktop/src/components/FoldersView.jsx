@@ -34,11 +34,11 @@ import {
   folderPhotoCount,
   formatMonthRange,
   formatRelativeTime,
-  parseStamp,
   selectedPhotoCount,
   statusCounts,
   visibleFolderCards,
 } from "./foldersPage";
+import { parseStamp } from "../utils/dates";
 
 // This page's own habits, apart from the sidebar's (a sidebar in custom order
 // next to a page by last addition is a sensible pair).

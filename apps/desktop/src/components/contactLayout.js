@@ -1,4 +1,5 @@
 import { VIEW_PADDING } from "./galleryLayout";
+import { parseStamp } from "../utils/dates";
 
 const MONTH_GAP = 4;
 
@@ -32,8 +33,8 @@ export function groupRuns(items, sort) {
       : sort.startsWith("added") ? item.added_at : item.imported_at;
     // Camera clocks retain their own date. Catalog timestamps are UTC.
     const local = stamp && (!captured || stamp.endsWith("Z"))
-      ? new Date(stamp.replace(" ", "T") + (/(Z|[+-]\d\d:\d\d)$/.test(stamp) ? "" : "Z")) : null;
-    const date = local && Number.isFinite(+local)
+      ? parseStamp(stamp, { zoneless: "utc" }) : null;
+    const date = local
       ? [String(local.getFullYear()), local.getMonth() + 1] : [stamp?.slice(0, 4), Number(stamp?.slice(5, 7))];
     const valid = stamp && Number.isFinite(Date.parse(stamp.slice(0, 10))) &&
       new Date(stamp.slice(0, 10)).toISOString().startsWith(stamp.slice(0, 10));

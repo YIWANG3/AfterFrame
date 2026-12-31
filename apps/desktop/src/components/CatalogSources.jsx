@@ -5,6 +5,7 @@ import { Database } from "../ui/washedIcons";
 import api from "../api";
 import Button from "../ui/Button";
 import Modal from "../ui/Modal";
+import { parseStamp } from "../utils/dates";
 import { fileName } from "../utils/format";
 
 export function showCatalogSources() {
@@ -111,7 +112,7 @@ export default function CatalogSources({ target, onApplied, onShow }) {
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-medium text-text" title={source.path}>{fileName(source.path)}</div>
                   <div className="mt-1 truncate text-[11px]" title={source.path}>{source.path}</div>
-                  <div className="mt-1 text-[11px]">{t("last", { date: new Date(source.updated.replace(" ", "T") + "Z").toLocaleString() })}</div>
+                  <div className="mt-1 text-[11px]">{t("last", { date: parseStamp(source.updated, { zoneless: "utc" })?.toLocaleString() })}</div>
                 </div>
                 {unlink !== source.id && <>
                   <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => setUnlink(source.id)}>{t("unlink")}</Button>
