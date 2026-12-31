@@ -94,6 +94,11 @@ describe("a shape is drawn", () => {
     expect(rec.log.filter(([, name]) => name === "createLinearGradient")).toHaveLength(1);
     expect(rec.log.filter(([, name]) => name === "addColorStop").map((entry) => entry.slice(2))).toEqual([[0, "rgba(255,0,0,1)"], [1, "rgba(0,0,255,1)"]]);
   });
+
+  it("with a gradient whose colours were saved in three digits", () => {
+    drawn(shape("rect", { fillMode: "gradient", gradientFrom: "#fff", gradientTo: "#f00", gradientAngle: 90 }));
+    expect(rec.log.filter(([, name]) => name === "addColorStop").map((entry) => entry.slice(2))).toEqual([[0, "rgba(255,255,255,1)"], [1, "rgba(255,0,0,1)"]]);
+  });
 });
 
 describe("a shape's shadow", () => {

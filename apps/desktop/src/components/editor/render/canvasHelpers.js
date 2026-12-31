@@ -42,7 +42,7 @@ export function hexToRgba(hex, alpha = 1) {
 // "rgba(0,0,0,0.5)" strings; the editor model wants hex + a separate 0-1 alpha.
 export function parseCssColor(value, fallbackOpacity = 1) {
   const s = String(value ?? "").trim();
-  const m = s.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$/i);
+  const m = s.match(/^rgba?\(\s*(\d+(?:\.\d*)?|\.\d+)\s*,\s*(\d+(?:\.\d*)?|\.\d+)\s*,\s*(\d+(?:\.\d*)?|\.\d+)\s*(?:,\s*(\d+(?:\.\d*)?|\.\d+)\s*)?\)$/i);
   if (m) {
     const c = (n) => Math.max(0, Math.min(255, Math.round(Number(n)))).toString(16).padStart(2, "0");
     return {
@@ -57,6 +57,23 @@ export function parseCssColor(value, fallbackOpacity = 1) {
   if (/^#[0-9a-f]{6}$/i.test(s)) return { hex: s.toLowerCase(), opacity: fallbackOpacity };
   if (/^#[0-9a-f]{8}$/i.test(s)) return { hex: s.slice(0, 7).toLowerCase(), opacity: parseInt(s.slice(7, 9), 16) / 255 };
   return { hex: "#000000", opacity: fallbackOpacity };
+}
+
+/** The colour of a gradient's stop, in CSS: hexToRgba's, or where that reads none ("#fff",
+ *  as an agent may save it), the colour the picker shows of it (parseCssColor's hex). */
+export function stopColor(color, opacity = 1) {
+  return hexToRgba(hexToRgba(color).includes("NaN") ? parseCssColor(color).hex : color, opacity);
+}
+
+/** Gives a canvas's gradient a stop. It throws on a colour that is none, where a fillStyle
+ *  lets it pass, and thrown as the stage draws, that takes the window: with an opacity the
+ *  canvas won't read, the stop is opaque. */
+export function addStop(gradient, pos, color, opacity = 1) {
+  try {
+    gradient.addColorStop(pos, stopColor(color, opacity));
+  } catch {
+    gradient.addColorStop(pos, stopColor(color));
+  }
 }
 
 // ── Multi-stop gradients ────────────────────────────────────────────────────
@@ -123,7 +140,7 @@ export function gradientColorAt(stops, t) {
 
 export function gradientToCss(g, opts) {
   const stops = gradientStops(g, opts);
-  const list = stops.map((s) => `${hexToRgba(s.color, s.opacity)} ${Math.round(s.pos * 10000) / 100}%`).join(", ");
+  const list = stops.map((s) => `${stopColor(s.color, s.opacity)} ${Math.round(s.pos * 10000) / 100}%`).join(", ");
   return `linear-gradient(${g?.angle ?? 180}deg, ${list})`;
 }
 
@@ -143,7 +160,7 @@ export function angledGradientAbout(ctx, angle, W, H, cx, cy) {
 // centred on it), 180deg by default. Accepts either gradient shape (see gradientStops).
 export function angledLinearGradient(ctx, g, W, H, opts) {
   const grad = angledGradientAbout(ctx, g?.angle ?? 180, W, H, W / 2, H / 2);
-  for (const s of gradientStops(g, opts)) grad.addColorStop(s.pos, hexToRgba(s.color, s.opacity));
+  for (const s of gradientStops(g, opts)) addStop(grad, s.pos, s.color, s.opacity);
   return grad;
 }
 
