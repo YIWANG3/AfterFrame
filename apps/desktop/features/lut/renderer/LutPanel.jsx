@@ -19,6 +19,7 @@ import { formatBytes } from "../../../src/utils/format";
 import { insideRefs, useLayer, useOwnsKeys } from "../../../src/ui/layers";
 import LutList, { LogBadge } from "./LutList";
 import { LutFault, LutStrength } from "./LutRow";
+import { isBuiltIn, lutName } from "./lutNames";
 
 // "+ Add LUTs": the two ways in, each saying in one line what it does to the
 // user's files — two bare icons left people guessing which was which. `tool`:
@@ -76,27 +77,30 @@ export function AddLuts({ tool: { importing, importPaths, addFolder } }) {
 // The chosen LUT's particulars: its cube size and where it's kept; the full
 // path on hover. (Its whole name is the heading above, wrapped, not cut.)
 function LutInfo({ entry, library, t }) {
+  const builtIn = isBuiltIn(entry);
   const folder = entry.source === "folder"
     ? (library?.folders || []).find((f) => f.path === entry.root)?.name || entry.root?.split(/[\\/]/).pop()
     : null;
   return (
-    <div className="mt-1 flex items-center gap-1 text-[10.5px] leading-snug text-muted2" data-testid="lut-info" title={entry.path}>
+    <div className="mt-1 flex items-center gap-1 text-[10.5px] leading-snug text-muted2" data-testid="lut-info" title={builtIn ? undefined : entry.path}>
       <span className="min-w-0 flex-1 truncate">
         {[
           entry.lutSize ? `${entry.lutSize}³` : null,
-          folder ? t("infoFolder", { name: folder }) : t("infoLibrary"),
+          builtIn ? t("infoBuiltIn") : folder ? t("infoFolder", { name: folder }) : t("infoLibrary"),
         ].filter(Boolean).join(" · ")}
       </span>
-      <button
-        type="button"
-        className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted2 transition-colors hover:bg-hover hover:text-text"
-        onClick={() => api.revealLut(entry.id)}
-        title={t("revealInFinder")}
-        aria-label={t("revealInFinder")}
-        data-testid="lut-info-reveal"
-      >
-        <FolderOpen className="h-3 w-3" />
-      </button>
+      {builtIn ? null : (
+        <button
+          type="button"
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted2 transition-colors hover:bg-hover hover:text-text"
+          onClick={() => api.revealLut(entry.id)}
+          title={t("revealInFinder")}
+          aria-label={t("revealInFinder")}
+          data-testid="lut-info-reveal"
+        >
+          <FolderOpen className="h-3 w-3" />
+        </button>
+      )}
     </div>
   );
 }
@@ -119,9 +123,9 @@ export default function LutPanel({
   const [menu, setMenu] = useState(null); // { x, y, entry }
   const [dropActive, setDropActive] = useState(false);
   const {
-    library, loading, importing, query, setQuery, groups, collapsed, toggleCollapsed, scrollTop, errors, fault,
+    library, loading, query, setQuery, groups, collapsed, toggleCollapsed, scrollTop, errors, fault,
     select, browseTo, cursor, toggleFavorite, view, setView,
-    setStrength, importPaths, addFolder, relocateFolder, removeFolder, setLogMark, trash,
+    setStrength, importPaths, relocateFolder, removeFolder, setLogMark, trash,
     grading, setComparing, stopComparing, requestThumb, cancelThumb, thumbs, thumbAspect,
   } = tool;
   const selectedEntry = lut ? library?.luts?.find((l) => l.id === lut.id) : null;
@@ -204,10 +208,12 @@ export default function LutPanel({
     menu.entry.favorite
       ? { key: "unfav", icon: StarOff, label: t("unfavorite"), onClick: () => toggleFavorite(menu.entry) }
       : { key: "fav", icon: Star, label: t("favorite"), onClick: () => toggleFavorite(menu.entry) },
-    { key: "reveal", icon: FolderOpen, label: t("revealInFinder"), onClick: () => api.revealLut(menu.entry.id) },
-    menu.entry.log
-      ? { key: "unmark", icon: Tag, label: t("unmarkLog"), onClick: () => setLogMark(menu.entry, false) }
-      : { key: "mark", icon: Tag, label: t("markLog"), onClick: () => setLogMark(menu.entry, true) },
+    ...(isBuiltIn(menu.entry) ? [] : [
+      { key: "reveal", icon: FolderOpen, label: t("revealInFinder"), onClick: () => api.revealLut(menu.entry.id) },
+      menu.entry.log
+        ? { key: "unmark", icon: Tag, label: t("unmarkLog"), onClick: () => setLogMark(menu.entry, false) }
+        : { key: "mark", icon: Tag, label: t("markLog"), onClick: () => setLogMark(menu.entry, true) },
+    ]),
     ...(menu.entry.source === "library"
       ? [{ key: "trash", icon: Trash2, label: t("moveToTrash"), danger: true, onClick: () => trash(menu.entry) }]
       : []),
@@ -238,7 +244,7 @@ export default function LutPanel({
         {lut ? (
           <div className="mt-3 rounded-lg bg-app px-3 py-2.5 first:mt-0" data-testid="lut-selected">
             <div className="flex items-center gap-2">
-              <span className="line-clamp-2 min-w-0 flex-1 break-words text-[12px] font-medium leading-snug text-text" title={lut.name} data-testid="lut-selected-name">{lut.name}</span>
+              <span className="line-clamp-2 min-w-0 flex-1 break-words text-[12px] font-medium leading-snug text-text" title={lutName(lut, t)} data-testid="lut-selected-name">{lutName(lut, t)}</span>
               {selectedEntry?.log ? <LogBadge t={t} /> : null}
               {selectedEntry ? (
                 <button
@@ -405,34 +411,7 @@ export default function LutPanel({
         onScroll={(event) => { scrollTop.current = event.currentTarget.scrollTop; }}
       >
         {total === 0 ? (
-          <div className="flex flex-col items-center gap-3 px-2 py-6 text-center">
-            <div className="text-[12px] text-text">{loading ? t("loading") : t("empty")}</div>
-            {!loading ? (
-              <div className="flex flex-col gap-2 self-stretch">
-                {/* accentInk: the accent is white in the dark theme, near-black in the light one. */}
-                <button
-                  type="button"
-                  data-testid="lut-empty-import"
-                  title={t("importFilesHint")}
-                  className="rounded-md bg-[rgb(var(--accent-color))] px-3 py-2 text-[11.5px] font-medium text-accentInk transition-all hover:brightness-110 disabled:opacity-50"
-                  onClick={() => importPaths(null)}
-                  disabled={importing}
-                >
-                  {importing ? t("importing") : t("importFiles")}
-                </button>
-                <button
-                  type="button"
-                  data-testid="lut-empty-add-folder"
-                  title={t("addFolderHint")}
-                  className="rounded-md border border-border/60 px-3 py-2 text-[11.5px] text-text hover:bg-hover"
-                  onClick={addFolder}
-                >
-                  {t("addFolderShort")}
-                </button>
-              </div>
-            ) : null}
-            {!loading ? <div className="text-[10.5px] text-muted2">{t("emptyHint")}</div> : null}
-          </div>
+          <div className="px-2 py-6 text-center text-[12px] text-text">{loading ? t("loading") : null}</div>
         ) : groups.length === 0 ? (
           <div className="px-2 py-6 text-center text-[11px] leading-relaxed text-muted" data-testid="lut-no-match">
             {view.filter === "favorites" && !query.trim() && !(library?.luts || []).some((l) => l.favorite)
@@ -461,17 +440,17 @@ export default function LutPanel({
       </div>
 
       <PanelFooter onDone={onDone}>
-        {library ? (
+        {library?.library?.count ? (
           <button
             type="button"
             className="flex min-w-0 items-center gap-1.5 px-1 py-1 text-left text-[10.5px] text-muted2 transition-colors hover:text-text"
             onClick={() => api.openCacheDir?.("luts")}
-            title={library.library?.dir}
+            title={library.library.dir}
             data-testid="lut-library-footer"
           >
             <FolderOpen className="h-3 w-3 shrink-0" />
             <span className="truncate">
-              {t("libraryFooter", { count: library.library?.count || 0, size: formatBytes(library.library?.bytes) || "0 MB" })}
+              {t("libraryFooter", { count: library.library.count, size: formatBytes(library.library.bytes) || "0 MB" })}
             </span>
           </button>
         ) : null}

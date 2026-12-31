@@ -33,6 +33,7 @@ import {
 } from "./lut/lutPool";
 import { lutThumbKey, lutThumbPlan } from "./lut/lutThumb";
 import { createThumbStore } from "./lut/thumbStore";
+import { lutGroup, lutName } from "./lutNames";
 import { useLutFolders } from "./useLutFolders";
 
 // A crop or an angle still moving under the open tool (an undo or redo, held down)
@@ -732,7 +733,7 @@ export function useLutTool({
     const q = query.trim().toLowerCase();
     const shown = luts.filter((l) => (!view.hideLog || !l.log)
       && (view.filter !== "favorites" || l.favorite)
-      && (!q || l.name.toLowerCase().includes(q) || l.group.toLowerCase().includes(q)));
+      && (!q || [l.name, lutName(l, t), lutGroup(l, t)].some((text) => text.toLowerCase().includes(q))));
     const out = [];
     if (view.filter === "all") {
       const favs = shown.filter((l) => l.favorite);
@@ -744,13 +745,13 @@ export function useLutTool({
     for (const l of shown) {
       const key = `${l.source}|${l.root}|${l.group}`;
       if (!current || current.key !== key) {
-        current = { key, title: l.group, source: l.source, root: l.root, luts: [] };
+        current = { key, title: lutGroup(l, t), source: l.source, root: l.root, luts: [] };
         out.push(current);
       }
       current.luts.push(l);
     }
     return out;
-  }, [library, query, view.filter, view.hideLog]);
+  }, [library, query, view.filter, view.hideLog, t]);
   // One group opened or shut; without a key all of them: opened where every one is shut.
   const toggleCollapsed = useCallback((key = null) => setList((l) => {
     const next = new Set(l.collapsed);

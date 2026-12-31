@@ -61,7 +61,7 @@ function register({ app, ipcMain, dialog, shell, readAppSettings, updateAppSetti
 
   ipcMain.handle("app:reveal-lut", async (_event, id) => {
     const where = await library.locate(String(id || ""));
-    if (!where) return false;
+    if (!where || where.source === "builtin") return false; // inside the app, nothing to see
     shell.showItemInFolder(where.path);
     return true;
   });

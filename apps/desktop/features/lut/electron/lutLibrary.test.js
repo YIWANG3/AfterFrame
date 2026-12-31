@@ -16,11 +16,12 @@ function cube(n, f = (r, g, b) => [r, g, b], header = "") {
   return `${header}LUT_3D_SIZE ${n}\n${rows.join("\n")}\n`;
 }
 
+// These are of the user's own LUTs: `list` is without the app's (builtInLuts.test.js).
 function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lut-library-"));
   let folders = [];
   let full = false;
-  const library = createLutLibrary({
+  const created = createLutLibrary({
     libraryDir: path.join(dir, "userData", "luts"),
     indexPath: path.join(dir, "userData", "luts-index.json"),
     readFolders: () => folders,
@@ -30,6 +31,13 @@ function setup() {
     },
     logger: { warn() {} },
   });
+  const library = {
+    ...created,
+    list: async () => {
+      const listed = await created.list();
+      return { ...listed, luts: listed.luts.filter(({ source }) => source !== "builtin") };
+    },
+  };
   const write = (rel, text) => {
     const file = path.join(dir, rel);
     fs.mkdirSync(path.dirname(file), { recursive: true });

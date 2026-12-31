@@ -18,8 +18,6 @@
   "holdToCompare": "按住看原图",
   "search": "搜索 LUT",
   "loading": "正在读取 LUT 库…",
-  "empty": "还没有 LUT",
-  "emptyHint": "也可以把 .cube 文件或文件夹拖进来",
   "noMatch": "没有匹配的 LUT",
   "ungrouped": "未分组",
   "folderMissing": "「{{name}}」读不到：文件夹被移动或改名了，或者硬盘没接上。",
@@ -40,6 +38,7 @@
   "largeThumbs": "大缩略图，每行 2 个",
   "smallThumbs": "小缩略图，每行 3 个",
   "noFavorites": "还没有收藏。右键一个 LUT 选「收藏」，或选中后点星标。",
+  "infoBuiltIn": "内置",
   "infoLibrary": "LUT 库",
   "infoFolder": "文件夹「{{name}}」",
   "libraryFooter": "LUT 库 · {{count}} 个 · {{size}}",
@@ -58,6 +57,30 @@
   "failedCount_other": "{{count}} 个无法读取",
   "importDone": "LUT 已导入",
   "importNothing": "没有导入任何 LUT",
+  "builtIn": {
+    "groups": {
+      "natural": "自然",
+      "cinematic": "电影感",
+      "film": "胶片感",
+      "mono": "黑白"
+    },
+    "names": {
+      "clear-air": "清透",
+      "soft-portrait": "柔和人像",
+      "teal-orange": "青橙",
+      "violet-dusk": "紫暮",
+      "silver": "银调",
+      "warm-print": "暖调相纸",
+      "rich-negative": "浓彩负片",
+      "vivid-slide": "艳彩反转",
+      "honey": "琥珀",
+      "tungsten-night": "钨丝夜色",
+      "cinema-print": "影院拷贝",
+      "old-album": "旧相册",
+      "mono": "黑白",
+      "bold-mono": "高反差黑白"
+    }
+  },
   "errors": {
     "bad_number": "文件里有无法识别的数字",
     "bad_row": "数据行格式不对",

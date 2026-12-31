@@ -150,7 +150,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 
 ![Four night photography pieces with AI handwriting — made with AfterFrame](docs/assets/editor-handwriting-gallery.jpg)
 
-- **LUT** (macOS) — apply `.cube` LUTs with a strength slider, from a grid that shows the photo through every LUT, grouped by pack and folder, with search, favorites and recently used. Import LUT files into AfterFrame's library or read a LUT folder where it is. Log LUTs are tagged so you can hide them, hold to see the original, and RAW files are graded on Apple's rendering instead of the camera's embedded JPEG
+- **LUT** (macOS) — apply `.cube` LUTs with a strength slider, from a grid that shows the photo through every LUT, grouped by pack and folder, with search, favorites and recently used. A set comes with the app; import LUT files into AfterFrame's library or read a LUT folder where it is. Log LUTs are tagged so you can hide them, hold to see the original, and RAW files are graded on Apple's rendering instead of the camera's embedded JPEG
 
 - **Overlay layers** — under Shape in the bar at the bottom: stackable solid/gradient washes that dim the photo for readable titles. They are normal layers: reorder them against text and stickers, add several, and they are drawn into the file when you save
 

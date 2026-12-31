@@ -17,7 +17,8 @@ vi.mock("../../../src/ui", () => ({
   Spinner: () => null,
   TextInput: (props) => { search.props = props; return null; },
 }));
-vi.mock("../../../src/components/FaceMenu", () => ({ default: () => null }));
+const menu = vi.hoisted(() => ({ items: null })); // what the menu of a cell was given last
+vi.mock("../../../src/components/FaceMenu", () => ({ default: ({ items }) => { menu.items = items; return null; } }));
 
 // Just enough of a document for react-dom to build the panel in, and to read it
 // back from.
@@ -313,12 +314,26 @@ describe("as a panel of the editor", () => {
     expect([byId("lut-add"), textOf(container).includes("title")]).toEqual([undefined, false]);
   });
 
-  it("has no strip over an empty library where nothing is to be said in it", async () => {
-    tool = toolOf([]);
+  it("has no strip over the list where nothing is to be said in it, before the library is read", async () => {
+    tool = { ...toolOf([]), library: null, loading: true };
     await show();
     const [head] = byId("lut-panel").childNodes;
     expect([head.childNodes, head.attributes.class.split(" ").includes("empty:hidden")]).toEqual([[], true]);
-    expect(byId("lut-empty-import")).toBeDefined();
+    expect(textOf(byId("lut-list"))).toBe("loading");
+  });
+
+  it("says a built-in LUT in the app's language, and offers nothing of a file for it", async () => {
+    const mono = { ...lutOf("builtin:mono"), name: "Mono", group: "mono", source: "builtin", path: "/app/mono.cube", lutSize: 33, log: false };
+    tool = toolOf([packOf([mono], "builtIn.groups.mono")]);
+    tool.library = { ...tool.library, luts: [mono], library: { dir: "/luts", count: 0, bytes: 0 } };
+    await show({}, { lut: { id: mono.id, name: "Mono", strength: 1 } });
+    const [cell] = all(container).filter((node) => node.attributes["data-lut-cell"]);
+    expect([textOf(cell), cell.attributes.title, textOf(byId("lut-selected-name"))]).toEqual(Array(3).fill("builtIn.names.mono"));
+    expect([textOf(byId("lut-info")), byId("lut-info").attributes.title, byId("lut-info-reveal")]).toEqual(["33³ · infoBuiltIn", undefined, undefined]);
+    await act(async () => propsOf(cell).onContextMenu({ preventDefault() {}, clientX: 0, clientY: 0 }));
+    expect(menu.items.map(({ key }) => key)).toEqual(["fav"]);
+    // No LUT of the user's: no library folder to open.
+    expect(byId("lut-library-footer")).toBe(undefined);
   });
 
   it("a file and a folder are added from the row over it", async () => {

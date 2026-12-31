@@ -5,6 +5,7 @@
 
 import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight, FolderOpen, History, Star } from "lucide-react";
+import { lutName } from "./lutNames";
 
 const GRID_COLUMNS = { 2: "grid-cols-2", 3: "grid-cols-3" };
 // A thumbnail is asked for this long before its cell is seen.
@@ -75,6 +76,7 @@ const LutCell = memo(function LutCell({ entry, groupKey, isSelected, isCurrent, 
   }, [isCurrent]);
 
   const broken = error || entry.error;
+  const name = lutName(entry, t);
   return (
     <button
       ref={ref}
@@ -86,7 +88,7 @@ const LutCell = memo(function LutCell({ entry, groupKey, isSelected, isCurrent, 
       data-current={isCurrent ? "true" : "false"}
       onClick={() => onSelect(entry, groupKey)}
       onContextMenu={(event) => onMenu(event, entry)}
-      title={broken ? `${entry.name} · ${t(`errors.${broken}`, { defaultValue: broken })}` : entry.name}
+      title={broken ? `${name} · ${t(`errors.${broken}`, { defaultValue: broken })}` : name}
       className="group flex min-w-0 flex-col gap-1 text-left"
     >
       <div
@@ -115,7 +117,7 @@ const LutCell = memo(function LutCell({ entry, groupKey, isSelected, isCurrent, 
         ) : null}
       </div>
       <span className={["truncate text-[10.5px] leading-tight", isSelected ? "text-text" : "text-muted"].join(" ")}>
-        {entry.name}
+        {name}
       </span>
     </button>
   );

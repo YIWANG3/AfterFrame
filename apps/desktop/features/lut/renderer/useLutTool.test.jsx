@@ -22,7 +22,8 @@ import { cropOfBox } from "../../../src/testing/cropOfBox";
 import { readPref } from "../../../src/utils/prefs";
 import { useLutTool } from "./useLutTool";
 
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
+const i18n = vi.hoisted(() => ({ t: (key) => key })); // the same one with every render, as i18next's is
+vi.mock("react-i18next", () => ({ useTranslation: () => i18n }));
 // `scanned`: a scan has read the folders, and says so once this is settled.
 const library = vi.hoisted(() => ({ luts: null, used: [], scanned: null }));
 vi.mock("../../../src/api", () => ({
@@ -1284,6 +1285,29 @@ describe("the list as it is left", () => {
     expect(await toggled("user||Pack")).toEqual(["Other"]);
     expect(await toggled()).toEqual(["Pack", "Other"]);
     expect(await toggled()).toEqual([]);
+  });
+});
+
+describe("the app's own LUTs in the list", () => {
+  it("are under their style and found by the names they are shown by, and the user's by those of their files", async () => {
+    await show({});
+    const own = (slug, name, group) => ({ id: `builtin:${slug}`, name, group, source: "builtin", root: "", recent: -1, revision: "builtin" });
+    library.luts = [
+      { id: "a", name: "Dusk", group: "cinematic", source: "library", root: "", recent: -1, revision: "1" },
+      own("teal-orange", "Teal Orange", "cinematic"), own("silver", "Silver", "cinematic"), own("mono", "Mono", "mono"),
+    ];
+    await act(async () => { await tool.refresh(); });
+    const list = () => tool.groups.map(({ title, luts }) => [title, luts.map(({ id }) => id)]);
+    const [teal, silver, mono] = ["builtin:teal-orange", "builtin:silver", "builtin:mono"];
+    expect(list()).toEqual([["cinematic", ["a"]], ["builtIn.groups.cinematic", [teal, silver]], ["builtIn.groups.mono", [mono]]]);
+    const found = async (query) => {
+      await act(async () => tool.setQuery(query));
+      return list().flatMap(([, ids]) => ids);
+    };
+    expect(await found("Teal O")).toEqual([teal]); // what it is saved by
+    expect(await found("names.silver")).toEqual([silver]); // what it is called in the app's language
+    expect(await found("groups.cinematic")).toEqual([teal, silver]);
+    expect(await found("dusk")).toEqual(["a"]);
   });
 });
 
