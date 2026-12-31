@@ -17,6 +17,9 @@ it("counts the last days back from the day it is here", () => {
   expect(first("2026-03-10T03:00:00Z", "America/Los_Angeles", 7)).toBe("2026-03-02");
   expect(first("2026-03-09T17:00:00Z", "Asia/Shanghai", 7)).toBe("2026-03-03");
   expect(first("2026-03-09T17:00:00Z", "UTC", 7)).toBe("2026-03-02");
+  // Whole days, as the sidecar has it.
+  expect(first("2026-03-09T17:00:00Z", "UTC", 7.5)).toBe("2026-03-02");
+  expect(matchesRules({ image_metadata: { capture_time: "2020-01-01T12:00:00" } }, { filters: { any_of: [{ date_within_days: 0.5 }, { rating_min: 5 }] } })).toBe(false);
   // Half past midnight, a week after California's clocks went an hour ahead: that day is not a day longer.
   expect(first("2026-03-12T07:30:00Z", "America/Los_Angeles", 7)).toBe("2026-03-05");
 });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isoDay, lastDayOfMonth, parseStamp } from "./dates";
+import { dayBefore, isoDay, lastDayOfMonth, parseStamp } from "./dates";
 
 const utc = { zoneless: "utc" };
 const CALIFORNIA = "America/Los_Angeles";
@@ -20,6 +20,18 @@ describe("a day", () => {
       expect([0, 2, 3, 23].map((hour) => isoDay(new Date(2026, 2, 8, hour, 30)))).toEqual(Array(4).fill("2026-03-08"));
       expect(["2026-11-01T08:30:00Z", "2026-11-01T09:30:00Z"].map((at) => isoDay(new Date(at)))).toEqual(Array(2).fill("2026-11-01"));
     });
+  });
+
+  it("so many days ago is counted on the calendar here, across a change of the clocks, a month and a year", () => {
+    const at = new Date("2026-03-12T07:30:00Z"); // half past midnight in California, a week in which its clocks went ahead
+    expect(ZONES.map((zone) => inZone(zone, () => dayBefore(7, at)))).toEqual(["2026-03-05", "2026-03-05", "2026-03-05", "2026-03-05"]);
+    expect(ZONES.map((zone) => inZone(zone, () => dayBefore(1, new Date("2027-01-01T03:00:00Z")))))
+      .toEqual(["2026-12-30", "2026-12-31", "2026-12-31", "2026-12-31"]);
+    expect(inZone("UTC", () => dayBefore(365, at))).toBe("2025-03-12");
+    // Four digits to the year, or it sorts after every photo's.
+    expect(inZone("UTC", () => dayBefore(400_000, at))).toBe("0931-01-12");
+    // Kiritimati had no December 31 in 1994, but a camera there may have.
+    expect(inZone("Pacific/Kiritimati", () => dayBefore(11_687, new Date("2026-12-30T00:00:00Z")))).toBe("1994-12-31");
   });
 
   it("ends a month: 28, 29, 30 or 31, and December in its own year", () => {
