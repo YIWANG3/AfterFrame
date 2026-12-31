@@ -34,7 +34,7 @@
 | [lut-plan.md](lut-plan.md) | 套 LUT 的编辑器工具：P1（只做 Mac）已随 0.5.11 发布（#190），2026-11-02 迁成 `features/lut/`；P2 未开始 |
 | [windows-support-plan.md](windows-support-plan.md) | Windows 现状审计、共享/分平台架构与路线；开发机见 `scripts/windows/setup-dev.ps1`。阶段 1、2 已合并，0.5.10 起发布 Windows 安装包（未签名）；签名、真机验收和阶段 3 未做 |
 | [foundation-refactor-plan.md](foundation-refactor-plan.md) | Phase 1–3 与补充修复已完成（2026-07-13/14）；Phase 4 的验收条件其实已满足（`window.mediaWorkspace` 只剩 `src/api` 和 `web-main.jsx`），文内没回填；Phase 5 未开始，Phase 6 由 [refactor-plan.md](refactor-plan.md) 接手 |
-| [refactor-plan.md](refactor-plan.md) | 分部分重构（2026-12-30 起）：拆五个最大的协调文件，行为不变；各部分的文件边界、能不能同时做、怎么请 GPT 审。第 1–3 部分可开工，第 4–6 等 #814 |
+| [refactor-plan.md](refactor-plan.md) | 分部分重构（2026-12-30 起）：一件事只留一份实现，行为不变；次序、规矩、怎么请 GPT 审。第 0–3 部分已合并，现在按 [重复功能清单](review/2026-12-30-重复功能清单.md) 合并重复的，然后是第 4–6 部分 |
 | [lens-logos-plan.md](lens-logos-plan.md) | 镜头厂商 logo：暂缓（2026-10-01），只做了导入时读 `lens_make` |
 | [folders-page-plan.md](folders-page-plan.md) | 文件夹数量上百后的独立管理页（统计、筛选、多选、批量删除 / 标注）；P1 已实现（2026-10-15，`FoldersView.jsx`、e2e 78）；P2（带搜索的"加入文件夹"选择器、设封面）未开始 |
 | [format-support-plan.md](format-support-plan.md) | 进行中（2026-11-01）：对照 Eagle 的文件格式差距与四份扩展名列表互不一致的盘点；P0 格式注册表（#242）、P1 加格式 / 交代不支持 / 原图统一（#243–#245）已合并，P2 的格式 facet 按家族聚合是 #246；JXL 已做（需要 macOS 14 起，#780），`.mxf` 未开工 |
