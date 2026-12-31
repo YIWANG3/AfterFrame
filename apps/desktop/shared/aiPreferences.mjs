@@ -68,7 +68,7 @@ export function applyAiPreference(prefs = {}, change) {
       // A late response doesn't get to undo a more recent choice, even if
       // that choice is missing from the old response.
       if (!stillAvailable && selected !== selectedAtStart) return prefs;
-      // Google's previews go as the model itself comes, under the same name.
+      // A preview goes as the model itself comes, and that is nearer to it than the list's first.
       const released = selected?.replace(/-preview$/, "");
       return {
         ...prefs,

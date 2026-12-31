@@ -197,6 +197,7 @@ test("the models offered are the provider's, and stay with the one picked while 
     await refresh.click();
     await expect.poll(provider.listings).toBe(asked + 1);
     await expect(refresh).toBeEnabled(); // the answer is in
+    expect(provider.listings()).toBe(asked + 1); // and was asked for once
     await expect(settings.getByRole("combobox").locator("option:checked")).toHaveText("Qwen/Qwen-Image-Edit");
     expect(await prefs()).toEqual(before);
   } finally {

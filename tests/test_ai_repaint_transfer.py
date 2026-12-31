@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from collections.abc import Callable
 from email.message import Message
-from http.client import HTTPResponse, IncompleteRead, RemoteDisconnected
+from http.client import HTTPResponse, IncompleteRead, InvalidURL, RemoteDisconnected
 from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError, URLError
@@ -149,8 +149,8 @@ class SeedreamTest(TransferCase):
 
     def test_a_download_that_keeps_breaking_off_says_the_picture_may_be_charged(self) -> None:
         failures: dict[str, Callable[[], HTTPResponse | Exception]] = {
-            "what arrived is not a whole picture": self.cut_off,
-            "the connection broke off": lambda: ConnectionResetError(54, "Connection reset by peer"),
+            "what arrived is not a whole picture": lambda: self.cut_off(sized=False),
+            "the connection broke off": self.cut_off,
             "the connection timed out": lambda: TimeoutError("The read operation timed out"),
             "HTTP 503": lambda: HTTPError(LINK, 503, "Service Unavailable", Message(), None),
             "no route to host": lambda: URLError("no route to host"),
@@ -176,6 +176,32 @@ class SeedreamTest(TransferCase):
             self.repaint()["error"], f"{NOT_RECEIVED} Ark request failed: the picture could not be downloaded (HTTP 403).",
         )
         self.assertEqual((len(provider.posts), len(provider.links), self.pauses), (1, 1, []))
+
+    def test_a_picture_short_of_its_last_bytes_is_fetched_again(self) -> None:
+        # Pillow has all it needs of such a file, and others refuse it.
+        whole = io.BytesIO()
+        Image.new("RGB", (80, 60), (10, 20, 30)).save(whole, "PNG")
+        picture = whole.getvalue()
+        provider = _Provider(
+            _json({"data": [{"url": LINK}]}), _response(picture, "image/png", received=len(picture) - 12), _response(picture, "image/png"),
+        )
+        self.through(provider)
+        self.assertEqual(self.repaint()["status"], "succeeded")
+        self.assertEqual(self.out.read_bytes(), picture)
+
+    def test_a_link_that_is_no_address_is_told_without_its_signature(self) -> None:
+        for refusal in (
+            InvalidURL("URL can't contain control characters. '/a picture?signature=s' (found at least ' ')"),
+            ValueError("unknown url type: 'pictures.example/picture?signature=s'"),
+        ):
+            with self.subTest(refusal=refusal):
+                provider = _Provider(_json({"data": [{"url": LINK}]}), refusal)
+                self.through(provider)
+                self.assertEqual(
+                    self.repaint()["error"],
+                    f"{NOT_RECEIVED} Ark request failed: the picture could not be downloaded (the link to it is no address).",
+                )
+                self.assertEqual((len(provider.links), self.pauses), (1, []))
 
     def test_a_download_ends_long_before_its_job_is_taken_for_dead(self) -> None:
         """A minute for every few bytes: never too long for the one read, and
@@ -226,6 +252,32 @@ class AnswerCutOffTest(TransferCase):
                     self.assertEqual(str(raised.exception), f"{NOT_RECEIVED} {label} {said}")
                     self.assertEqual((len(provider.posts), provider.links), (1, []))
                     self.assertFalse(self.out.exists())
+
+    def test_an_answer_cut_off_where_its_length_was_not_said(self) -> None:
+        answer = json.dumps({"data": [{"b64_json": "é" * 20}]}, ensure_ascii=False).encode()
+        for received in (12, answer.index("é".encode()) + 1):
+            with self.subTest(received=received):
+                provider = _Provider(_response(answer, "application/json", received=received, sized=False))
+                self.through(provider)
+                with self.assertRaises(RuntimeError) as raised:
+                    ai_repaint.run_openai_repaint(self.photo, self.out, "p", api_key="k")
+                self.assertEqual(str(raised.exception), f"{NOT_RECEIVED} OpenAI {BROKE_OFF}")
+                self.assertEqual(len(provider.posts), 1)
+
+    def test_an_answer_that_is_a_page_says_nothing_of_a_charge(self) -> None:
+        """What a base URL that is wrong leads to."""
+        self.through(_Provider(_response(b"<!doctype html><title>Home</title>", "text/html")))
+        with self.assertRaisesRegex(RuntimeError, r"^OpenAI request failed: the answer is not JSON\.$"):
+            ai_repaint.run_openai_repaint(self.photo, self.out, "p", api_key="k")
+
+    def test_jimengs_link_is_followed_like_any_other(self) -> None:
+        service = mock.Mock()
+        service.cv_sync2async_submit_task.return_value = {"code": 10000, "data": {"task_id": "t"}}
+        service.cv_sync2async_get_result.return_value = {"code": 10000, "data": {"status": "done", "image_urls": [LINK]}}
+        provider = _Provider(self.cut_off(), _response(self.picture, "image/jpeg"))
+        self.through(provider)
+        self.assertEqual(ai_repaint._jimeng_submit_poll_extract(service, {}, "key"), (self.picture, "image/jpeg"))
+        self.assertEqual(provider.links, [LINK, LINK])
 
     def test_a_request_that_was_never_sent_whole_says_nothing_of_a_charge(self) -> None:
         provider = _Provider(URLError(TimeoutError("The write operation timed out")))

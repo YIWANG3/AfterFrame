@@ -200,8 +200,8 @@ def list_jobs(connection: sqlite3.Connection, job_type: str | None = None, limit
 # gone. The single-shot generation jobs block inside ONE remote call with no
 # checkpoint to report from — the Jimeng sync2async poll alone runs up to
 # 180 × 2s, plus 5s per 50430 concurrency-limit response (~21 min worst case),
-# and OpenAI/Ark use a 300s request timeout plus an image download (15 minutes
-# at the most, all its tries together: DOWNLOAD_SECONDS and the last read).
+# and OpenAI/Ark use a 300s request timeout. An image download can follow (15
+# minutes, all its tries together: DOWNLOAD_SECONDS and the last read).
 # Reaping those at 10 minutes flags a perfectly healthy job as failed.
 STALL_MINUTES_DEFAULT = 10
 STALL_MINUTES_BY_JOB_TYPE = {

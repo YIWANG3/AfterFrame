@@ -11,7 +11,7 @@ import shutil
 import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from http.client import BadStatusLine, HTTPResponse, IncompleteRead
+from http.client import BadStatusLine, HTTPResponse, IncompleteRead, InvalidURL
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -153,7 +153,8 @@ def fetch_openai_model_ids(api_key: str | None, base_url: str | None = None, *, 
     request = Request(url=(base_url or OPENAI_API_BASE).rstrip("/") + "/models", headers=headers, method="GET")
     with urlopen(request, timeout=timeout) as response:
         body = json.loads(response.read().decode("utf-8"))
-    return [str(entry["id"]) for entry in body.get("data") or [] if entry.get("id")]
+    ids = [entry.get("id") for entry in body.get("data") or []]
+    return [model_id for model_id in ids if isinstance(model_id, str) and model_id.strip()]
 
 
 def list_openai_models(api_key: str) -> list[dict[str, str]]:
@@ -305,6 +306,9 @@ def _said_in(body: str) -> str:
 # last two are no OSError. Not all of HTTPException, which they come under: so
 # does InvalidURL, and nothing was sent then.
 _TRANSFER_ERRORS = (OSError, IncompleteRead, BadStatusLine)
+# What `urlopen` says of a link it can't follow. It has all of the link, and the
+# signature in it.
+_NO_ADDRESS = (InvalidURL, ValueError)
 # First in its message, as the panel has room for two lines.
 _NOT_RECEIVED = "The picture may have been generated and charged, but it could not be received."
 # The seconds between one try to download a picture and the next, and those
@@ -317,6 +321,8 @@ DOWNLOAD_SECONDS = 600
 def _what_went_wrong(error: Exception) -> str:
     if isinstance(error, _NoPictureError):
         return "what arrived is not a whole picture"
+    if isinstance(error, _NO_ADDRESS):
+        return "the link to it is no address"
     if isinstance(error, HTTPError):
         return f"HTTP {error.code}"
     cause = error.reason if isinstance(error, URLError) else error
@@ -331,7 +337,10 @@ def _post_image_api(provider_label: str, url: str, *, data: bytes, headers: dict
     request = Request(url=url, data=data, headers=headers, method="POST")
     try:
         with urlopen(request, timeout=300) as response:
-            body = response.read().decode("utf-8")
+            body = response.read()
+        if not body.lstrip().startswith(b"{"):  # a page, where a base URL is wrong
+            raise RuntimeError(f"{provider_label} request failed: the answer is not JSON.")
+        return json.loads(body)
     except HTTPError as error:
         try:
             said = _said_in(error.read().decode("utf-8", errors="replace"))
@@ -340,11 +349,10 @@ def _post_image_api(provider_label: str, url: str, *, data: bytes, headers: dict
         raise RuntimeError(f"{provider_label} request failed: HTTP {error.code}: {said}") from error
     except URLError as error:
         raise RuntimeError(f"{provider_label} request failed: {error.reason}") from error
-    except _TRANSFER_ERRORS as error:
-        raise RuntimeError(
-            f"{_NOT_RECEIVED} {provider_label} request failed: {_what_went_wrong(error)} before the whole answer arrived."
-        ) from error
-    return json.loads(body)
+    except (*_TRANSFER_ERRORS, json.JSONDecodeError, UnicodeDecodeError) as error:
+        # Where its length wasn't said, an answer that is cut off ends like any other.
+        why = "the connection broke off" if isinstance(error, ValueError) else _what_went_wrong(error)
+        raise RuntimeError(f"{_NOT_RECEIVED} {provider_label} request failed: {why} before the whole answer arrived.") from error
 
 
 def _read_before(ends: float, response: HTTPResponse) -> bytes:
@@ -355,6 +363,8 @@ def _read_before(ends: float, response: HTTPResponse) -> bytes:
         if time.monotonic() > ends:
             raise TimeoutError
         parts.append(part)
+    if response.length:  # what is still to come, and won't
+        raise IncompleteRead(b"", response.length)
     return b"".join(parts)
 
 
@@ -373,9 +383,9 @@ def _download_picture(provider_label: str, url: str) -> tuple[bytes, str]:
                 picture = _read_before(ends, response)
             _require_picture(picture)
             return picture, mime
-        except (*_TRANSFER_ERRORS, _NoPictureError) as error:
+        except (*_TRANSFER_ERRORS, *_NO_ADDRESS, _NoPictureError) as error:
             # A server that refuses (a link that has run out) will the next time too.
-            is_refused = isinstance(error, HTTPError) and error.code < 500
+            is_refused = isinstance(error, _NO_ADDRESS) or (isinstance(error, HTTPError) and error.code < 500)
             pause = None if is_refused or time.monotonic() > ends else next(pauses, None)
             if pause is None:
                 raise RuntimeError(
@@ -918,11 +928,7 @@ def _jimeng_submit_poll_extract(vs, submit_body: dict[str, Any], req_key: str) -
     if b64_list and b64_list[0]:
         return base64.b64decode(b64_list[0]), "image/png"
     if url_list:
-        with urlopen(url_list[0], timeout=60) as resp:
-            output_bytes = resp.read()
-            content_type = resp.headers.get("Content-Type", "image/png")
-        mime = "image/jpeg" if "jpeg" in content_type or "jpg" in content_type else "image/png"
-        return output_bytes, mime
+        return _download_picture("Jimeng", url_list[0])
     raise RuntimeError("Jimeng returned no image data")
 
 
@@ -1160,9 +1166,9 @@ def run_openai_text_image(
 
 
 def _ark_size(aspect_ratio: str | None, image_size: str | None = None) -> str:
-    # Ark wants 'WIDTHxHEIGHT' (or the '1K'/'2K' presets, and '4K' for Seedream
-    # 4.0 alone); ratio strings are rejected. An explicit aspect band wins
-    # (pixel dims, ~2K tier);
+    # Ark wants 'WIDTHxHEIGHT' (or a preset: '1K', '1.5K' and '2K', and for
+    # Seedream 4.0 '1K', '2K' and '4K'); ratio strings are rejected. An
+    # explicit aspect band wins (pixel dims, ~2K tier);
     # without one the requested size tier passes through as a preset — the
     # repaint path's common case (preserve input aspect, user-picked size).
     mapping = {

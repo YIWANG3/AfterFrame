@@ -105,6 +105,10 @@ class ListingTest(unittest.TestCase):
             with self.subTest(provider, answer=answer), mock.patch.object(ai_repaint, "urlopen", return_value=response):
                 self.assertEqual(self._said(provider), {"error": {"reason": "none", "status": None}})
 
+    def test_a_model_without_a_name_is_left_out(self) -> None:
+        data = [{"id": {"nested": "image"}}, {"id": " "}, {"id": None}, {}, {"id": "flux"}]
+        self.assertEqual(_listed("openai_compatible", {"data": data}), [{"id": "flux", "name": "flux"}])
+
     def _said(self, provider: str, key: str = "k", base_url: str = "https://service/v1") -> object:
         said = io.StringIO()
         with tempfile.TemporaryDirectory() as temp_dir, contextlib.redirect_stdout(said):

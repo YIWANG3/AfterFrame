@@ -37,9 +37,9 @@ function styleList(value) {
 }
 
 // User frame templates (frame-templates.json): layers and margins, no pixels.
-// { key: string } (a brand's logo id, a model's name) with only strings;
+// { key: string } (a brand's logo id, a camera's name, a provider's model) with only strings;
 // anything else in a file is dropped (the main process cleans it on read).
-function brandLogoMap(map) {
+function stringMap(map) {
   if (!isObject(map)) return {};
   return Object.fromEntries(Object.entries(map).filter(([key, id]) => key && typeof id === "string" && id));
 }
@@ -108,8 +108,8 @@ function collectExport({ settings = {}, styles = null, frameTemplates = [], them
   // machine keeps its own there.
   if (wanted.has("watermark")) {
     const author = typeof settings.watermarkProfile?.author === "string" ? settings.watermarkProfile.author : "";
-    const brandLogos = brandLogoMap(settings.watermarkProfile?.brandLogos);
-    const cameraNames = brandLogoMap(settings.watermarkProfile?.cameraNames);
+    const brandLogos = stringMap(settings.watermarkProfile?.brandLogos);
+    const cameraNames = stringMap(settings.watermarkProfile?.cameraNames);
     out.watermark = {
       profile: {
         author,
@@ -292,7 +292,7 @@ function mergeBundle({ settings: localSettings = {}, styles: localStyles = null,
     const active = pickActive(prefs.activeProvider, imported.activeProvider, providers);
     if (active) next.activeProvider = active;
     if (isObject(imported.selectedModels)) {
-      next.selectedModels = { ...(prefs.selectedModels || {}), ...clone(imported.selectedModels) };
+      next.selectedModels = { ...(prefs.selectedModels || {}), ...stringMap(imported.selectedModels) };
     }
     settings.aiPreferences = next;
     const importedStyles = styleList(imported.styles);
@@ -320,10 +320,10 @@ function mergeBundle({ settings: localSettings = {}, styles: localStyles = null,
     if (author) settings.watermarkProfile = { ...(isObject(settings.watermarkProfile) ? settings.watermarkProfile : {}), author };
     // Brand by brand, name by name: one set here and not in the file stays.
     for (const field of ["brandLogos", "cameraNames"]) {
-      const importedMap = brandLogoMap(imported.profile?.[field]);
+      const importedMap = stringMap(imported.profile?.[field]);
       if (!Object.keys(importedMap).length) continue;
       const current = isObject(settings.watermarkProfile) ? settings.watermarkProfile : {};
-      settings.watermarkProfile = { ...current, [field]: { ...brandLogoMap(current[field]), ...importedMap } };
+      settings.watermarkProfile = { ...current, [field]: { ...stringMap(current[field]), ...importedMap } };
     }
     const importedTemplates = frameTemplateList(imported.templates);
     if (importedTemplates.length) frameTemplates = mergeById(frameTemplateList(localTemplates), importedTemplates);
