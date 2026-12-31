@@ -24,8 +24,9 @@ import {
   TEXT_IMAGE_CAPABLE_TYPES,
 } from "./styles";
 import { dedupeModels } from "../../../utils/aiModels";
-import { matteHandwriting, colorizeHandwriting, loadHandwritingImage } from "../render/handwritingMatte";
+import { HANDWRITING_UNREAD, matteHandwriting, colorizeHandwriting } from "../render/handwritingMatte";
 import { localFileUrl as mediaUrlFor } from "../../../utils/format";
+import { loadImage } from "../../../utils/loadImage";
 import { usePref } from "../../../hooks/usePref";
 import { onGraphicsBack } from "../../../graphicsLoss";
 import { fields, hexColor, intIn, numberIn, oneOf, recordOf, text as textOf } from "../../../utils/prefs";
@@ -226,7 +227,7 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
   useEffect(() => {
     if (!candidate) return undefined;
     return onGraphicsBack(() => {
-      loadHandwritingImage(mediaUrlFor(candidate.rawPath)).then((image) => {
+      loadImage(mediaUrlFor(candidate.rawPath), HANDWRITING_UNREAD).then((image) => {
         const alphaCanvas = matteHandwriting(image);
         setCandidate((now) => (now === candidate && alphaCanvas ? { ...candidate, alphaCanvas } : now));
       }).catch((error) => console.error("[handwriting] not drawn again:", error));
@@ -279,7 +280,7 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
       const done = await waitForTextImageJob(start, () => aliveRef.current);
       if (!done) return; // modal closed mid-generation
       const rawPath = done.result.output_path;
-      const img = await loadHandwritingImage(mediaUrlFor(rawPath));
+      const img = await loadImage(mediaUrlFor(rawPath), HANDWRITING_UNREAD);
       // Check BEFORE the per-pixel matte, not just after — a closed modal
       // shouldn't pay for a full-image pass it will throw away.
       if (!aliveRef.current) return;

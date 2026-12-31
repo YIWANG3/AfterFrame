@@ -295,6 +295,14 @@ export function isInMemory(picture) {
   return typeof picture?.getContext === "function" && !!picture.getContext("2d")?.getContextAttributes?.()?.willReadFrequently;
 }
 
+/** What is drawn on ctx's canvas, w × h of it, painted `style` where it is, its soft edges
+ *  kept. ctx draws on nothing but that from then on. */
+export function fillDrawn(ctx, w, h, style) {
+  ctx.globalCompositeOperation = "source-in";
+  ctx.fillStyle = style;
+  ctx.fillRect(0, 0, w, h);
+}
+
 export function releaseCanvasImage(source) {
   if (!source || typeof source.width !== "number") return;
   if (typeof HTMLImageElement !== "undefined" && source instanceof HTMLImageElement) return;

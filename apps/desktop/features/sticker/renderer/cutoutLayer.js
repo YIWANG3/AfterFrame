@@ -19,7 +19,7 @@ import { gradingInMemory } from "../../../src/components/editor/render/executors
 import { planDocument } from "../../../src/components/editor/render/renderPlan";
 import { regionPlanOf, renderPhotoRegion } from "../../../src/components/editor/render/renderPhotoRegion";
 import { localFileUrl } from "../../../src/utils/format";
-import { loadImage } from "./bakeOutline";
+import { loadImage } from "../../../src/utils/loadImage";
 
 // How far off a whole pixel an edge is that is on it, but for the rounding on the way.
 const ON_PIXEL = 1e-6;

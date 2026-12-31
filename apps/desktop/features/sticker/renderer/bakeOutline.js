@@ -1,4 +1,6 @@
-import { fileName, localFileUrl } from "../../../src/utils/format";
+import { localFileUrl } from "../../../src/utils/format";
+import { loadImage } from "../../../src/utils/loadImage";
+import { canvasToBlob } from "../../../src/components/editor/render/canvasHelpers";
 import { drawOutlined, outlinePad, outlinePxAt } from "../../../src/components/editor/render/stickerOutline";
 
 /* ─── Bake outline → PNG bytes ───────────────────────────────── */
@@ -18,7 +20,7 @@ export async function bakeOutline(srcPath, outline) {
   ctx.imageSmoothingQuality = "high";
   drawOutlined(ctx, img, { x: pad, y: pad }, { px: outline.width, color: outline.color, scratch: newCanvas });
 
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  const blob = await canvasToBlob(canvas, "image/png");
   return { bytes: await blob.arrayBuffer(), width, height };
 }
 
@@ -44,14 +46,4 @@ function newCanvas(width, height) {
   canvas.width = width;
   canvas.height = height;
   return canvas;
-}
-
-export function loadImage(src) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`The picture could not be read: ${fileName(src)}`));
-    img.src = src;
-  });
 }
