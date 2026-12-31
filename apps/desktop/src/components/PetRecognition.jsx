@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { PawPrint } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import api from "../api";
-import { Button, Modal } from "../ui";
+import { Button, Modal, ProgressBar } from "../ui";
+import { formatDownload } from "../utils/format";
 
 // This action adds cats and dogs to one scan. The app-wide switches in
 // Settings remain independent, including automatic scans after imports.
@@ -19,6 +20,7 @@ export default function PetRecognition({ people, catalogPath, onOpenSettings }) 
   const progress = download?.progress;
   const incomplete = !activeModel && download?.present && !download.installed;
   const busy = !!pending || progress != null;
+  const downloading = pending === "download" || (!pending && progress != null);
   const cancel = useCallback(() => {
     const transferId = request.current;
     request.current = null;
@@ -100,8 +102,15 @@ export default function PetRecognition({ people, catalogPath, onOpenSettings }) 
             <p>{t("petScope")}</p>
             {!activeModel && download && <p>{t("petSize", { size: Math.round(download.bytes / 1e6) })}</p>}
             <p>{t(!pets.enabled ? "petOnce" : autoIndexOnImport ? "petAutoOn" : "petAlreadyOn")}</p>
-            {busy && <p role="status">{t(pending === "remove-incomplete" ? "petRemoving" : pending === "scan" ? "petStarting" : pending === "import" ? "petChecking" : "petDownloading",
-              { percent: Math.floor((progress || 0) * 100) })}</p>}
+            {downloading ? (
+              <div className="space-y-2">
+                <div className="flex justify-between tabular-nums">
+                  <span>{formatDownload(download.bytes, progress || 0)}</span>
+                  <span>{Math.floor((progress || 0) * 100)}%</span>
+                </div>
+                <ProgressBar value={progress} label={t("petDownload")} />
+              </div>
+            ) : busy && <p role="status">{t(pending === "remove-incomplete" ? "petRemoving" : pending === "scan" ? "petStarting" : "petChecking")}</p>}
             {!busy && incomplete && <p>{t(remove ? "petRemoveConfirm" : "petIncomplete")}</p>}
             {error && <p role="alert" className="text-rose-500">{error}</p>}
             <div className="flex flex-wrap justify-end gap-2">

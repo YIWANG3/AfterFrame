@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pause, Play, RefreshCw } from "lucide-react";
 import api from "../../api";
+import { ProgressBar } from "../../ui";
 import { ConfirmAction } from "./ModelItem";
 import { analysisRun } from "./runState";
 import { ErrorNote, FieldRow, SecondaryButton } from "./SettingsPrimitives";
@@ -62,14 +63,7 @@ export function RunButton({ run, disabled }) {
 }
 
 export function RunBar({ progress, label }) {
-  if (progress == null) return null;
-  const percent = Math.round(progress * 100);
-  return (
-    <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
-      className="mb-3 h-1 overflow-hidden rounded-full bg-app">
-      <div className="h-full rounded-full bg-accent transition-[width] duration-300" style={{ width: percent + "%" }} />
-    </div>
-  );
+  return progress == null ? null : <ProgressBar value={progress} label={label} />;
 }
 
 export function RunError({ run }) {
@@ -94,8 +88,10 @@ export function useRedo(run, message) {
 export function RunRow({ id, label, hint, progress, action, children }) {
   return (
     <div data-testid={id} className="border-b border-border/50 last:border-b-0">
-      <FieldRow label={label} hint={hint}>{action}</FieldRow>
-      <RunBar progress={progress} label={label} />
+      <div className="relative">
+        <FieldRow label={label} hint={hint}>{action}</FieldRow>
+        <div className="absolute inset-x-0 bottom-0.5"><RunBar progress={progress} label={label} /></div>
+      </div>
       {children}
     </div>
   );

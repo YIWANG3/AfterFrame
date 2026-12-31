@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ExternalLink, Github, Download, FileText, MessageSquare } from "lucide-react";
 import { FieldRow, Group, PrimaryButton, SecondaryButton, Toggle } from "./SettingsPrimitives";
-import { Spinner } from "../../ui";
+import { ProgressBar, Spinner } from "../../ui";
 import useUpdateState from "../../hooks/useUpdateState";
 import logo from "../../assets/logo.png";
 import api from "../../api";
@@ -107,9 +107,7 @@ function UpdateRows({ update, openExternal }) {
           </div>
         </div>
         {status === "downloading" && (
-          <div className="ml-[22px] mt-2 h-1 overflow-hidden rounded-full bg-[var(--fill-3)]" role="progressbar" aria-valuenow={percent ?? 0} aria-valuemin={0} aria-valuemax={100}>
-            <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${percent ?? 0}%` }} />
-          </div>
+          <ProgressBar className="ml-[22px] mt-2" value={(percent ?? 0) / 100} label={t("about.softwareUpdate")} />
         )}
       </div>
       <FieldRow label={t("about.updateAutoCheck")}>

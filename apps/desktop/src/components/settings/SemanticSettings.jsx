@@ -4,7 +4,7 @@ import { ScanSearch } from "lucide-react";
 import api from "../../api";
 import useSemanticStatus from "../../hooks/useSemanticStatus";
 import { RunButton, RunRow, useAnalysisRun } from "./AnalysisRun";
-import { ConfirmAction, ModelItem, TransferButton } from "./ModelItem";
+import { ConfirmAction, DownloadBar, DownloadHint, ModelItem, TransferButton } from "./ModelItem";
 import { ErrorNote, FieldRow, SecondaryButton, Toggle } from "./SettingsPrimitives";
 
 const refresh = () => window.dispatchEvent(new Event("semantic:changed"));
@@ -15,6 +15,7 @@ export default function SemanticSettings({ catalogPath }) {
   const [pending, setPending] = useState(null);
   const [confirm, setConfirm] = useState(null);
   const [error, setError] = useState("");
+  const [failed, setFailed] = useState(false);
   // Its own words for starting; pausing and going on are everyone's.
   const work = useAnalysisRun({
     count: info && !info.failed ? { done: info.indexed, total: info.total, job: info.job } : null, jobType: "semantic", refresh: async () => refresh(),
@@ -34,6 +35,7 @@ export default function SemanticSettings({ catalogPath }) {
     }
     setConfirm(null);
     setError("");
+    setFailed(false);
     setPending(action);
     const timer = ["download", "import"].includes(action) ? setInterval(refresh, 1000) : null;
     try {
@@ -42,15 +44,18 @@ export default function SemanticSettings({ catalogPath }) {
         window.dispatchEvent(new CustomEvent("semantic:started", { detail: result }));
       }
     } catch (err) {
-      setError(err.spaceError ? err.message : t(["download", "import"].includes(action) ? "installError" : "error"));
+      // A download that was cut off is said in the row, where it goes on.
+      if (action === "download" && !err.spaceError) setFailed(true);
+      else setError(err.spaceError ? err.message : t(action === "import" ? "installError" : "error"));
     } finally {
       clearInterval(timer);
       setPending(null);
       refresh();
     }
   }
+  const download = { name: "SigLIP 2", bytes: info.files.reduce((sum, [, bytes]) => sum + bytes, 0), progress, begun: info.begun, present, failed: failed && !busy };
   const transfer = (present || available) && (
-    <TransferButton progress={progress} present={present} begun={info.begun} disabled={!!busy || job?.active}
+    <TransferButton download={download} disabled={!!busy || job?.active}
       onAction={(action) => {
         if (action !== "cancel") return run(action);
         api.semanticAction({ action, catalogPath }).then(refresh).catch(() => setError(t("error")));
@@ -59,8 +64,8 @@ export default function SemanticSettings({ catalogPath }) {
   return (
     <div className="border-b border-border/50 last:border-b-0">
       <ModelItem id="semantic-model" icon={ScanSearch} title={t("title")}
-        hint={t(!available ? "unavailable" : present ? (installed ? "installed" : "incomplete") : "model")}
-        action={!installed && transfer}>
+        hint={available && !present ? <DownloadHint download={download} /> : t(!available ? "unavailable" : installed ? "installed" : "incomplete")}
+        action={!installed && transfer} bar={available && <DownloadBar download={download} />}>
         <p className="text-[11px] text-muted">{t(installed ? "installedHint" : "subtitle")}</p>
         {available && (
           <div className="flex items-center gap-3 py-2">

@@ -104,6 +104,13 @@ export function formatBytes(value, { wholeMB = false } = {}) {
   return `${bytes} B`;
 }
 
+// What a download is said to be, in the units its source uses ("1.54 GB",
+// "40 MB"), and, with `done` (0 to 1), how much of it has come.
+export function formatDownload(bytes, done = null) {
+  const size = (value) => (value >= 1e9 ? `${(value / 1e9).toFixed(2)} GB` : `${Math.round(value / 1e6)} MB`);
+  return done == null ? size(bytes) : `${size(done * bytes)} / ${size(bytes)}`;
+}
+
 // A stored time (parseStamp says how `zoneless` ones are read) as the viewer's language
 // writes it; one that is no time, as it is.
 export function formatTimestamp(value, { zoneless = "local" } = {}) {

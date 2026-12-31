@@ -129,6 +129,31 @@ test("a missing pet model links to setup, rejects a bad archive, and never block
     await toggle.click();
     await expect(toggle).toHaveCount(0);
     await expect(button(row, "Download model")).toBeEnabled();
+
+    // Its download is drawn as the picture model's is (192). It has to start over.
+    await expect(row).toContainText("DINOv2 Small · 40 MB");
+    await app.evaluate(({ ipcMain }) => {
+      const real = ipcMain._invokeHandlers.get("workspace:get-people-settings");
+      const mock = globalThis.petDownload = { progress: null };
+      ipcMain.removeHandler("workspace:get-people-settings");
+      ipcMain.handle("workspace:get-people-settings", async (e) => {
+        const current = await real(e);
+        current.pets.download.progress = mock.progress;
+        return current;
+      });
+      ipcMain.removeHandler("workspace:pet-model-action");
+      ipcMain.handle("workspace:pet-model-action", () => {
+        mock.progress = 0.5;
+        return new Promise((_, reject) => { mock.cut = () => { mock.progress = null; reject(new Error("socket hang up")); }; });
+      });
+    });
+    await button(row, "Download model").click();
+    await expect(row).toContainText("DINOv2 Small · 20 MB / 40 MB");
+    await expect(row.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50");
+    await app.evaluate(() => globalThis.petDownload.cut());
+    await expect(row).toContainText("Download interrupted · 40 MB");
+    await expect(row.getByRole("progressbar")).toHaveCount(0);
+    await expect(button(row, "Retry")).toBeEnabled();
   } finally {
     await closeApp(app, userDataDir);
   }
@@ -238,6 +263,8 @@ test("People offers one local pet scan, cancels or retries setup and leaves futu
     await open.click();
     await button(dialog, "Download and scan").click();
     await expect(dialog).toContainText("30%");
+    await expect(dialog).toContainText("12 MB / 40 MB");
+    await expect(dialog.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "30");
     await button(dialog, "Cancel").click();
     await expect(dialog).toHaveCount(0);
     await open.click();
@@ -330,7 +357,7 @@ test("a completed pet download can be shared after switching libraries, the scan
     await button(w, "Recognize cats and dogs").click();
     const dialog = w.getByTestId("pet-setup");
     await button(dialog, "Download and scan").click();
-    await expect(dialog).toContainText("Downloading");
+    await expect(dialog.getByRole("progressbar")).toBeVisible();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("workspace:menu-action", "catalog:open"));
     await expect.poll(() => w.evaluate(async () => (await window.mediaWorkspace.getInfo()).catalogPath)).toBe(other);
     await expect(dialog).toHaveCount(0);

@@ -8,7 +8,7 @@ import { popoverOrigin } from "../ui/surfaces";
 import useDismiss from "../ui/useDismiss";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
-import { Button, cx, Z } from "../ui";
+import { Button, cx, ProgressBar, Z } from "../ui";
 import {
   Activity, X, Ban, FolderInput, Images, Sparkles, Wand2, FileSearch, ScanFace, Palette, Pause, Play,
   CheckCircle2, TriangleAlert, XCircle, CircleSlash, RectangleVertical,
@@ -176,12 +176,7 @@ export default function ActivityCenter({ jobs, lastFinishedJob, onCancel, onPaus
                     <div title={job.result?.space_wait?.path} className="mt-1 pl-[22px] text-[10px] text-muted2">
                       {cancelling ? t("activity.cancelling") : jobLine(job, t)}
                     </div>
-                    <div className="ml-[22px] mt-1 h-1 overflow-hidden rounded-full bg-app">
-                      <div
-                        className="h-full rounded-full bg-accent transition-[width] duration-300"
-                        style={{ width: `${Math.round((job.progress || 0) * 100)}%` }}
-                      />
-                    </div>
+                    <ProgressBar className="ml-[22px] mt-1" value={job.progress} label={t(`activity.jobs.${job.jobType}`, meta.label)} />
                   </div>
                 );
               })}

@@ -928,7 +928,6 @@ aside.border-l .border-accent\/50 { border-color: transparent; }
   background: rgb(24, 24, 27);
   box-shadow: 0 12px 32px rgba(0, 0, 0, .48), 0 2px 8px rgba(0, 0, 0, .24);
 }
-.job-dock-track { background: rgb(var(--text-color) / .14); }
 :root[data-theme="light"] .floating-status-card {
   background: rgb(247, 247, 250);
   box-shadow: 0 12px 32px rgba(0, 0, 0, .14), 0 2px 8px rgba(0, 0, 0, .07);

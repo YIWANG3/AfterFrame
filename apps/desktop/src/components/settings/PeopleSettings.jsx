@@ -5,7 +5,7 @@ import api from "../../api";
 import { formatBytes } from "../../utils/format";
 import { LOCKED_HINT_KEY } from "../DesktopOnly";
 import { RunButton, RunError, RunLine, RunRow, useAnalysisRun, useRedo } from "./AnalysisRun";
-import { ConfirmAction, ModelItem, ModelSource, TransferButton } from "./ModelItem";
+import { ConfirmAction, DownloadBar, DownloadHint, ModelItem, ModelSource, TransferButton } from "./ModelItem";
 import { ErrorNote, FieldRow, Group, SecondaryButton, Toggle } from "./SettingsPrimitives";
 
 function emptySettings() {
@@ -167,9 +167,10 @@ function PetModel({ people, analyzing }) {
   const { settings, busy, perform, refresh, error } = people;
   const [confirm, setConfirm] = useState(false);
   const [failure, setFailure] = useState("");
+  const [cut, setCut] = useState(false);
   const [pending, setPending] = useState(false);
   const pets = settings?.pets;
-  const download = pets?.download;
+  const download = pets?.download && { ...pets.download, name: "DINOv2 Small", failed: cut && !pending };
   const transferring = download?.progress != null;
   const workerBusy = !!download?.inUse;
   useEffect(() => {
@@ -190,11 +191,13 @@ function PetModel({ people, analyzing }) {
     }
     setConfirm(false);
     setFailure("");
+    setCut(false);
     if (action !== "cancel") setPending(true);
     try {
       await api.petModelAction(action);
     } catch (err) {
-      setFailure(err.spaceError ? err.message : t(["import", "download"].includes(action) ? "models.petError" : "semantic.error"));
+      if (action === "download" && !err.spaceError) setCut(true);
+      else setFailure(err.spaceError ? err.message : t(action === "import" ? "models.petError" : "semantic.error"));
     } finally {
       window.dispatchEvent(new Event("pet-model:changed"));
       if (action !== "cancel") setPending(false);
@@ -202,19 +205,21 @@ function PetModel({ people, analyzing }) {
   }
 
   let hint = active ? active.name + " · " + modelSize(active.sizeBytes) : t("people.modelMissing");
-  if (!active && pets.builtInNeedsMacOS) {
+  if (download && !download.present && (transferring || download.failed)) {
+    hint = <DownloadHint download={download} />;
+  } else if (!active && pets.builtInNeedsMacOS) {
     hint = t("people.petBuiltInNeedsMacOS", { version: pets.builtInNeedsMacOS });
   } else if (!active && pets.enabled) {
     hint = t("models.restorePets");
   } else if (!active && download) {
-    hint = t(download.present ? "semantic.incomplete" : "models.petName", { size: Math.round(download.bytes / 1e6) });
+    hint = download.present ? t("semantic.incomplete") : <DownloadHint download={download} />;
   }
-  const transfer = download && <TransferButton progress={download.progress} present={download.present} disabled={blocked} onAction={run} />;
+  const transfer = download && <TransferButton download={download} disabled={blocked} onAction={run} />;
   const needsModel = !active || transferring;
 
   return (
     <div className="border-b border-border/50 last:border-b-0">
-      <ModelItem id="pet-model" icon={PawPrint} title={t("models.pets")} hint={hint}
+      <ModelItem id="pet-model" icon={PawPrint} title={t("models.pets")} hint={hint} bar={download && <DownloadBar download={download} />}
         action={(
           <>
             {needsModel && transfer}

@@ -37,7 +37,7 @@ function AnalysisItem({ id, icon, title, model, source, run, redoMessage, childr
   return (
     <div className="border-b border-border/50 last:border-b-0">
       <ModelItem id={id} icon={icon} title={title} hint={<RunLine run={run} />} action={<RunButton run={run} />}
-        below={<RunBar progress={run.progress} label={title} />}>
+        bar={<RunBar progress={run.progress} label={title} />}>
         {children}
         <FieldRow label={model ? t("analysis.model") : t("analysis.all")} hint={model}>
           {source}

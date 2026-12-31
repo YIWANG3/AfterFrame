@@ -411,7 +411,7 @@ test("the place on screen is searched, however much comes closer elsewhere, with
 async function stubSearch(app, w, catalogPath, answers) {
   await app.evaluate(({ ipcMain }, { catalogPath, answers }) => {
     const state = globalThis.search = { calls: [], answers, held: {}, info: {
-      catalogPath, available: true, installed: true, present: true, begun: 0, files: [], indexed: 5, stored: 5, total: 13, job: {},
+      catalogPath, available: true, installed: true, present: true, begun: 0, files: [["model.onnx", 1_540_000_000, ""]], indexed: 5, stored: 5, total: 13, job: {},
     } };
     const handle = (channel, handler) => {
       ipcMain.removeHandler("workspace:" + channel);
@@ -536,13 +536,90 @@ test("without the model the words are searched, and one line leads to its settin
         return {};
       });
     });
-    await expect(model.getByTestId("discard-download")).toHaveCount(0);
+    const discard = model.getByRole("button", { name: "Delete the partial download" });
+    await expect(model).toContainText("SigLIP 2 · 1.54 GB");
+    await expect(discard).toHaveCount(0);
+    await expect(model.getByRole("progressbar")).toHaveCount(0);
     await info({ begun: 0.428 });
-    await expect(model.getByRole("button", { name: "Continue download (42% done)" })).toBeEnabled();
+    await expect(model.getByRole("button", { name: "Continue download", exact: true })).toBeEnabled();
+    await expect(model).toContainText("SigLIP 2 · 659 MB / 1.54 GB");
+    await expect(model.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "43");
     if (shot) await w.screenshot({ path: path.join(shot, "resume.png") });
-    await model.getByTestId("discard-download").click();
+    await discard.click();
     await expect(model.getByRole("button", { name: "Download model" })).toBeVisible();
+    await expect(model.getByRole("progressbar")).toHaveCount(0);
     expect(await app.evaluate(() => globalThis.search.actions)).toEqual(["discard"]);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+// No byte is fetched: the main process' two answers are made up here.
+test("a model's download draws how far it is, goes on where it stopped and says when it was cut off", async () => {
+  const { app, window: w, catalogDir, userDataDir } = await launchApp({ testName: "model-download" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    await stubSearch(app, w, catalogDir, {});
+    const info = (values) => app.evaluate((_, data) => { Object.assign(globalThis.search.info, data); }, values)
+      .then(() => w.evaluate(() => window.dispatchEvent(new Event("semantic:changed"))));
+    await app.evaluate(({ ipcMain }) => {
+      const { search } = globalThis;
+      ipcMain.removeHandler("workspace:semantic-action");
+      ipcMain.handle("workspace:semantic-action", (_, { action }) => {
+        if (action === "cancel") {
+          search.info.progress = null;
+          return search.end();
+        }
+        search.info.progress = 0; // also of one that goes on: what is there is read again first
+        return new Promise((resolve, reject) => { search.end = (error) => { search.info.progress = null; if (error) reject(new Error(error)); else resolve(); }; });
+      });
+    });
+    await info({ installed: false, present: false, indexed: 0, stored: 0 });
+    await settings(w);
+    const model = w.getByTestId("semantic-model");
+    const button = (name) => model.getByRole("button", { name, exact: true });
+    const bar = model.getByRole("progressbar");
+    // The part drawn, against the whole bar, and its colour.
+    const drawn = () => bar.evaluate((el) => {
+      const part = el.firstElementChild;
+      return { share: Math.round((part.getBoundingClientRect().width / el.getBoundingClientRect().width) * 100), colour: getComputedStyle(part).backgroundColor };
+    });
+    const height = async () => (await model.boundingBox()).height;
+    const before = await height();
+
+    await button("Download model").click();
+    await expect(bar).toHaveAttribute("aria-valuenow", "0");
+    await info({ progress: 0.25, begun: 0.25 });
+    await expect(model).toContainText("SigLIP 2 · 385 MB / 1.54 GB");
+    await expect(model).toContainText("25%");
+    const accent = await w.evaluate(() => "rgb(" + getComputedStyle(document.documentElement).getPropertyValue("--accent-color").trim().split(/\s+/).join(", ") + ")");
+    await expect.poll(drawn).toEqual({ share: 25, colour: accent });
+    // Nothing under the row moves for it.
+    expect(await height()).toBe(before);
+    if (shot) await w.screenshot({ path: path.join(shot, "download.png") });
+
+    await button("Cancel").click();
+    await expect(button("Continue download")).toBeEnabled();
+    await expect.poll(async () => (await drawn()).share).toBe(25);
+    expect((await drawn()).colour).not.toBe(accent);
+
+    await button("Continue download").click();
+    await expect(button("Cancel")).toBeVisible();
+    await expect(bar).toHaveAttribute("aria-valuenow", "25");
+    await info({ progress: 0.5, begun: 0.5 });
+    await expect(bar).toHaveAttribute("aria-valuenow", "50");
+    await app.evaluate(() => globalThis.search.end("socket hang up"));
+    await expect(model.getByRole("alert")).toHaveText("Download interrupted");
+    await expect(model).toContainText("770 MB / 1.54 GB");
+    await expect(w.getByRole("alert")).toHaveCount(1); // said once, in the row
+    expect(await height()).toBe(before);
+
+    await button("Continue download").click();
+    await expect(w.getByRole("alert")).toHaveCount(0);
+    await info({ installed: true, present: true, begun: 0 });
+    await app.evaluate(() => globalThis.search.end());
+    await expect(model).toContainText("SigLIP 2 · Installed");
+    await expect(bar).toHaveCount(0);
   } finally {
     await closeApp(app, userDataDir);
   }
