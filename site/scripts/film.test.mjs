@@ -60,14 +60,28 @@ test('both pages are the same film', async () => {
   for (const line of captions(en)) assert.match(line, /^[A-Z][^.]*<b>[^.]+<\/b>$/, line);
 });
 
-test('the title face has every character of the titles and captions', async () => {
-  const faces = [...(await read('film.css')).matchAll(/font-family: "AfterFrame Title";.*?unicode-range: ([^;]+);/g)].map(([, list]) => list).join(', ');
-  const has = new Set(faces.split(', ').flatMap((run) => { const [a, b = a] = run.slice(2).split('-').map((hex) => parseInt(hex, 16)); return Array.from({ length: b - a + 1 }, (_, i) => String.fromCodePoint(a + i)); }));
+// The files of the site's serif, each with the characters theme.css says it has.
+const serif = async () => new Map([...(await read('theme.css')).matchAll(/font-family: "AfterFrame Serif"; src: url\("assets\/film\/([^"]+)"\).*?unicode-range: ([^;]+);/g)].map(([, file, list]) => [file, new Set(list.split(', ').flatMap((run) => { const [a, b = a] = run.slice(2).split('-').map((hex) => parseInt(hex, 16)); return Array.from({ length: b - a + 1 }, (_, i) => String.fromCodePoint(a + i)); }))]));
+const FONTS = 'run site/scripts/film/fonts.py';
+
+test('the home page takes the small Chinese file only: it has every character of the titles and captions', async () => {
+  const has = await serif(), home = new Set(['title-latin.woff', 'signs.woff', 'title-zh.woff'].flatMap((file) => [...has.get(file)]));
   for (const [file] of PAGES) {
     const html = await read(file), titles = [...html.matchAll(/<h[12]>(.*?)<\/h[12]>/g)].map(([, line]) => line);
     assert.equal(titles.length, 2);
-    const missing = [...new Set([...titles, ...captions(html)].join('').replace(/<[^>]+>/g, ''))].filter((c) => !has.has(c));
-    assert.deepEqual(missing, [], `${file}: run site/scripts/film/fonts.py`);
+    // The bar over the film, its first words and its last are in the same face.
+    const rest = [/<header.*?<\/header>/s, /<div class="film-head">.*?<div class="film-scrim">/s, /<p class="film-note">.*?<\/p>/s, /<div class="film-end">.*?<\/p>/s].map((part) => { const [found] = html.match(part) ?? []; assert.ok(found, `${file}: ${part}`); return found.replace(/<script.*?<\/script>/gs, ''); });
+    const missing = [...new Set([...titles, ...captions(html), ...rest].join('').replace(/<[^>]+>|\s/g, ''))].filter((c) => !home.has(c));
+    assert.deepEqual(missing, [], `${file}: ${FONTS}`);
+  }
+});
+
+test('every page is set in the serif: no Chinese character is left to the system', async () => {
+  const has = new Set([...(await serif()).values()].flatMap((chars) => [...chars]));
+  for (const file of ['download-zh.html', 'guide-zh.html', 'privacy-zh.html']) {
+    const words = (await read(file)).replace(/^.*?<body[^>]*>/s, '').replace(/<(script|svg|pre)\b.*?<\/\1>/gs, '').replace(/<[^>]+>/g, '');
+    const missing = [...new Set(words)].filter((c) => c >= '\u2e80' && !has.has(c));
+    assert.deepEqual(missing, [], `${file}: ${FONTS}`);
   }
 });
 

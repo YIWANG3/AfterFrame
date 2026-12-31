@@ -1,17 +1,23 @@
-"""The film's title face: 思源宋体 (Noto Serif SC) and, for Latin, Newsreader,
-cut down to the words the two home pages say in it.
+"""The site's type: 思源宋体 (Noto Serif SC) and, for Latin, Newsreader, cut down
+to the words its pages say.
 
-    python3 site/scripts/film/fonts.py <folder with the two sources>
+    python3 site/scripts/film/fonts.py <folder with the sources>
 
-Run it again whenever a title or a caption changes: film.test.mjs fails when a
-character is missing. Needs fontTools. The sources are not in the repository:
+Run it again whenever a page's words change: film.test.mjs fails when a character
+is missing. Needs fontTools. The sources are not in the repository:
     https://github.com/google/fonts  at 8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5
     ofl/notoserifsc/NotoSerifSC[wght].ttf     saved as NotoSerifSC.ttf
     ofl/newsreader/Newsreader[opsz,wght].ttf  saved as Newsreader.ttf
+Newsreader has all of ASCII whatever the pages say: without its source,
+title-latin.woff stays as it is.
+
+title-zh.woff is what the Chinese home page says, text-zh.woff what the other
+pages say on top of that, signs.woff the arrows and the like, for both languages.
 """
 import hashlib
 import re
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 
 from fontTools.subset import Options, Subsetter
@@ -20,7 +26,7 @@ from fontTools.varLib.instancer import instantiateVariableFont
 
 SITE = Path(__file__).resolve().parents[2]
 OUT = SITE.parent / "docs/assets/film"
-FAMILY = "AfterFrame Title"
+FAMILY = "AfterFrame Serif"
 SHA = {
     "NotoSerifSC": "050080d9255a86808f2945bffac582b31ef32bc36411ce29563b4961670c66f9",
     "Newsreader": "8a08d13f8a6c0d51be379a60af84f945f65369a67e509ee3c3bdcc421254d7c1",
@@ -30,13 +36,46 @@ SHA = {
 ASCENT, DESCENT = 0.881, 0.119
 
 
-def said() -> set[str]:
-    """Every character of the titles and the captions, on both pages."""
-    text = ""
-    for page in ("index.html", "workspace-zh.html"):
-        html = (SITE / page).read_text("utf-8")
-        text += "".join(a or b for a, b in re.findall(r"<h[12]>(.*?)</h[12]>|<li><p>(.*?)</p>", html))
-    return set(re.sub(r"<[^>]+>", "", text))
+VOID = {"area", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+# The windows redrawn from the app are in the system's face, these two labels aside.
+APP, NOT_APP = {"lib", "ed-win", "mk-card", "find-ui", "org", "ppl"}, {"mk-lut", "mk-cut"}
+
+
+class Words(HTMLParser):
+    """What a page says in the site's face."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.open: list[tuple[str, bool]] = []
+        self.said = ""
+
+    def handle_starttag(self, tag, attrs):
+        if tag in VOID:
+            return
+        classes = set((dict(attrs).get("class") or "").split())
+        out = bool(self.open) and self.open[-1][1]
+        if tag in ("head", "script", "style", "svg", "pre", "code") or classes & APP:
+            out = True
+        if classes & NOT_APP:
+            out = False
+        self.open.append((tag, out))
+        # The download button's own words for each build.
+        self.said += dict(attrs).get("data-label") or ""
+
+    def handle_endtag(self, tag):
+        while self.open and self.open.pop()[0] != tag:
+            pass
+
+    def handle_data(self, data):
+        if self.open and not self.open[-1][1]:
+            self.said += data
+
+
+def said(*pages: str) -> set[str]:
+    words = Words()
+    for page in pages:
+        words.feed((SITE / page).read_text("utf-8"))
+    return set(words.said)
 
 
 def cut(source: Path, name: str, out: str, chars: set[int], axes: dict) -> set[int]:
@@ -45,7 +84,7 @@ def cut(source: Path, name: str, out: str, chars: set[int], axes: dict) -> set[i
         sys.exit(f"{path} is not the version this was made with")
     font = TTFont(path)
     options = Options()
-    options.layout_features = ["kern", "liga", "locl", "mark", "mkmk", "ccmp"]
+    options.layout_features = ["kern", "liga", "locl", "mark", "mkmk", "ccmp", "halt", "chws"]
     options.name_IDs = [0, 1, 2, 3, 4, 5, 6, 13, 14]
     options.notdef_outline = True
     subsetter = Subsetter(options)
@@ -82,17 +121,32 @@ def ranges(chars: set[int]) -> str:
 
 def main() -> None:
     source = Path(sys.argv[1])
-    words = {ord(c) for c in said()}
     latin = set(range(0x20, 0x7F)) | {ord(c) for c in "’‘“”–…"}
-    han = {c for c in words if c >= 0x2E80} | {ord(c) for c in "，。、：；？！「」"}
-    css = SITE / "film.css"
+    # What is typed on the home page, and the version on the download page.
+    typed = re.search(r"say: '([^']*[\u4e00-\u9fff][^']*)'", (SITE / "film.js").read_text("utf-8"))[1]
+    # All the marks in the one file: they only close up on each other within a font.
+    marks = set("，。、：；？！「」（）《》“”‘’…")
+    home = {ord(c) for c in said("workspace-zh.html") | set(typed) | marks}
+    chinese = home | {ord(c) for c in said("download-zh.html", "guide-zh.html", "privacy-zh.html") | set("版本")}
+    every = chinese | {ord(c) for c in said("index.html", "download.html", "guide.html", "privacy.html")}
+    signs = {c for c in every if 0x7F < c < 0x2E80} - latin
+    # A Chinese page's quotation marks are a character wide: the Chinese file has them too.
+    han = {c for c in chinese if c >= 0x2E80 or c in latin and c > 0x7F}
+    css = SITE / "theme.css"
     text = css.read_text("utf-8")
     for name, out, chars, axes in (
         ("Newsreader", "title-latin.woff", latin, {"wght": (300, 400), "opsz": (28, 72)}),
-        ("NotoSerifSC", "title-zh.woff", han, {"wght": (300, 400)}),
+        ("NotoSerifSC", "signs.woff", signs, {"wght": (300, 600)}),
+        ("NotoSerifSC", "title-zh.woff", han & home, {"wght": (300, 600)}),
+        ("NotoSerifSC", "text-zh.woff", han - home, {"wght": (300, 600)}),
     ):
+        if name == "Newsreader" and not (source / f"{name}.ttf").exists():
+            print(out, "kept: no", f"{name}.ttf")
+            continue
         got = cut(source, name, out, chars, axes)
-        text, n = re.subn(rf'({re.escape(out)}".*?unicode-range: )[^;]*;', lambda m: f"{m.group(1)}{ranges(got)};", text, flags=re.S)
+        if chars - got:
+            print("  not in it:", "".join(map(chr, sorted(chars - got))))
+        text, n = re.subn(rf'({re.escape(out)}".*?unicode-range: )[^;]*;', lambda m: f"{m.group(1)}{ranges(got)};", text)
         assert n == 1, out
     css.write_text(text, "utf-8")
 

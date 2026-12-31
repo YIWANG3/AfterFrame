@@ -9,7 +9,7 @@
     />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="theme-color" content="#080809" />
+    <meta name="theme-color" content="#121214" />
     <title>AfterFrame — Local-first photo management</title>
     <meta name="description" content="AfterFrame is a local-first photo manager for macOS and Windows. Browse, filter, rate, tag, edit, and collect every photo from every drive in one place. The originals stay where they are." />
     <link rel="canonical" href="https://yiwang3.github.io/AfterFrame/" />
@@ -32,18 +32,18 @@
     <meta name="twitter:description" content="AfterFrame is a local-first photo manager for macOS and Windows. Browse, filter, rate, tag, edit, and collect every photo from every drive in one place. The originals stay where they are." />
     <meta name="twitter:image" content="https://yiwang3.github.io/AfterFrame/assets/film/og-en.jpg" />
     <link rel="icon" href="assets/brand/favicon.png" sizes="64x64" />
-    <script src="theme.js?v=20261204-icons"></script>
-    <link rel="stylesheet" href="workspace.css?v=20261204-lockup" />
-    <link rel="stylesheet" href="film.css?v=20261229-ink" />
+    <script src="theme.js?v=20261230-chalk"></script>
+    <link rel="stylesheet" href="workspace.css?v=20261230-chalk" />
+    <link rel="stylesheet" href="film.css?v=20261230-chalk" />
     <link rel="preload" as="image" href="assets/film/open-07.webp" fetchpriority="high" />
     <link rel="preload" as="font" type="font/woff" href="assets/film/title-latin.woff" crossorigin />
-    <link rel="modulepreload" href="film.js?v=20261229-ink" />
+    <link rel="modulepreload" href="film.js?v=20261230-chalk" />
     <script>if ("noModule" in HTMLScriptElement.prototype && CSS.supports("overflow", "clip") && CSS.supports("height", "100svh") && CSS.supports("translate", "1px")) document.documentElement.classList.add("film-on", "film-over-photo");</script>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
     <header class="site-bar">
-      <a class="brand" href="#top"><img src="assets/brand/logo-216.webp" alt="" width="22" height="22">AfterFrame</a>
+      <a class="brand" href="#top"><img src="assets/brand/logo-dark.webp" alt="" width="22" height="22">AfterFrame</a>
       <nav aria-label="Site navigation">
         <a href="try/web.html">Try in browser</a>
         <a href="guide.html">Guide</a>
@@ -56,7 +56,6 @@
     <main id="main">
       <section class="film" id="top" aria-label="What AfterFrame does">
         <div class="film-pin">
-          <div class="film-glow" aria-hidden="true"><b><i></i></b><b><i></i></b><b><i></i></b><b><i></i></b><b><i></i></b></div>
           <canvas class="film-map" data-src="assets/film/map.json" aria-hidden="true"></canvas>
           <div class="film-far" aria-hidden="true"><canvas class="film-wall" data-src="assets/film/wall.webp"></canvas></div>
           <div class="film-world" aria-hidden="true" inert>
@@ -253,7 +252,7 @@
           <div class="film-cover" aria-hidden="true" inert><img src="assets/film/open-07.webp" alt="" fetchpriority="high"></div>
           <div class="film-shade" aria-hidden="true"></div>
           <div class="film-head">
-            <div class="film-logo"><img src="assets/brand/logo-216.webp" alt="" width="44" height="44">AfterFrame</div>
+            <div class="film-logo"><img src="assets/brand/logo-dark.webp" alt="" width="44" height="44">AfterFrame</div>
             <h1>All your photos, <br>in one place.</h1>
             <p><i>A free, open-source photo library and editor.</i> <span>Your originals stay put.</span></p>
             <div class="actions"><a class="primary" href="download.html">Download for macOS <span>↓</span></a><a class="secondary" href="try/web.html">Try in browser <span>→</span></a></div>
@@ -285,6 +284,10 @@
           <p class="film-note">Demo portraits are AI-generated and do not depict real people.</p>
           <div class="film-end">
             <h2><span>Start organizing</span> <span>your photos.</span></h2>
+            <div class="art" aria-hidden="true">
+              <img class="art__dark" src="assets/brand/art/end-dark.webp" alt="" width="1085" height="183" loading="lazy" />
+              <img class="art__light" src="assets/brand/art/end-light.webp" alt="" width="1085" height="183" loading="lazy" />
+            </div>
             <a class="primary" href="download.html">Download AfterFrame <span>↓</span></a>
             <p class="film-end__links"><a href="try/web.html">Try in browser</a><a href="guide.html">Guide</a><a href="privacy.html">Privacy</a><a href="https://github.com/YIWANG3/AfterFrame">GitHub</a></p>
           </div>
@@ -292,6 +295,6 @@
         </div>
       </section>
     </main>
-    <script type="module" src="film.js?v=20261229-ink" onerror="document.documentElement.classList.remove('film-on')"></script>
+    <script type="module" src="film.js?v=20261230-chalk" onerror="document.documentElement.classList.remove('film-on')"></script>
   </body>
 </html>

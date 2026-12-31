@@ -1,17 +1,31 @@
 /* Shared AfterFrame material, typography, and controls. */
+/* All the site's words are set in 思源宋体 (Noto Serif SC) and, for Latin,
+   Newsreader, as the logo is a serif; only code and the app's own windows are
+   not. Cut down to what the pages say, in two files, so that the home page
+   takes the small one: scripts/film/fonts.py makes them and their ranges.
+   Every face names the same weights: Chrome doesn't put faces together into one
+   family when they differ. */
+@font-face { font-family: "AfterFrame Serif"; src: url("assets/film/title-latin.woff") format("woff"); font-weight: 300 600; font-display: swap; unicode-range: U+20-7E, U+2013, U+2018-2019, U+201C-201D, U+2026; }
+@font-face { font-family: "AfterFrame Serif"; src: url("assets/film/signs.woff") format("woff"); font-weight: 300 600; font-display: swap; unicode-range: U+A9, U+B7, U+2014, U+2192-2193; }
+@font-face { font-family: "AfterFrame Serif"; src: url("assets/film/title-zh.woff") format("woff"); font-weight: 300 600; font-display: swap; unicode-range: U+2018-2019, U+201C-201D, U+2026, U+3001-3002, U+300A-300D, U+4E00, U+4E0A-4E0B, U+4E0D, U+4E1C, U+4E2A, U+4E3B, U+4E86, U+4EAC, U+4EBA, U+4EE5, U+4EF6, U+4F18, U+4F4D, U+4F53, U+4F5C, U+4F60, U+4F7F, U+4FDD, U+4FE1, U+50CF, U+513F, U+5148, U+514D, U+518C-518D, U+5199, U+51FA, U+5207, U+5230, U+524D, U+52A0, U+5357, U+539F, U+53D1, U+53E6, U+53EF-53F0, U+53F7, U+5408, U+540C, U+540E, U+548C, U+54EA, U+56FE, U+5723, U+5728, U+5730, U+578B, U+5904, U+5927, U+5934, U+59CB, U+5B57, U+5B83, U+5B9E, U+5BF9, U+5BFC, U+5C0F, U+5C14, U+5C1D, U+5C31, U+5C71, U+5DDE, U+5DE5, U+5DF1, U+5E74, U+5E93-5E94, U+5F00, U+5F20, U+5F97, U+601D, U+606F, U+60F3, U+610F, U+6208, U+6210, U+6240, U+627E, U+628A, U+62CD, U+6307, U+6309, U+6311, U+6362, U+6392, U+63A5, U+63CF, U+653E-653F, U+6570, U+6574, U+6587, U+65C1, U+65E5, U+65E7, U+65F6, U+661F, U+662F, U+6709, U+672C, U+673A, U+6765, U+6807, U+6846, U+6A2A, U+6B21, U+6B63, U+6D77, U+6E2F, U+6E90, U+6F14, U+70B9, U+7167, U+7247-7248, U+7269, U+7279, U+7406, U+751F, U+7528, U+7531, U+753B, U+7559, U+7684, U+76D8, U+76F4, U+76F8, U+770B, U+771F, U+773C, U+7740, U+786C, U+793A, U+79C1, U+79CD, U+7B56, U+7B7E, U+7BA1, U+7EA6-7EA7, U+7EBD, U+7EBF, U+7EC4, U+7ED9, U+7F16, U+7F29, U+7F6E, U+81EA, U+81F3, U+8272, U+82CF, U+843D, U+8981, U+8BA9, U+8BD5, U+8BF4, U+8D34, U+8D39, U+8D70, U+8DDF, U+8DF3, U+8F6F, U+8F7D, U+8F91, U+8FB9, U+8FDB, U+8FDE, U+8FED, U+8FF0, U+90FD, U+914D, U+91C7, U+91CC, U+91D1, U+955C, U+95EE, U+9690, U+96C6, U+9762, U+9999, U+9A6C, U+9A8C, U+9F50, U+FF01, U+FF08-FF09, U+FF0C, U+FF1A-FF1B, U+FF1F; }
+@font-face { font-family: "AfterFrame Serif"; src: url("assets/film/text-zh.woff") format("woff"); font-weight: 300 600; font-display: swap; unicode-range: U+4E0E, U+4E24, U+4E2D, U+4E3A, U+4E48, U+4E4B, U+4E5F, U+4E66, U+4E8B, U+4E8E, U+4E91, U+4E9B, U+4EA4, U+4EA7, U+4EAB, U+4EC0, U+4ECD-4ECE, U+4ED3, U+4ED6, U+4EEC, U+4EFB, U+4F1A, U+4F20, U+4F4F, U+4F55, U+4F8B, U+4F9B, U+4F9D, U+505A, U+50A8, U+5141, U+5143, U+5149, U+5165, U+5168, U+516C, U+5171, U+5173, U+5176-5177, U+517C, U+5185, U+51B3, U+51ED, U+5206, U+521B, U+5220, U+5229, U+522B, U+526A, U+529F, U+52A1, U+52A8-52A9, U+52FF, U+5305, U+5316, U+5347, U+5355, U+5373, U+538B, U+53C2, U+53CA, U+53D6, U+53D8, U+53E0, U+53EA, U+53F3, U+5404, U+540D, U+5411, U+5426, U+542B-542C, U+542F, U+544A, U+547D, U+54C1, U+552E-552F, U+5546, U+5668, U+56DE, U+56F4, U+56FD, U+5706, U+573A, U+5740, U+5747, U+57FA, U+58F0, U+5907, U+5916, U+591A, U+5929, U+5939, U+5957, U+5982, U+5A92, U+5B58, U+5B89, U+5B8C, U+5B98, U+5B9A, U+5BA2, U+5BB9, U+5BC6, U+5BF8, U+5C01, U+5C06, U+5C3A, U+5C42, U+5C55, U+5D29, U+5DF2, U+5E0C, U+5E26, U+5E76, U+5E7F, U+5E8F, U+5E95, U+5EA6, U+5EFA, U+5F0F, U+5F15, U+5F52-5F53, U+5F55, U+5F62, U+5F71, U+5F80-5F81, U+5FD7, U+6001, U+6027, U+60C5, U+611F, U+6211, U+6216, U+6237, U+624B, U+624D, U+6253, U+6258, U+626B, U+62A4-62A5, U+62D6, U+62E5, U+62E9, U+6301, U+632A, U+636E, U+6389, U+63D0, U+641C, U+6444, U+64A4, U+6536, U+6539, U+6548, U+654F, U+65B0, U+65B9, U+65CB, U+65E0, U+660E, U+663E, U+666F, U+6697, U+66B4, U+66F4, U+66FF-6700, U+6708, U+670D, U+671B, U+671F, U+672A, U+6743, U+6761, U+677F, U+6784, U+6790, U+679C, U+67E5, U+680F, U+6837, U+683C, U+684C, U+6865, U+6876, U+68A6, U+68C0, U+6A21, U+6B3E, U+6B62, U+6BCF, U+6BD4, U+6C42, U+6CA1, U+6CD5, U+6CE8, U+6D3B, U+6D4B, U+6D4F, U+6D88, U+6DF1, U+6DFB, U+6E10, U+6E83, U+724C, U+72B6, U+72EC, U+731C, U+73AF-73B0, U+7535, U+7591, U+76D1, U+76D6, U+76EE, U+77E5, U+77E9, U+7840, U+79BB, U+79DF, U+79F0, U+79FB, U+7A0B, U+7ACB, U+7AD9, U+7AEF, U+7B2C, U+7B49, U+7BAD, U+7CFB, U+7D20, U+7D22, U+7EB8, U+7ECF, U+7ED8, U+7EDC, U+7EDF, U+7EED, U+7F51, U+7FFB, U+8003, U+8054, U+805A, U+80FD, U+8111, U+811A, U+8138, U+817E, U+82AF, U+82E5, U+8303, U+83B7, U+8499, U+85CF, U+884C, U+8868, U+88AB, U+88C1, U+88C5, U+897F, U+8986, U+89C6, U+89C8, U+89D2, U+8BA4, U+8BAF-8BB0, U+8BB8, U+8BBE-8BBF, U+8BC1, U+8BC4, U+8BC6, U+8BCD, U+8BE5, U+8BEF, U+8BF7, U+8BFB, U+8C61, U+8D26, U+8D5E, U+8D77, U+8DF5, U+8E2A, U+8EAB, U+8F6C, U+8FC7, U+8FD0, U+8FD9, U+8FFD, U+9001-9002, U+9009, U+901A, U+9065, U+90A3, U+90E8, U+91CD, U+94A5, U+94AE, U+9500, U+9519, U+95F4, U+9605, U+9634, U+963B, U+9646, U+9664, U+968F, U+9700, U+9732, U+9759, U+9875-9876, U+9879, U+9884, U+9891, U+9898, U+98CE, U+9ED8; }
+/* First on the English pages: “ ” ’ … are a character wide in the Chinese files. */
+@font-face { font-family: "AfterFrame Serif Latin"; src: url("assets/film/title-latin.woff") format("woff"); font-weight: 300 600; font-display: swap; }
+/* The colours are the chalk drawings': chalk on a blackboard, and charcoal on
+   paper in the light theme (below). */
 :root {
   color-scheme: dark;
-  --primary-ink: #141416;
-  --primary-hover: #dcdce1;
+  --primary-ink: #121214;
+  --primary-hover: #fffaf0;
   --nav-hover: rgb(255 255 255 / 8%);
-  --bg: #080809;
-  --surface: #111113;
-  --surface-raised: #1c1c1f;
-  --text: #f5f5f7;
-  --muted: #a1a1a8;
-  --fill: #252528;
-  --fill-hover: #343438;
-  --glass: rgb(22 22 25 / 72%);
+  --bg: #121214;
+  --surface: #17181b;
+  --surface-raised: #202124;
+  --text: #f5eed8;
+  --muted: #a4a095;
+  --fill: #1f2023;
+  --fill-hover: #2a2b2f;
+  --glass: rgb(23 24 27 / 72%);
   --shadow: 0 24px 64px rgb(0 0 0 / 24%);
   /* Type: six sizes for the whole site, each with its line height and spacing.
      A title is about twice its text; text is one size everywhere. Chinese sets
@@ -21,19 +35,19 @@
   --t-title: clamp(1.75rem, 1.2rem + 1.15vw, 2.25rem);
   --t-lead: 1.125rem;
   --t-body: 1.0625rem;
-  --t-ui: .875rem;
-  --t-small: .8125rem;
+  --t-ui: .9375rem;
+  --t-small: .875rem;
   --lh-display: 1.06;
   --lh-title: 1.14;
   --lh-text: 1.5;
   --ls-display: -.03em;
   --ls-title: -.02em;
-  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+  --serif: "AfterFrame Serif Latin", "AfterFrame Serif", Georgia, serif;
   --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 * { box-sizing: border-box; }
 html { background: var(--bg); scroll-behavior: smooth; scroll-padding: 32px 0 76px; }
-body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 1rem; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--serif); font-size: 1rem; line-height: 1.5; -webkit-font-smoothing: antialiased; }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; }
 a, button { -webkit-tap-highlight-color: transparent; }
@@ -48,11 +62,10 @@ a, button { -webkit-tap-highlight-color: transparent; }
 .site-bar .brand { gap: 8px; font-size: 17px; color: var(--muted); opacity: .9; }
 .site-bar .brand img { width: 22px; height: 22px; }
 .site-bar nav { display: flex; align-items: center; gap: 0; margin-left: auto; }
-.site-bar :is(nav a, .language, .theme-toggle, .download) { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; height: 32px; padding: 0 9px; font-size: var(--t-small); color: var(--muted); opacity: .9; background: none; border-radius: 8px; white-space: nowrap; transition: color .18s; }
+.site-bar :is(nav a, .language, .theme-toggle, .download) { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; height: 32px; padding: 0 9px; font-size: .8125rem; font-weight: 500; color: var(--muted); opacity: .9; background: none; border-radius: 8px; white-space: nowrap; transition: color .18s; }
 .site-bar :is(.icon-link, .language.icon-link, .theme-toggle) { width: 32px; padding: 0; flex-shrink: 0; }
 .site-bar :is(.icon-link, .theme-toggle) svg { width: 15px; height: 15px; }
 .site-bar :is(.download, [aria-current="page"]) { color: var(--text); }
-[data-theme="light"] .site-bar { --muted: #55555c; }
 [data-theme="light"] .site-bar :is(.brand, nav a, .language, .theme-toggle) { opacity: 1; }
 .site-bar :is(a, button):hover { opacity: 1; color: var(--text); background: none; transform: none; }
 .primary, .secondary, .button, .arrow { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; padding: 0 20px; border: 0; border-radius: 12px; font-size: .9375rem; line-height: 1.4; font-weight: 400; transition: background .18s, transform .18s; }
@@ -61,8 +74,8 @@ a, button { -webkit-tap-highlight-color: transparent; }
 .secondary, .arrow { background: var(--fill); color: var(--text); }
 .secondary:hover, .arrow:hover { background: var(--fill-hover); transform: translateY(-1px); }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }
-.eyebrow { margin: 0 0 18px; color: var(--muted); font-size: var(--t-small); font-weight: 400; letter-spacing: .04em; text-transform: uppercase; }
-h1, h2 { margin: 0; font-weight: 400; text-wrap: balance; }
+.eyebrow { margin: 0 0 18px; color: var(--muted); font-size: var(--t-small); font-weight: 500; letter-spacing: .04em; text-transform: uppercase; }
+h1, h2 { margin: 0; font-weight: 300; text-wrap: balance; }
 h1 { font-size: var(--t-page); line-height: var(--lh-display); letter-spacing: var(--ls-display); }
 h2 { font-size: var(--t-title); line-height: var(--lh-title); letter-spacing: var(--ls-title); }
 p, li, figcaption { text-wrap: pretty; }
@@ -71,7 +84,7 @@ figure { margin: 0; }
 /* Preserve the screenshot window bounds; PNG/WebP contain native transparent corners. */
 .screen, .layout figure { border: 0; border-radius: 0; overflow: visible; background: transparent; box-shadow: none; }
 figure img { display: block; width: 100%; height: auto; }
-.screen-note, figure figcaption { padding: 14px 20px; color: var(--muted); font-size: var(--t-small); line-height: 1.6; }
+.screen-note, figure figcaption { padding: 14px 20px; color: var(--muted); font-size: var(--t-small); font-weight: 500; line-height: 1.6; }
 .command, pre { padding: 20px; border: 0; border-radius: 16px; background: var(--surface-raised); color: var(--text); font: 12px/1.8 var(--mono); overflow: auto; }
 .command { display: grid; gap: 8px; margin-top: 24px; }
 .command span { color: var(--muted); }
@@ -80,7 +93,9 @@ figure img { display: block; width: 100%; height: auto; }
 .site-footer__inner { max-width: 1240px; margin: auto; min-height: 88px; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px 26px; }
 .site-footer a { padding: 10px 0; }
 .site-footer a:hover { color: var(--text); }
-html[lang="zh-CN"] { --lh-display: 1.2; --lh-title: 1.3; --lh-text: 1.75; --ls-display: 0; --ls-title: 0; text-autospace: normal; }
+html[lang="zh-CN"] { --serif: "AfterFrame Serif", "Songti SC", "Noto Serif SC", Georgia, serif; --lh-display: 1.2; --lh-title: 1.3; --lh-text: 1.75; --ls-display: 0; --ls-title: 0; text-autospace: normal; }
+/* A quotation mark at the start of a line stands on the line's edge. */
+html[lang="zh-CN"] body { text-spacing-trim: trim-start; }
 /* Chinese headlines break at the comma, never inside a word. */
 html[lang="zh-CN"] :is(h1, h2) { word-break: keep-all; overflow-wrap: anywhere; }
 @keyframes arrive { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
@@ -110,17 +125,17 @@ html[lang="zh-CN"] :is(h1, h2) { word-break: keep-all; overflow-wrap: anywhere; 
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #ffffff;
-  --surface: #ffffff;
-  --surface-raised: #eeeef1;
-  --text: #1d1d1f;
-  --muted: #66666e;
-  --fill: #e9e9ed;
-  --fill-hover: #dddde3;
-  --glass: rgb(255 255 255 / 76%);
+  --bg: #fbfaf7;
+  --surface: #f3f1ec;
+  --surface-raised: #eeece6;
+  --text: #1c1d22;
+  --muted: #595854;
+  --fill: #efede7;
+  --fill-hover: #e4e1da;
+  --glass: rgb(251 250 247 / 76%);
   --shadow: 0 24px 64px rgb(25 25 35 / 10%);
-  --primary-ink: #ffffff;
-  --primary-hover: #39393e;
+  --primary-ink: #fbfaf7;
+  --primary-hover: #34353c;
   --nav-hover: rgb(0 0 0 / 6%);
 }
 .theme-toggle { border: 0; cursor: pointer; }
@@ -142,55 +157,19 @@ html[lang="zh-CN"] :is(h1, h2) { word-break: keep-all; overflow-wrap: anywhere; 
 .brand img, .film-logo img { position: relative; top: -.09em; }
 .site-bar .brand { position: relative; top: .045em; }
 .brand, .film-logo { display: inline-flex; align-items: center; font-family: "AfterFrame Brand", Georgia, serif; font-weight: 400; white-space: nowrap; }
-/* A continuous corner (a superellipse, |x|⁵ + |y|⁵ = 1), within the picture's
-   own circular one. */
-.main-download img, .film-logo img, .brand img { --squircle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M100.00 50.00L99.97 65.36L99.89 70.26L99.75 73.81L99.56 76.68L99.31 79.12L99.01 81.26L98.64 83.17L98.22 84.89L97.74 86.46L97.20 87.89L96.60 89.21L95.94 90.43L95.20 91.54L94.40 92.58L93.53 93.53L92.58 94.40L91.54 95.20L90.43 95.94L89.21 96.60L87.89 97.20L86.46 97.74L84.89 98.22L83.17 98.64L81.26 99.01L79.12 99.31L76.68 99.56L73.81 99.75L70.26 99.89L65.36 99.97L50.00 100.00L34.64 99.97L29.74 99.89L26.19 99.75L23.32 99.56L20.88 99.31L18.74 99.01L16.83 98.64L15.11 98.22L13.54 97.74L12.11 97.20L10.79 96.60L9.57 95.94L8.46 95.20L7.42 94.40L6.47 93.53L5.60 92.58L4.80 91.54L4.06 90.43L3.40 89.21L2.80 87.89L2.26 86.46L1.78 84.89L1.36 83.17L0.99 81.26L0.69 79.12L0.44 76.68L0.25 73.81L0.11 70.26L0.03 65.36L0.00 50.00L0.03 34.64L0.11 29.74L0.25 26.19L0.44 23.32L0.69 20.88L0.99 18.74L1.36 16.83L1.78 15.11L2.26 13.54L2.80 12.11L3.40 10.79L4.06 9.57L4.80 8.46L5.60 7.42L6.47 6.47L7.42 5.60L8.46 4.80L9.57 4.06L10.79 3.40L12.11 2.80L13.54 2.26L15.11 1.78L16.83 1.36L18.74 0.99L20.88 0.69L23.32 0.44L26.19 0.25L29.74 0.11L34.64 0.03L50.00 0.00L65.36 0.03L70.26 0.11L73.81 0.25L76.68 0.44L79.12 0.69L81.26 0.99L83.17 1.36L84.89 1.78L86.46 2.26L87.89 2.80L89.21 3.40L90.43 4.06L91.54 4.80L92.58 5.60L93.53 6.47L94.40 7.42L95.20 8.46L95.94 9.57L96.60 10.79L97.20 12.11L97.74 13.54L98.22 15.11L98.64 16.83L99.01 18.74L99.31 20.88L99.56 23.32L99.75 26.19L99.89 29.74L99.97 34.64Z'/%3E%3C/svg%3E"); -webkit-mask: var(--squircle) center / 100% 100% no-repeat; mask: var(--squircle) center / 100% 100% no-repeat; }
+/* The chalk frame has no ground of its own. Chalk doesn't show on a light page:
+   there it stands on a piece of its own dark, a little smaller, as that fills
+   the picture. Over the first photo it is the chalk again. */
+:is(.brand, .film-logo) img { scale: 1.2; }
+[data-theme="light"] :is(.brand, .film-logo) img { content: url("assets/brand/logo-light.webp"); scale: 1; }
+[data-theme="light"].film-on .film-logo img, [data-theme="light"].film-over-photo .brand img { content: url("assets/brand/logo-dark.webp"); scale: 1.2; }
 
-/* Shared neon palette for the landing page and usage guide. */
-:root {
-  --glow-library: radial-gradient(ellipse 44% 48% at 12% 28%, rgb(255 84 32 / 25%), transparent 72%),
-              radial-gradient(ellipse 44% 50% at 22% 46%, rgb(255 201 62 / 21%), transparent 72%),
-              radial-gradient(ellipse 48% 52% at 30% 68%, rgb(139 229 53 / 22%), transparent 72%),
-              radial-gradient(ellipse 44% 48% at 49% 78%, rgb(25 211 188 / 17%), transparent 72%);
-  --glow-warm: radial-gradient(ellipse 45% 48% at 65% 24%, rgb(248 237 201 / 13%), transparent 72%),
-              radial-gradient(ellipse 50% 50% at 79% 36%, rgb(255 56 33 / 27%), transparent 72%),
-              radial-gradient(ellipse 46% 52% at 80% 58%, rgb(255 154 40 / 22%), transparent 72%),
-              radial-gradient(ellipse 46% 50% at 49% 72%, rgb(225 66 130 / 15%), transparent 72%);
-  --glow-cool: radial-gradient(ellipse 46% 50% at 15% 31%, rgb(126 233 52 / 24%), transparent 72%),
-              radial-gradient(ellipse 48% 52% at 28% 55%, rgb(16 210 181 / 23%), transparent 72%),
-              radial-gradient(ellipse 46% 52% at 44% 76%, rgb(42 128 237 / 18%), transparent 72%);
-  --glow-spectrum: radial-gradient(ellipse at 15% 30%, rgb(249 236 198 / 8%), transparent 45%),
-              radial-gradient(ellipse at 8% 100%, rgb(255 61 34 / 22%), transparent 43%),
-              radial-gradient(ellipse at 29% 105%, rgb(255 133 35 / 24%), transparent 43%),
-              radial-gradient(ellipse at 48% 108%, rgb(255 205 58 / 17%), transparent 40%),
-              radial-gradient(ellipse at 67% 96%, rgb(115 226 46 / 18%), transparent 40%),
-              radial-gradient(ellipse at 86% 80%, rgb(20 198 204 / 20%), transparent 42%),
-              radial-gradient(ellipse at 100% 50%, rgb(39 105 235 / 15%), transparent 42%),
-              radial-gradient(ellipse at 100% 110%, rgb(106 56 224 / 19%), transparent 40%);
-}
+/* The chalk drawings, each in two: on the board and on paper. Only the one that
+   shows is loaded. */
+.art { pointer-events: none; }
+.art img { display: block; width: 100%; height: 100%; object-fit: contain; }
+[data-theme="light"] .art__dark, :root:not([data-theme="light"]) .art__light { display: none; }
 
-/* Stronger spectral diffusion against a white surface. */
-:root[data-theme="light"] {
-  --glow-library: radial-gradient(ellipse 44% 48% at 12% 28%, rgb(255 84 32 / 41%), transparent 72%),
-              radial-gradient(ellipse 44% 50% at 22% 46%, rgb(255 201 62 / 35%), transparent 72%),
-              radial-gradient(ellipse 48% 52% at 30% 68%, rgb(139 229 53 / 36%), transparent 72%),
-              radial-gradient(ellipse 44% 48% at 49% 78%, rgb(25 211 188 / 28%), transparent 72%);
-  --glow-warm: radial-gradient(ellipse 45% 48% at 65% 24%, rgb(248 237 201 / 21%), transparent 72%),
-              radial-gradient(ellipse 50% 50% at 79% 36%, rgb(255 56 33 / 45%), transparent 72%),
-              radial-gradient(ellipse 46% 52% at 80% 58%, rgb(255 154 40 / 36%), transparent 72%),
-              radial-gradient(ellipse 46% 50% at 49% 72%, rgb(225 66 130 / 25%), transparent 72%);
-  --glow-cool: radial-gradient(ellipse 46% 50% at 15% 31%, rgb(126 233 52 / 40%), transparent 72%),
-              radial-gradient(ellipse 48% 52% at 28% 55%, rgb(16 210 181 / 38%), transparent 72%),
-              radial-gradient(ellipse 46% 52% at 44% 76%, rgb(42 128 237 / 30%), transparent 72%);
-  --glow-spectrum: radial-gradient(ellipse at 15% 30%, rgb(249 236 198 / 13%), transparent 45%),
-              radial-gradient(ellipse at 8% 100%, rgb(255 61 34 / 36%), transparent 43%),
-              radial-gradient(ellipse at 29% 105%, rgb(255 133 35 / 40%), transparent 43%),
-              radial-gradient(ellipse at 48% 108%, rgb(255 205 58 / 28%), transparent 40%),
-              radial-gradient(ellipse at 67% 96%, rgb(115 226 46 / 30%), transparent 40%),
-              radial-gradient(ellipse at 86% 80%, rgb(20 198 204 / 33%), transparent 42%),
-              radial-gradient(ellipse at 100% 50%, rgb(39 105 235 / 25%), transparent 42%),
-              radial-gradient(ellipse at 100% 110%, rgb(106 56 224 / 31%), transparent 40%);
-}
 figure > img { border-radius: 12px; box-shadow: var(--shadow); }
 .themed-shot > img { border-radius: 0; filter: drop-shadow(0 16px 28px rgb(0 0 0 / 12%)); }
 .themed-shot { display: block; }

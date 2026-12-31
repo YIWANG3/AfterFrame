@@ -9,7 +9,7 @@
     />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="theme-color" content="#080809" />
+    <meta name="theme-color" content="#121214" />
     <title>AfterFrame — 本地优先的照片工作台</title>
     <meta name="description" content="AfterFrame 是本地优先的照片管理工具，支持 macOS 和 Windows。把不同文件夹和硬盘里的照片放进同一个目录，浏览、筛选、评分、打标签、编辑和建立合集。原片仍留在原来的位置。" />
     <link rel="canonical" href="https://yiwang3.github.io/AfterFrame/workspace-zh.html" />
@@ -32,18 +32,18 @@
     <meta name="twitter:description" content="AfterFrame 是本地优先的照片管理工具，支持 macOS 和 Windows。把不同文件夹和硬盘里的照片放进同一个目录，浏览、筛选、评分、打标签、编辑和建立合集。原片仍留在原来的位置。" />
     <meta name="twitter:image" content="https://yiwang3.github.io/AfterFrame/assets/film/og-zh.jpg" />
     <link rel="icon" href="assets/brand/favicon.png" sizes="64x64" />
-    <script src="theme.js?v=20261204-icons"></script>
-    <link rel="stylesheet" href="workspace.css?v=20261204-lockup" />
-    <link rel="stylesheet" href="film.css?v=20261229-ink" />
+    <script src="theme.js?v=20261230-chalk"></script>
+    <link rel="stylesheet" href="workspace.css?v=20261230-chalk" />
+    <link rel="stylesheet" href="film.css?v=20261230-chalk" />
     <link rel="preload" as="image" href="assets/film/open-07.webp" fetchpriority="high" />
     <link rel="preload" as="font" type="font/woff" href="assets/film/title-zh.woff" crossorigin />
-    <link rel="modulepreload" href="film.js?v=20261229-ink" />
+    <link rel="modulepreload" href="film.js?v=20261230-chalk" />
     <script>if ("noModule" in HTMLScriptElement.prototype && CSS.supports("overflow", "clip") && CSS.supports("height", "100svh") && CSS.supports("translate", "1px")) document.documentElement.classList.add("film-on", "film-over-photo");</script>
   </head>
   <body>
     <a class="skip" href="#main">跳至正文</a>
     <header class="site-bar">
-      <a class="brand" href="#top"><img src="assets/brand/logo-216.webp" alt="" width="22" height="22">AfterFrame</a>
+      <a class="brand" href="#top"><img src="assets/brand/logo-dark.webp" alt="" width="22" height="22">AfterFrame</a>
       <nav aria-label="全站导航">
         <a href="try/web.html">在线体验</a>
         <a href="guide-zh.html">使用指南</a>
@@ -56,7 +56,6 @@
     <main id="main">
       <section class="film" id="top" aria-label="AfterFrame 的功能">
         <div class="film-pin">
-          <div class="film-glow" aria-hidden="true"><b><i></i></b><b><i></i></b><b><i></i></b><b><i></i></b><b><i></i></b></div>
           <canvas class="film-map" data-src="assets/film/map.json" aria-hidden="true"></canvas>
           <div class="film-far" aria-hidden="true"><canvas class="film-wall" data-src="assets/film/wall.webp"></canvas></div>
           <div class="film-world" aria-hidden="true" inert>
@@ -253,7 +252,7 @@
           <div class="film-cover" aria-hidden="true" inert><img src="assets/film/open-07.webp" alt="" fetchpriority="high"></div>
           <div class="film-shade" aria-hidden="true"></div>
           <div class="film-head">
-            <div class="film-logo"><img src="assets/brand/logo-216.webp" alt="" width="44" height="44">AfterFrame</div>
+            <div class="film-logo"><img src="assets/brand/logo-dark.webp" alt="" width="44" height="44">AfterFrame</div>
             <h1>所有照片，<br>都在一处。</h1>
             <p><i>免费开源的照片管理和编辑软件</i><span>，原片留在原处。</span></p>
             <div class="actions"><a class="primary" href="download-zh.html">下载 macOS 版 <span>↓</span></a><a class="secondary" href="try/web.html">在线体验 <span>→</span></a></div>
@@ -285,6 +284,10 @@
           <p class="film-note">演示人物图像由 AI 生成，不对应真实人物。</p>
           <div class="film-end">
             <h2><span>开始整理</span><span>你的相册。</span></h2>
+            <div class="art" aria-hidden="true">
+              <img class="art__dark" src="assets/brand/art/end-dark.webp" alt="" width="1085" height="183" loading="lazy" />
+              <img class="art__light" src="assets/brand/art/end-light.webp" alt="" width="1085" height="183" loading="lazy" />
+            </div>
             <a class="primary" href="download-zh.html">下载 AfterFrame <span>↓</span></a>
             <p class="film-end__links"><a href="try/web.html">在线体验</a><a href="guide-zh.html">使用指南</a><a href="privacy-zh.html">隐私政策</a><a href="https://github.com/YIWANG3/AfterFrame">GitHub</a></p>
           </div>
@@ -292,6 +295,6 @@
         </div>
       </section>
     </main>
-    <script type="module" src="film.js?v=20261229-ink" onerror="document.documentElement.classList.remove('film-on')"></script>
+    <script type="module" src="film.js?v=20261230-chalk" onerror="document.documentElement.classList.remove('film-on')"></script>
   </body>
 </html>

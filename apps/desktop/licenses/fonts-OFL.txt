@@ -26,6 +26,13 @@ Outfit (UI font, bundled separately in src/assets)
   Copyright 2021 The Outfit Project Authors
   https://github.com/Outfitio/Outfit-Fonts
 
+Nanum Myeongjo (the letters of "AfterFrame" only, renamed "AfterFrame Brand";
+src/assets/fonts/afterframe-wordmark.woff)
+  Copyright (c) 2010, NHN Corporation (http://www.nhncorp.com),
+  with Reserved Font Name Nanum, Naver Nanum, NanumGothic, Naver NanumGothic,
+  NanumMyeongjo, Naver NanumMyeongjo, NanumBrush, Naver NanumBrush, NanumPen,
+  Naver NanumPen.
+
 Noto Sans SC is loaded from the Google Fonts CDN at runtime (not bundled);
 it is likewise licensed under the SIL OFL 1.1.
 

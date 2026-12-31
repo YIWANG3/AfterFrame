@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, FolderPlus, FolderOpen, Images, Languages, Loader2 } from "lucide-react";
-import logo from "../assets/logo.png";
+import AppLogo from "./AppLogo";
 import { chooseLanguage, SUPPORTED_LOCALES } from "../i18n";
 import { Button, Z } from "../ui";
 import useDismiss from "../ui/useDismiss";
@@ -78,7 +78,7 @@ export default function WelcomeOverlay({ onSetup, onCreate, onOpen, onHistory, o
   return (
     <div className="flex h-full w-full items-center justify-center px-6">
       <div className="flex w-[440px] max-w-full flex-col items-center text-center">
-        <img src={logo} alt="AfterFrame" className="h-20 w-20" />
+        <AppLogo alt="AfterFrame" className="h-20 w-20" />
         <h1 className="mt-5 text-[20px] font-semibold text-text">{t("welcome.title")}</h1>
         <p className="mt-2 text-[13px] leading-relaxed text-muted">{t(web ? "welcome.webSubtitle" : "welcome.subtitle")}</p>
 
