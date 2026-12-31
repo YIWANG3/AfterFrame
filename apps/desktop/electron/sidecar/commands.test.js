@@ -259,3 +259,8 @@ test("only whole gallery indexes opt into unparsed text across the desktop bridg
   assert.deepEqual(await commands.browseImages({ ...options, fullWindow: { start: 2, count: 3 } }), []);
   assert.deepEqual(await commands.browseImages({ ...options, ids: ["one"] }), []);
 });
+
+test("a provider that could not be asked for its models is an error, and no list", async () => {
+  const commands = createSidecarCommands(async () => ({ error: "HTTP Error 401: Unauthorized" }));
+  await assert.rejects(commands.listAiModels({ providerType: "openai", apiKey: "k" }), /^Error: HTTP Error 401: Unauthorized$/);
+});

@@ -78,7 +78,10 @@ export const selectModel = (id, model) => update({ kind: "select", id, model });
 
 export function modelsFor(prefs, provider) {
   const cached = prefs?.modelsCache?.[provider.id];
-  return cached?.length ? cached : getProviderType(provider.type)?.defaultModels || [];
+  const models = cached?.length ? cached : getProviderType(provider.type)?.defaultModels || [];
+  // The one in use is among them, also where the provider hasn't listed it (yet).
+  const selected = prefs?.selectedModels?.[provider.id];
+  return !selected || models.some(({ id }) => id === selected) ? models : [...models, { id: selected, name: selected }];
 }
 
 export async function refreshModels({ id, type }) {

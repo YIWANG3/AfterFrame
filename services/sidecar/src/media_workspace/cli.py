@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import time
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 
@@ -1297,12 +1298,15 @@ def _cmd_list_ai_models(args, connection, catalog, parser):
     if not effective_key and args.provider != "jimeng":
         print(json.dumps({"error": f"No API key for {args.provider}"}))
         return 1
+    answer: Any
     try:
-        models = list_provider_models(args.provider, effective_key or "", base_url=getattr(args, "base_url", None))
-    except (OSError, ValueError) as error:  # refused, offline or no JSON
-        print(json.dumps({"error": str(error)}))
-        return 1
-    print(json.dumps(models, indent=2))
+        answer = list_provider_models(args.provider, effective_key or "", base_url=getattr(args, "base_url", None))
+    except (OSError, ValueError, HTTPException) as error:
+        # Refused, offline, no JSON. What is said of a header or an address
+        # that can't be sent has all of it, the key with it: its kind will do.
+        # And no exit code: the app runs a command that has one a second time.
+        answer = {"error": str(error) if isinstance(error, OSError) else type(error).__name__}
+    print(json.dumps(answer, indent=2))
     return 0
 
 

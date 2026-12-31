@@ -37,6 +37,12 @@ ARK_PROVIDER = "ark"
 DEFAULT_ARK_MODEL = "doubao-seedream-5-0-pro-260628"
 
 
+def _default_first(models: list[dict[str, str]], default: str) -> list[dict[str, str]]:
+    """The app takes the first of them where none was picked, and a provider
+    lists them in any order."""
+    return sorted(models, key=lambda model: model["id"] != default)
+
+
 def list_ark_models(api_key: str) -> list[dict[str, str]]:
     """Fetch Seedream image models from Ark's /models listing. Raises what
     urlopen raises."""
@@ -71,7 +77,7 @@ def list_ark_models(api_key: str) -> list[dict[str, str]]:
         prev = by_name.get(pretty)
         if prev is None or snapshot_key(model_id) > snapshot_key(prev["id"]):
             by_name[pretty] = {"id": model_id, "name": pretty}
-    return list(by_name.values())
+    return _default_first(list(by_name.values()), DEFAULT_ARK_MODEL)
 
 
 def jimeng_credentials(token: str | None) -> tuple[str | None, str | None]:
@@ -153,13 +159,14 @@ def list_openai_models(api_key: str, base_url: str = OPENAI_API_BASE) -> list[di
     """Fetch OpenAI models that are image-related. Raises what urlopen raises."""
     ids = fetch_openai_model_ids(api_key, base_url)
     # A compatible service has its own way of writing it: Qwen/Qwen-Image-Edit.
-    return [{"id": mid, "name": mid} for mid in ids if "image" in mid.lower() or "dall-e" in mid.lower()]
+    models = [{"id": mid, "name": mid} for mid in ids if "image" in mid.lower() or "dall-e" in mid.lower()]
+    return _default_first(models, DEFAULT_OPENAI_MODEL)
 
 
 def list_provider_models(provider: str, api_key: str, base_url: str | None = None) -> list[dict[str, str]]:
-    """Return available models for a given provider. Raises where the provider
-    can't be asked: made up here, a list would be taken for the provider's and
-    put in place of the one the app has, and of the model that was picked."""
+    """The models of a provider. Raises where it can't be asked: the app would
+    take a list made up here for the provider's own, and put it in place of the
+    one it has."""
     if provider == OPENAI_PROVIDER:
         return list_openai_models(api_key)
     if provider == OPENAI_COMPATIBLE_PROVIDER:
@@ -1074,7 +1081,7 @@ def run_openai_text_image(
     )
 
 
-def _ark_size(aspect_ratio: str | None, image_size: str | None, model: str) -> str:
+def _ark_size(aspect_ratio: str | None, image_size: str | None = None) -> str:
     # Ark wants 'WIDTHxHEIGHT' (or the '1K'/'2K'/'4K' presets) and ≥3,686,400
     # total pixels (Seedream 4.5's floor — validated 2026-08); ratio strings
     # are rejected. An explicit aspect band wins (pixel dims, ~2K tier);
@@ -1092,9 +1099,6 @@ def _ark_size(aspect_ratio: str | None, image_size: str | None, model: str) -> s
     if aspect_ratio in mapping:
         return mapping[aspect_ratio]
     tier = (image_size or "2K").upper()
-    # Seedream 4.0 alone draws at 4K. The later ones have 2K for their most.
-    if tier == "4K" and "seedream-4-" not in model:
-        return "2K"
     return tier if tier in ("1K", "2K", "4K") else "2K"
 
 
@@ -1115,7 +1119,7 @@ def _ark_generate(
     body: dict[str, Any] = {
         "model": model or DEFAULT_ARK_MODEL,
         "prompt": prompt,
-        "size": _ark_size(aspect_ratio, image_size, model or DEFAULT_ARK_MODEL),
+        "size": _ark_size(aspect_ratio, image_size),
         "response_format": "b64_json",
         "watermark": False,
     }

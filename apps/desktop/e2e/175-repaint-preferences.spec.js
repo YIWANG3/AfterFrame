@@ -27,7 +27,7 @@ test("AI starts on first use and keeps Settings changes across a late model list
         if (id !== "p_migrated_openai") return [{ id: "new-model", name: "New model" }];
         return new Promise((resolve) => {
           globalThis.finishFirstList = () => resolve([
-            { id: "gpt-image-2", name: "Updated 2" }, { id: "gpt-image-1.5", name: "Updated 1.5" },
+            { id: "gpt-image-2", name: "Updated 2" }, { id: "gpt-image-2.6-flare", name: "Updated Flare" },
           ]);
         });
       });
@@ -81,12 +81,12 @@ test("AI starts on first use and keeps Settings changes across a late model list
 
     await provider.selectOption("p_migrated_openai");
     await expect(provider).toHaveValue("p_migrated_openai");
-    await model.selectOption("gpt-image-1.5");
-    await expect(model).toHaveValue("gpt-image-1.5");
+    await model.selectOption("gpt-image-2.6-flare");
+    await expect(model).toHaveValue("gpt-image-2.6-flare");
     await app.evaluate(() => globalThis.finishFirstList());
-    await expect(model.locator("option:checked")).toHaveText("Updated 1.5");
+    await expect(model.locator("option:checked")).toHaveText("Updated Flare");
     expect(await lists()).toEqual(["p_migrated_openai", second]);
-    expect((await prefs()).selectedModels).toEqual({ p_migrated_openai: "gpt-image-1.5", [second]: "new-model" });
+    expect((await prefs()).selectedModels).toEqual({ p_migrated_openai: "gpt-image-2.6-flare", [second]: "new-model" });
 
     await openSettings();
     await expect(settings.getByText("Second provider", { exact: true })).toBeVisible();

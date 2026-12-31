@@ -19,7 +19,7 @@ it("offers first the one the sidecar takes where none was picked", () => {
 it("offers none that its provider has shut down", () => {
   const offered = ["openai", "openai_compatible", "ark"].flatMap((type) => getProviderType(type).defaultModels.map(({ id }) => id));
   for (const gone of [
-    "gpt-image-1", "gpt-image-1.5", "gpt-image-1-mini", // October 23 and December 1, 2026
-    "doubao-seedream-4-5-251128", "doubao-seedream-5-0-260128", "doubao-seedream-4-0-250828", // November 24, 2026
+    "gpt-image-1", "gpt-image-1.5", "gpt-image-1-mini", "chatgpt-image-latest", // October 23 and December 1, 2026
+    "doubao-seedream-4-5-251128", "doubao-seedream-5-0-260128", "doubao-seedream-5-0-lite-260128", "doubao-seedream-4-0-250828", // November 24, 2026
   ]) expect(offered).not.toContain(gone);
 });

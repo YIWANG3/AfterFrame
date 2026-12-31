@@ -33,6 +33,13 @@ class ListingTest(unittest.TestCase):
             ["Qwen/Qwen-Image-Edit", "gpt-image-2.6-flare"],
         )
 
+    def test_the_default_comes_first(self) -> None:
+        for provider, default in (("openai", ai_repaint.DEFAULT_OPENAI_MODEL), ("ark", ai_repaint.DEFAULT_ARK_MODEL)):
+            others = ("gpt-image-2", "gpt-image-2.6-flare") if provider == "openai" else ("doubao-seedream-9-0-990101", "doubao-seedream-9-1-990101")
+            answer = {"data": [{"id": others[0]}, {"id": default}, {"id": others[1]}]}
+            with self.subTest(provider):
+                self.assertEqual([model["id"] for model in _listed(provider, answer)], [default, *others])
+
     def test_ark_models_are_named_as_ark_names_them(self) -> None:
         answer = {"data": [
             {"id": f"{name}-{version}", "name": name, "version": version, "status": status}
@@ -46,7 +53,7 @@ class ListingTest(unittest.TestCase):
                 ("doubao-seed-2-1-lite", "260915", "Published"),
             )
         ]}
-        self.assertEqual(_listed("ark", answer), [
+        self.assertCountEqual(_listed("ark", answer), [
             {"id": "doubao-seedream-5-5-261028", "name": "Seedream 5.5"},
             {"id": "doubao-seedream-5-0-flash-260915", "name": "Seedream 5.0 Flash"},
             {"id": "doubao-seedream-5-0-pro-260628", "name": "Seedream 5.0 Pro"},
@@ -64,9 +71,27 @@ class ListingTest(unittest.TestCase):
                 with self.subTest(provider, error=words), mock.patch.object(ai_repaint, "urlopen", side_effect=error), \
                         tempfile.TemporaryDirectory() as temp_dir, contextlib.redirect_stdout(said):
                     code = cli.main(["--catalog", str(Path(temp_dir) / "c.sqlite"), "list-ai-models", "--provider", provider, "--api-key", "secret"])
-                    self.assertEqual(code, 1)
+                    self.assertEqual(code, 0)  # with another the app runs it again, by itself
                     self.assertIn(words, json.loads(said.getvalue())["error"])
-                    self.assertNotIn("secret", said.getvalue())
+
+    def test_why_a_listing_failed_is_said_without_the_key(self) -> None:
+        # A key pasted with a line break in it is no header, and what Python
+        # says of it has all of it.
+        for base_url in ("http://127.0.0.1:9/v1", "http://127.0.0.1:9/with a space"):
+            said = io.StringIO()
+            with self.subTest(base_url), tempfile.TemporaryDirectory() as temp_dir, contextlib.redirect_stdout(said):
+                cli.main([
+                    "--catalog", str(Path(temp_dir) / "c.sqlite"), "list-ai-models", "--provider", "openai_compatible",
+                    "--api-key", "a-secret\nkey", "--base-url", base_url,
+                ])
+                self.assertTrue(json.loads(said.getvalue())["error"])
+                self.assertNotIn("secret", said.getvalue())
+
+    def test_a_listing_with_no_picture_model_is_empty(self) -> None:
+        for provider in ("openai", "openai_compatible", "ark"):
+            for answer in ({}, {"data": []}, {"data": [{"id": "gpt-6-luna"}]}):
+                with self.subTest(provider, answer=answer):
+                    self.assertEqual(_listed(provider, answer), [])
 
 
 class SettingsTest(unittest.TestCase):
@@ -79,19 +104,6 @@ class SettingsTest(unittest.TestCase):
         self.out = Path(temp.name) / "out.png"
         Image.new("RGB", (8, 6)).save(self.photo)
         self.answer = self.photo.read_bytes()
-
-    def test_ark_is_asked_for_4k_only_where_it_has_it(self) -> None:
-        sizes: list[str] = []
-
-        def fake_post(_label, _url, *, data, headers):
-            sizes.append(json.loads(data)["size"])
-            return {"data": [{"b64_json": base64.b64encode(self.answer).decode()}]}
-
-        with mock.patch.object(ai_repaint, "_post_image_api", fake_post):
-            for model in ("doubao-seedream-5-5-261028", "doubao-seedream-5-0-pro-260628", "doubao-seedream-5-0-flash-260915", "doubao-seedream-4-0-260415"):
-                for size in ("1K", "4K"):
-                    ai_repaint.run_ark_repaint(self.photo, self.out, "p", api_key="k", model=model, image_size=size)
-        self.assertEqual(sizes, ["1K", "2K"] * 3 + ["1K", "4K"])
 
     def test_jimeng_is_told_the_strength_in_the_models_own_unit(self) -> None:
         scales: dict[str, list[float]] = {}
