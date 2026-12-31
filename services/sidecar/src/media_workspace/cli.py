@@ -50,6 +50,7 @@ from .db import (
     missing_from_collection,
     move_collection,
     move_collection_items,
+    originals_outside_roots,
     raw_pairs,
     reject_match,
     relink_asset,
@@ -597,7 +598,8 @@ def build_parser() -> argparse.ArgumentParser:
                                  help="Assets to look for; none: every asset the catalog holds as missing")
 
     subparsers.add_parser("catalog-source", parents=[common]).add_argument("--request", required=True)
-    subparsers.add_parser("catalog-roots", parents=[common]).add_argument("--references", action="store_true")
+    subparsers.add_parser("catalog-roots", parents=[common]).add_argument(
+        "--references", action="store_true", help="the originals that are in none of them too")
     register_roots_parser = subparsers.add_parser("register-roots", parents=[common])
     register_roots_parser.add_argument("--root-type", choices=["raw", "image"], required=True)
     register_roots_parser.add_argument("--path", type=Path, action="append", required=True)
@@ -2613,9 +2615,7 @@ def _cmd_catalog_roots(args, connection, catalog, parser):
         for row in list_catalog_roots(connection)
     ]
     if args.references:
-        payload.extend({"path": row[0], "exact": True} for row in connection.execute(
-            "SELECT DISTINCT canonical_path FROM catalog_source_items JOIN assets USING(asset_id)"
-        ))
+        payload.extend({"path": path, "exact": True} for path in originals_outside_roots(connection))
     print(json.dumps(payload, indent=2))
     return 0
 

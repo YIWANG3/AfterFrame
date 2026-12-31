@@ -864,6 +864,25 @@ def list_catalog_roots(connection: sqlite3.Connection) -> list[sqlite3.Row]:
     ).fetchall()
 
 
+def originals_outside_roots(connection: sqlite3.Connection) -> list[str]:
+    """The library's originals that no folder on the import's list holds: those
+    linked again or moved to somewhere else, and those of another catalog.
+    The app shows files under a folder on that list, and these besides, each
+    by itself: the folder one is in now is not the library's to read, nor to
+    import. By the paths alone; no disk is looked at."""
+    roots = {str(row["path"]) for row in list_catalog_roots(connection)}
+    held: dict[str, bool] = {}
+
+    def is_held(folder: str) -> bool:
+        if folder not in held:
+            parent = os.path.dirname(folder)
+            held[folder] = folder in roots or (parent != folder and is_held(parent))
+        return held[folder]
+
+    paths = (str(row[0]) for row in connection.execute("SELECT DISTINCT canonical_path FROM assets"))
+    return [path for path in paths if path not in roots and not is_held(os.path.dirname(path))]
+
+
 def list_repaint_history(connection: sqlite3.Connection, asset_path: str, *, catalog_root: Path | None = None) -> list[dict]:
     """Every AI repaint of the photo at *asset_path*, the newest first: those
     their jobs say were made of it, and those in its resource set. The set

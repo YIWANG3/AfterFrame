@@ -136,3 +136,20 @@ test("external catalogs authorize individual files, not siblings or recursive ro
   gate.resetMediaAllowlist();
   assert.equal(gate.isAllowedMediaPath(file), false);
 });
+
+test("an original on its own is known by the library's spelling where only the case differs, not through a symlink", async () => {
+  const library = path.resolve("/photos/moved/IMG_1.jpg");
+  const onDisk = path.resolve("/photos/Moved/img_1.JPG");
+  const swapped = path.resolve("/photos/b.jpg"); // a link to something else by now
+  const gate = createMediaAllowlist({
+    getCatalogPath: () => path.resolve("/lib.afcatalog"),
+    catalogHasDb: () => true,
+    loadCatalogRoots: async () => [library, swapped].map((file) => ({ exact: true, path: file })),
+    realpath: (p) => ({ [library]: onDisk, [swapped]: path.resolve("/private/secret.jpg") }[p] ?? p),
+    isDirectory: () => assert.fail("no file is looked at"),
+  });
+  assert.equal(await gate.isAllowedMediaPathLoaded(library), true);
+  assert.equal(gate.isAllowedMediaPath(library), true);
+  assert.equal(await gate.isAllowedMediaPathLoaded(path.resolve("/photos/moved/IMG_2.jpg")), false);
+  assert.equal(await gate.isAllowedMediaPathLoaded(swapped), false);
+});
