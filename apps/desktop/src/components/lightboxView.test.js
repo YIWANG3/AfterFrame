@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildLightboxSources, compareSource, needsRawDetail, opensOnThumbnail, rawRegion, resolveLightboxLogicalSize } from "./lightboxView";
+import { buildLightboxSources, compareSource, needsRawDetail, opensOnThumbnail, rawRegion, resolveLightboxLogicalSize, viewBetween } from "./lightboxView";
 
 it("waits until the displayed RAW outgrows its HD, including on a Retina display", () => {
   const hd = { naturalWidth: 2918, naturalHeight: 3888 };
@@ -160,4 +160,19 @@ it("clips the temporary RAW patch to upright pixels and caps the memory budget",
     .toEqual({ x: 500, y: 50, w: 601, h: 451 });
   expect(rawRegion({ scale: 0.2, tx: 0, ty: 0 }, photo, box)).toBeNull();
   expect(rawRegion({ scale: 1, tx: 1500, ty: 0 }, photo, box)).toBeNull();
+});
+
+it("goes from view to view by even steps, about the spot that stays, and straight where the size does", () => {
+  const spot = ({ scale, tx }, x) => tx + x * scale;
+  const from = { scale: 0.125, tx: 100, ty: 20 };
+  // Eight times as large about the photo's 800, 480.
+  const to = { scale: 1, tx: 100 - 700, ty: 20 - 420 };
+  const views = [0, 1 / 3, 2 / 3, 1].map((share) => viewBetween(from, to, share));
+  expect(views[0]).toEqual(from);
+  views.forEach((view, i) => {
+    expect(view.scale).toBeCloseTo(0.125 * 2 ** i, 9);
+    expect(spot(view, 800)).toBeCloseTo(200, 9);
+  });
+  expect(views[3].ty).toBeCloseTo(to.ty, 9);
+  expect(viewBetween({ scale: 1, tx: 0, ty: 8 }, { scale: 1, tx: 40, ty: 0 }, 0.25)).toEqual({ scale: 1, tx: 10, ty: 6 });
 });

@@ -12,7 +12,7 @@ const GAP = 32;
 const RESISTANCE = 0.3;
 // The push at the end of the list, in pages a second.
 const BUMP = 4;
-const DRAG_SLOP = 5;
+export const DRAG_SLOP = 5;
 // Held still this long before it was let go: no speed left.
 const STILL_MS = 80;
 // A swipe whose end nobody tells turns the page this far along; left alone,
