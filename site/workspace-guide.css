@@ -45,6 +45,7 @@ pre { margin-top: 28px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .intro > .art--side { top: 36px; right: 0; width: 408px; height: 330px; }
 .policy .intro > .art--side { width: 330px; height: 310px; }
 .layout section:has(> .art--side) > :is(h2, p:not(.eyebrow)) { max-width: min(500px, calc(100% - 300px)); }
+.layout section:has(> .art--side) > .rows ~ p:not(.eyebrow) { max-width: 760px; }
 /* A short section keeps as tall as its drawing. */
 .policy section:not(.intro):has(> .art--side) { min-height: 330px; }
 :not(.policy) > #ai > h2 + p { margin-bottom: 56px; }

@@ -29,12 +29,16 @@
     <div class="layout">
       <aside>
         <p>Privacy policy</p>
-        <a href="#scope">01 / Scope</a><a href="#local">02 / Local data</a
-        ><a href="#collection">03 / Data collection</a
-        ><a href="#ai">04 / Optional AI</a><a href="#mcp">05 / Local MCP</a
-        ><a href="#website">06 / Website hosting</a
-        ><a href="#changes">07 / Changes</a><a href="#trademarks">08 / Trademarks</a
-        ><a href="#contact">09 / Contact</a>
+        <a href="#scope">Scope</a>
+        <a href="#local">Local data</a>
+        <a href="#collection">Data collection</a>
+        <a href="#network">When it goes online</a>
+        <a href="#ai">Optional AI</a>
+        <a href="#mcp">Local MCP</a>
+        <a href="#website">Website</a>
+        <a href="#changes">Changes</a>
+        <a href="#trademarks">Trademarks</a>
+        <a href="#contact">Contact</a>
       </aside>
       <main id="main" class="policy">
         <section class="intro">
@@ -43,24 +47,22 @@
             <img class="art__light" src="assets/brand/art/privacy-light.webp" alt="" width="840" height="815" loading="lazy" />
           </div>
           <p class="eyebrow">AfterFrame / Privacy</p>
-          <h1>Your photos stay<br />under your control.</h1>
+          <h1>Your photos stay under your control.</h1>
           <p>
             AfterFrame is a local-first desktop application. It does not require
             an account, does not include telemetry, and does not collect your
             photo library or personal data.
           </p>
           <div class="meta">
-            <span>Effective December 1, 2026</span><span>Local-first</span
+            <span>Effective December 31, 2026</span><span>Local-first</span
             ><span>No account</span>
           </div>
         </section>
         <section id="scope">
-          <p class="eyebrow">01 / Scope</p>
+          <p class="eyebrow">Scope</p>
           <h2>What this policy covers.</h2>
           <p>
-            This policy applies to the AfterFrame macOS application and the
-            AfterFrame project website. AfterFrame is open-source software for
-            organizing and editing media stored on your own devices.
+            This policy applies to the AfterFrame desktop application for macOS and Windows, to its browser version, and to the AfterFrame project website. AfterFrame is open-source software for organizing and editing media stored on your own devices.
           </p>
         </section>
         <section id="local">
@@ -68,32 +70,59 @@
             <img class="art__dark" src="assets/brand/art/keep-dark.webp" alt="" width="640" height="701" loading="lazy" />
             <img class="art__light" src="assets/brand/art/keep-light.webp" alt="" width="640" height="701" loading="lazy" />
           </div>
-          <p class="eyebrow">02 / Local data</p>
+          <p class="eyebrow">Local data</p>
           <h2>Your library remains on your device.</h2>
           <p>
-            Photos, videos, previews, catalog records, metadata, ratings, tags,
-            face embeddings, and people groups are stored locally on your Mac
-            or in the catalog location you choose. AfterFrame does not upload
-            your library to an AfterFrame server.
+            Photos, videos, previews, catalog records, metadata, ratings, tags, face embeddings, and people groups are stored on your computer or in the catalog location you choose. Finding faces and reading the text in photos happen there too. AfterFrame does not upload your library to an AfterFrame server.
           </p>
         </section>
         <section id="collection">
-          <p class="eyebrow">03 / Data collection</p>
+          <p class="eyebrow">Data collection</p>
           <h2>No account. No telemetry.</h2>
           <p>
-            The AfterFrame application has no account system, analytics,
-            telemetry, advertising SDK, or built-in crash-reporting service.
-            The AfterFrame project does not collect, sell, rent, or share your
-            personal data for advertising or profiling.
+            The AfterFrame application has no account system, analytics, telemetry, advertising SDK, or built-in crash-reporting service. The AfterFrame project does not collect, sell, rent, or share your personal data for advertising or profiling.
           </p>
+        </section>
+        <section id="network">
+          <p class="eyebrow">When it goes online</p>
+          <h2>What the app connects to.</h2>
           <p>
-            Update checks: by default, shortly after it starts and once a day
-            after that, the app asks GitHub for the latest release's update
-            file. You can turn this off in Settings ▸
-            About and check by hand. GitHub receives what any web request
-            carries, such as your IP address and user agent; the request holds
-            nothing from your library, no personal data, and no identifier for
-            your device. Updates you download come from GitHub too.
+            AI services and agents have their own sections below. Everything else the app uses the internet for is listed here, and none of these requests contains a photo. Each service receives what any web request carries, such as your IP address and user agent.
+          </p>
+          <div class="rows">
+            <div>
+              <b>Updates</b
+              ><span
+                >Shortly after it starts and once a day after that, the app asks GitHub for the latest release's update file. You can turn this off in Settings ▸ About and check by hand. The request holds nothing from your library and no identifier for your device. Updates you download come from GitHub too.</span
+              >
+            </div>
+            <div>
+              <b>Chinese typeface</b
+              ><span
+                >When it starts, the app asks Google Fonts for Noto Sans SC, the typeface for its Chinese text.</span
+              >
+            </div>
+            <div>
+              <b>Map</b
+              ><span
+                >When you open the map with a connection, its streets come from Apple on a Mac and from OpenFreeMap on Windows. That service learns which area you are looking at, and the map opens on the area where your photos were taken. The photos and their exact points are drawn on your computer.</span
+              >
+            </div>
+            <div>
+              <b>Optional models</b
+              ><span
+                >Recognizing cats and dogs uses a model from GitHub. Searching by what photos show uses one from Hugging Face. Each is downloaded only when you ask for it, and then runs on your computer.</span
+              >
+            </div>
+            <div>
+              <b>Spelling on Windows</b
+              ><span
+                >The spelling checker in text fields may download its dictionary from Google.</span
+              >
+            </div>
+          </div>
+          <p>
+            These services have their own policies: <a class="inline-link" href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a>, <a class="inline-link" href="https://policies.google.com/privacy">Google</a>, <a class="inline-link" href="https://www.apple.com/legal/privacy/">Apple</a>, <a class="inline-link" href="https://openfreemap.org/privacy/">OpenFreeMap</a>, and <a class="inline-link" href="https://huggingface.co/privacy">Hugging Face</a>.
           </p>
         </section>
         <section id="ai">
@@ -101,21 +130,33 @@
             <img class="art__dark" src="assets/brand/art/ai-dark.webp" alt="" width="908" height="591" loading="lazy" />
             <img class="art__light" src="assets/brand/art/ai-light.webp" alt="" width="908" height="591" loading="lazy" />
           </div>
-          <p class="eyebrow">04 / Optional AI services</p>
+          <p class="eyebrow">Optional AI services</p>
           <h2>External AI is always your choice.</h2>
           <p>
-            AI Repaint and AI Auto-Annotation are optional bring-your-own-key
-            features. Only when you configure a provider and actively start one
-            of these features does AfterFrame send the selected photo content
-            and request directly from your device to the provider you chose.
-            This is the only circumstance in which photo content leaves your
-            device through AfterFrame.
+            AI Annotation, AI Repaint, and AI Handwriting are optional. They send nothing until you add your own API key or sign in with your ChatGPT account. After that, each request goes straight from your computer to the service you chose, and never to the AfterFrame project.
           </p>
+          <div class="rows">
+            <div>
+              <b>AI Annotation</b
+              ><span
+                >Sends a preview of each photo, up to 512 px on the long edge, or frames from a video, with your instructions and tag suggestions. If the photo has GPS coordinates, they go along with the names of places nearby. It runs when you start it, and after an import if you turned on Auto-annotate on import for that library.</span
+              >
+            </div>
+            <div>
+              <b>AI Repaint</b
+              ><span
+                >Sends the photo, the reference pictures you chose, and your prompt when you start it. A small file can go as it is, with its embedded metadata, which may say where it was taken.</span
+              >
+            </div>
+            <div>
+              <b>AI Handwriting</b
+              ><span
+                >Sends the words to write and a picture of the style when you start it.</span
+              >
+            </div>
+          </div>
           <p>
-            AfterFrame does not receive those photos or requests. The selected
-            provider processes them under its own terms and privacy policy, so
-            review that policy before using the feature. API credentials are
-            supplied by you and are not sent to the AfterFrame project.
+            Checking a key and listing a service's models contact that service too. It handles what it receives under its own terms and privacy policy, so read that policy before you use it. API keys and your ChatGPT sign-in are stored encrypted on your computer.
           </p>
         </section>
         <section id="mcp">
@@ -123,17 +164,17 @@
             <img class="art__dark" src="assets/brand/art/mcp-dark.webp" alt="" width="1258" height="385" loading="lazy" />
             <img class="art__light" src="assets/brand/art/mcp-light.webp" alt="" width="1258" height="385" loading="lazy" />
           </div>
-          <p class="eyebrow">05 / Local MCP</p>
+          <p class="eyebrow">Local MCP</p>
           <h2>The agent bridge stays local.</h2>
           <p>
-            AfterFrame's MCP server runs on your computer and listens on the
-            local loopback interface, <code>127.0.0.1</code>. AfterFrame does
-            not expose that server to the public internet. Any MCP client you
-            connect may have its own privacy practices.
+            AfterFrame's MCP server runs on your computer and listens on the local loopback interface, <code>127.0.0.1</code>. AfterFrame does not expose that server to the public internet.
+          </p>
+          <p>
+            An agent you connect can read information about your photos and look at small copies of them. It may send what it reads to the company that runs its model, so check that agent's own privacy policy before you connect it.
           </p>
         </section>
         <section id="website">
-          <p class="eyebrow">06 / Website hosting</p>
+          <p class="eyebrow">Website hosting</p>
           <h2>A static site hosted by GitHub Pages.</h2>
           <p>
             The AfterFrame website does not add analytics, tracking pixels,
@@ -148,12 +189,10 @@
             >.
           </p>
           <p>
-            The site loads typefaces from Google Fonts. Your browser may send
-            basic request information, such as your IP address and user agent,
-            to Google when retrieving those font files. Google's
-            <a class="inline-link" href="https://policies.google.com/privacy"
-              >Privacy Policy</a
-            > applies to that processing.
+            The pages of this site load their typefaces from the site itself. The download page asks GitHub for the latest release.
+          </p>
+          <p>
+            The browser version keeps the photos you add in your own browser. It loads typefaces from Google Fonts, under Google's <a class="inline-link" href="https://policies.google.com/privacy">Privacy Policy</a>, and it sends a photo to an AI service only when you enter your own key and start an AI feature.
           </p>
           <p>
             The installers behind the download page's China mirror links are stored on
@@ -167,7 +206,7 @@
           </p>
         </section>
         <section id="changes">
-          <p class="eyebrow">07 / Changes</p>
+          <p class="eyebrow">Changes</p>
           <h2>Updates to this policy.</h2>
           <p>
             If AfterFrame's data practices change, this page will be updated
@@ -176,7 +215,7 @@
           </p>
         </section>
         <section id="trademarks">
-          <p class="eyebrow">08 / Trademarks</p>
+          <p class="eyebrow">Trademarks</p>
           <h2>Camera names, logos, and pictures.</h2>
           <p>
             Camera names, logos, and product pictures shown on this site belong
@@ -187,7 +226,7 @@
           </p>
         </section>
         <section id="contact">
-          <p class="eyebrow">09 / Contact</p>
+          <p class="eyebrow">Contact</p>
           <h2>Questions or privacy requests.</h2>
           <p>
             Open an issue in the public GitHub repository for questions about

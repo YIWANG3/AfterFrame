@@ -11,19 +11,16 @@
 
 const zh = typeof document === 'undefined' || document.documentElement.lang.startsWith('zh');
 const TEXT = zh ? {
-  items: (n) => `${n} 张`, photos: (n) => `${n} 张`, found: (n) => `找到 ${n} 张`, add: (n) => `加入 ${n} 张`, clear: (n) => `清除 ${n}`,
+  items: (n) => `${n} 张`, photos: (n) => `${n} 张`, clear: (n) => `清除 ${n}`,
   cut: (n) => `导出 ${n} 张`,
-  lens: '镜头', name: '林夏', untitled: '未命名', picks: '客户精选',
-  listHint: '粘贴一组编号或文件名\n1723、1746 1754', list: '要这几张：0695、2675，4039 还有 7305',
-  say: '日落时的海边', months: Array.from({ length: 12 }, (_, i) => `${i + 1}月`),
+  lens: '镜头', name: '林夏',
+  say: '日落时的海边', list: '0695、2675，4039 还有 7305', months: Array.from({ length: 12 }, (_, i) => `${i + 1}月`),
   ask: '把起雾的照片挑出来，放进一个新合集，然后在 AfterFrame 里给我看',
 } : {
-  items: (n) => `${n} ${n === 1 ? 'item' : 'items'}`, photos: (n) => `${n} ${n === 1 ? 'photo' : 'photos'}`,
-  found: (n) => `${n} ${n === 1 ? 'photo' : 'photos'} found`, add: (n) => `Add ${n} ${n === 1 ? 'Photo' : 'Photos'}`, clear: (n) => `Clear ${n}`,
+  items: (n) => `${n} ${n === 1 ? 'item' : 'items'}`, photos: (n) => `${n} ${n === 1 ? 'photo' : 'photos'}`, clear: (n) => `Clear ${n}`,
   cut: (n) => `Export ${n} panels`,
-  lens: 'Lens', name: 'Lin Xia', untitled: 'Untitled', picks: 'Client picks',
-  listHint: 'Paste a list of numbers or file names\n1723, 1746 1754', list: 'These please: 0695, 2675, 4039 and 7305',
-  say: 'the sea at sunset', months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+  lens: 'Lens', name: 'Lin Xia',
+  say: 'the sea at sunset', list: '0695, 2675, 4039 and 7305', months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
   ask: 'Pick out the foggy photos, put them in a new collection, and show them in AfterFrame',
 };
 const SAY = [...TEXT.say], FIND_ASK = [...TEXT.ask], ASK = FIND_ASK.length;
@@ -79,7 +76,7 @@ lut: 11.98, luts: [12.46, 12.66, 12.86], lutOut: 13.06, cut: 13.12, three: [13.3
   people: 18.28, ring: 18.76, lift: 18.94, merge: 19.42, name: 19.74, typeName: [19.82, 19.92], named: 19.98, peopleOut: 20.28,
   map: 20.38, near: [21.16, 21.7], wall: 22.06, far: [22.6, 23.26], back: [23.64, 24.12],
   say: 23.9, sayType: [24.14, 24.34], sayDim: 24.4, sayHit: 24.45, sayOut: 25.16,
-  grid: 25.36, dlg: 25.5, paste: 25.7, found1: [25.74, 25.86], dim: 25.88, found: 26.02, dlgOut: 26.5,
+  empty: 25.3, grid: 25.36, paste: 25.7, dim: 25.88, found: 26.02, listOut: 26.5,
   term: 26.64, ask: [26.76, 26.94], lines: [26.94, 27.22], asked: 27.02, termOut: 27.46,
   end: 27.44, words: [27.78, 27.96],
 };
@@ -362,19 +359,26 @@ function cast(L) {
   });
   { const [px, py] = ppl.breeze, k = Math.min(pk * .84, (px * W - pad) * 2 / 248), y = py * H + 100 * pk; add('pop', { x: px * W - 124 * k, y: y + 10, k, o: 0 }, [[P.name, P.name + .12, { y, o: 1 }, out3], [P.named, P.named + .1, { o: 0 }, smooth]]); }
 
-  // the list, then the agent: the panel on one side, the photos on the other
-  const dk = wide ? clamp(Math.min((W * .44 - pad) / 440, ah / 420), .6, 1.5) : Math.min(1, (W - 2 * pad) / 440);
-  const dlg = wide ? { x: W * .26 - 220 * dk + pad * .4, y: cy - 157 * dk, k: dk } : { x: W / 2 - 220 * dk, y: H - foot - 315 * dk, k: dk };
-  add('p-dlg', { ...dlg, y: dlg.y + 20, o: 0 }, [[P.dlg, P.dlg + .2, { y: dlg.y, o: 1 }, out3], [P.dlgOut, P.dlgOut + .14, { o: 0 }, smooth]]);
-  const tk = wide ? clamp(Math.min((W * .46 - pad) / 500, ah / 400), .6, 1.4) : Math.min(1, (W - 2 * pad) / 500);
-  const term = wide ? { x: W * .26 - 250 * tk + pad * .4, y: cy - 150 * tk, k: tk } : { x: W / 2 - 250 * tk, y: H - foot - 300 * tk, k: tk };
   // The year's size, and the words to look for: one control under the photos.
   show('p-zoom', L.zoomCard, P.far[0] - .2, P.back[1] - .12);
-  show('p-say', L.sayCard, P.say, P.sayOut);
-  add('p-term', { ...term, y: term.y + 20, o: 0 }, [[P.term, P.term + .2, { y: term.y, o: 1 }, out3], [P.termOut, P.termOut + .14, { o: 0 }, smooth]]);
-  const ax = wide ? W * .52 : pad, aw = wide ? W * .48 - pad : W - 2 * pad, ay = wide ? top : top, ahh = wide ? ah : Math.min(dlg.y, term.y) - top - 16;
-  const cols = 5, gg = wide ? 14 : 8, cw = Math.min((aw - (cols - 1) * gg) / cols, (ahh - 2 * gg) / 3 / .75), gx0 = ax + (aw - (cols * cw + (cols - 1) * gg)) / 2, gy0 = ay + (ahh - (3 * cw * .75 + 2 * gg)) / 2;
+  // The one search box: it stays for the numbers pasted after the words.
+  show('p-say', L.sayCard, P.say, P.listOut);
+  // Every photo above the box, then the four it was asked for, under the
+  // strip that says how many there are.
+  const gg = wide ? 14 : 8, fy = top, fh = L.sayCard.y - top - (wide ? 24 : 16), fw = W - 2 * pad, hk = L.sayCard.k, hh = 34 * hk + gg;
+  const cols = wide ? 5 : 3, lines = Math.ceil(ORDER.length / cols), cw = Math.min((fw - (cols - 1) * gg) / cols, (fh - (lines - 1) * gg) / lines / .75);
+  const gx0 = (W - (cols * cw + (cols - 1) * gg)) / 2, gy0 = fy + (fh - (lines * cw * .75 + (lines - 1) * gg)) / 2;
   const cell = (i) => ({ x: gx0 + (i % cols) * (cw + gg), y: gy0 + Math.floor(i / cols) * (cw * .75 + gg), w: cw, h: cw * .75 });
+  const hw = Math.min((fw - gg) / 2, (fh - hh - gg) / 2 / .75), hx0 = (W - 2 * hw - gg) / 2, hy0 = fy + (fh - hh - 1.5 * hw - gg) / 2 + hh;
+  const hit = (i) => ({ x: hx0 + (i % 2) * (hw + gg), y: hy0 + Math.floor(i / 2) * (hw * .75 + gg), w: hw, h: hw * .75 });
+  L.hits = { x: hx0, y: hy0 - hh, k: hk, w: (2 * hw + gg) / hk };
+  show('p-hits', L.hits, P.found + .16, P.listOut);
+
+  // the agent: the terminal on one side, the photos on the other
+  const tk = wide ? clamp(Math.min((W * .46 - pad) / 500, ah / 400), .6, 1.4) : Math.min(1, (W - 2 * pad) / 500);
+  const term = wide ? { x: W * .26 - 250 * tk + pad * .4, y: cy - 150 * tk, k: tk } : { x: W / 2 - 250 * tk, y: H - foot - 300 * tk, k: tk };
+  add('p-term', { ...term, y: term.y + 20, o: 0 }, [[P.term, P.term + .2, { y: term.y, o: 1 }, out3], [P.termOut, P.termOut + .14, { o: 0 }, smooth]]);
+  const ax = wide ? W * .52 : pad, aw = wide ? W * .48 - pad : W - 2 * pad, ay = top, ahh = wide ? ah : term.y - top - 16;
   const bw = Math.min((aw - gg) / 2, (ahh - gg) / 2 / .75) * (wide ? .94 : 1), bx0 = ax + (aw - (2 * bw + gg)) / 2, by0 = ay + (ahh - (1.5 * bw + gg)) / 2;
   const big = (i) => ({ x: bx0 + (i % 2) * (bw + gg), y: by0 + Math.floor(i / 2) * (bw * .75 + gg), w: bw, h: bw * .75 });
   const hits = ['13', '12', '07', '02'], fog = ['07', '04', '02', '01'];
@@ -405,7 +409,7 @@ function cast(L) {
     const g0 = P.grid + i * .012, c0 = cell(i);
     M.push([P.grid - .03, P.grid - .02, { ...off(c0, 0, H * .06), o: 0, rad: 8 }], [g0, g0 + .26, { ...c0, o: 1 }, out3]);
     const hi = hits.indexOf(id), fi = fog.indexOf(id);
-    if (hi >= 0) M.push([P.found + hi * .03, P.found + .34 + hi * .03, { ...big(hi), rad: 14 * ru }]);
+    if (hi >= 0) M.push([P.found + hi * .03, P.found + .34 + hi * .03, { ...hit(hi), rad: 14 * ru }], [P.listOut + hi * .01, P.listOut + .3 + hi * .01, { ...big(hi) }]);
     else M.push([P.dim, P.dim + .16, { o: .16 }, smooth], [P.found, P.found + .2, { o: 0 }, smooth]);
     if (hi >= 0 && fi < 0) M.push([P.asked, P.asked + .2, { o: 0 }, smooth]);
     if (hi >= 0 && fi >= 0) M.push([P.asked, P.asked + .3, { ...big(fi) }]);
@@ -619,8 +623,9 @@ export function state(U, L) {
     S.wall = { s: y.s, x: y.x - L.year.c0 * L.year.p * y.s, y: y.y - L.year.r0 * L.year.p * y.s, o: smooth(seg(U, P.far[0], P.far[0] + .16)) * (1 - smooth(seg(U, P.back[1] - .16, P.back[1]))) };
   }
   S.zoom = 1 - .96 * smoother(seg(U, ...P.far)) * (1 - smoother(seg(U, ...P.back)));
-  S.said = Math.round(SAY.length * seg(U, ...P.sayType)); S.saying = U >= P.say && U < P.sayHit;
-  S.num = smooth(seg(U, P.found, P.found + .2)) * (1 - smooth(seg(U, P.dlgOut, P.dlgOut + .16)));
+  S.said = U >= P.paste ? -1 : U >= P.empty ? 0 : Math.round(SAY.length * seg(U, ...P.sayType)); // -1: the list
+  S.saying = U >= P.say && U < P.sayHit || U >= P.empty && U < P.dim;
+  S.num = smooth(seg(U, P.found, P.found + .2)) * (1 - smooth(seg(U, P.listOut, P.listOut + .16)));
   S.typed = Math.round(11 * seg(U, ...P.type));
   S.hand = U < P.type[1] ? 'type' : U < P.gen ? 'A' : U < P.result ? 'busy' : 'B';
   S.write = seg(U, ...P.write);
@@ -638,7 +643,6 @@ export function state(U, L) {
   S.nameTyped = Math.round(TEXT.name.length * seg(U, ...P.typeName));
   S.named = [U >= P.named, U >= P.named + .08, U >= P.named + .14, U >= P.named + .2];
   S.note = smooth(seg(U, P.people + .1, P.people + .3)) * (1 - smooth(seg(U, P.peopleOut, P.peopleOut + .1)));
-  S.paste = U >= P.paste; S.keys = Math.round(4 * seg(U, ...P.found1)); S.dlgName = U >= P.found + .2;
   S.ask = Math.round(ASK * seg(U, ...P.ask)); S.lines = Math.floor(7.001 * seg(U, ...P.lines)); S.caret = U >= P.term + .1 && U < P.lines[0];
   S.end = smooth(seg(U, ...P.words));
   let drag = null;
@@ -683,28 +687,6 @@ function makeClock({ read, write, tau }) {
 }
 
 // ── pieces that set their own state ──
-const FIND_HITS = { '0695': '13', 2675: '12', 4039: '07', 7305: '02' };
-function findDialog(el, { text = '', found = 0, name = '' }) {
-  const $ = (q) => el.querySelector(q);
-  const field = (box, value, empty, on) => {
-    box.classList.toggle('is-empty', !value);
-    box.classList.toggle('is-focus', on);
-    box.querySelector('span').textContent = value || empty;
-  };
-  field($('.find-dlg__text'), text, TEXT.listHint, !name);
-  field($('.find-name'), name, TEXT.untitled, !!name);
-  const keys = text.match(/\d{4}/g) || [];
-  for (const chip of el.querySelectorAll('.find-chip')) {
-    const i = keys.indexOf(chip.dataset.key);
-    chip.hidden = i < 0;
-    chip.dataset.status = i >= 0 && i < found ? (FIND_HITS[chip.dataset.key] ? 'one' : 'none') : 'pending';
-  }
-  el.dataset.results = !keys.length ? 'none' : found < keys.length ? 'looking' : 'found';
-  $('.find-dlg__sum b').textContent = TEXT.found(found);
-  $('.find-btn--add').textContent = TEXT.add(found);
-  const ready = keys.length > 0 && found >= keys.length;
-  for (const q of ['.find-btn--add', '.find-btn--main']) $(q).classList.toggle('is-off', !ready);
-}
 function findTerm(el, typed, lines, caret) {
   const [you, ...rest] = el.querySelectorAll('.find-l');
   you.classList.toggle('is-on', typed > 0 || caret);
@@ -904,11 +886,11 @@ function start() {
     orgSide: $('.film-side .org-side'), trip: $('[data-id="trip"]'), drag: $('.film-badge'),
     groups: $$('.film-group'), grow: byId('.film-grow', 'tag'), chips: $$('.film-chip'),
     por: byId('.film-por'), face: byId('.film-face'), person: byId('.film-person'), nameField: $('.film-pop .ppl-pop'), nameText: $('.film-pop b'), namePop: $('.film-pop'),
-    dlg: $('.find-dlg'), term: $('.find-term'), note: $('.film-note'), map: $('.film-map'), wall: $('.film-wall'), far: $('.film-far'), towns: byId('.film-town'), zoom: $('.film-p-zoom .film-range'), zoomCard: $('.film-p-zoom'), say: $('.film-say'), sayText: $('.film-say b'), svh: $('.film-svh'), end: $('.film-end'),
+    term: $('.find-term'), note: $('.film-note'), map: $('.film-map'), wall: $('.film-wall'), far: $('.film-far'), towns: byId('.film-town'), zoom: $('.film-p-zoom .film-range'), zoomCard: $('.film-p-zoom'), say: $('.film-say'), sayText: $('.film-say b'), svh: $('.film-svh'), end: $('.film-end'),
   };
   const soft = Object.fromEntries($$('.film-ph').map((el) => [el.dataset.id, [...el.querySelectorAll('img')]]));
   const photos = byId('.film-ph'), tiles = byId('.lib-tile');
-  const pieces = { 'p-hand': $('.film-p-hand'), 'p-rep': $('.film-p-rep'), 'p-lay': $('.film-p-lay'), 'p-lut': $('.film-p-lut'), 'p-cut': $('.film-p-cut'), 'p-dlg': $('.film-p-dlg'), 'p-term': $('.film-p-term'), 'p-zoom': $('.film-p-zoom'), 'p-say': $('.film-p-say'), side: $('.film-side'), pop: E.namePop };
+  const pieces = { 'p-hand': $('.film-p-hand'), 'p-rep': $('.film-p-rep'), 'p-lay': $('.film-p-lay'), 'p-lut': $('.film-p-lut'), 'p-cut': $('.film-p-cut'), 'p-hits': $('.film-p-hits'), 'p-term': $('.film-p-term'), 'p-zoom': $('.film-p-zoom'), 'p-say': $('.film-p-say'), side: $('.film-side'), pop: E.namePop };
   $$('.lib-insp__stars .lib-star').forEach((el) => el.classList.add('is-on'));
 
   // The big pictures after the first screen's, in the film's order; until a
@@ -1167,8 +1149,8 @@ function start() {
       css(E.wall, 'transform', `translate(${n(S.wall.x - L.year.label * S.wall.s)}px, ${n(S.wall.y)}px) scale(${n5(S.wall.s)})`);
     }
     once('zoom', n(S.zoom), (v) => E.zoom.style.setProperty('--v', v));
-    once('said', `${S.said},${S.saying}`, () => { E.sayText.textContent = SAY.slice(0, S.said).join(''); E.say.classList.toggle('is-empty', !S.said); E.say.classList.toggle('is-focus', S.saying); });
-    once('dlg', `${S.paste}${S.keys}${S.dlgName}`, () => findDialog(E.dlg, { text: S.paste ? TEXT.list : '', found: S.keys, name: S.dlgName ? TEXT.picks : '' }));
+    once('said', `${S.said},${S.saying}`, () => { E.sayText.textContent = S.said < 0 ? TEXT.list : SAY.slice(0, S.said).join(''); E.say.classList.toggle('is-empty', !S.said); E.say.classList.toggle('is-focus', S.saying); });
+    once('hits', n(L.hits.w), (v) => { pieces['p-hits'].style.width = `${v}px`; });
     once('term', `${S.ask},${S.lines},${S.caret}`, () => findTerm(E.term, S.ask, S.lines, S.caret));
     // Always there for a keyboard or a screen reader; focus brings it on.
     css(E.end, 'opacity', n(S.end));
