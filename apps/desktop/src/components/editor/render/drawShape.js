@@ -14,7 +14,7 @@ import { affine } from "../../../../shared/editGeometry.mjs";
 import { cornerRadii, cornersOf, lineStrokes, shapeSize, strokeOf } from "../shapes";
 import { GRADIENT_ANGLE } from "../textState";
 import { areaOf, grown, isEmpty, meet, wholePx } from "./areas";
-import { angledGradientAbout, hexToRgba, releaseCanvasImage, scratchCanvasWith, stopColor } from "./canvasHelpers";
+import { addStop, angledGradientAbout, hexToRgba, releaseCanvasImage, scratchCanvasWith } from "./canvasHelpers";
 import { shadowReach, stickerShadows } from "./layerShadows";
 import { textFill } from "./layerRaster";
 
@@ -59,10 +59,8 @@ function trace(ctx, layer, w, h, scale) {
 function fillPaint(ctx, layer, w, h) {
   const { gradient, stops } = textFill(layer);
   if (!gradient) return hexToRgba(stops[0].color, stops[0].opacity / 100);
-  const [from, to] = stops.map(({ color, opacity }) => stopColor(color, opacity / 100));
   const paint = angledGradientAbout(ctx, layer.gradientAngle ?? GRADIENT_ANGLE, w, h, 0, 0);
-  paint.addColorStop(0, from);
-  paint.addColorStop(1, to);
+  stops.forEach(({ color, opacity }, i) => addStop(paint, i, color, opacity / 100));
   return paint;
 }
 const strokePaint = (layer) => hexToRgba(layer.strokeColor || "#ffffff", (layer.strokeOpacity ?? 100) / 100);

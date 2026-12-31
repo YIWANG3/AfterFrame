@@ -59,17 +59,22 @@ export function parseCssColor(value, fallbackOpacity = 1) {
   return { hex: "#000000", opacity: fallbackOpacity };
 }
 
-/** The colour of a gradient's stop, for the canvas and in CSS. A gradient throws on a colour
- *  that is none, where a fillStyle lets it pass, and an edit can have one hexToRgba doesn't
- *  read: a stroke saved as "#fff", say, made Linear. That is the colour the picker shows of it
- *  (parseCssColor's hex), and an opacity CSS doesn't read is 1. All else is as hexToRgba
- *  says. */
+/** The colour of a gradient's stop, in CSS: hexToRgba's, or where that reads none ("#fff",
+ *  as an agent may save it), the colour the picker shows of it (parseCssColor's hex). */
 export function stopColor(color, opacity = 1) {
-  const read = hexToRgba(color).includes("NaN") ? parseCssColor(color).hex : color;
-  const css = hexToRgba(read, opacity);
-  return RGBA.test(css) ? css : hexToRgba(read);
+  return hexToRgba(hexToRgba(color).includes("NaN") ? parseCssColor(color).hex : color, opacity);
 }
-const RGBA = /^rgba\((?:-?\d+,){3}\s*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?\s*\)$/i;
+
+/** Gives a canvas's gradient a stop. It throws on a colour that is none, where a fillStyle
+ *  lets it pass, and thrown as the stage draws, that takes the window: with an opacity the
+ *  canvas won't read, the stop is opaque. */
+export function addStop(gradient, pos, color, opacity = 1) {
+  try {
+    gradient.addColorStop(pos, stopColor(color, opacity));
+  } catch {
+    gradient.addColorStop(pos, stopColor(color));
+  }
+}
 
 // ── Multi-stop gradients ────────────────────────────────────────────────────
 // A gradient is { angle, stops: [{ pos: 0..1, color: "#hex", opacity: 0..1 }] }.
@@ -155,7 +160,7 @@ export function angledGradientAbout(ctx, angle, W, H, cx, cy) {
 // centred on it), 180deg by default. Accepts either gradient shape (see gradientStops).
 export function angledLinearGradient(ctx, g, W, H, opts) {
   const grad = angledGradientAbout(ctx, g?.angle ?? 180, W, H, W / 2, H / 2);
-  for (const s of gradientStops(g, opts)) grad.addColorStop(s.pos, stopColor(s.color, s.opacity));
+  for (const s of gradientStops(g, opts)) addStop(grad, s.pos, s.color, s.opacity);
   return grad;
 }
 
