@@ -79,4 +79,43 @@ test("a loss the page knows of but has not been told of yet is one", async () =>
   const mark = graphics.graphicsMark();
   listening().isLost = true;
   await expect(graphics.throwIfLost(mark)).rejects.toBeInstanceOf(graphics.GraphicsLost);
+  restore();
+  await graphics.graphicsBack();
+});
+
+test("a loss found before its event comes is waited out like any other, and is the same one when it comes", async () => {
+  vi.useRealTimers();
+  const told = vi.fn();
+  graphics.onGraphicsBack(told);
+  const mark = graphics.graphicsMark();
+  listening().isLost = true;
+  await expect(graphics.throwIfLost(mark)).rejects.toBeInstanceOf(graphics.GraphicsLost);
+  // Nothing can be drawn yet: a save tried again now would be lost too.
+  const over = vi.fn();
+  const back = graphics.graphicsBack().then(over);
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  expect(over).not.toHaveBeenCalled();
+  lose();
+  restore();
+  await back;
+  expect(told).toHaveBeenCalledTimes(1);
+  expect(graphics.graphicsBacks()).toBe(1);
+  await expect(graphics.throwIfLost(graphics.graphicsMark())).resolves.toBeUndefined();
+});
+
+// Chromium keeps the events of a page nobody sees until it is seen again.
+test("the event of a loss that was given up on begins no other wait", async () => {
+  const told = vi.fn();
+  graphics.onGraphicsBack(told);
+  const first = listening();
+  first.isLost = true;
+  expect(graphics.graphicsMark()).toBe(-1);
+  vi.advanceTimersByTime(5000);
+  expect(told).toHaveBeenCalledTimes(1);
+  first.dispatchEvent(new Event("contextlost"));
+  first.dispatchEvent(new Event("contextrestored"));
+  expect(graphics.graphicsMark()).toBe(1);
+  await graphics.graphicsBack();
+  vi.advanceTimersByTime(5000);
+  expect(told).toHaveBeenCalledTimes(1);
 });
