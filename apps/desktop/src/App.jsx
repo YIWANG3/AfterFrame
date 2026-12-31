@@ -101,7 +101,7 @@ import AnnotationConsent from "./components/annotation/AnnotationConsent";
 import { invalidateAnnotations } from "./components/annotation/annotationStore";
 import { invalidateTags } from "./components/annotation/tagStore";
 import WindowTitleBar from "./components/WindowTitleBar";
-import { shouldIgnoreKey } from "./components/editor/keys";
+import { isField, shouldIgnoreKey } from "./components/editor/keys";
 import { testHooks } from "./testHooks";
 import { BUTTON_LIKE, POINTER_FOCUS_ATTR } from "./ui/buttonLike";
 import { keyOwner, keyPressesControl, setAppShortcuts, useLayer, watchLayers } from "./ui/layers";
@@ -784,7 +784,7 @@ export default function App() {
   const editMenuRef = useRef(null);
   editMenuRef.current = (action) => {
     const el = document.activeElement;
-    const editable = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+    const editable = isField(el) && el.tagName !== "SELECT"; // a list box has nothing to select or copy
     if (action in ZOOM_ACTIONS) {
       zoomPictures(ZOOM_ACTIONS[action]);
     } else if (action === "edit:select-all") {

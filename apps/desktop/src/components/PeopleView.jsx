@@ -10,6 +10,7 @@ import PetRecognition from "./PetRecognition";
 import LibraryToolbar from "./LibraryToolbar";
 import NamePersonPopover from "./NamePersonPopover";
 import { confirm } from "./confirm";
+import { isField } from "./editor/keys";
 import { ownsKeys } from "../ui/layers";
 import { usePref } from "../hooks/usePref";
 import { adoptLegacyPrefs, bool } from "../utils/prefs";
@@ -376,8 +377,7 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
       // Not while anything is open over the wall: a menu, the namer, Settings,
       // a confirm (ui/layers.js).
       if (event.defaultPrevented || naming || !ownsKeys(null)) return;
-      const target = event.target;
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable) return;
+      if (isField(event.target)) return;
       if (!visible.length) return;
       const index = visible.findIndex((group) => group.group_id === selectedId);
       if (event.key === "Enter") {

@@ -5,6 +5,7 @@ import { useLayer, useOwnsKeys } from "../../ui/layers";
 import { useTranslation } from "react-i18next";
 import { localFileUrl } from "../../utils/format";
 import { wheelZoomFactor } from "../../utils/wheelZoom";
+import { isField } from "../editor/keys";
 import { canvasToBlob } from "../editor/render/canvasHelpers";
 import { roundRectPath } from "../editor/render/roundRect";
 import { cellImageRect, computeCellRects, drawCollageCells, getPixelAlignedStrokeRect, uncoveredStrips } from "./collageRender";
@@ -558,9 +559,9 @@ const CollageCanvas = forwardRef(function CollageCanvas(
     if (selectedIdx < 0) return;
     function onKey(e) {
       if (!ownsKeys()) return;
-      // Arrows in the panel's number fields step the field, not the photo.
-      const tag = e.target?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable) return;
+      // Arrows in the panel's number fields and on its sliders step those, not the photo. On the
+      // list of export presets they are the photo's.
+      if (isField(e.target) && e.target.tagName !== "SELECT") return;
       const step = e.shiftKey ? 1 : 8;
       let dx = 0, dy = 0;
       if (e.key === "ArrowLeft") dx = -step;

@@ -14,6 +14,7 @@ import {
 import api from "../../../src/api";
 import { Button, Spinner, TextInput } from "../../../src/ui";
 import PanelFooter from "../../../src/components/editor/components/PanelFooter";
+import { isField } from "../../../src/components/editor/keys";
 import FaceMenu from "../../../src/components/FaceMenu";
 import { formatBytes } from "../../../src/utils/format";
 import { insideRefs, useLayer, useOwnsKeys } from "../../../src/ui/layers";
@@ -193,8 +194,7 @@ export default function LutPanel({
       if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.defaultPrevented) return;
       if (!ownsKeys()) return;
-      const target = event.target;
-      if (target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
+      if (isField(event.target)) return;
       if (stepRef.current(event.key)) event.preventDefault();
     };
     window.addEventListener("keydown", onKey);

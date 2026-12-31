@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
+import { isField } from "../editor/keys";
 import { gradientColorAt, gradientStops, gradientWithStops, parseCssColor, stopColor } from "../editor/render/canvasHelpers";
 import usePointerScrub from "../../ui/usePointerScrub";
 import { Button, NumberInput, SliderRow, TextInput, Z } from "../../ui";
@@ -378,7 +379,7 @@ export default function ColorPickerPopover({
       // Delete/Backspace removes the active gradient stop (Figma/Sketch), but
       // never while the user is typing in one of the popover's inputs.
       if ((e.key === "Delete" || e.key === "Backspace") && popoverRef.current?.contains(document.activeElement)
-        && !["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) {
+        && !isField(document.activeElement)) {
         removeStopRef.current?.();
       }
     }
