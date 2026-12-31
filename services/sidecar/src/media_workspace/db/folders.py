@@ -16,6 +16,7 @@ import sqlite3
 from pathlib import Path
 
 from ..source_presence import probe
+from .capture_time import shot_here
 from .raw_pairs import HIDDEN_RAW_CLAUSE
 
 # The photos the gallery's All Assets shows: a merged pair's RAW is not one
@@ -115,7 +116,7 @@ def list_folders(connection: sqlite3.Connection, *, exclude_under: Path | str | 
         SELECT assets.canonical_path AS path,
                assets.exists_on_disk AS present,
                assets.created_at AS imported_at,
-               NULLIF(json_extract(assets.metadata_json, '$.capture_time'), '') AS captured,
+               NULLIF({shot_here("assets.meta_capture_time")}, '') AS captured,
                (SELECT pe.relative_path FROM preview_entries pe
                  WHERE pe.asset_id = assets.asset_id AND pe.kind = 'preview' AND pe.status = 'ready'
                  LIMIT 1) AS preview

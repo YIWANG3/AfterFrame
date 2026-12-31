@@ -33,6 +33,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from .. import formats
+from .capture_time import shot_here
 from .collection_scope import subtree_members_subquery
 from .file_names import photos_named
 from .raw_pairs import MERGED_RAW_ID_SQL
@@ -158,15 +159,16 @@ def _range_facet(name: str, column: str) -> Facet:
 
 def _capture_time(filters: dict) -> list[Clause]:
     out: list[Clause] = []
+    day = f"date({shot_here('assets.meta_capture_time')})"
     if filters.get("date_from"):
-        out.append(("date(assets.meta_capture_time) >= date(?)", [filters["date_from"]]))
+        out.append((f"{day} >= date(?)", [filters["date_from"]]))
     if filters.get("date_to"):
-        out.append(("date(assets.meta_capture_time) <= date(?)", [filters["date_to"]]))
-    # Relative to today, so a saved filter keeps moving with the calendar. The day it is here:
-    # the capture time is a clock's here too, and in UTC it is another day for hours.
+        out.append((f"{day} <= date(?)", [filters["date_to"]]))
+    # Relative to today, so a saved filter keeps moving with the calendar. The day it is here,
+    # as the capture time's is: in UTC it is another day for hours.
     within_days = filters.get("date_within_days")
     if within_days is not None and int(within_days) > 0:
-        out.append(("date(assets.meta_capture_time) >= date('now', 'localtime', ?)", [f"-{int(within_days)} days"]))
+        out.append((f"{day} >= date('now', 'localtime', ?)", [f"-{int(within_days)} days"]))
     return out
 
 

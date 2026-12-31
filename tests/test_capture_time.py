@@ -6,6 +6,8 @@ import os
 import tempfile
 import time
 import unittest
+from datetime import UTC, date, datetime, timedelta
+from datetime import time as clock
 from pathlib import Path
 from unittest.mock import patch
 
@@ -67,6 +69,13 @@ class VideoDayTests(unittest.TestCase):
         self.zone("UTC")
         self.assertEqual(self.shot_on(date_from="2026-06-01", date_to="2026-06-01"), ["evening", "noon"])
 
+    def test_the_last_days_go_by_the_day_here_too(self):
+        self.zone("Etc/GMT+12")
+        late = datetime.combine(date.today() - timedelta(days=8), clock(23, 30))  # the next day in UTC
+        self.clip("evening", late.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        self.assertEqual(self.shot_on(date_within_days=7), [])
+        self.assertEqual(self.shot_on(date_within_days=8), ["evening"])
+
     def test_the_calendar_offers_the_days_here(self):
         self.zone("America/Los_Angeles")
         self.assertEqual(get_facet_values(self.db)["capture_time"], {"min": "2026-05-31T23:30:00", "max": "2026-06-01T12:00:00"})
@@ -103,11 +112,23 @@ class VideoDayTests(unittest.TestCase):
         self.assertEqual([row["asset_id"] for row in list_image_assets(self.db, "all", search="2026-05-31")], ["evening"])
         self.assertEqual([row["asset_id"] for row in list_image_assets(self.db, "all", search="2026-06-01")], ["noon"])
 
+    def here(self, stamp):
+        return self.db.execute(f"SELECT {shot_here('stamp')} FROM (SELECT ? AS stamp)", (stamp,)).fetchone()[0]
+
     def test_a_time_with_no_zone_is_left_alone(self):
         self.zone("Asia/Shanghai")
         for stamp, here in (("2026-06-01T06:30:00", "2026-06-01T06:30:00"), ("2026-06-01T20:30:00.250Z", "2026-06-02T04:30:00.250"),
-                            ("2026-06-01", "2026-06-01"), ("", ""), (None, None)):
-            self.assertEqual(self.db.execute(f"SELECT {shot_here('stamp')} FROM (SELECT ? AS stamp)", (stamp,)).fetchone()[0], here, json.dumps(stamp))
+                            ("2026-06-01T20:30Z", "2026-06-02T04:30:00"), ("2026-06-01", "2026-06-01"), ("2026-02-29T10:30:00Z", "2026-02-29T10:30:00"),
+                            ("", ""), (None, None)):
+            self.assertEqual(self.here(stamp), here, json.dumps(stamp))
+
+    def test_the_clock_is_that_years(self):
+        # The clocks had gone ahead on March 11 in 2040; Samoa was east of the date line until 2011.
+        self.zone("America/Los_Angeles")
+        self.assertEqual(self.here("2040-03-20T07:30:00Z"), "2040-03-20T00:30:00")
+        self.zone("Pacific/Apia")
+        self.assertEqual(self.here("2010-06-01T12:00:00Z"), "2010-06-01T01:00:00")
+        self.assertEqual(self.here("2040-06-01T12:00:00Z"), "2040-06-02T01:00:00")
 
 
 if __name__ == "__main__":
