@@ -50,6 +50,13 @@ export function logoNeed(ref, env, sid, style) {
 
 export const logoImage = (need, env) => (need && env.logoImage?.(need)) || null;
 
+/**
+ * Whether there is no picture of the logo `need` (logoNeed's) where there should be one: it could
+ * not be read or drawn, nor could the list be read that a camera's is looked up in. Not where it
+ * is on its way, or there is none: a camera without a logo, or one of theirs that the user deleted.
+ */
+export const isLogoLost = (need, env, sid) => (need ? !!env.logoError?.(need) : !!env.areLogosUnread && !!exifOf(env, sid).make);
+
 /** An image's natural size { w, h }, or null when it has not said. */
 export function naturalSize(image) {
   return image?.naturalWidth > 0 && image?.naturalHeight > 0 ? { w: image.naturalWidth, h: image.naturalHeight } : null;

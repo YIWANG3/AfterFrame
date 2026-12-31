@@ -9,7 +9,7 @@ import { fullSizeParallelism, gradeCanvas } from "../../features/lut/renderer/lu
 import { PROCESS_VERSION, walkNodes } from "../../shared/editDocument.mjs";
 import { constrainCrop, d4Dims, legacyFromGeometry } from "../../shared/editGeometry.mjs";
 import { isAnyBehind, mapPictures } from "../../shared/editRecipe.mjs";
-import { exifOf, logoImage, logoNeed, naturalSize } from "../components/editor/doc/bindings";
+import { exifOf, isLogoLost, logoImage, logoNeed, naturalSize } from "../components/editor/doc/bindings";
 import { createBlobStore } from "../components/editor/doc/blobStore";
 import { lutOf } from "../components/editor/doc/canvasCommands";
 import { patchPhoto, photoOf, setNodeFields } from "../components/editor/doc/commands";
@@ -141,21 +141,26 @@ async function previewOf(picture, photo, size) {
 // where it was called by the other; one this camera has none for is hidden, as there is nothing of
 // it beside the photo. All stay as they are where the camera is the same, or the photo does not
 // say. `exif`: this photo's; `madeOn`: the other's, {} where nobody knows which that was; pictures:
-// what is loaded, by its path. → { doc, without }: the ids of those there is none for, which were to
-// be seen
+// what is loaded, by its path. → { doc, without, lost }: the ids of those there is none for, and of
+// those whose picture could not be had, which were to be seen
 function withThisCamerasLogos(doc, { env, exif, madeOn, logos: marks, pictures, blobs }) {
   const { sid } = photoOf(doc).source;
   const without = [];
-  if (!env.registry || !exifOf(env, sid).make) return { doc, without };
+  const lost = [];
+  if (!env.registry || !exifOf(env, sid).make) return { doc, without, lost };
+  const { make, camera_model: model } = exifOf(env, sid);
+  // Where the list of them could not be read nothing is known of either camera's: it is the same
+  // of the same camera only, as a model may have its own.
+  const isSame = (need, there) => (env.areLogosUnread ? make === madeOn.make && model === madeOn.camera_model : need?.key === there?.key);
   const logos = leavesOn(doc, "photo").filter(({ source }) => source?.kind === "brand-logo");
   const own = logos.reduce((next, { id, name, pixels, scale, ...node }) => {
     const ref = logoRefOfPicture(node);
     const need = logoNeed(ref, env, sid);
-    if (madeOn.make && need?.key === logoNeed(ref, { ...env, exif: { [sid]: madeOn } }, sid)?.key) return next;
+    if (madeOn.make && isSame(need, logoNeed(ref, { ...env, exif: { [sid]: madeOn } }, sid))) return next;
     const image = logoImage(need, env);
     const natural = naturalSize(image);
     if (!natural) {
-      if (isShownIn(doc, id)) without.push(id);
+      if (isShownIn(doc, id)) (isLogoLost(need, env, sid) ? lost : without).push(id);
       return setNodeFields(next, id, { visible: false });
     }
     const was = naturalSize(pictures.get(pixels.path));
@@ -167,7 +172,7 @@ function withThisCamerasLogos(doc, { env, exif, madeOn, logos: marks, pictures, 
       scale: scale * (aspect / aspectWas) * (logoHeightFactor(aspect) / logoHeightFactor(aspectWas)),
     });
   }, doc);
-  return { doc: own, without };
+  return { doc: own, without, lost };
 }
 
 /**
@@ -211,8 +216,10 @@ export async function readyToSave(doc, payload, { picture, loadImage, profile = 
     let layout = await settled();
     let without = [];
     if (madeOnExif) {
-      ({ doc: own, without } = withThisCamerasLogos(own, { env: frame.env, exif, madeOn: exifFromItem(madeOnExif), logos, pictures, blobs }));
+      let lost;
+      ({ doc: own, without, lost } = withThisCamerasLogos(own, { env: frame.env, exif, madeOn: exifFromItem(madeOnExif), logos, pictures, blobs }));
       layout = await settled();
+      layout = { ...layout, lostLogos: [...layout.lostLogos, ...lost] };
     }
     const { measure, pictureSize } = frame.env;
     return {

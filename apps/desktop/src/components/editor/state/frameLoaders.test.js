@@ -49,9 +49,34 @@ describe("one of the user's logos", () => {
     expect((await logo("theirs", { asset: asset("/kept/theirs.png"), tintable: false })).src).toBe("data:media:///kept/theirs.png");
   });
 
-  it("is none where nothing was kept of it, or that is gone too", async () => {
+  it("is none where they have it no more and nothing was kept of it", async () => {
     expect(await logo("theirs")).toBeNull();
-    expect(await logo("theirs", { asset: asset("/kept/gone.png"), tintable: true })).toBeNull();
+  });
+
+  it("is an error where its file cannot be read, or what was kept of it: that is not none", async () => {
+    mine.logos = [{ id: "mine", path: "/logos/gone.png", tintable: true }];
+    invalidatePersonalLogos();
+    // Asked for twice: the second time of what is known of it.
+    for (let i = 0; i < 2; i++) await expect(logo("mine")).rejects.toThrow("could not load logo /logos/gone.png");
+    await expect(logo("theirs", { asset: asset("/kept/gone.png"), tintable: true })).rejects.toThrow("could not load logo /kept/gone.png");
+    expect((await logo("mine", { asset: asset("/kept/mine.png"), tintable: true })).src).toBe("data:media:///kept/mine.png in #ffffff");
+  });
+});
+
+describe("a camera's logo", () => {
+  const need = (more) => ({ key: "canon", file: "canon.svg", color: "#ffffff", heightPx: 100, ...more });
+  const from = (svgs) => frameLoaders({ logos: async () => ({ svgs }) }).logos;
+
+  it("is an error where its SVG is not there or cannot be read", async () => {
+    await expect(from({})(need())).rejects.toThrow("could not read the logo canon.svg");
+    await expect(from({ "canon.svg": "<svg gone" })(need())).rejects.toThrow("could not load a logo's SVG");
+  });
+
+  it("that is one of the user's is an error where that cannot be read, and none where they have it no more", async () => {
+    mine.logos = [{ id: "mine", path: "/logos/gone.png", tintable: true }];
+    invalidatePersonalLogos();
+    await expect(from({})(need({ personal: "mine" }))).rejects.toThrow("could not load logo /logos/gone.png");
+    expect(await from({})(need({ personal: "theirs" }))).toBeNull();
   });
 });
 

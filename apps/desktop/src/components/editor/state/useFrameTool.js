@@ -106,13 +106,13 @@ export function useFrameTool({
   }, [logos, exifKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The image a brand logoRef shows on this photo now (its mark, or the logo
-   *  chosen for the brand); null when the camera has none. */
+   *  chosen for the brand); null when the camera has none, or it cannot be read. */
   async function brandLogoFor(ref) {
     const lg = await loadLogos();
     const need = collectLogoNeeds({ elements: [logoElementOf(ref)] }, exif, lg.registry, { outH: 1600 })[0];
     if (!need) return null;
     if (!logoCacheRef.current.has(need.key)) {
-      const img = await prepareLogoNeed(need, lg.svgs);
+      const img = await prepareLogoNeed(need, lg.svgs).catch(() => null);
       if (img) logoCacheRef.current.set(need.key, img);
     }
     return logoCacheRef.current.get(need.key) || null;

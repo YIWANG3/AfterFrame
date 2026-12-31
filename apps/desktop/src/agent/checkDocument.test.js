@@ -72,4 +72,6 @@ it("a camera without a logo leaves a layer with nothing to see; one there is a p
   boardOf(doc).children.push(...["none", "some"].map((id) => createImageLayer({ id, height: 0.1, source: { kind: "brand-logo", logoRef: {}, bind: "driver" } })));
   const layout = { size: { w: 1, h: 1 }, boxes: {}, texts: {}, logos: { none: null, some: { src: "x", natural: { w: 1, h: 1 }, height: 0.1 } } };
   expect(unseenIn(doc, layout)).toEqual([{ id: "none", why: "noLogo" }]);
+  // Nobody knows whether it has one where the list of them could not be read: the save says that.
+  expect(unseenIn(doc, { ...layout, lostLogos: ["none"] })).toEqual([]);
 });

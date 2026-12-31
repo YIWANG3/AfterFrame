@@ -10,10 +10,10 @@
 import { BUILTIN_FRAME_FORMAT, valueEquals, walkNodes } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { backgroundLightness, readableLogoColor, readableTextColor } from "../logoPlacement";
-import { logoImage, logoNeed } from "./bindings";
+import { isLogoLost, logoImage, logoNeed } from "./bindings";
 import { setNodeFields } from "./commands";
 import { resolveArtboard } from "./layout";
-import { placeIn } from "./nodeTree";
+import { isShownIn, placeIn } from "./nodeTree";
 import { logoRefOfPicture } from "./pictures";
 import { isOverPhoto } from "./resolveInstance";
 
@@ -28,13 +28,15 @@ import { isOverPhoto } from "./resolveInstance";
  * @param {object} doc, layout, env  resolveArtboard's, and of `env`
  *   marginLight({ x, y, w, h }, { fill, layout }) → 0..1 | null: how light a background made from the photo is there;
  *     a box turned about its middle is given as it is before that. Null leaves what is there as it is
- *   logoImage: a logo in another colour is another picture, and the logo is as it was until that is there
+ *   logoImage: a logo in another colour is another picture, and the logo is as it was until that is there. Where that
+ *     can't be had (logoError) it stays so, which does not read there, and is one of `lostLogos`
  * @returns {object} the layout: in `resolved` what a template draws with its colours, the very nodes where there are
  *   none to give, and
  *   colors: { [nodeId]: { fillColor, shadowColor } | { tint, src } } of the stored nodes
  */
 export function withColors(doc, layout, env) {
   const colors = {};
+  const lost = []; // the logos that can't be had in their colour
   if (!layout.photo) return { ...layout, colors };
   const [{ fill }] = doc.artboards;
   const { photo: { box: photo }, derivedFill } = layout;
@@ -50,7 +52,11 @@ export function withColors(doc, layout, env) {
     if (light === null) return null;
     const ref = logoRefOfPicture(node);
     const color = readableLogoColor(ref.color, light);
-    const image = color && logoImage(logoNeed({ ...ref, color }, env, sidOf(node.source.bind)), env);
+    if (!color) return null;
+    const sid = sidOf(node.source.bind);
+    const need = logoNeed({ ...ref, color }, env, sid);
+    const image = logoImage(need, env);
+    if (!image && isLogoLost(need, env, sid) && isShownIn(doc, node.id)) lost.push(node.id);
     return image ? { tint: { color }, src: image.src } : null;
   }
   const sidOf = (from) => layout.sids[(from ?? "driver") === "driver" ? layout.driver : from];
@@ -86,7 +92,9 @@ export function withColors(doc, layout, env) {
     const given = ofOwn(node);
     if (given) colors[node.id] = given;
   });
-  return { ...layout, resolved, colors };
+  // One that has a picture in its colour is there, whatever became of the one it is stored in.
+  const before = layout.lostLogos.filter((id) => !colors[id]?.src && !lost.includes(id));
+  return { ...layout, resolved, colors, lostLogos: lost.length || before.length < layout.lostLogos.length ? [...before, ...lost] : layout.lostLogos };
 }
 
 /**

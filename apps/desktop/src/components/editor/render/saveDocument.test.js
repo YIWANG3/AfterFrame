@@ -170,6 +170,38 @@ describe("a document that is the photo turned and cut", () => {
   });
 });
 
+// An overlay's logo that could not be read leaves the photo alone: the main process cuts that.
+describe("a frame's logos that could not be read", () => {
+  const without = (entry, count = 2) => {
+    const env = envOf(entry);
+    return { ...env, layout: { ...env.layout, lostLogos: Array.from({ length: count }, (_, i) => `frame/${i}`) } };
+  };
+
+  it("are counted whichever way a file is made, and nothing is said where there are none", async () => {
+    expect(await saveDocument(bare.doc, without(bare), AS)).toMatchObject({ route: "sharp", missingLogos: 2 });
+    expect(await saveDocument(text.doc, without(text, 1), AS)).toMatchObject({ route: "canvas", missingLogos: 1 });
+    for (const entry of [bare, text]) expect(await saveDocument(entry.doc, without(entry, 0), AS)).not.toHaveProperty("missingLogos");
+  });
+
+  it("are not said of an overwrite, which goes on as it did", async () => {
+    for (const entry of [bare, text]) expect(await saveDocument(entry.doc, without(entry), OVER)).not.toHaveProperty("missingLogos");
+    expect(api.overwriteOriginal).toHaveBeenCalledTimes(2);
+  });
+
+  // One on the artboard is in the plan, with nothing to draw of it, as a sticker without its file is.
+  it("are not said to be stickers too, nor one that is off the artboard at all", async () => {
+    const env = without(text);
+    const pictures = { ...env.pictures, missing: () => ({ stickers: ["frame/0", "red"] }) };
+    expect(await saveDocument(text.doc, { ...env, pictures }, AS)).toMatchObject({ missing: 1, missingLogos: 2 });
+    expect(await saveDocument(text.doc, { ...env, pictures }, OVER)).toMatchObject({ missing: 2 });
+    const off = { quad: [[9, 9], [10, 9], [10, 10], [9, 10]] };
+    const layout = { ...env.layout, boxes: { ...env.layout.boxes, "frame/0": off, "frame/1": off } };
+    const saved = await saveDocument(text.doc, { ...env, pictures, layout }, AS);
+    expect(saved).toMatchObject({ missing: 1 });
+    expect(saved).not.toHaveProperty("missingLogos");
+  });
+});
+
 describe("a document with more on it than the photo", () => {
   it("is drawn on a canvas, encoded as its path says, and written with the photo's metadata", async () => {
     const saved = await saveDocument(text.doc, envOf(text), { ...AS, metadataPath: "/photos/photo.cr3" });
@@ -1072,6 +1104,8 @@ describe("the artboard's slices", () => {
     expect(encodeCanvas).not.toHaveBeenCalled();
     // The format the first path's.
     expect(await saveDocument(doc, env, { slices: { savePaths: PATHS(3, "jpg") } })).toMatchObject({ encode: { format: "jpeg", quality: 92 } });
+    const without = { ...env, layout: { ...env.layout, lostLogos: ["frame/logo"] } };
+    expect((await saveDocument(doc, without, { slices: { savePaths: PATHS(3) } })).missingLogos).toBe(1);
     expect(api.processAndSavePanels.mock.calls[1][0]).not.toHaveProperty("metadataPath");
   });
 

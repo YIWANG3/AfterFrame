@@ -803,13 +803,13 @@ export default function EditorOverlay({
     joinFolder: folderJoin.joinFolder,
     // What the edit is drawn with comes first, and the picture of the photo, on the stage with all
     // of its look: a step back can be to one that is read again.
-    settle: async ({ limit, isWanted }) => {
+    settle: async ({ limit, isWanted, isLet }) => {
       const end = performance.now() + limit;
       const isShown = () => {
         const held = photoPictures.heldOf(photoSources.pathOf(sourceIdOf(editRef.current.doc)));
         return !!held && held.image === sourceImageRef.current;
       };
-      if (!(await reopened.settle({ limit, isWanted }))) return false;
+      if (!(await reopened.settle({ limit, isWanted, isLet }))) return false;
       await until(() => isShown() || !isWanted() || performance.now() > end);
       return isShown();
     },

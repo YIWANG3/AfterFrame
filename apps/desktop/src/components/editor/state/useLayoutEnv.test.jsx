@@ -728,6 +728,31 @@ describe("a logo in a colour the user chose", () => {
     expect(image(inColor("green"))).toBe(logo("blue"));
   });
 
+  it("is not drawn as it was once it is known that it cannot be had, and what is laid out is told of", async () => {
+    await show({ doc: docOf([TEXT]) });
+    await later();
+    await later();
+    image(inColor("dark"));
+    await later();
+    hooks().hold("logos", "fail");
+    const { version } = env.env;
+    image(inColor("blue"));
+    for (let i = 0; i < 4; i++) await later(1);
+    expect(image(inColor("blue"))).toBe(null);
+    expect(env.env.logoError(inColor("blue"))).toBeInstanceOf(Error);
+    expect(env.env.logoError(inColor("dark"))).toBe(null);
+    expect(env.env.version).toBeGreaterThan(version);
+    // Settled, but not for who does not do without it.
+    layouts.asks = ({ logoImage }) => logoImage(inColor("blue"));
+    await show({ doc: docOf([TEXT, { ...TEXT, id: "t2" }]) });
+    const ends = [];
+    const errors = [];
+    env.settle({ limit: 1000 }).then((end) => ends.push(end));
+    env.settle({ limit: 1000, isLet: (error) => { errors.push(error); return false; } }).then((end) => ends.push(end));
+    for (let i = 0; i < 4; i++) await later(1);
+    expect([ends, errors]).toEqual([[true, false], [expect.any(Error)]]);
+  });
+
   it("is none of another mark's, nor one before it where nobody chose, nor of the photo before", async () => {
     await show({ doc: docOf([TEXT]) });
     await later();

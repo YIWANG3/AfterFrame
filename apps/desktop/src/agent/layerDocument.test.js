@@ -8,7 +8,7 @@ import { createGroup, createImageLayer, createTextLayer, findNode } from "../../
 import { storedDoc } from "../../shared/editRecipe.mjs";
 import { registry } from "../components/editor/doc/testing/todaysFrame";
 import { EditedPicture, gradePicturesWith } from "../components/editor/render/editedPicture";
-import { cameraNamer, logoHeightFactor, withBrandLogos } from "../components/editor/render/frameLogos";
+import { buildLogoRegistry, cameraNamer, logoHeightFactor, withBrandLogos } from "../components/editor/render/frameLogos";
 import { recorder } from "../components/editor/render/testing/recordingContext";
 import { TEXT_LOOK } from "../components/editor/textState";
 
@@ -43,6 +43,7 @@ vi.mock("../components/editor/render/brandLogos", async (original) => ({
   ...(await original()), loadLogoRegistry: async () => null,
   prepareLogoNeed: async ({ key, variant }) => {
     io.logos.push(key);
+    if (io.noLogos) throw new Error("unread");
     return { src: `data:${key}`, naturalWidth: Math.round(variant.aspect * 400), naturalHeight: 400 };
   },
 }));
@@ -84,7 +85,7 @@ beforeEach(() => {
   vi.stubGlobal("document", recorder().document);
   vi.spyOn(console, "error").mockImplementation(() => {});
   Object.assign(io, {
-    calls: [], reply: null, can: {}, lut: null, loads: [],
+    calls: [], reply: null, can: {}, lut: null, loads: [], noLogos: false,
     depth: async () => ({ outputPath: "/cache/depth.png", srcW: 1200, srcH: 800, renditionKey: "r", modelKey: "m" }),
   });
 });
@@ -413,17 +414,18 @@ describe("a document with groups in it", () => {
 describe("a camera's logo on the photo, in a recipe of one photo drawn on another", () => {
   const camera = (make, model) => ({ image_metadata: { camera_make: make, camera_model: model } });
   const [CANON, SONY, UNKNOWN, NONE] = [camera("Canon", "Canon EOS R5"), camera("SONY", "ILCE-7CM2"), camera("Acme Optics", "Acme One"), camera()];
+  const NO_REGISTRY = buildLogoRegistry({ logos: [] });
   const LOGOS = { base: registry, registry, svgs: {}, brandLogos: {}, cameraNames: {}, namer: cameraNamer(registry), personal: [] };
   // What is stored of it is Canon's, here three wide to its two.
   const logo = (id, more) => createImageLayer({
     id, anchor: { u: 0.2, v: 0.9 }, rotation: 10, scale: 0.3, natural: { w: 1200, h: 800 }, tint: { color: "#b0b0b0" },
     source: { kind: "brand-logo", logoRef: { variant: "wordmark" }, bind: "driver" }, pixels: { kind: "asset", sha1: "c".repeat(40), ext: "png", path: "/canon.png" }, ...more,
   });
-  async function drawn(nodes, payload, logos = LOGOS) {
+  async function drawn(nodes, payload, logos = LOGOS, change = (doc) => doc) {
     const doc = await edited({ geometry: {}, layers: [CAPTION] });
     at(doc, "photo").children = nodes;
     io.logos = [];
-    return readyToSave(doc, { ...PHOTO, savePath: "/out/edit.jpg", ...payload }, { picture: new Picture(), loadImage: async (path) => Object.assign(new Picture(), { src: path }), logos });
+    return readyToSave(change(doc), { ...PHOTO, savePath: "/out/edit.jpg", ...payload }, { picture: new Picture(), loadImage: async (path) => Object.assign(new Picture(), { src: path }), logos });
   }
 
   it("is this one's camera's, of the same weight, with its middle where it was and in its colour, in a group too", async () => {
@@ -479,6 +481,28 @@ describe("a camera's logo on the photo, in a recipe of one photo drawn on anothe
     const { doc, unseen } = await drawn([logo("one"), logo("hidden", { visible: false })], { exifItem: UNKNOWN, madeOnExif: CANON });
     expect(at(doc, "one").visible).toBe(false);
     expect(unseen).toEqual([{ id: "one", why: "noLogo" }]);
+  });
+
+  // What it was put there with is the other camera's.
+  it.each([["it", LOGOS], ["the list of them", { ...LOGOS, base: NO_REGISTRY, registry: NO_REGISTRY, isUnread: true }]])("nor where this one's cannot be read, nor %s, beside the photo either, which the save counts", async (_what, logos) => {
+    io.noLogos = true;
+    const place = { of: "parent", h: { edge: "left", d: 0.1 }, v: { edge: "bottom", d: 0.1 } };
+    const own = [logo("one"), logo("hidden", { visible: false })];
+    const beside = ["beside", "none"].map((id) => createImageLayer({ ...logo(id), anchor: undefined, scale: undefined, pixels: undefined, place, height: 0.1, ...(id === "none" && { visible: false }) }));
+    const onBoard = (doc) => { doc.artboards[0].children.push(...beside); return doc; };
+    const { doc, unseen, save } = await drawn(own, { exifItem: SONY, madeOnExif: CANON }, logos, onBoard);
+    expect(at(doc, "one").visible).toBe(false);
+    expect(unseen).toEqual([]);
+    const saved = await save();
+    expect(saved.missingLogos).toBe(2);
+    expect(saved).not.toHaveProperty("missing");
+    // Another model of the make may have a logo of its own.
+    const another = camera("SONY", "ILCE-1");
+    expect(at((await drawn([logo("one")], { exifItem: SONY, madeOnExif: another }, logos)).doc, "one").visible).toBe(!logos.isUnread);
+    // The same camera's on the photo is as it is stored.
+    const same = await drawn(own, { exifItem: CANON, madeOnExif: CANON }, logos, onBoard);
+    expect(at(same.doc, "one").visible).toBe(true);
+    expect((await same.save()).missingLogos).toBe(1);
   });
 });
 

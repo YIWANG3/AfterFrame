@@ -247,11 +247,17 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
     };
     const resources = createFrameResources({
       load: Object.fromEntries(KINDS.map((kind) => [kind, async (item) => {
-        const held = testHooks()?.heldBack(kind);
-        if (held) await held;
-        const value = await load[kind](item);
-        if (value != null) came.add(kind);
-        return value;
+        try {
+          const held = testHooks()?.heldBack(kind);
+          if (held) await held;
+          const value = await load[kind](item);
+          if (value != null) came.add(kind);
+          return value;
+        } catch (error) {
+          // Laid out again too: the layout says which logos it is without for that.
+          came.add(kind);
+          throw error;
+        }
       }])),
       onSettled: tell,
     });

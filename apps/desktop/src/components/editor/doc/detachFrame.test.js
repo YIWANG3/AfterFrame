@@ -54,6 +54,19 @@ describe("detachFrame", () => {
     expect(most).toBeGreaterThan(1);
   });
 
+  it("is without its logo, and no error, where that cannot be had in the colour the background asks for", () => {
+    const { doc, blobs } = opened({ template: "bar-id", exif: EXIF.iPhone });
+    const black = sound(onFill(doc, "#000000"));
+    const isWhite = ({ color }) => color === "#ffffff";
+    const picture = FULL.logoImage;
+    const env = { ...envOf(EXIF.iPhone), version: 1, logoImage: (need) => (isWhite(need) ? null : picture(need)), logoError: (need) => (isWhite(need) ? new Error("unread") : null) };
+    expect(layOutColoured(black, env).lostLogos).toEqual(["frame/logo"]);
+    const out = whole(black, blobs, env);
+    expect(layOutColoured(out, env).lostLogos).toEqual([own("logo")]);
+    // It is there again once it can be read.
+    expect(layOutColoured(out, { ...env, version: 2, logoImage: picture, logoError: () => null }).lostLogos).toEqual([]);
+  });
+
   it("a template of the user's too, its wash and what it has over the photo", () => {
     const { doc: bare, blobs } = openBoard();
     for (const color of [null, "#101010"]) {

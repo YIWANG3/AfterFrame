@@ -235,14 +235,13 @@ describe("apply_frame's handler", () => {
     expect(io.calls).toEqual([]);
   });
 
-  // A frame is laid out without a logo it is told there is none of: one that is not to be read
-  // must not be that, or the frame is saved without it.
-  it("writes nothing where the camera's logo cannot be read, and says so", async () => {
+  it("is saved without a camera's logo that cannot be read or drawn, at once, and says so", async () => {
     const base = buildLogoRegistry({
       logos: [{ id: "canon", name: "Canon", variants: [{ id: "wordmark", kind: "wordmark", file: "canon.svg" }] }],
       match: { canon: "canon" },
     });
-    io.logos = { base, registry: base, svgs: { "canon.svg": '<svg viewBox="0 0 4 1"></svg>' }, namer: undefined };
+    const logos = { base, registry: base, svgs: { "canon.svg": '<svg viewBox="0 0 4 1"></svg>' }, namer: undefined };
+    io.logos = logos;
     const { document } = recorder();
     vi.stubGlobal("document", { ...document, createElement: (tag) => Object.assign(document.createElement(tag), { toDataURL: () => "data:image/png;base64,AAAA" }) });
     const drawn = (src) => src.startsWith("data:image/png");
@@ -252,18 +251,26 @@ describe("apply_frame's handler", () => {
       get src() { return this.url; }
     });
     // It is asked for, and with it the frame is saved.
-    expect((await frame(RAW)).error).toBeUndefined();
+    const whole = await frame(RAW);
+    expect(whole.error).toBeUndefined();
+    expect(whole).not.toHaveProperty("missingLogos");
     expect(io.loaded.filter(drawn)).toHaveLength(1);
     expect(calls("saveImage")).toHaveLength(1);
 
-    io.calls = [];
+    // Its pixels can't be drawn; its SVG is not there; the list of them all could not be read.
+    const lost = async (given) => {
+      io.logos = given;
+      io.calls = [];
+      const reply = await frame(RAW);
+      expect(reply).toMatchObject({ saved_path: "/out/IMG_1_frame.jpg", missingLogos: 1 });
+      expect(calls("saveImage")).toHaveLength(1);
+    };
     fails = true;
-    vi.useFakeTimers();
-    let reply = null;
-    frame(RAW).then((given) => { reply = given; });
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(reply?.error).toMatch(/^The frame was not ready after 10 s: logo canon.* had not loaded\. Nothing was saved\.$/);
-    expect(io.calls).toEqual([]);
+    await lost(logos);
+    fails = false;
+    await lost({ ...logos, svgs: {} });
+    const none = buildLogoRegistry({ logos: [] });
+    await lost({ base: none, registry: none, svgs: {}, isUnread: true });
   });
 
   it("refuses an unknown template, options for one the user saved and an option it cannot take, writing nothing", async () => {

@@ -3,7 +3,7 @@
 // document: when something comes, the layout is another and the edit is the same.
 //
 // What failed is as settled as what is there: it is not asked for again, and the artboard
-// is drawn without it, as today.
+// is drawn without it. It is told from what there is none of (`failed`), for a save to say.
 
 import { stableHash } from "../../../../shared/editDocument.mjs";
 
@@ -22,7 +22,7 @@ const keyOf = (kind, item) => `${kind}/${typeof item === "string" ? item : item.
  *   onSettled(): something has come, or failed
  */
 export function createFrameResources({ load, onSettled = () => {} }) {
-  const all = new Map(); // key → { kind, item, value, isSettled, settling: Promise }
+  const all = new Map(); // key → { kind, item, value, error, isSettled, settling: Promise }
 
   function want(kind, item) {
     const key = keyOf(kind, item);
@@ -32,25 +32,30 @@ export function createFrameResources({ load, onSettled = () => {} }) {
 
   function begin(kind, item) {
     // What it is, for who says what has not come.
-    const resource = { kind, item, value: null, isSettled: false, settling: null };
-    const settle = (value) => {
-      resource.value = value ?? null;
-      resource.isSettled = true;
+    const resource = { kind, item, value: null, error: null, isSettled: false, settling: null };
+    const settle = (value, error = null) => {
+      Object.assign(resource, { value: value ?? null, error, isSettled: true });
       onSettled();
     };
-    resource.settling = Promise.resolve().then(() => load[kind](item)).then(settle, () => settle(null));
+    resource.settling = Promise.resolve().then(() => load[kind](item)).then(
+      (value) => settle(value), (error) => settle(null, error ?? new Error(`${kind} could not be loaded`)),
+    );
     return resource;
   }
 
-  // What was asked for and was not there, of the layout that is being made.
+  // What was asked for and was not there, or failed, of the layout that is being made.
   let missed = null;
 
   /** The thing itself, for a layout. Null when there is none, and while it is on its way. */
   function get(kind, item) {
     const resource = want(kind, item);
-    if (!resource.isSettled) missed?.add(resource);
+    if (!resource.isSettled || resource.error) missed?.add(resource);
     return resource.value;
   }
+
+  /** Why it could not be had, an Error, once it was asked for; null where it is there, on its way,
+   *  or there is none (its loader said so with null). */
+  const failed = (kind, item) => all.get(keyOf(kind, item))?.error ?? null;
 
   /** What `make` makes, and what it asked `get` for and had to do without. */
   function during(make) {
@@ -63,6 +68,12 @@ export function createFrameResources({ load, onSettled = () => {} }) {
       missed = outer;
     }
   }
+
+  /** Why what failed could not be had, of `needs` and `missing` as `pending` takes them: Errors. */
+  const errorsOf = (needs, missing = []) => {
+    const wanted = Object.entries(needs).flatMap(([kind, items]) => items.map((item) => want(kind, item)));
+    return [...new Set([...wanted, ...missing])].flatMap(({ error }) => error ?? []);
+  };
 
   /** What is not settled of `needs` ({ [kind]: items }) and of what a layout did without
    *  (`during`). What nobody has asked for yet is asked for. */
@@ -101,5 +112,5 @@ export function createFrameResources({ load, onSettled = () => {} }) {
     for (const [key, resource] of all) if (resource.kind === kind) all.delete(key);
   }
 
-  return { get, during, pending, ready, forget };
+  return { get, failed, errorsOf, during, pending, ready, forget };
 }

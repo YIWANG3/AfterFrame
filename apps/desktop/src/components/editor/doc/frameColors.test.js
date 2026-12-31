@@ -348,6 +348,31 @@ describe("a built-in template's", () => {
     expect(parts.logo).toBe(plain.resolved.frame.find(({ element }) => element === "logo"));
     expect(parts.logo.src).toBe("data:dark");
     expect(layout.resolved.frame).not.toBe(plain.resolved.frame); // the texts are theirs already
+    expect(layout.lostLogos).toEqual([]);
+  });
+
+  // Dark on black it would be on the file, and nothing said.
+  it("logo stays as it was where the picture of it in the other colour cannot be had, and is told of", () => {
+    const env = {
+      logoImage: (need) => (need.color === "#ffffff" ? null : { src: "data:dark", naturalWidth: 300, naturalHeight: 100 }),
+      logoError: (need) => (need.color === "#ffffff" ? new Error("unread") : null),
+    };
+    const { layout, parts } = colored("bar-id", { bg: FLAT.black, exif: IPHONE, env });
+    expect(parts.logo.src).toBe("data:dark");
+    expect(layout.lostLogos).toEqual(["frame/logo"]);
+    const hidden = colored("bar-id", { bg: FLAT.black, exif: IPHONE, env, instance: { overrides: { logo: { visible: false } } } });
+    expect(hidden.layout.lostLogos).toEqual([]);
+    // On white it is dark, as the template has it.
+    expect(colored("bar-id", { bg: FLAT.white, exif: IPHONE, env }).layout.lostLogos).toEqual([]);
+    // One the user put there the same: it is told of only where it does not read as it is stored.
+    const placed = (bg, patch) => colored("bar-id", { bg, exif: IPHONE, env, instance: { hidden: ["logo"] }, children: [ownLogo({ tint: { color: "#141414" }, ...patch })] }).layout;
+    expect(placed(FLAT.black)).toMatchObject({ colors: {}, lostLogos: ["logo"] });
+    expect(placed(FLAT.white).lostLogos).toEqual([]);
+    expect(placed(FLAT.black, { visible: false }).lostLogos).toEqual([]);
+    // White as it is stored, which can't be had: there is the dark one that is given it on white.
+    const white = { tint: { color: "#ffffff" } };
+    expect(placed(FLAT.black, white)).toMatchObject({ colors: {}, lostLogos: ["logo"] });
+    expect(placed(FLAT.white, white)).toMatchObject({ colors: { logo: { src: "data:dark" } }, lostLogos: [] });
   });
 });
 

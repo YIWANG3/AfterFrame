@@ -841,6 +841,21 @@ describe("a camera's logo of one's own", () => {
     expect(logos).toEqual({ k: { src: "data:stored", natural: STORED, height: 0.0713 } });
   });
 
+  it("is where it is stored where its picture cannot be had, not there where the list of them could not be read, and is told of", () => {
+    const lost = { logoImage: () => null, logoError: () => new Error("unread") };
+    const { boxes, logos, lostLogos } = laidOut(logo(), lost);
+    expect([boxes, logos]).toEqual([laidOut(logo(), { logoImage: () => AS_STORED }).boxes, { k: { src: undefined, natural: STORED, height: 0.08 } }]);
+    expect(lostLogos).toEqual(["k"]);
+    // Not where it has pixels to be drawn of, is hidden or may still come.
+    expect(laidOut(logo({ pixels: { kind: "asset", sha1: "a".repeat(40), ext: "png" } }), lost).lostLogos).toEqual([]);
+    expect(laidOut(logo({ visible: false }), lost).lostLogos).toEqual([]);
+    expect(laidOut(logo(), { logoImage: () => null }).lostLogos).toEqual([]);
+    const list = { registry: { byId: new Map(), match: {} }, areLogosUnread: true };
+    expect(laidOut(logo(), list)).toMatchObject({ logos: { k: null }, lostLogos: ["k"] });
+    expect(laidOut(logo({ visible: false }), list).lostLogos).toEqual([]);
+    expect(laidOut(logo(), { ...list, areLogosUnread: false }).lostLogos).toEqual([]);
+  });
+
   it("is as it is stored while its picture is not loaded, and while the logos or the photo's EXIF are not at hand", () => {
     const { boxes } = laidOut(logo(), { logoImage: () => AS_STORED });
     const notLoaded = laidOut(logo(), { logoImage: () => null });

@@ -86,6 +86,8 @@
     },
     "savedNotInLibrary": "已保存，但没能加入图库。",
     "savedMissing_other": "已保存，有 {{count}} 张贴纸没能画上。",
+    "savedMissingLogo": "已保存，但 logo 没能画上。",
+    "savedMissingWithLogo_other": "已保存，但有 {{count}} 张贴纸和 logo 没能画上。",
     "saving": "保存中…",
     "addToFolder": "保存后加入「{{name}}」",
     "saveFailed": "保存失败",
