@@ -407,6 +407,45 @@ test.describe("LUTs (macOS)", () => {
     await escapeOut();
   });
 
+  test("a folder that can't be added says why, in the panel and in Settings, where one that moved is located too", async () => {
+    const picks = (folder) => ctx.app.evaluate(({ dialog }, picked) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [picked] });
+    }, folder);
+    const reason = "That folder is already part of the LUT library";
+    const inLibrary = path.join(ctx.userDataDir, "afterframe", "luts", "Test Pack");
+    await picks(inLibrary);
+    await openEditorOnFirstAsset(ctx.window);
+    await pickTool(ctx.window, "lut");
+    await ctx.window.getByTestId("lut-add").click();
+    await ctx.window.getByTestId("lut-add-folder").click();
+    await expect(ctx.window.getByTestId("toast-card").filter({ hasText: reason })).toBeVisible();
+    await escapeOut();
+
+    const film = path.join(work, "Film");
+    fs.mkdirSync(film);
+    fs.writeFileSync(path.join(film, "Ektar.cube"), cubeText(5, (r, g, b) => [r, g, b * 0.9]));
+    await ctx.window.evaluate((p) => window.mediaWorkspace.addLutFolder(p), film);
+    fs.renameSync(film, path.join(work, "Film (moved)"));
+    await ctx.window.keyboard.press("ControlOrMeta+,");
+    await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Library", exact: true }).click();
+    const settings = ctx.window.locator("[data-layer='settings']");
+    const locate = settings.getByRole("button", { name: "Locate…", exact: true });
+    await expect(locate).toBeVisible();
+    await locate.click();
+    await expect(settings.getByRole("alert")).toHaveText(reason);
+    await expect(locate).toBeVisible();
+
+    await picks(path.join(work, "Film (moved)"));
+    await locate.click();
+    await expect(settings.getByText(/Film \(moved\) · 1 LUTs/)).toBeVisible();
+    await expect(settings.getByRole("alert")).toHaveCount(0);
+    await expect(locate).toHaveCount(0);
+    await settings.getByRole("button", { name: "Stop reading this folder (no file is deleted)" }).click();
+    await expect(settings.getByText(/Film \(moved\)/)).toHaveCount(0);
+    await ctx.window.keyboard.press("Escape");
+    await expect(settings).toHaveCount(0);
+  });
+
   test("the arrow keys step through the LUTs on screen; only the one they stop on is an undo step", async () => {
     await openEditorOnFirstAsset(ctx.window);
     await pickTool(ctx.window, "lut");

@@ -32,6 +32,7 @@ import {
 } from "./lut/lutPool";
 import { lutThumbKey, lutThumbPlan } from "./lut/lutThumb";
 import { createThumbStore } from "./lut/thumbStore";
+import { useLutFolders } from "./useLutFolders";
 
 // A crop or an angle still moving under the open tool (an undo or redo, held down)
 // has the thumbnails made again once it has been still this long.
@@ -670,32 +671,8 @@ export function useLutTool({
     }
   }, [afterImport]);
 
-  const addFolder = useCallback(async () => {
-    const res = await api.addLutFolder(null);
-    if (res?.error) {
-      pushToast?.({ title: t(`errors.${res.error}`, { defaultValue: res.error }), tone: "error", ttl: 6000 });
-      return;
-    }
-    if (!res?.canceled) await rescan();
-  }, [rescan, pushToast, t]);
-
-  // An added folder that can't be read (moved, renamed, its drive away):
-  // point at where it is now, or stop reading it. Neither touches a file.
-  const relocateFolder = useCallback(async (oldPath) => {
-    const res = await api.addLutFolder(null);
-    if (res?.error) {
-      pushToast?.({ title: t(`errors.${res.error}`, { defaultValue: res.error }), tone: "error", ttl: 6000 });
-      return;
-    }
-    if (res?.canceled) return;
-    if (res?.folder && res.folder !== oldPath) await api.removeLutFolder(oldPath);
-    await rescan();
-  }, [rescan, pushToast, t]);
-
-  const removeFolder = useCallback(async (folderPath) => {
-    await api.removeLutFolder(folderPath);
-    await rescan();
-  }, [rescan]);
+  const sayFolderError = useCallback((title) => pushToast?.({ title, tone: "error", ttl: 6000 }), [pushToast]);
+  const { addFolder, relocateFolder, removeFolder } = useLutFolders({ reload: rescan, onError: sayFolderError });
 
   const setLogMark = useCallback(async (entry, isLog) => {
     // Back to the guess when the mark would say what the guess says.
