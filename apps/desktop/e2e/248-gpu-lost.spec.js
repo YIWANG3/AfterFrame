@@ -46,6 +46,12 @@ const stage = async (kept) => {
   if (kept) fs.writeFileSync(kept, png);
   return sharp(png).removeAlpha().raw().toBuffer();
 };
+// Off the buttons: the one last pressed is lit as long as the page takes the pointer to be over
+// it, which it no longer does once the graphics process has been started again.
+const pointerAway = async () => {
+  const box = await ctx.window.locator("[data-editor-viewport='true']").boundingBox();
+  await ctx.window.mouse.move(box.x + 4, box.y + box.height - 4);
+};
 const saved = async (name) => {
   const file = path.join(tmp, name);
   await ctx.window.evaluate((p) => window.__afterframeTest.saveAs(p), file);
@@ -133,6 +139,7 @@ for (const [name, edit] of Object.entries(EDITS)) test(`the graphics process end
   await pickTool(ctx.window, "none");
   await edit();
   if (name !== "Split open") await pickTool(ctx.window, "none");
+  await pointerAway();
   await rendered();
   await ctx.window.waitForTimeout(800);
   const [stageBefore, fileBefore] = [await stage(testInfo.outputPath("stage-before.png")), await saved("before.png")];
@@ -179,6 +186,7 @@ test("the graphics process stops: the window answers again by itself, with the e
   await openEditorOn(ctx.window, photo);
   await pickTool(ctx.window, "none");
   await insertText(ctx.window, "Graphics stopped");
+  await pointerAway();
   await rendered();
   await ctx.window.waitForTimeout(800);
   const [stageBefore, fileBefore] = [await stage(testInfo.outputPath("stage-before.png")), await saved("stopped-before.png")];
