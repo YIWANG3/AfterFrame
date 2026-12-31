@@ -61,7 +61,7 @@ export function RatioInputs({ value, isValid, onCommit, labels, min = 1, max, te
         if (isValid(typed)) onCommit(typed);
       }}
       onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }}
-      className="w-14 text-center tabular-nums"
+      className="w-[60px] text-center tabular-nums"
     />
   );
   return (

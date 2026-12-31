@@ -206,7 +206,7 @@ function TagAdder({ onAdd, onRemove, existing, empty, groups, index, labelOf, gr
             onChange={setGroup}
             aria-label={t("chip.moveTo")}
             data-testid="tag-add-group"
-            className="max-w-[88px]"
+            className="max-w-[104px]"
           >
             <option value={AUTO}>{t("group.auto")}</option>
             {groups.map((g) => <option key={g.group_id} value={g.group_id}>{groupLabelOf(g)}</option>)}

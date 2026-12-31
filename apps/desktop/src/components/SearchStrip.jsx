@@ -12,9 +12,9 @@ export function Conditions({ conditions, disabled, onDrop }) {
       {conditions.map(({ kind, label }) => (
         <button key={kind + label} type="button" data-search-condition={kind} disabled={disabled} onClick={() => onDrop({ kind, label })}
           aria-label={t("search.dropCondition", { label })} title={t("search.dropCondition", { label })}
-          className="group inline-flex h-6 items-center gap-1 rounded-full bg-accent/15 px-2 text-[11px] text-text">
-          {label}
-          <X aria-hidden="true" className="h-3 w-3 opacity-50 group-hover:opacity-100" />
+          className="group inline-flex h-6 min-w-0 max-w-full items-center gap-1 rounded-full bg-accent/15 px-2 text-[11px] text-text">
+          <span className="min-w-0 truncate">{label}</span>
+          <X aria-hidden="true" className="h-3 w-3 shrink-0 opacity-50 group-hover:opacity-100" />
         </button>
       ))}
     </span>

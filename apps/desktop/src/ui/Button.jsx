@@ -25,7 +25,7 @@ import cx from "./cx";
 // values alphabetically, so `h-7 text-[11px]` appended to the md classes
 // loses to them.
 const LOOKS = {
-  primary: "bg-[rgb(var(--accent-color))] font-medium text-accentInk enabled:hover:brightness-110",
+  primary: "bg-[rgb(var(--accent-color))] font-medium text-accentInk enabled:hover:brightness-110 aria-disabled:hover:brightness-100",
   secondary: "bg-[var(--fill-2)] font-medium text-text enabled:hover:bg-[var(--fill-3)] aria-disabled:hover:bg-[var(--fill-2)]",
   ghost: "text-muted2 hover:bg-hover hover:text-text disabled:hover:bg-transparent",
   tint: "gap-1.5 bg-accent/10 font-medium text-accent enabled:hover:bg-accent/[0.18] disabled:opacity-60",
