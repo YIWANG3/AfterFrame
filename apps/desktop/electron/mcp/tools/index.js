@@ -10,7 +10,8 @@
 //                        agent bridge (revealAssetsInApp, askRenderer,
 //                        requireWindow, getCurrentSelection,
 //                        broadcastCatalogChanged), task starters, the watcher, annotation / save-file apis,
-//                        the media:// transcoder (transcodeToJpeg), a stored recipe
+//                        the media:// transcoder (transcodeToJpeg) and the folders it may
+//                        read (addAllowedMediaDir), a stored recipe
 //                        (getEditRecipe) and what this computer can draw (capabilities)
 //   commands             sidecar verb layer
 //   getCatalogState      catalog.state

@@ -2,12 +2,23 @@
 // Shape and ctx: see tools/index.js.
 
 const fs = require("node:fs");
+const path = require("node:path");
 const { compactAsset, smartRulesFrom, sweepIfAskingForMissing, withLiveSources } = require("./shared");
 
 const IMPORT_WAIT_MS = 25000;
 
 module.exports = (ctx) => {
   const { deps, commands, port, getCatalogState, startImportTask, formatJobStatus, registerRoots, requireCatalog, rememberPreview } = ctx;
+
+  // Lets media:// load relinked originals from where they are now right away, as a relink
+  // in the app does (../../ipc/assets.js). `items`: the sidecar's, new_path on the relinked.
+  // One linked to the file it had adds nothing: of a photo another catalog refers to, media://
+  // may read the file, not the folder.
+  function allowRelinked(items) {
+    const moved = (items || []).filter((item) => item?.new_path && item.new_path !== item.old_path);
+    for (const dir of new Set(moved.map((item) => path.dirname(item.new_path)))) deps.addAllowedMediaDir(dir);
+  }
+
   return [
     {
       name: "manage_collections",
@@ -240,6 +251,7 @@ module.exports = (ctx) => {
           if (!args.asset_id || !args.new_path) throw new Error("asset_id and new_path are required for relink.");
           if (!fs.existsSync(String(args.new_path))) throw new Error(`Path does not exist: ${args.new_path}`);
           const result = await commands.relinkAsset({ assetId: String(args.asset_id), newPath: String(args.new_path) });
+          allowRelinked([result]);
           deps.broadcastCatalogChanged?.("assets", { ids: [String(args.asset_id)] });
           return result;
         }
@@ -248,6 +260,7 @@ module.exports = (ctx) => {
           if (!fs.existsSync(String(args.dir))) throw new Error(`Path does not exist: ${args.dir}`);
           const assetIds = (args.asset_ids || []).map(String).filter(Boolean);
           const result = await commands.relinkFromFolder({ folder: String(args.dir), assetIds });
+          allowRelinked(result?.items);
           const ids = (result?.items || []).filter((item) => item.status === "relinked").map((item) => item.asset_id);
           deps.broadcastCatalogChanged?.("assets", { ids });
           return result;
@@ -259,6 +272,7 @@ module.exports = (ctx) => {
           if (!args.old_dir || !args.dir) throw new Error("old_dir and dir are required for locate_folder.");
           if (!fs.existsSync(String(args.dir))) throw new Error(`Path does not exist: ${args.dir}`);
           const result = await commands.locateFolder({ old: String(args.old_dir), folder: String(args.dir) });
+          allowRelinked(result?.items);
           const ids = (result?.items || []).filter((item) => item.status === "relinked").map((item) => item.asset_id);
           deps.broadcastCatalogChanged?.("assets", { ids });
           return result;
