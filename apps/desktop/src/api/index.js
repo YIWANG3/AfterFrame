@@ -29,6 +29,7 @@ const api = {
   getMediaServerPort: (...args) => invoke("getMediaServerPort", ...args),
   onFullscreen: (...args) => invoke("onFullscreen", ...args),
   onTrackpad: (...args) => invoke("onTrackpad", ...args),
+  askTrackpad: (...args) => invoke("askTrackpad", ...args),
   onUiScale: (...args) => invoke("onUiScale", ...args),
   onUpdateChanged: (...args) => invoke("onUpdateChanged", ...args),
   onExternalImport: (...args) => invoke("onExternalImport", ...args),

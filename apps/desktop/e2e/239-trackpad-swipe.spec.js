@@ -30,9 +30,17 @@ const view = () => photo().evaluate((image) => {
   return { tx, ty, scale };
 });
 
-const say = (phase, natural = true) => ctx.app.evaluate(({ BrowserWindow }, args) => {
-  BrowserWindow.getAllWindows()[0].webContents.send("app:trackpad", ...args);
-}, [phase, natural]);
+// On a Mac the page finds out itself whether it was said before a scroll. Elsewhere it takes
+// every scroll it knows of no fingers for as a mouse wheel's, as nobody but this test speaks
+// of any: there they are not sent until it has heard.
+async function say(phase, natural = true) {
+  const heard = () => w.evaluate(() => window.heard);
+  const before = await heard();
+  await ctx.app.evaluate(({ BrowserWindow }, args) => {
+    BrowserWindow.getAllWindows()[0].webContents.send("app:trackpad", ...args);
+  }, [phase, natural]);
+  if (process.platform !== "darwin") await expect.poll(heard).toBeGreaterThan(before);
+}
 
 // Scrolls over the middle of the window, a step a frame. Positive goes down
 // (right) with the content.
@@ -64,6 +72,10 @@ test.beforeAll(async () => {
   ctx = await launchApp({ testName: "trackpad-swipe", prepareCatalog: (dir) => cloneAssets(dir, Array.from({ length: 60 }, (_, i) => "swipe-" + i)) });
   w = ctx.window;
   await expect(galleryCards(w).first().locator("img").first()).toBeVisible({ timeout: 30_000 });
+  await w.evaluate(() => {
+    window.heard = 0;
+    window.mediaWorkspace.onTrackpad(() => { window.heard += 1; });
+  });
 });
 test.afterAll(async () => { if (ctx) await closeApp(ctx.app, ctx.userDataDir); });
 test.beforeEach(open);
@@ -94,6 +106,20 @@ test("two fingers down take the photo with them and close the lightbox; their mo
   await say("ended");
   await expect.poll(() => grid().evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   await grid().evaluate((el) => { el.scrollTop = 0; });
+});
+
+test("a swipe closes the lightbox, also where the page is scrolled before it hears of the fingers", async () => {
+  test.skip(process.platform !== "darwin", "nobody tells of the fingers there");
+  const fitted = await view();
+  // As it is now and then where the page is busy: the word is on its way, the scroll is there.
+  await ctx.app.evaluate(({ ipcMain }) => {
+    ipcMain.prependOnceListener("app:trackpad-ask", (event) => event.sender.send("app:trackpad", "began", true));
+  });
+  await scroll(down(6));
+  expect(await view()).toEqual(fitted);
+  await expect(stack()).toHaveCSS("transform", /matrix\(1, 0, 0, 1, 0, 1\d\d\)/);
+  await say("ended");
+  await expect(lightbox(w)).toHaveCount(0);
 });
 
 test("a short pull goes back, and what follows the fingers does nothing", async () => {
