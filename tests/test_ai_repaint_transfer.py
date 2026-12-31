@@ -178,6 +178,15 @@ class SeedreamTest(TransferCase):
         )
         self.assertEqual((len(provider.posts), len(provider.links), self.pauses), (1, 1, []))
 
+    def test_a_host_that_is_busy_is_asked_again(self) -> None:
+        provider = _Provider(
+            _json({"data": [{"url": LINK}]}), *(HTTPError(LINK, code, "Later", Message(), None) for code in (429, 408)),
+            _response(self.picture, "image/jpeg"),
+        )
+        self.through(provider)
+        self.assertEqual(self.repaint()["status"], "succeeded")
+        self.assertEqual((len(provider.posts), self.pauses), (1, [1, 3]))
+
     def test_a_picture_short_of_its_last_bytes_is_fetched_again(self) -> None:
         # Pillow has all it needs of such a file, and others refuse it.
         whole = io.BytesIO()

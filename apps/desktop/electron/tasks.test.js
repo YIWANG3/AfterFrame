@@ -192,6 +192,13 @@ test("two repaints started at once make one job: the second start is answered wi
   assert.equal((await start("c")).jobId, "r2");
 });
 
+test("only Jimeng's upscaler does without a prompt, and not a model a compatible service has under its name", async () => {
+  const tasks = starters({ commands: { latestJob: async () => null }, providerCredentials: async () => ({ apiKey: null }) });
+  const start = (providerType) => tasks.startAiRepaintTask({ sourcePath: "/photos/a.jpg", providerType, model: "jimeng_i2i_seed3_tilesr_cvtob", prompt: "" });
+  await assert.rejects(start("openai_compatible"), /Missing prompt/);
+  await assert.rejects(start("jimeng"), /No API token/);
+});
+
 test("the watched-folder catch-up runs as a job of its own, listed below the user's work, one at a time", async () => {
   const created = [];
   const launched = [];

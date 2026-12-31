@@ -167,7 +167,7 @@ def list_compatible_models(api_key: str, base_url: str) -> list[dict[str, str]]:
     """All that the service has: any maker's, under names of its own, and
     nothing in the answer says which draw pictures. Those that are known to are
     first. Raises what urlopen raises."""
-    makers = ("flux", "seedream", "dall-e", "stable-diffusion", "sdxl", "imagen", "kolors", "ideogram", "recraft")
+    makers = ("flux", "seedream", "dall-e", "stable-diffusion", "sdxl", "imagen", "kolors", "ideogram", "recraft", "jimeng")
     ids = fetch_openai_model_ids(api_key, base_url)
     ids.sort(key=lambda mid: not (_draws_pictures(mid) or any(maker in mid.lower() for maker in makers)))
     return _default_first([{"id": mid, "name": mid} for mid in ids], DEFAULT_OPENAI_MODEL)
@@ -385,8 +385,11 @@ def _download_picture(provider_label: str, url: str) -> tuple[bytes, str]:
             _require_picture(picture)
             return picture, mime
         except (*_TRANSFER_ERRORS, *_NO_ADDRESS, _NoPictureError) as error:
-            # A server that refuses (a link that has run out) will the next time too.
-            is_refused = isinstance(error, _NO_ADDRESS) or (isinstance(error, HTTPError) and error.code < 500)
+            # A server that refuses (a link that has run out) will the next time
+            # too, unless it is the time that was wrong.
+            is_refused = isinstance(error, _NO_ADDRESS) or (
+                isinstance(error, HTTPError) and error.code < 500 and error.code not in (408, 429)
+            )
             pause = None if is_refused or time.monotonic() > ends else next(pauses, None)
             if pause is None:
                 raise RuntimeError(

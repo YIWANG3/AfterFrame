@@ -29,11 +29,11 @@ def _listed(provider: str, answer: dict, base_url: str | None = None) -> list[di
 
 class ListingTest(unittest.TestCase):
     def test_a_compatible_service_has_all_its_models_the_known_picture_models_first(self) -> None:
-        names = ("gpt-6-luna", "Qwen/Qwen-Image-Edit", "a-new-one", "black-forest-labs/FLUX.2-pro", "doubao-seedream-5-5", "nano-banana-3")
+        names = ("gpt-6-luna", "Qwen/Qwen-Image-Edit", "a-new-one", "black-forest-labs/FLUX.2-pro", "doubao-seedream-5-5", "nano-banana-3", "jimeng_t2i_v40")
         answer = {"data": [{"id": name} for name in names]}
         self.assertEqual(
             [model["id"] for model in _listed("openai_compatible", answer, "https://service/v1")],
-            ["Qwen/Qwen-Image-Edit", "black-forest-labs/FLUX.2-pro", "doubao-seedream-5-5", "nano-banana-3", "gpt-6-luna", "a-new-one"],
+            ["Qwen/Qwen-Image-Edit", "black-forest-labs/FLUX.2-pro", "doubao-seedream-5-5", "nano-banana-3", "jimeng_t2i_v40", "gpt-6-luna", "a-new-one"],
         )
 
     def test_openai_has_its_picture_models(self) -> None:
