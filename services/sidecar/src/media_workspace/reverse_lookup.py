@@ -32,6 +32,17 @@ from .db import (
     upsert_raw_asset,
     upsert_registry,
 )
+from .db.files import (
+    asset_id_at,
+    forget_removal,
+    has_raw_assets,
+    has_raw_sources,
+    present_states,
+    removed_files,
+    signature_at,
+    state_at,
+    stored_read,
+)
 from .db.maintenance import claim_moved_original
 from .db.raw_pairs import pair_asset
 from .file_types import in_catalog_pictures, is_ignored_path
@@ -71,16 +82,7 @@ RECALL_LIMIT = 200
 
 
 def _previous_asset_signature(connection, path: Path) -> tuple[str, int, str] | None:
-    row = connection.execute(
-        """
-        SELECT assets.fingerprint, assets.file_size, assets.modified_time
-        FROM asset_files
-        JOIN assets ON assets.asset_id = asset_files.asset_id
-        WHERE asset_files.path = ?
-        LIMIT 1
-        """,
-        (str(path.resolve()),),
-    ).fetchone()
+    row = signature_at(connection, str(path.resolve()))
     if row is None:
         return None
     return str(row["fingerprint"]), int(row["file_size"]), str(row["modified_time"])
@@ -146,17 +148,7 @@ def unchanged_asset_id(
     read in such a file; a watched folder doesn't import it at all
     (watched.changed_media). None for anything else, unreadable files too."""
     if isinstance(known_row, _UnsetType):
-        known: Row | None = connection.execute(
-            """
-            SELECT assets.asset_id, assets.file_size, assets.modified_time, assets.exists_on_disk,
-                   json_extract(assets.metadata_json, '$.sidecar_modified_time') AS sidecar_modified_time
-            FROM asset_files
-            JOIN assets ON assets.asset_id = asset_files.asset_id
-            WHERE asset_files.path = ?
-            LIMIT 1
-            """,
-            (str(path),),
-        ).fetchone()
+        known: Row | None = state_at(connection, str(path))
     else:
         known = known_row
     if known is None or int(known["exists_on_disk"]) != 1:
@@ -565,10 +557,7 @@ def stored_image_candidate(connection, path: Path, asset_id: str) -> ImageCandid
     is read, so a change to how stems are keyed applies to it all the same.
     None when the asset is not a photo or its metadata lacks what matching
     reads: that file is read."""
-    row = connection.execute(
-        "SELECT asset_type, fingerprint, file_size, modified_time, metadata_json FROM assets WHERE asset_id = ?",
-        (asset_id,),
-    ).fetchone()
+    row = stored_read(connection, asset_id)
     if row is None or row["asset_type"] != "image":
         return None
     try:
@@ -715,13 +704,6 @@ def _match_image(
     return decision
 
 
-def _load_tombstones(connection) -> dict[str, tuple[int, float]]:
-    return {
-        str(row["path"]): (int(row["file_size"]), float(row["mtime"]))
-        for row in connection.execute("SELECT path, file_size, mtime FROM deleted_files")
-    }
-
-
 def _is_tombstoned(connection, tombstones: dict[str, tuple[int, float]], path: Path) -> bool:
     """True if `path` is a file the user removed from the catalog and hasn't been
     rewritten since (suppress the auto re-import). If the path has a tombstone but
@@ -739,7 +721,7 @@ def _is_tombstoned(connection, tombstones: dict[str, tuple[int, float]], path: P
     if stat is not None and stat.st_size == size and abs(stat.st_mtime - mtime) < 2:
         return True
     tombstones.pop(key, None)
-    connection.execute("DELETE FROM deleted_files WHERE path = ?", (key,))
+    forget_removal(connection, key)
     return False
 
 
@@ -809,7 +791,7 @@ def resolve_image_batch(
     # Auto imports (watched dirs / catch-up) respect tombstones. A manual import
     # is an explicit "bring this back" — clear any tombstone for the files it
     # touches so a later delete behaves predictably.
-    tombstones = _load_tombstones(connection)
+    tombstones = removed_files(connection)
     batch: list[Path] = []
     batch_changed: list[Path] = []
     last_flush = time.monotonic()
@@ -858,21 +840,9 @@ def resolve_image_batch(
 
     known_rows: dict[str, Row] | None = None
     if skip_unchanged:
-        known_rows = {
-            str(row["path"]): row
-            for row in connection.execute(
-                """
-                SELECT asset_files.path, assets.asset_id, assets.file_size, assets.modified_time,
-                       assets.exists_on_disk,
-                       json_extract(assets.metadata_json, '$.sidecar_modified_time') AS sidecar_modified_time
-                FROM asset_files
-                JOIN assets ON assets.asset_id = asset_files.asset_id
-                WHERE assets.exists_on_disk = 1
-                """
-            )
-        }
-    has_raw_sources = connection.execute("SELECT 1 FROM raw_metadata_cache LIMIT 1").fetchone() is not None
-    has_raw_assets = connection.execute("SELECT 1 FROM assets WHERE asset_type = 'raw' LIMIT 1").fetchone() is not None
+        known_rows = present_states(connection)
+    raw_sources_known = has_raw_sources(connection)
+    raw_assets_known = has_raw_assets(connection)
 
     # Whether each file is as the catalog holds it, asked once: by ExifTool's
     # read-ahead (an unchanged file isn't read) or else by the loop.
@@ -956,7 +926,7 @@ def resolve_image_batch(
                             continue
                     elif str(path) in tombstones:
                         tombstones.pop(str(path), None)
-                        connection.execute("DELETE FROM deleted_files WHERE path = ?", (str(path),))
+                        forget_removal(connection, str(path))
                     kind = formats.kind_of(path)
                     known_asset_id = unchanged.pop(path) if path in unchanged else (
                         check_unchanged(path) if skip_unchanged else None
@@ -972,13 +942,13 @@ def resolve_image_batch(
                             refresh=refresh,
                             commit=False,
                             resolved=True,
-                            has_raw_sources=has_raw_sources,
+                            has_raw_sources=raw_sources_known,
                         )
                         if decision is None:
                             # The catalog doesn't hold what matching reads: read it.
                             known_asset_id = None
                     if known_asset_id is not None and decision is None:
-                        if kind in ("image", "raw") and (has_raw_assets or kind == "raw") and pair_asset(connection, known_asset_id):
+                        if kind in ("image", "raw") and (raw_assets_known or kind == "raw") and pair_asset(connection, known_asset_id):
                             raw_pairs_made += 1
                         registry = get_registry(connection, resolved, resolved=True)
                         if registry is not None:
@@ -1023,9 +993,9 @@ def resolve_image_batch(
                             report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
                             continue
                         if kind == "raw":
-                            has_raw_assets = True
-                            has_raw_sources = True
-                    if kind in ("image", "raw") and (has_raw_assets or kind == "raw") and pair_asset(connection, decision.image_asset_id):
+                            raw_assets_known = True
+                            raw_sources_known = True
+                    if kind in ("image", "raw") and (raw_assets_known or kind == "raw") and pair_asset(connection, decision.image_asset_id):
                         raw_pairs_made += 1
                     counts.setdefault(decision.status, 0)
                     counts[decision.status] += 1
@@ -1143,9 +1113,7 @@ def index_raw_file(connection, path: Path, commit: bool = True) -> MatchDecision
     metadata = extract_raw_metadata(resolved, fingerprint_mode="head-tail", metadata_profile="full")
     claimed = claim_moved_original(connection, "raw", resolved, metadata.fingerprint) is not None
     previous_signature = _previous_asset_signature(connection, resolved)
-    existing = connection.execute(
-        "SELECT asset_id FROM asset_files WHERE path = ?", (str(resolved),)
-    ).fetchone()
+    existing = asset_id_at(connection, str(resolved))
     preexisting = existing is not None
     # A photo is one file, so key it by path like images and videos. Keyed by
     # content alone, byte-identical copies (a re-downloaded "x (1).3FR") were
@@ -1183,11 +1151,9 @@ def index_clip_file(connection, path: Path, kind: str, commit: bool = True) -> M
         fingerprint = quick_fingerprint_from_handle(handle, stat.st_size, mode="head-tail")
     claimed = claim_moved_original(connection, kind, resolved, fingerprint) is not None
     previous_signature = _previous_asset_signature(connection, resolved)
-    existing = connection.execute(
-        "SELECT asset_id FROM asset_files WHERE path = ?", (str(resolved),)
-    ).fetchone()
+    existing = asset_id_at(connection, str(resolved))
     preexisting = existing is not None
-    asset_id = str(existing["asset_id"]) if existing else stable_asset_id(kind, fingerprint, str(resolved))
+    asset_id = str(existing) if existing is not None else stable_asset_id(kind, fingerprint, str(resolved))
     metadata = probe_audio(resolved) if kind == "audio" else probe_video(resolved) or {}
     # Lightroom can't write stars into a clip, so a rated video has a sidecar.
     sidecar = sidecar_path(resolved) if kind == "video" else None

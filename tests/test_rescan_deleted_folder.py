@@ -31,7 +31,7 @@ from media_workspace.db import (
     set_catalog_path,
     upsert_catalog_root,
 )
-from media_workspace.job_runner import run_import_job
+from media_workspace.jobs.import_job import run_import_job
 
 
 def jpeg(path: Path, colour) -> Path:

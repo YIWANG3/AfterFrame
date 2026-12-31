@@ -19,7 +19,7 @@ from media_workspace.db.assets import count_assets_missing_display_shape
 from media_workspace.db.browse import count_image_assets, get_facet_values
 from media_workspace.db.locations import list_map_points, upsert_asset_location_from_metadata
 from media_workspace.db.smart_rules import normalize_rules
-from media_workspace.job_runner import run_orientation_job
+from media_workspace.jobs.orientation_job import run_orientation_job
 from media_workspace.models import ImageCandidate, MatchDecision
 from media_workspace.preview_service import PreviewService, preview_shape
 

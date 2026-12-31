@@ -487,10 +487,18 @@ test("words and pictures are one list in the search's order, narrowed, widened a
     await expect.poll(() => app.evaluate(() => Object.keys(globalThis.search.held))).toEqual(["sunset"]);
     await set({ hold: false });
     await box(w).fill("red");
-    await expect.poll(order).toEqual([red, tower]);
+    // Until the text typed is what the search is about (250 ms after the last
+    // key), the one before is still asked for, and its answer is shown.
+    await w.waitForTimeout(600);
+    await w.evaluate(() => {
+      const count = () => document.querySelectorAll("[data-gallery-item='true']").length;
+      window.__fewest = count();
+      new MutationObserver(() => { window.__fewest = Math.min(window.__fewest, count()); }).observe(document.body, { childList: true, subtree: true });
+    });
     await app.evaluate(() => { Object.values(globalThis.search.held).forEach((release) => release()); });
     await w.waitForTimeout(300);
     expect(await order()).toEqual([red, tower]);
+    expect(await w.evaluate(() => window.__fewest)).toBe(2); // "sunset" has none
     // A search that fails still looks the words up.
     await set({ fail: true });
     await box(w).fill("orange");

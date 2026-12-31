@@ -9,6 +9,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..catalog import CatalogPaths
+from ..db import catalog_sources
+from ..db.files import asset_exists, asset_id_at, canonical_path_of, was_removed
 from ..db.jobs import create_job, get_job
 from ..db.maintenance import relink_asset
 from ..formats import IMPORTABLE_HERE
@@ -17,11 +19,6 @@ from .managed import copy_original, digest
 from .projection import Record, folders, project
 from .reader import read
 from .snapshot import Snapshot, SourceError
-
-
-def _asset(db: sqlite3.Connection, path: Path) -> str | None:
-    row = db.execute("SELECT asset_id FROM asset_files WHERE path=?", (str(path),)).fetchone()
-    return row[0] if row else None
 
 
 def _index(db: sqlite3.Connection, catalog: CatalogPaths, paths: list[Path]) -> None:
@@ -40,21 +37,19 @@ def _index(db: sqlite3.Connection, catalog: CatalogPaths, paths: list[Path]) -> 
 
 def _source(db: sqlite3.Connection, data: Snapshot) -> tuple[Record, dict[str, Record]]:
     path = str(data.path)
-    row = db.execute("SELECT * FROM catalog_sources WHERE path=?", (path,)).fetchone()
+    row = catalog_sources.source_at(db, path)
     if data.identity:
-        match = db.execute("SELECT path FROM catalog_sources WHERE kind=? AND identity=?", (data.kind, data.identity)).fetchone()
-        if match and match[0] != path:
+        known = catalog_sources.path_of_identity(db, data.kind, data.identity)
+        if known is not None and known != path:
             raise SourceError("identity")
     if not row and data.signature and not data.identity:
-        if db.execute("SELECT 1 FROM catalog_sources WHERE kind=? AND signature=?", (data.kind, data.signature)).fetchone():
+        if catalog_sources.is_known_signature(db, data.kind, data.signature):
             raise SourceError("identity")
     if not row:
         return {"source_id": uuid4().hex, "revision": "", "albums_json": "{}", "linked": True}, {}
     if data.kind != row["kind"] or data.identity != row["identity"]:
         raise SourceError("identity")
-    previous = {key: json.loads(value) for key, value in db.execute(
-        "SELECT file_key, data_json FROM catalog_source_items WHERE source_id=?", (row["source_id"],)
-    )}
+    previous = {key: json.loads(value) for key, value in catalog_sources.source_items(db, row["source_id"])}
     if not data.identity and previous and data.photos:
         # Lightroom has no dependable catalog UUID across versions. Local IDs
         # alone are too weak to identify a different database at the same path.
@@ -88,7 +83,7 @@ def _plan(db: sqlite3.Connection, catalog: CatalogPaths, data: Snapshot, previou
         old = previous.get(key, {})
         prior = old.get("asset")
         path = photo.path
-        if prior and not db.execute("SELECT 1 FROM assets WHERE asset_id=?", (prior,)).fetchone():
+        if prior and not asset_exists(db, prior):
             stats["skipped"] += 1
             continue
         if not path or not path.is_file() or path.suffix.lower() not in IMPORTABLE_HERE:
@@ -116,15 +111,15 @@ def _plan(db: sqlite3.Connection, catalog: CatalogPaths, data: Snapshot, previou
         elif checksum:
             stats["conflicts"] += 1
             continue
-        asset = _asset(db, path)
+        asset = asset_id_at(db, str(path))
         move = False
         if prior and prior != asset:
-            stored = db.execute("SELECT canonical_path FROM assets WHERE asset_id=?", (prior,)).fetchone()
-            if asset or not stored or stored[0] != old.get("local") or Path(stored[0]).exists() or key.startswith("local:"):
+            stored = canonical_path_of(db, prior)
+            if asset or stored is None or stored != old.get("local") or Path(stored).exists() or key.startswith("local:"):
                 stats["conflicts"] += 1
                 continue
             asset, move = prior, True
-        if not asset and db.execute("SELECT 1 FROM deleted_files WHERE path=?", (str(path),)).fetchone():
+        if not asset and was_removed(db, str(path)):
             stats["skipped"] += 1
             continue
         versions = [asdict(v) for v in photo.versions]
@@ -147,8 +142,7 @@ def _apply(db: sqlite3.Connection, catalog: CatalogPaths, data: Snapshot, source
     sid = source["source_id"]
     with db:
         db.execute("BEGIN IMMEDIATE")
-        current = db.execute("SELECT revision FROM catalog_sources WHERE path=?", (str(data.path),)).fetchone()
-        if (current[0] if current else "") != source["revision"]:
+        if catalog_sources.revision_at(db, str(data.path)) != source["revision"]:
             raise SourceError("changed")
         confirmed = []
         indexed: set[str] = set()
@@ -159,7 +153,7 @@ def _apply(db: sqlite3.Connection, catalog: CatalogPaths, data: Snapshot, source
                 if result["status"] != "relinked":
                     stats["conflicts"] += 1
                     continue
-            asset = _asset(db, path)
+            asset = asset_id_at(db, str(path))
             if not asset:
                 # A decoder can skip an unreadable file while its siblings
                 # succeeded. Commit the successes and retry this file later.
@@ -175,37 +169,31 @@ def _apply(db: sqlite3.Connection, catalog: CatalogPaths, data: Snapshot, source
         stats["added"] = len(indexed)
         mapping = json.loads(source["albums_json"])
         folders(db, data, mapping)
-        db.execute(
-            """INSERT INTO catalog_sources(source_id,kind,path,identity,linked,revision,signature,albums_json)
-               VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_id) DO UPDATE SET linked=excluded.linked,
-               revision=excluded.revision, signature=excluded.signature, albums_json=excluded.albums_json, updated_at=CURRENT_TIMESTAMP""",
-            (sid, data.kind, str(data.path), data.identity, linked, uuid4().hex, data.signature, json.dumps(mapping)),
+        catalog_sources.save_source(
+            db, sid, kind=data.kind, path=str(data.path), identity=data.identity, linked=linked,
+            revision=uuid4().hex, signature=data.signature, albums_json=json.dumps(mapping),
         )
         stats["conflicts"] += project(db, sid, confirmed, mapping, apply=True)
-        db.executemany(
-            """INSERT INTO catalog_source_items(source_id,file_key,asset_id,data_json) VALUES(?,?,?,?)
-               ON CONFLICT(source_id,file_key) DO UPDATE SET asset_id=excluded.asset_id,data_json=excluded.data_json""",
-            ((sid, r["key"], r["asset"], json.dumps(r, ensure_ascii=False)) for r in confirmed),
+        catalog_sources.save_source_items(
+            db, sid, ((r["key"], r["asset"], json.dumps(r, ensure_ascii=False)) for r in confirmed),
         )
 
 
 def run(db: sqlite3.Connection, catalog: CatalogPaths, request: Record) -> Record:
     action = request["action"]
     if action == "list":
-        return {"sources": [dict(row) for row in db.execute(
-            "SELECT source_id AS id,kind,path,updated_at AS updated FROM catalog_sources WHERE linked=1 ORDER BY updated_at DESC"
-        )]}
+        return {"sources": catalog_sources.linked_sources(db)}
     if action == "unlink":
         with db:
-            db.execute("UPDATE catalog_sources SET linked=0, revision=? WHERE source_id=?", (uuid4().hex, request["id"]))
+            catalog_sources.unlink_source(db, request["id"], uuid4().hex)
         return run(db, catalog, {"action": "list"})
     if action not in ("preview", "apply") or (action == "apply" and not request.get("token")):
         raise SourceError("changed")
     if request.get("id"):
-        stored = db.execute("SELECT path FROM catalog_sources WHERE source_id=? AND linked=1", (request["id"],)).fetchone()
-        if not stored:
+        stored = catalog_sources.linked_source_path(db, request["id"])
+        if stored is None:
             raise SourceError("unavailable")
-        path = Path(stored[0])
+        path = Path(stored)
     else:
         path = Path(request["path"])
     data = read(path, request.get("token"))

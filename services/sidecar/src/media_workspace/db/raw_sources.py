@@ -1,0 +1,356 @@
+"""The folders RAWs are matched from, and the photos linked to those RAWs
+(docs/raw-source-management.md): what list_raw_sources, remove_raw_source and
+the unlinking of photos (../raw_sources.py) read and write.
+
+A photo's link to a RAW is its image_lookup_registry row, with a `source_of`
+row in asset_links beside it. The RAWs there are to match from are
+raw_metadata_cache.
+
+Nothing here opens, commits or rolls back a transaction: that is the caller's."""
+from __future__ import annotations
+
+import json
+import sqlite3
+from typing import Any
+
+from .folders import folder_clause
+from .raw_links import MADE_FROM_RAW, NOT_SOURCE_OF
+
+# Photos whose RAW was found by matching. Needs the `registry` alias.
+_LINKED = f"registry.raw_asset_id IS NOT NULL AND NOT {MADE_FROM_RAW}"
+_UNLINKED = (
+    "raw_asset_id = NULL, match_status = 'unmatched', score = 0, feature_vector_json = '{}', "
+    "confirmed_at = NULL, updated_at = CURRENT_TIMESTAMP"
+)
+
+
+# ── the sources ─────────────────────────────────────────────────────────────
+
+def _within(column: str, root: str) -> tuple[str, list[object]]:
+    """`column` is the file or folder `root`, or inside it."""
+    clause, params = folder_clause(root)
+    return f"({column} = ? OR {clause.replace('assets.canonical_path', column)})", [root, *params]
+
+
+def _within_any(column: str, roots: list[str]) -> tuple[str, list[object]]:
+    if not roots:
+        return "0", []
+    clauses, params = zip(*(_within(column, root) for root in roots), strict=True)
+    return f"({' OR '.join(clauses)})", [value for group in params for value in group]
+
+
+def active_roots(connection: sqlite3.Connection) -> list[sqlite3.Row]:
+    """The import's list of folders: root_type, path."""
+    return connection.execute("SELECT root_type, path FROM catalog_roots WHERE is_active = 1 ORDER BY path").fetchall()
+
+
+def raws_outside(connection: sqlite3.Connection, roots: list[str]) -> list[str]:
+    """The paths of the RAWs to match from that none of these folders holds."""
+    covered, params = _within_any("cache.path", roots)
+    return [str(row[0]) for row in connection.execute(
+        f"SELECT cache.path FROM raw_metadata_cache AS cache WHERE NOT {covered}", params,
+    )]
+
+
+def source_counts(connection: sqlite3.Connection, root: str, others: list[str]) -> dict[str, int]:
+    """How many RAWs `root` holds, how many photos are linked to them, and
+    `unlinks`, how many of those to a RAW that stops being matched from when
+    `root` goes: one that none of the `others` holds as well, the file itself
+    or a copy of it."""
+    linked_from = (
+        "SELECT COUNT(*) FROM image_lookup_registry AS registry "
+        "JOIN raw_metadata_cache AS cache ON cache.raw_asset_id = registry.raw_asset_id "
+        f"WHERE {_LINKED} AND "
+    )
+    inside, params = _within("cache.path", root)
+    elsewhere, other_params = _within_any("cache.path", others)
+    copies, copy_params = _within_any("files.path", others)
+    only = (
+        f"{inside} AND NOT {elsewhere} AND NOT EXISTS "
+        f"(SELECT 1 FROM asset_files AS files WHERE files.asset_id = cache.raw_asset_id AND {copies})"
+    )
+    only_params = [*params, *other_params, *copy_params]
+    return {
+        "raws": int(connection.execute(f"SELECT COUNT(*) FROM raw_metadata_cache AS cache WHERE {inside}", params).fetchone()[0]),
+        "photos": int(connection.execute(linked_from + inside, params).fetchone()[0]),
+        "unlinks": int(connection.execute(linked_from + only, only_params).fetchone()[0]),
+    }
+
+
+def copies_in(connection: sqlite3.Connection, root: str, others: list[str]) -> dict[str, str]:
+    """RAWs the catalog has under `root` alone, but knows a file of in one of
+    the `others` as well: that file's path, by the RAW's id."""
+    inside, params = _within("cache.path", root)
+    elsewhere, other_params = _within_any("cache.path", others)
+    copies, copy_params = _within_any("files.path", others)
+    return {str(row[0]): str(row[1]) for row in connection.execute(
+        "SELECT cache.raw_asset_id, files.path FROM raw_metadata_cache AS cache "
+        "JOIN asset_files AS files ON files.asset_id = cache.raw_asset_id "
+        f"WHERE {inside} AND NOT {elsewhere} AND {copies}",
+        [*params, *other_params, *copy_params],
+    )}
+
+
+def move_raw(
+    connection: sqlite3.Connection, raw_id: str, path: str, *, stem: str, normalized_stem: str, stem_key: str,
+) -> None:
+    connection.execute("DELETE FROM raw_metadata_cache WHERE path = ? AND raw_asset_id != ?", (path, raw_id))
+    for table, column, key in (("raw_metadata_cache", "path", "raw_asset_id"), ("assets", "canonical_path", "asset_id")):
+        connection.execute(
+            f"UPDATE {table} SET {column} = ?, stem = ?, normalized_stem = ?, stem_key = ? WHERE {key} = ?",
+            (path, stem, normalized_stem, stem_key, raw_id),
+        )
+
+
+def import_is_running(connection: sqlite3.Connection) -> bool:
+    """An import, or the reading of RAW metadata after one; paused counts."""
+    return connection.execute(
+        "SELECT 1 FROM jobs WHERE job_type IN ('import', 'enrichment') "
+        "AND status IN ('queued', 'running', 'paused') LIMIT 1"
+    ).fetchone() is not None
+
+
+def holds_photos(connection: sqlite3.Connection, root: str) -> bool:
+    inside, params = _within("assets.canonical_path", root)
+    return connection.execute(
+        f"SELECT 1 FROM assets JOIN image_lookup_registry AS registry ON registry.image_asset_id = assets.asset_id "
+        f"WHERE {inside} LIMIT 1", params,
+    ).fetchone() is not None
+
+
+def make_image_root(connection: sqlite3.Connection, root: str) -> None:
+    connection.execute(
+        "UPDATE catalog_roots SET root_type = 'image', updated_at = CURRENT_TIMESTAMP WHERE path = ?", (root,),
+    )
+
+
+def drop_root(connection: sqlite3.Connection, root: str) -> None:
+    connection.execute("DELETE FROM catalog_roots WHERE path = ?", (root,))
+
+
+# ── the RAWs that go with a source ──────────────────────────────────────────
+# Listed once in gone_raws, a table of this connection only: everything below
+# reads it, in the transaction that removes the source and after it.
+
+def list_gone_raws(connection: sqlite3.Connection, root: str, others: list[str]) -> int:
+    """List the RAWs only `root` holds, and say how many."""
+    inside, params = _within("cache.path", root)
+    elsewhere, other_params = _within_any("cache.path", others)
+    connection.execute("CREATE TEMP TABLE IF NOT EXISTS gone_raws (asset_id TEXT PRIMARY KEY)")
+    connection.execute("DELETE FROM gone_raws")
+    return connection.execute(
+        f"INSERT INTO gone_raws SELECT cache.raw_asset_id FROM raw_metadata_cache AS cache WHERE {inside} AND NOT {elsewhere}",
+        [*params, *other_params],
+    ).rowcount
+
+
+def gone_raw_ids(connection: sqlite3.Connection) -> set[str]:
+    return {str(row[0]) for row in connection.execute("SELECT asset_id FROM gone_raws")}
+
+
+def photos_of_gone_raws(connection: sqlite3.Connection) -> list[tuple[str, str]]:
+    """The photos linked to them: asset id, path."""
+    return [(str(row[0]), str(row[1])) for row in connection.execute(
+        f"SELECT registry.image_asset_id, registry.image_path FROM image_lookup_registry AS registry "
+        f"WHERE {_LINKED} AND registry.raw_asset_id IN (SELECT asset_id FROM gone_raws)"
+    )]
+
+
+def unlink_gone_raws(connection: sqlite3.Connection) -> None:
+    # In one statement: the caller holds the catalog's write lock.
+    connection.execute(
+        f"UPDATE image_lookup_registry AS registry SET {_UNLINKED}, candidate_json = '[]' "
+        f"WHERE {_LINKED} AND registry.raw_asset_id IN (SELECT asset_id FROM gone_raws)"
+    )
+    # Every link to them but a made-from one, which the registry still has.
+    connection.execute(
+        "DELETE FROM asset_links WHERE relation_type = 'source_of' "
+        "AND parent_asset_id IN (SELECT asset_id FROM gone_raws) AND NOT EXISTS ("
+        "SELECT 1 FROM image_lookup_registry AS r "
+        "WHERE r.image_asset_id = asset_links.child_asset_id AND r.raw_asset_id = asset_links.parent_asset_id)"
+    )
+
+
+def forget_unlinks_of_gone_raws(connection: sqlite3.Connection) -> None:
+    """An unlink of one of them can't be undone any more; that the user ruled
+    it out for a photo stands, should the folder come back."""
+    connection.execute(
+        "UPDATE asset_links SET recipe_json = '{}' WHERE relation_type = ? AND recipe_json != '{}' "
+        "AND parent_asset_id IN (SELECT asset_id FROM gone_raws)",
+        (NOT_SOURCE_OF,),
+    )
+
+
+def stop_matching_gone_raws(connection: sqlite3.Connection) -> None:
+    connection.execute("DELETE FROM raw_metadata_cache WHERE raw_asset_id IN (SELECT asset_id FROM gone_raws)")
+
+
+def unused_gone_raws(connection: sqlite3.Connection) -> list[str]:
+    """Those nothing names any more: not a photo of the library, nor the RAW,
+    the original or a version of one, in no folder and no set."""
+    return [str(row[0]) for row in connection.execute(
+        """
+        SELECT asset_id FROM gone_raws WHERE
+            NOT EXISTS (SELECT 1 FROM image_lookup_registry AS r WHERE r.image_asset_id = gone_raws.asset_id)
+            AND NOT EXISTS (SELECT 1 FROM image_lookup_registry AS r WHERE r.raw_asset_id = gone_raws.asset_id)
+            AND NOT EXISTS (SELECT 1 FROM asset_links AS l WHERE l.parent_asset_id = gone_raws.asset_id)
+            AND NOT EXISTS (SELECT 1 FROM asset_links AS l WHERE l.child_asset_id = gone_raws.asset_id)
+            AND NOT EXISTS (SELECT 1 FROM raw_pairs AS p WHERE p.raw_asset_id = gone_raws.asset_id)
+            AND NOT EXISTS (SELECT 1 FROM collection_items AS c WHERE c.asset_id = gone_raws.asset_id)
+            AND NOT EXISTS (SELECT 1 FROM resource_set_items AS i WHERE i.asset_id = gone_raws.asset_id)
+            AND NOT EXISTS (SELECT 1 FROM resource_set_items AS i WHERE i.parent_asset_id = gone_raws.asset_id)
+            AND NOT EXISTS (SELECT 1 FROM resource_sets AS s WHERE s.primary_asset_id = gone_raws.asset_id)
+            AND NOT EXISTS (SELECT 1 FROM resource_sets AS s WHERE s.raw_asset_id = gone_raws.asset_id)
+        """
+    )]
+
+
+def delete_raw_records(connection: sqlite3.Connection, raw_ids: list[str]) -> list[str]:
+    """Delete all the catalog holds about these, at most 500 at a time, and
+    say which preview files were theirs."""
+    marks = ",".join("?" for _ in raw_ids)
+    previews = [str(row[0]) for row in connection.execute(
+        f"SELECT relative_path FROM preview_entries WHERE asset_id IN ({marks}) AND relative_path != ''", raw_ids,
+    )]
+    connection.execute(f"DELETE FROM preview_entries WHERE asset_id IN ({marks})", raw_ids)
+    connection.execute(f"DELETE FROM asset_files WHERE asset_id IN ({marks})", raw_ids)
+    # The cascade would clear asset_locations but not the R*Tree's rows.
+    connection.execute(
+        "DELETE FROM asset_location_rtree WHERE location_id IN "
+        f"(SELECT location_id FROM asset_locations WHERE asset_id IN ({marks}))", raw_ids,
+    )
+    connection.execute(f"DELETE FROM asset_locations WHERE asset_id IN ({marks})", raw_ids)
+    connection.execute(f"DELETE FROM assets WHERE asset_id IN ({marks})", raw_ids)
+    return previews
+
+
+# ── a photo's candidates ────────────────────────────────────────────────────
+
+def rows_with_candidates(connection: sqlite3.Connection) -> list[sqlite3.Row]:
+    return connection.execute(
+        "SELECT image_path, candidate_json FROM image_lookup_registry WHERE candidate_json != '[]'"
+    ).fetchall()
+
+
+def set_candidates(connection: sqlite3.Connection, image_path: str, candidate_json: str) -> None:
+    connection.execute(
+        "UPDATE image_lookup_registry SET candidate_json = ? WHERE image_path = ?", (candidate_json, image_path),
+    )
+
+
+# ── one photo, several, or a collection ─────────────────────────────────────
+
+def is_smart_collection(connection: sqlite3.Connection, collection_id: str) -> bool:
+    return connection.execute(
+        "SELECT 1 FROM collections WHERE collection_id = ? AND kind = 'smart'", (collection_id,)
+    ).fetchone() is not None
+
+
+def _ids(asset_ids: list[str]) -> str:
+    return json.dumps([str(asset_id) for asset_id in asset_ids])
+
+
+def _chosen(asset_ids: list[str], folder_ids: list[str] | None) -> tuple[str, list[object]]:
+    """The photos in these folders, when there are any given, else these."""
+    if folder_ids is not None:
+        return f"SELECT asset_id FROM collection_items WHERE collection_id IN ({','.join('?' for _ in folder_ids)})", [*folder_ids]
+    return "SELECT value FROM json_each(?)", [_ids(asset_ids)]
+
+
+def count_links(connection: sqlite3.Connection, asset_ids: list[str], folder_ids: list[str] | None) -> tuple[int, int]:
+    """Of the chosen photos: how many are linked to a RAW, and how many
+    without one had one ruled out."""
+    chosen, params = _chosen(asset_ids, folder_ids)
+    linked, ruled_out = connection.execute(
+        f"SELECT COALESCE(SUM({_LINKED}), 0), COALESCE(SUM(registry.raw_asset_id IS NULL AND EXISTS ("
+        "SELECT 1 FROM asset_links AS l WHERE l.child_asset_id = registry.image_asset_id AND l.relation_type = ?)), 0) "
+        f"FROM image_lookup_registry AS registry WHERE registry.image_asset_id IN ({chosen})",
+        [NOT_SOURCE_OF, *params],
+    ).fetchone()
+    return int(linked), int(ruled_out)
+
+
+def linked_photos(connection: sqlite3.Connection, asset_ids: list[str], folder_ids: list[str] | None) -> list[sqlite3.Row]:
+    """The registry's rows of the chosen photos that are linked to a RAW."""
+    chosen, params = _chosen(asset_ids, folder_ids)
+    return connection.execute(
+        f"SELECT registry.* FROM image_lookup_registry AS registry WHERE {_LINKED} AND registry.image_asset_id IN ({chosen})",
+        params,
+    ).fetchall()
+
+
+def unlink_photo(connection: sqlite3.Connection, asset_id: str, candidate_json: str) -> None:
+    connection.execute(
+        f"UPDATE image_lookup_registry SET {_UNLINKED}, candidate_json = ? WHERE image_asset_id = ?",
+        (candidate_json, asset_id),
+    )
+
+
+def link_photo(connection: sqlite3.Connection, asset_id: str, raw_id: str, was: dict[str, Any], *, over: bool) -> bool:
+    """Link the photo to this RAW as it `was`; one that has a RAW now is left
+    as it is, unless `over`. Whether it was linked."""
+    return connection.execute(
+        f"""
+        UPDATE image_lookup_registry
+        SET raw_asset_id = ?, match_status = ?, score = ?, feature_vector_json = ?, candidate_json = ?,
+            confirmed_at = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE image_asset_id = ? {'' if over else 'AND raw_asset_id IS NULL'}
+        """,
+        (raw_id, was["match_status"], was["score"], was["feature_vector_json"], was["candidate_json"],
+         was["confirmed_at"], asset_id),
+    ).rowcount != 0
+
+
+def drop_link(connection: sqlite3.Connection, raw_id: str, asset_id: str, relation_type: str) -> None:
+    connection.execute(
+        "DELETE FROM asset_links WHERE parent_asset_id = ? AND child_asset_id = ? AND relation_type = ?",
+        (raw_id, asset_id, relation_type),
+    )
+
+
+def ruled_out_in(connection: sqlite3.Connection, batch: str) -> list[sqlite3.Row]:
+    """What one unlink ruled out: the links it left, with its note in recipe_json."""
+    return connection.execute(
+        "SELECT parent_asset_id, child_asset_id, recipe_json FROM asset_links "
+        "WHERE relation_type = ? AND json_valid(recipe_json) AND json_extract(recipe_json, '$.unlinked') = ?",
+        (NOT_SOURCE_OF, batch),
+    ).fetchall()
+
+
+def ruled_out_for(connection: sqlite3.Connection, asset_id: str) -> list[sqlite3.Row]:
+    return connection.execute(
+        "SELECT parent_asset_id, recipe_json FROM asset_links WHERE child_asset_id = ? AND relation_type = ?",
+        (asset_id, NOT_SOURCE_OF),
+    ).fetchall()
+
+
+def forget_ruled_out(connection: sqlite3.Connection, asset_id: str) -> None:
+    connection.execute(
+        "DELETE FROM asset_links WHERE child_asset_id = ? AND relation_type = ?", (asset_id, NOT_SOURCE_OF),
+    )
+
+
+def photos_without_raw(connection: sqlite3.Connection, asset_ids: list[str]) -> list[tuple[str, str]]:
+    """Which of these are photos (no RAW, no clip) without a RAW: asset id, path."""
+    rows = connection.execute(
+        "SELECT registry.image_asset_id, registry.image_path FROM image_lookup_registry AS registry "
+        "JOIN assets ON assets.asset_id = registry.image_asset_id "
+        "WHERE registry.raw_asset_id IS NULL AND assets.asset_type = 'image' "
+        "AND registry.image_asset_id IN (SELECT value FROM json_each(?))",
+        (_ids(asset_ids),),
+    ).fetchall()
+    return [(str(row[0]), str(row[1])) for row in rows]
+
+
+def is_auto_bound(connection: sqlite3.Connection, asset_id: str) -> bool:
+    return connection.execute(
+        "SELECT 1 FROM image_lookup_registry WHERE image_asset_id = ? AND match_status = 'auto_bound'", (asset_id,),
+    ).fetchone() is not None
+
+
+def count_pending(connection: sqlite3.Connection, asset_ids: list[str]) -> int:
+    return int(connection.execute(
+        "SELECT COUNT(*) FROM image_lookup_registry WHERE match_status = 'pending_confirmation' "
+        "AND image_asset_id IN (SELECT value FROM json_each(?))",
+        (_ids(asset_ids),),
+    ).fetchone()[0])

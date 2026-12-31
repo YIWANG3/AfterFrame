@@ -16,7 +16,7 @@ from media_workspace.db import connect, init_db, list_image_assets, upsert_image
 from media_workspace.db.browse import get_facet_values
 from media_workspace.db.colors import color_status, get_asset_colors
 from media_workspace.db.smart_rules import normalize_rules
-from media_workspace.job_runner import run_colors_job
+from media_workspace.jobs.colors_job import run_colors_job
 from media_workspace.models import ImageCandidate, MatchDecision
 from media_workspace.preview_service import PreviewService
 
