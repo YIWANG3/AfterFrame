@@ -164,7 +164,6 @@ test("the Stickers view lists it, its inspector toggles the star, and Delete rem
   await expect.poll(() => manifest()[0]?.starred).toBe(false);
   await expect(ctx.window.getByTitle("Star", { exact: true })).toBeVisible();
 
-  ctx.window.once("dialog", (dialog) => dialog.accept()); // window.confirm("Delete this sticker?…")
   // A real right-click. This used to be a dispatched MouseEvent because the
   // real one never showed the menu: the opening contextmenu event reached
   // the menu's own outside-click listener while still bubbling and closed it
@@ -172,6 +171,17 @@ test("the Stickers view lists it, its inspector toggles the star, and Delete rem
   // opening event now).
   await card.click({ button: "right" });
   await ctx.window.getByText("Delete sticker", { exact: true }).click();
+  // The app's own dialog, by the sticker's name; Escape is a no.
+  const question = ctx.window.locator("[data-layer='confirm']");
+  await expect(question).toContainText("Delete this sticker?");
+  await expect(question).toContainText("Red disc");
+  await ctx.window.keyboard.press("Escape");
+  await expect(question).toHaveCount(0);
+  expect(manifest()).toHaveLength(1);
+  await expect(card).toBeVisible();
+  await card.click({ button: "right" });
+  await ctx.window.getByText("Delete sticker", { exact: true }).click();
+  await question.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(card).toHaveCount(0, { timeout: 10_000 });
   await expect.poll(() => manifest().length).toBe(0);
   expect(fs.existsSync(path.join(libraryDir(), entry.filename))).toBe(false);

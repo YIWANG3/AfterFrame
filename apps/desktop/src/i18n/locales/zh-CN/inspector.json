@@ -85,7 +85,8 @@
     "hint": "正在显示预览 · 全质量导出与编辑已禁用",
     "relink": "重新连接",
     "relinking": "正在连接…",
-    "mismatchConfirm": "所选文件与原图不一致。仍要重新连接吗?"
+    "mismatchTitle": "所选文件与原图不一致",
+    "mismatchMessage": "仍要重新连接吗？"
   },
   "people": {
     "unrecognized": "未匹配到人物",

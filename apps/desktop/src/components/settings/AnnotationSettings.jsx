@@ -21,6 +21,7 @@ import { useTranslation } from "react-i18next";
 import { Check, AlertCircle, RefreshCw, Plus, Pencil, Trash2, X } from "lucide-react";
 import { AdvancedOptions, Button, cx, Modal, TextArea } from "../../ui";
 import { chatgptErrorMessage } from "../../utils/chatgptError";
+import { confirm } from "../confirm";
 import {
   Group, FieldRow, Toggle, TextInput, NumberInput, Select,
   Chip, SecondaryButton, Callout, ActiveRadio, IconActionButton,
@@ -166,7 +167,11 @@ export default function AnnotationSettings({ catalogPath, initialConnection, onR
     setEditing(null);
   }
   async function deleteProvider(provider) {
-    if (!confirm(t("annotation.deleteConfirm", { name: provider.name || provider.type }))) return;
+    const ok = await confirm({
+      title: t("annotation.deleteConfirm", { name: provider.name || provider.type }),
+      confirmLabel: t("annotation.delete"), cancelLabel: t("actions.cancel", { ns: "common" }), danger: true,
+    });
+    if (!ok) return;
     setDeleting(true);
     try {
       await commitProvider({ kind: "remove", id: provider.id });

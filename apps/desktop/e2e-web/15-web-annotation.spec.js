@@ -212,13 +212,16 @@ test("the browser blocks missing cloud keys, preserves the active provider on fa
   await expect(page.getByText(/Couldn’t save annotation settings/)).toBeVisible();
   await expect(radios.first()).toBeChecked();
   await page.evaluate(() => { window.refuseWrite = "afterframe.aiTokens"; });
-  page.on("dialog", (dialog) => dialog.accept());
-  await button("Delete").first().click();
+  const deleteFirst = async () => {
+    await button("Delete").first().click();
+    await page.locator("[data-layer='confirm']").getByRole("button", { name: "Delete", exact: true }).click();
+  };
+  await deleteFirst();
   await expect(page.getByText(/Couldn’t delete the provider/)).toBeVisible();
   await expect(radios.first()).toBeChecked();
   expect(await page.evaluate(() => window.providerChanges)).toBe(0);
   await page.evaluate(() => { window.refuseWrite = null; });
-  await button("Delete").first().click();
+  await deleteFirst();
   await expect(radios).toHaveCount(1);
   await expect(radios.first()).toBeChecked();
   expect(await page.evaluate(() => localStorage.getItem("afterframe.aiTokens"))).toBe("{}");

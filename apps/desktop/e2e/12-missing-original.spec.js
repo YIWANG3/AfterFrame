@@ -103,4 +103,54 @@ test.describe("Missing original handling", () => {
     }, assetId);
     expect(rating).toBe(5);
   });
+
+  // A file picked for it that is another photo's is asked about, in the app's own dialog:
+  // Escape is a no to the question alone, whatever it is open over.
+  test("relinking to another photo's file asks first, over the lightbox too", async () => {
+    const other = path.join(os.tmpdir(), `af-missing-${Date.now()}-other.jpg`);
+    const sharp = require("sharp");
+    await sharp({ create: { width: 64, height: 48, channels: 3, background: "#3a7" } }).jpeg().toFile(other);
+    try {
+      fs.copyFileSync(committedPath, tmpCopy);
+      await window.evaluate(({ id, newPath }) => window.mediaWorkspace.relinkAsset({ assetId: id, newPath }), { id: assetId, newPath: tmpCopy });
+      fs.rmSync(tmpCopy, { force: true });
+      await window.evaluate(async () => { await window.mediaWorkspace.verifyAssets(); await window.__afterframeTest.refresh(); });
+      await app.evaluate(({ dialog }, picked) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [picked] });
+      }, other);
+
+      const banner = window.getByText(/Original file moved or deleted/i);
+      const relink = window.getByRole("button", { name: "Relink", exact: true });
+      const question = window.locator("[data-layer='confirm']");
+      await cardById().click();
+      await relink.click();
+      await expect(question).toContainText("The selected file doesn't match the original photo");
+      await window.keyboard.press("Escape");
+      await expect(question).toHaveCount(0);
+      await expect(banner).toBeVisible();
+      await expect(relink).toBeEnabled();
+
+      await window.keyboard.press("Space");
+      const lightbox = window.locator("[data-layer='lightbox']");
+      await expect(lightbox).toBeVisible();
+      await window.keyboard.press("i");
+      const relinkInLightbox = lightbox.getByRole("button", { name: "Relink", exact: true });
+      await relinkInLightbox.click();
+      await expect(question).toBeVisible();
+      await window.keyboard.press("Escape");
+      await expect(question).toHaveCount(0);
+      await expect(lightbox).toBeVisible();
+
+      await relinkInLightbox.click();
+      await question.getByRole("button", { name: "Relink", exact: true }).click();
+      await expect(lightbox.getByRole("button", { name: "Relink", exact: true })).toHaveCount(0, { timeout: 10_000 });
+      const linked = await window.evaluate(async (id) => {
+        const rows = await window.mediaWorkspace.browseImages({ status: "all", limit: 50 });
+        return rows.find((row) => row.asset_id === id)?.image_path;
+      }, assetId);
+      expect(path.basename(linked)).toBe(path.basename(other));
+    } finally {
+      fs.rmSync(other, { force: true });
+    }
+  });
 });

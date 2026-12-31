@@ -8,6 +8,7 @@ import { fileName, formatDuration, escapePathLabel, formatBytes, formatTimestamp
 import { coordinatesLabel, placeLabel } from "../utils/place";
 import AudioArtwork from "./AudioArtwork";
 import { AuditionButton } from "./AuditionControl";
+import { confirm } from "./confirm";
 import AnnotationsSection from "./AnnotationsSection";
 import TagsSection from "./TagsSection";
 import LocalTextSection from "./inspector/LocalTextSection";
@@ -246,7 +247,10 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
     try {
       let res = await api.relinkAsset({ assetId });
       if (res?.status === "fingerprint_mismatch") {
-        const proceed = window.confirm(t("missing.mismatchConfirm"));
+        const proceed = await confirm({
+          title: t("missing.mismatchTitle"), message: t("missing.mismatchMessage"),
+          confirmLabel: t("missing.relink"), cancelLabel: t("common:actions.cancel"),
+        });
         if (!proceed) return;
         res = await api.relinkAsset({
           assetId,

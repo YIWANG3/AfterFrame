@@ -228,8 +228,15 @@ test("legacy Ollama stays selectable once and cannot be reactivated during delet
   await expect(editor.locator("option[value=ollama]")).toHaveCount(1);
   await button("Cancel").click();
   await holdProviderWrite();
-  await page.evaluate(() => { window.confirm = () => true; });
   await button("Delete").click();
+  // The app's own dialog, over Settings: Escape is a no to it, and leaves Settings open.
+  const question = page.locator("[data-layer='confirm']");
+  await expect(question).toContainText("Delete provider");
+  await page.keyboard.press("Escape");
+  await expect(question).toHaveCount(0);
+  await expect(page.getByRole("radio")).toBeEnabled();
+  await button("Delete").click();
+  await question.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(page.getByRole("radio")).toBeDisabled();
   await expect(button("Edit")).toBeDisabled();
   await expect(button("Delete")).toBeDisabled();
