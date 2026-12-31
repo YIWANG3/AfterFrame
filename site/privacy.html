@@ -73,7 +73,7 @@
           <p class="eyebrow">Local data</p>
           <h2>Your library remains on your device.</h2>
           <p>
-            Photos, videos, previews, catalog records, metadata, ratings, tags, face embeddings, and people groups are stored on your computer or in the catalog location you choose. Finding faces and reading the text in photos happen there too. AfterFrame does not upload your library to an AfterFrame server.
+            Photos, videos, previews, catalog records, metadata, ratings, tags, face embeddings, and people groups are stored on your computer or in the catalog location you choose. The features in Settings → Photo Analysis, such as finding faces, searching by what a photo shows and searching the text in photos, run on your computer too. AfterFrame does not upload your library to an AfterFrame server.
           </p>
         </section>
         <section id="collection">
@@ -133,30 +133,39 @@
           <p class="eyebrow">Optional AI services</p>
           <h2>External AI is always your choice.</h2>
           <p>
-            AI Annotation, AI Repaint, and AI Handwriting are optional. They send nothing until you add your own API key or sign in with your ChatGPT account. After that, each request goes straight from your computer to the service you chose, and never to the AfterFrame project.
+            AI Annotation, AI Repaint, and AI Handwriting are optional. They send nothing until you set up an AI service for them: your own API key, your ChatGPT account, or the address of a server. After that, each request goes straight from your computer to that service, and never to the AfterFrame project.
           </p>
           <div class="rows">
             <div>
               <b>AI Annotation</b
               ><span
-                >Sends a preview of each photo, up to 512 px on the long edge, or frames from a video, with your instructions and tag suggestions. If the photo has GPS coordinates, they go along with the names of places nearby. It runs when you start it, and after an import if you turned on Auto-annotate on import for that library.</span
+                >Sends a preview of each photo, up to 512 px on the long edge, or frames from a video, with your instructions and tag suggestions. The service answers with a description, tags and the text it reads in the photo. In the desktop app, if the photo has GPS coordinates, they go along with the names of places nearby. It runs when you start it, and after an import if you turned on Auto-annotate on import for that library.</span
               >
             </div>
             <div>
               <b>AI Repaint</b
               ><span
-                >Sends the photo, the reference pictures you chose, and your prompt when you start it. A small file can go as it is, with its embedded metadata, which may say where it was taken.</span
+                >Sends the photo, the reference pictures you chose, and your prompt when you start it. Some services also get the file name. The photo can go as the file it is, with its embedded metadata, which may say where it was taken.</span
               >
             </div>
             <div>
               <b>AI Handwriting</b
               ><span
-                >Sends the words to write and a picture of the style when you start it.</span
+                >Sends the whole prompt, with the words to write, and a picture of the style when you start it. A style picture of your own goes as the file it is, with its embedded metadata, which may say where it was taken.</span
+              >
+            </div>
+            <div>
+              <b>ChatGPT sign-in</b
+              ><span
+                >You sign in on OpenAI's page in your browser. The app makes a random ID for this computer and sends it to OpenAI when you sign in. If you sign in again without having signed out, it also sends details of the account you used before, including its email address. The app contacts OpenAI to keep you signed in and to sign you out as well. The ID stays on your computer after you sign out.</span
               >
             </div>
           </div>
           <p>
-            Checking a key and listing a service's models contact that service too. It handles what it receives under its own terms and privacy policy, so read that policy before you use it. API keys and your ChatGPT sign-in are stored encrypted on your computer.
+            Checking a key, listing a service's models and downloading a finished picture can contact that service too. It handles what it receives under its own terms and privacy policy, so read that policy before you use it.
+          </p>
+          <p>
+            In the desktop app, API keys and your ChatGPT sign-in are stored on your computer, encrypted by the operating system. Where the system offers no encryption, they are stored without it. While photos are annotated in a batch with your ChatGPT account, a short-lived access token is kept in a temporary file on your computer and deleted when the batch ends.
           </p>
         </section>
         <section id="mcp">
@@ -170,7 +179,10 @@
             AfterFrame's MCP server runs on your computer and listens on the local loopback interface, <code>127.0.0.1</code>. AfterFrame does not expose that server to the public internet.
           </p>
           <p>
-            An agent you connect can read information about your photos and look at small copies of them. It may send what it reads to the company that runs its model, so check that agent's own privacy policy before you connect it.
+            An agent you connect can read information about your photos and look at previews of them. It may send what it reads to the company that runs its model, so check that agent's own privacy policy before you connect it.
+          </p>
+          <p>
+            If you set up an AI service, an agent can start AI Annotation and AI Repaint as well, including annotation of the whole library. Photos then go to that service as described above, and AfterFrame does not ask you again.
           </p>
         </section>
         <section id="website">
@@ -192,7 +204,7 @@
             The pages of this site load their typefaces from the site itself. The download page asks GitHub for the latest release.
           </p>
           <p>
-            The browser version keeps the photos you add in your own browser. It loads typefaces from Google Fonts, under Google's <a class="inline-link" href="https://policies.google.com/privacy">Privacy Policy</a>, and it sends a photo to an AI service only when you enter your own key and start an AI feature.
+            The browser version keeps the photos you add in your own browser. It loads typefaces from Google Fonts, under Google's <a class="inline-link" href="https://policies.google.com/privacy">Privacy Policy</a>, and it sends a photo to an AI service only when you set one up and start an AI feature. A key you enter is kept in that browser, unencrypted.
           </p>
           <p>
             The installers behind the download page's China mirror links are stored on

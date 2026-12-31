@@ -109,10 +109,10 @@
               <b>词：</b>人名、地点、标签、文件名、照片里的字。“去年夏天”“四星以上”这样的条件也看得懂。
             </li>
             <li>
-              <b>画面：</b>描述画面，比如“日落时的海边”，没打过标签的照片也能找到。需要的模型（1.54 GB）在搜索框里就能下载，在你的电脑上运行；支持 macOS 14 的 Apple 芯片 Mac 和 Windows。
+              <b>画面：</b>描述画面，比如“日落时的海边”，没打过标签的照片也能找到。先在 设置 → 照片分析 里下载模型（1.54 GB），再点“分析”，都在你的电脑上运行；支持 macOS 14 的 Apple 芯片 Mac 和 Windows。
             </li>
             <li>
-              <b>编号：</b>把客户发来的清单整段粘贴进去，什么写法都行，找到的照片可以一起加入合集。
+              <b>编号：</b>把客户发来的清单整段粘贴进去，用空格、逗号、顿号或换行隔开都行，找到的照片可以一起加入合集。
             </li>
             <li>
               <b>图片：</b>把一张图拖到搜索框上，或者粘贴进去，找出最像它的照片。
@@ -127,7 +127,7 @@
           <p class="eyebrow">查找人物和宠物</p>
           <h2>把同一个人的照片<wbr />放到一起。</h2>
           <p>
-            ArcFace 人脸模型已内置在 AfterFrame 中，无需下载。从“人物与宠物”页扫描当前 Catalog 即可。人脸检测、特征与人物组全部保留在你的 Mac 上。猫和狗也能认出来，先在 设置 → 照片分析 里下载模型。
+            ArcFace 人脸模型已内置在 AfterFrame 中，无需下载。从“人物与宠物”页扫描当前 Catalog 即可。人脸检测、特征与人物组全部保留在你的 Mac 上。猫和狗也能认出来，先在 设置 → 照片分析 里下载模型，再打开同一行的“识别”。
           </p>
           <ol>
             <li>进入“人物与宠物”页，点“扫描”。</li>
@@ -159,7 +159,7 @@
             选中照片按 E 打开编辑器。对照片做的事在右边的工具条上，往上加的东西在底部的栏里，选中哪个就打开哪个的面板。
           </p>
           <p>
-            “另存为”写成新文件，原片不动；“覆盖”把编辑写回 JPEG、PNG 或 WebP 原片。这两个按钮在顶栏，撤销、重做、照片的版本和导出尺寸也在那里。存过的文件再打开，整套编辑都还在，随时能接着改。
+            “另存为”写成新文件，原片不动；只要原片还在，再打开这个文件就能接着改原来的编辑。“覆盖”把编辑直接写进 JPEG、PNG 或 WebP 原片，写进去的编辑不能再单独改。这两个按钮在顶栏，撤销、重做、照片的版本和导出尺寸也在那里。
           </p>
           <ul>
             <li><b>裁剪：</b>预设比例、旋转和翻转。</li>
@@ -183,7 +183,7 @@
             <source data-theme-light srcset="assets/cn/light/editor-handwriting.webp?v=20261231-ui" media="(prefers-color-scheme: light)" width="4320" height="2760" />
             <img
               src="assets/cn/editor-handwriting.webp?v=20261231-ui"
-              alt="AfterFrame AI 手写字编辑器（英文界面）"
+              alt="AfterFrame AI 手写字编辑器（中文界面）"
               width="4320"
               height="2760"
               loading="lazy"
@@ -207,7 +207,7 @@
             <source data-theme-light srcset="assets/cn/light/editor-lut.webp?v=20261231-ui" media="(prefers-color-scheme: light)" width="4320" height="2760" />
             <img
               src="assets/cn/editor-lut.webp?v=20261231-ui"
-              alt="LUT 面板：一张城市夜景套上自带的每个 LUT 的样子"
+              alt="LUT 面板：一张城市夜景套上自带的各种 LUT 的样子"
               width="4320"
               height="2760"
               loading="lazy"
@@ -288,7 +288,7 @@
           <p class="muted">Codex CLI</p>
           <pre><code>codex mcp add afterframe --url http://127.0.0.1:41706/mcp</code></pre>
           <p class="muted">
-            服务只监听 127.0.0.1；Agent 任务会显示在「后台活动」里，也可随时取消。
+            服务只监听 127.0.0.1；Agent 任务会显示在「后台活动」里，除了 AI 重绘都可以取消。
           </p>
         </section>
         <section class="end">

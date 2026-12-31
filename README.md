@@ -58,7 +58,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - **Missing originals as a filter**: photos whose files were moved or deleted show under the Missing files filter (Add filter → Library), in All Assets or any collection, folder or smart collection, to relink them all from a folder (by file name, and only where the content matches) or remove them from the library
 - **A moved photo keeps its record**: import a file you moved or renamed in Finder, or let a synced folder find it, and the photo you already had follows it there, with its rating, tags, collections and versions, instead of a second photo being added
 - Photos, RAW and video in the formats photographers actually shoot — JPEG, HEIF (`.heic` / `.hif`), TIFF, PSD, JPEG XL (on macOS 14 and later), 38 RAW types, AVCHD and the usual containers; the full list is in Settings → Library → Supported formats, and an import tells you which files it skipped. Anything the viewer can't decode itself is rendered on demand, so it shows at full resolution everywhere
-- Unified background-activity dock: imports, previews, annotation, and AI jobs all report progress in one place and can be cancelled
+- Unified background-activity dock: imports, previews, annotation, and AI jobs all report progress in one place, and all but AI Repaint and AI Handwriting can be cancelled
 - **Room on the disk**: imports and background jobs pause when the catalog's drive is nearly full and go on once space is freed, and saves and exports check the destination first. Settings → Library → Cache & storage shows what a catalog takes on disk
 - **Local models**: Settings → Photo Analysis lists what your computer works out about the photos by itself, each with its progress, its switch and its model in one row. People, text in photos and scene depth come with the app; cats and dogs (about 40 MB) and what photos show (1.54 GB) are optional downloads, or can be imported from files fetched elsewhere. Models are shared by every catalog
 - Bilingual interface (English / 简体中文) — switch live in Settings → General
@@ -66,7 +66,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - **Keyboard shortcuts you can rebind** in Settings → Shortcuts, the menu's included
 - Tools open on the settings you used last, after a restart too: text style, collage canvas and export, Split, LUT strength, AI styles, and the gallery's view and sort
 - **Backup & transfer** your settings to another computer (Settings → General): AI services and app preferences in one file. API keys go in only if you ask for them, encrypted with a password, since keychain-encrypted keys do not survive a plain copy of the settings file
-- Local-first: your files stay on your drives, nothing is uploaded
+- Local-first: your files stay on your drives, and photos only go to an AI service or agent you set up yourself
 
 ![Library import and annotation actions](docs/assets/en/library-actions.webp)
 
@@ -109,10 +109,10 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 One search box takes all of it, and the best matches come first:
 
 - **Words**: names, places, tags, dates, file names and paths, camera and lens, descriptions and the text in the photo. Each word can match anywhere, and double quotes keep a phrase together
-- **A sentence**: conditions in it, such as "last summer", "4 stars" or "portrait", become chips you can take off
-- **A scene**: describe what the photo shows, in Chinese or English, and it turns up tagged or not. Needs an optional model that runs on your computer (SigLIP 2, 1.54 GB, offered from the search box or in Settings → Photo Analysis). In the Apple Silicon macOS 14 build and on Windows
-- **Numbers or file names**: paste a client's picks (`1723, 1746 1754`, in whatever shape they arrive) and each one is looked up by file name, a photo's own or its RAW's. Everything it finds can go into a collection at once
-- **A picture**: click the icon in the box, then drop, choose or paste one, to find the photos most like it
+- **A sentence**: conditions in it, such as "last summer", "4 stars" or "vertical photos", become chips you can take off
+- **A scene**: describe what the photo shows, in Chinese or English, and it turns up tagged or not. Needs an optional model that runs on your computer (SigLIP 2, 1.54 GB: download it in Settings → Photo Analysis, then choose Analyze). In the Apple Silicon macOS 14 build and on Windows
+- **Numbers or file names**: paste a client's picks (`1723, 1746 1754`, separated by spaces, commas or line breaks) and each one is looked up by file name, a photo's own or its RAW's. Everything it finds can go into a collection at once
+- **A picture**: click the icon in the box to choose one, or drop or paste it into the box, to find the photos most like it
 
 And around the search box:
 
@@ -194,7 +194,7 @@ And around the search box:
 ### AI Repaint (BYOK)
 Bring your own API key. AfterFrame does not bundle or proxy any AI service — you connect your own provider and all requests go directly from your machine to the API.
 
-- Supports Gemini, GPT Image, Seedream (Volcengine Ark), Jimeng, or any OpenAI-compatible endpoint — manage providers and per-provider model defaults in Settings → AI Repaint; model lists refresh live from each provider's API
+- Supports Gemini, GPT Image, Seedream (Volcengine Ark), Jimeng, or any OpenAI-compatible endpoint — manage providers and per-provider model defaults in Settings → AI Repaint; model lists refresh live from each provider's API (Jimeng's is built in)
 - 25 built-in style prompts (oil painting, anime, watercolor, ink, concept art, and more)
 - Reference images: add one to four photos whose colours, tones and mood the repaint should take on (colour matching against another photographer's look, or your own earlier edit) while this photo's content stays as it is; also available to agents via the MCP `repaint_asset` tool
 - Side-by-side and stacked before/after comparison
@@ -207,7 +207,7 @@ Bring your own API key. AfterFrame does not bundle or proxy any AI service — y
 Generate a caption, tags, and a location guess for your photos with your own LLM provider (Anthropic, OpenAI, or any OpenAI-compatible endpoint), or with your ChatGPT Plus or Pro plan instead of an API key. As with AI Repaint, requests go directly from your machine to the API.
 
 - Annotate one photo, a multi-selection, one or more collections, or every un-annotated asset — all as tracked background jobs with live progress
-- Asks before every send, naming the service, the number of photos and what it receives; try one photo of a selection first
+- When you start it, asks before every send, naming the service, the number of photos and what it receives; try one photo of a selection first
 - Optional auto-annotate on import, allowed library by library, of the photos each import adds
 - Bilingual tags (English / 中文), with configurable tag count and caption length
 - Hand-edit per-photo tags — remove a wrong one or add your own (with the same tag search)
@@ -220,7 +220,7 @@ AfterFrame embeds an [MCP](https://modelcontextprotocol.io) server, so any AI ag
 
 - **41 tools**: search (keywords, EXIF facets and, with the local model, by meaning), thumbnails the agent can actually see, look-alikes and similar photos, import, crop, export, tags/ratings, collections and smart collections, people, the map and locations, AI annotation & repaint jobs, collages, frames and text rendered by the app's own pipeline, saved edits read back and changed, library statistics, Find by List, library maintenance, deletion — plus job control
 - **Two-way selection bridge** — select photos in the app and say "these"; the agent's picks get highlighted and scrolled into view right in your gallery (`show_in_app`)
-- **Visible & cancellable** — agent-started work appears in the same background-activity dock as your own, with live progress and a Cancel button
+- **Visible & cancellable** — agent-started work appears in the same background-activity dock as your own, with live progress, and a Cancel button for all but AI Repaint
 - **Local-only** — the server listens on `127.0.0.1:41706` while the app runs; same BYOK privacy stance as everything else
 
 **Connect an agent** (AfterFrame must be running): Settings → Integrations adds AfterFrame to Claude Code, Codex and Cursor in one click, with a skill that tells the agent how to use it. Or by hand:
