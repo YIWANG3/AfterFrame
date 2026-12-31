@@ -39,6 +39,7 @@ const CASES = [
   ["the pets prompt closed in a library", () => import("../components/PeopleView"), `afterframe.petsPromptDismissed.${A}`, "1", `people.petsPromptDismissed:${A}`, true],
   ["the pets prompt closed without one", () => import("../components/PeopleView"), "afterframe.petsPromptDismissed.default", "1", "people.petsPromptDismissed:default", true],
   ["a library's target folder", () => import("../hooks/targetFolder"), `afterframe-target-folder:${B}`, "f7", `targetFolder:${B}`, "f7"],
+  ["what the LUT list shows", () => import("../../features/lut/renderer/useLutTool"), "afterframe.lut.view", '{"filter":"favorites","hideLog":true,"columns":2}', "lut.view", { filter: "favorites", hideLog: true, columns: 2 }],
 ];
 
 describe("a choice made before 0.6.2", () => {
