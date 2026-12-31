@@ -863,6 +863,9 @@ test("with the mouse: the rail, the photo and the bar lead to all there is, each
   await click(besideIt());
   await button("tool-split").click();
   expect(await state()).toMatchObject({ mode: "split", panel: "split", layersLocked: true, selectedIds: [] });
+  // Its picture is under the LUT, whose file may be read again for that: few are kept, and
+  // the list has read others since.
+  await expect.poll(async () => (await call("getSplitState")).picture?.status, { timeout: 15_000 }).toBe("ready");
   await answerDialog(null);
   await forgetAsked();
   const { historyIndex: inSplit } = await state();
