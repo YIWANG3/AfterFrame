@@ -317,8 +317,8 @@ test.describe("MCP render bridge tools", () => {
 
     const lettered = await callToolOk(ctx.mcpPort, "add_text", { asset_id: first, text: "Harbour" });
     const photo = await callToolOk(ctx.mcpPort, "get_asset", { asset_id: first });
-    expect(where(photo.used_in_collages)).toMatchObject({ [collage.new_asset_id]: collage.path });
-    expect(where(photo.version_siblings)).toMatchObject({ [lettered.new_asset_id]: lettered.path });
+    expect(where(photo.used_in_collages)).toMatchObject({ [collage.new_asset_id]: await pathOf(collage.new_asset_id) });
+    expect(where(photo.version_siblings)).toMatchObject({ [lettered.new_asset_id]: await pathOf(lettered.new_asset_id) });
   });
 
   test("render_collage batch mode: per_page chunks into multiple pages", async () => {
