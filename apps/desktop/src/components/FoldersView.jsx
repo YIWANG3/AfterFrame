@@ -10,13 +10,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Check, ChevronDown, ChevronRight, Copy, CornerDownRight, FolderCog, Download, FileSpreadsheet, FolderInput, FolderOpen, FolderPlus, FolderTree, LayoutGrid, List, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Sparkles, Trash2, X, Album,
+  Check, ChevronDown, ChevronRight, Copy, CornerDownRight, FolderCog, Download, FileSpreadsheet, FolderInput, FolderOpen, FolderPlus, FolderTree, LayoutGrid, List, MoreHorizontal, Pencil, Plus, SlidersHorizontal, Sparkles, Trash2, X, Album,
 } from "lucide-react";
 import api from "../api";
 import { Button, cx } from "../ui";
 import FaceMenu from "./FaceMenu";
-import { ManagerEmptyState, ToolbarIconButton } from "./managerChrome";
 import { ToolbarSortDropdown } from "./ToolbarDropdown";
+import ToolbarSearch from "./ToolbarSearch";
 import { canDropInto, parentPathOf } from "./folderTree";
 import InlineEdit from "./InlineEdit";
 import { ACTION_CHIP } from "./filters/Popover";
@@ -24,7 +24,7 @@ import RangePopover from "./filters/RangePopover";
 import { ancestorIds, parentIdOf } from "./folderTree";
 import DateRangePopover, { RELATIVE_DAY_PRESETS } from "./filters/DateRangePopover";
 import { setOrDelete } from "./filters/filterValues";
-import { ChoicePopover, CoverMosaic, ManagerSelectionBar } from "./managerChrome";
+import { ChoicePopover, CoverMosaic, ManagerEmptyState, ManagerSelectionBar, ToolbarIconButton as IconButton } from "./managerChrome";
 import CollectionMoveMenu from "./CollectionMoveMenu";
 import { draggedCollections, endCollectionDrag, startCollectionDrag } from "./collectionDrag";
 import useManagerSelection from "../hooks/useManagerSelection";
@@ -54,8 +54,6 @@ const BROWSE_PREF = "folders.browse";
 for (const key of [SORT_PREF, VIEW_PREF, BROWSE_PREF]) adoptLegacyPref(key, key);
 // Tiles are appended in pages as the wall scrolls (PeopleView's pattern).
 const PAGE_SIZE = 80;
-
-const IconButton = ToolbarIconButton;
 
 export default function FoldersView({
   collections,
@@ -343,17 +341,7 @@ export default function FoldersView({
           </div>
         )}
 
-        <label className="relative block min-w-[96px] max-w-[176px] flex-1">
-          <Search className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => { if (event.key === "Escape" && query) { event.stopPropagation(); setQuery(""); } }}
-            placeholder={t("folders.searchPlaceholder")}
-            aria-label={t("folders.searchPlaceholder")}
-            className="h-[34px] w-full rounded-full bg-transparent py-0 pl-7 pr-2 text-[12px] text-text outline-none placeholder:text-muted2"
-          />
-        </label>
+        <ToolbarSearch className="flex-1" query={query} onChange={setQuery} placeholder={t("folders.searchPlaceholder")} />
 
         <ToolbarSortDropdown
           value={sort}
