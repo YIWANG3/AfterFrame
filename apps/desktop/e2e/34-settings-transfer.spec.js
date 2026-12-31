@@ -221,3 +221,26 @@ test("a changed list of keys requires a fresh review and an empty list needs no 
     await closeApp(app, userDataDir);
   }
 });
+
+test("the exported file is offered under the date it is here, not the one it is in UTC", async () => {
+  // Twelve hours behind UTC, or fourteen ahead: a zone that is on another day than UTC now.
+  const zone = new Date().getUTCHours() < 11 ? "Etc/GMT+12" : "Etc/GMT-14";
+  const source = await launchApp({ testName: "transfer-date", env: { TZ: zone } });
+  try {
+    await source.app.evaluate(({ dialog }) => {
+      dialog.showSaveDialog = async (_window, options) => {
+        globalThis.__offered = options.defaultPath;
+        return { canceled: true };
+      };
+    });
+    await openGeneralSettings(source.window);
+    await source.window.getByRole("button", { name: "Export…" }).click();
+    await source.window.getByTestId("transfer-export-confirm").click();
+    const offered = () => source.app.evaluate(() => globalThis.__offered);
+    await expect.poll(offered).toBeTruthy();
+    const here = new Date().toLocaleDateString("sv", { timeZone: zone });
+    expect(path.basename(await offered())).toBe(`AfterFrame Settings ${here}.afsettings`);
+  } finally {
+    await closeApp(source.app, source.userDataDir);
+  }
+});
