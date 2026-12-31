@@ -13,7 +13,7 @@ import { popoverOrigin } from "../ui/surfaces";
 import useDismiss from "../ui/useDismiss";
 import { fileName, localFileUrl } from "../utils/format";
 import { showCatalogHistory } from "./CatalogHistory";
-import { withoutQuestions } from "./confirm";
+import { closeQuestion } from "./confirm";
 import { holdGallery } from "./galleryGhost";
 
 const PANEL_WIDTH = 304;
@@ -100,8 +100,10 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
     running.current = true;
     if (action === "open") setPending(path);
     const release = holdGallery();
+    // Main has switched before it answers: a question that is open is about the library left.
+    closeQuestion();
     try {
-      const result = await withoutQuestions(() => api.catalogHistory({ action, path }));
+      const result = await api.catalogHistory({ action, path });
       if (result?.path) {
         setPending(result.path);
         setOpen(false);

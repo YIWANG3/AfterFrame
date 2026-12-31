@@ -5,7 +5,7 @@ import api from "../api";
 import Button from "../ui/Button";
 import Modal from "../ui/Modal";
 import { fileName } from "../utils/format";
-import { withoutQuestions } from "./confirm";
+import { closeQuestion } from "./confirm";
 
 export function showCatalogHistory() {
   window.dispatchEvent(new Event("afterframe:catalog-history"));
@@ -26,9 +26,10 @@ export default function CatalogHistory({ current, onSwitch, onShow }) {
     running.current = true;
     setBusy(true);
     setConfirmClear(false);
-    const ask = () => api.catalogHistory({ action, path });
+    // Main has switched before it answers: a question that is open is about the library left.
+    if (action === "open" || action === "locate") closeQuestion();
     try {
-      const result = await (action === "open" || action === "locate" ? withoutQuestions(ask) : ask());
+      const result = await api.catalogHistory({ action, path });
       if (result?.missing) setMissing(path);
       else if (result?.path) {
         await onSwitch(result.path, { switched: result });

@@ -166,32 +166,6 @@ test.describe("Missing original handling", () => {
         await expect(recents).toHaveCount(0);
       }
 
-      // Nor is a question asked while main is at it: the check of the file was still on its
-      // way when the other library was opened.
-      await app.evaluate(({ ipcMain }) => {
-        const channel = "workspace:relink-asset";
-        const own = ipcMain._invokeHandlers.get(channel);
-        ipcMain.removeHandler(channel);
-        ipcMain.handle(channel, async (event, options) => {
-          const answer = await own(event, options);
-          ipcMain.removeHandler(channel);
-          ipcMain._invokeHandlers.set(channel, own);
-          await new Promise((resolve) => { globalThis.finishCheck = resolve; });
-          return answer;
-        });
-      });
-      await relink.click();
-      await expect.poll(() => app.evaluate(() => typeof globalThis.finishCheck)).toBe("function");
-      await choose("catalog:recent:/Other.afcatalog");
-      await expect.poll(() => app.evaluate(() => typeof globalThis.finishOpen)).toBe("function");
-      await app.evaluate(() => globalThis.finishCheck());
-      await expect(relink).toBeEnabled();
-      await expect(question).toHaveCount(0);
-      await app.evaluate(() => globalThis.finishOpen());
-      await expect(recents.getByRole("alert")).toContainText("Cannot open");
-      await window.keyboard.press("Escape");
-      await expect(recents).toHaveCount(0);
-
       await window.keyboard.press("Space");
       const lightbox = window.locator("[data-layer='lightbox']");
       await expect(lightbox).toBeVisible();

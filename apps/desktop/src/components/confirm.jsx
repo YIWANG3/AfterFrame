@@ -14,25 +14,11 @@ import ConfirmDialog from "./ConfirmDialog";
 
 let request = null;
 let dismiss = null;
-let leaving = 0;
 
 // The question that is open is put away, as if it was cancelled: what it is
 // about isn't there any more (another library is opened).
 export function closeQuestion() {
   dismiss?.();
-}
-
-// Asks main to open another library, by `run`. It has switched before it answers, so a
-// question that is open goes first, and one asked until then is a no: both are about the
-// library that is left.
-export async function withoutQuestions(run) {
-  closeQuestion();
-  leaving += 1;
-  try {
-    return await run();
-  } finally {
-    leaving -= 1;
-  }
 }
 
 export function confirm(options) {
@@ -61,7 +47,6 @@ export function ConfirmHost() {
   useEffect(() => {
     request = (options) =>
       new Promise((resolve) => {
-        if (leaving) return resolve(null);
         // A second request while one is open: resolve the stale one false.
         resolveRef.current?.(false);
         resolveRef.current = resolve;
