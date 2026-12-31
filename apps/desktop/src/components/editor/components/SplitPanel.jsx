@@ -12,7 +12,7 @@ import { CUSTOM_SLICE_ASPECT, SLICE_ASPECT_KEYS, SLICE_COUNTS, SLICE_SIDES, isSl
 import { panelSizeLabel } from "../splitMath";
 import api from "../../../api";
 import { shortcutLabel, useShortcuts } from "../../../shortcuts/store";
-import { Button, Checkbox, cx } from "../../../ui";
+import { Button, Checkbox, Chip } from "../../../ui";
 import { CornerRoom } from "../../CornerCards";
 
 const RATIOS = inOrder(SLICE_ASPECT_KEYS);
@@ -87,7 +87,6 @@ export default function SplitPanel({
             <AspectChoice label={t("overlay.aspectRatio")} options={RATIOS.map((key) => ({ key }))} value={aspectKey} onPick={(key) => onCommitAspect(key)} />
             <RatioInputs
               value={isCustom ? customAspect : null}
-              isOn={isCustom}
               isValid={({ width, height }) => isSliceRatio({ w: width, h: height })}
               onCommit={(next) => onCommitAspect(CUSTOM_SLICE_ASPECT, next)}
               labels={{ width: t("split.customWidth"), height: t("split.customHeight") }}
@@ -101,10 +100,10 @@ export default function SplitPanel({
         <div className="border-b border-border/60 px-4 py-3">
           <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("split.count")}</div>
           <div className="mt-3 flex items-center justify-between">
-            <div className="inline-flex items-center overflow-hidden rounded-md bg-app">
+            <div className="inline-flex items-center overflow-hidden rounded-full bg-[var(--fill-2)]">
               <button
                 type="button"
-                className="flex h-7 w-8 items-center justify-center text-muted transition-colors hover:bg-hover hover:text-text disabled:opacity-35"
+                className="flex h-6 w-8 items-center justify-center text-muted transition-colors enabled:hover:bg-[var(--fill-2)] enabled:hover:text-text disabled:opacity-35"
                 disabled={count <= SLICE_COUNTS[0]}
                 onClick={() => onCommitCount(count - 1)}
                 aria-label={t("split.fewer")}
@@ -114,7 +113,7 @@ export default function SplitPanel({
               <span className="min-w-8 text-center text-[12px] font-semibold tabular-nums text-text" data-testid="split-count">{count}</span>
               <button
                 type="button"
-                className="flex h-7 w-8 items-center justify-center text-muted transition-colors hover:bg-hover hover:text-text disabled:opacity-35"
+                className="flex h-6 w-8 items-center justify-center text-muted transition-colors enabled:hover:bg-[var(--fill-2)] enabled:hover:text-text disabled:opacity-35"
                 disabled={count >= SLICE_COUNTS[1]}
                 onClick={() => onCommitCount(count + 1)}
                 aria-label={t("split.more")}
@@ -122,16 +121,7 @@ export default function SplitPanel({
                 <Plus className="h-4 w-4" />
               </button>
             </div>
-            <button
-              type="button"
-              className={cx(
-                "rounded-md px-2 py-1 text-[11px] transition-colors",
-                isAutoCount ? "bg-selected text-accent" : "text-muted hover:bg-hover hover:text-text",
-              )}
-              onClick={() => onCommitCount(null)}
-            >
-              {t("split.auto")}
-            </button>
+            <Chip variant="option" on={isAutoCount} onClick={() => onCommitCount(null)}>{t("split.auto")}</Chip>
           </div>
         </div>
 
@@ -157,7 +147,7 @@ export default function SplitPanel({
           {hasFileSystem ? (
             <>
               {preset ? (
-                <div className="mt-2 break-all rounded-md bg-app px-2.5 py-2 text-[11px] text-muted">
+                <div className="mt-2 break-all rounded-[12px] bg-[var(--fill)] px-3 py-2 text-[11px] text-muted">
                   {preset.destination === "fixed" ? preset.folder : t(`exports.${preset.destination}`, { ns: "settings" })}
                   {preset.destination === "source" && preset.subfolder ? ` / ${preset.subfolder}` : ""}
                 </div>
@@ -165,7 +155,7 @@ export default function SplitPanel({
                 <>
                   <div className="mt-2 flex items-center gap-1.5">
                     <div
-                      className="flex min-w-0 flex-1 overflow-hidden whitespace-pre rounded-md bg-app px-2.5 py-2 text-[11px] text-muted"
+                      className="flex h-8 min-w-0 flex-1 items-center overflow-hidden whitespace-pre rounded-full bg-[var(--fill)] px-3 text-[11px] text-muted"
                       title={outputDir || ""}
                       data-testid="split-output-dir"
                       data-path={outputDir || ""}
@@ -174,8 +164,8 @@ export default function SplitPanel({
                       <span className="flex-none">{folderPath.slice(folderEnd)}</span>
                     </div>
                     <Button
-                      variant="icon"
-                      className="shrink-0 bg-app"
+                      variant="iconFilled"
+                      className="shrink-0"
                       onClick={onChooseFolder}
                       title={t("split.chooseFolder")}
                       aria-label={t("split.chooseFolder")}
@@ -184,14 +174,14 @@ export default function SplitPanel({
                     </Button>
                   </div>
                   {onUseOriginalFolder ? (
-                    <button
-                      type="button"
-                      className="mt-1 text-[11px] text-accent hover:underline"
+                    <Button
+                      size="xs"
+                      className="mt-1.5"
                       data-testid="split-use-original-folder"
                       onClick={onUseOriginalFolder}
                     >
                       {t("split.useOriginalFolder")}
-                    </button>
+                    </Button>
                   ) : null}
                   <Checkbox
                     className="mt-2"
@@ -213,7 +203,7 @@ export default function SplitPanel({
               ) : null}
             </>
           ) : (
-            <div className="mt-2 rounded-md bg-app px-2.5 py-2 text-[11px] leading-snug text-muted" data-testid="split-web-hint">
+            <div className="mt-2 rounded-[12px] bg-[var(--fill)] px-3 py-2 text-[11px] leading-snug text-muted" data-testid="split-web-hint">
               {t("split.webDownloads", { count })}
             </div>
           )}
@@ -231,6 +221,7 @@ export default function SplitPanel({
             : t("split.exportN", { count })}
           onClick={onExport}
           disabled={!canExport}
+          busy={exporting}
           primary
           title={exportKey && !exporting ? [t("split.exportN", { count }), exportKey].join(" · ") : undefined}
           testId="split-export"

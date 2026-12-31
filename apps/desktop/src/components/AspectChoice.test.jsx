@@ -67,7 +67,7 @@ describe("any other ratio", () => {
     const of = (side) => elementsOf(host.result).find((el) => el.props["data-testid"] === `own-${side}`).props;
     const type = (side, text) => {
       document.activeElement = inside;
-      of(side).onChange({ target: { value: text } });
+      of(side).onChange(text);
     };
     const leave = (relatedTarget = null) => {
       if (relatedTarget !== inside) document.activeElement = null;

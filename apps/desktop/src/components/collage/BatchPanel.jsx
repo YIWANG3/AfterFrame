@@ -32,7 +32,6 @@ export default function BatchPanel({
 
   const templates = getTemplatesForCount(groupSize);
   const remainder = imageCount % groupSize;
-  const isCustomSize = !GROUP_SIZE_OPTIONS.includes(groupSize);
 
   function applyCustomSize(raw) {
     setCustomSize(raw);
@@ -78,19 +77,14 @@ export default function BatchPanel({
                   {t("nImages", { n })}
                 </Chip>
               ))}
-              <input
+              <TextInput
                 type="number"
                 min={2}
                 max={MAX_TEMPLATE_COUNT}
                 placeholder="12"
                 value={customSize}
-                onChange={(e) => applyCustomSize(e.target.value)}
-                className={[
-                  "w-12 rounded-md px-2 py-1 text-center text-[11px] outline-none border transition-colors",
-                  isCustomSize
-                    ? "bg-selected text-text border-[rgb(var(--accent-color)/0.5)]"
-                    : "bg-app text-muted border-border/40 focus:border-[rgb(var(--accent-color)/0.5)]",
-                ].join(" ")}
+                onChange={applyCustomSize}
+                className="w-12 text-center"
               />
             </div>
           </div>

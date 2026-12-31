@@ -47,7 +47,7 @@ export default function CatalogStorage({ catalogPath }) {
 
   return (
     <div className="border-b border-border/50 py-3" data-testid="catalog-storage" aria-busy={busy}>
-      <div className="settings-actions flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3">
         <div className="min-w-0 text-[12px] text-text">
           {t("title")}
           {snapshot && <span className="ml-2 font-semibold tabular-nums" data-testid="catalog-size">{bytes(total)}</span>}

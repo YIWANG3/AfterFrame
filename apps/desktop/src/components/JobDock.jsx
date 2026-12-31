@@ -46,7 +46,7 @@ export default function JobDock({ jobs, queuedNote, onCancel, onPause, onResume,
                 <button
                   type="button"
                   onClick={() => (paused ? onResume?.(job.jobId) : onPause?.(job.jobId))}
-                  className="shrink-0 rounded p-1 text-muted transition-colors hover:bg-hover hover:text-text"
+                  className="shrink-0 rounded-full p-1 text-muted transition-colors hover:bg-hover hover:text-text"
                   title={paused ? t("activity.resume") : t("activity.pause")}
                 >
                   {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
@@ -58,7 +58,7 @@ export default function JobDock({ jobs, queuedNote, onCancel, onPause, onResume,
                   disabled={cancelling}
                   onClick={() => onCancel?.(job.jobId)}
                   className={[
-                    "shrink-0 rounded px-1 text-[10px] transition-colors",
+                    "h-5 shrink-0 rounded-full px-1.5 text-[10px] transition-colors",
                     cancelling ? "cursor-default text-muted2 opacity-50" : "text-muted hover:bg-hover hover:text-red-400",
                   ].join(" ")}
                 >

@@ -176,7 +176,7 @@ export default function SearchBox({
         title={text ? undefined : t("toolbar.searchHint")}
         autoComplete="off"
         spellCheck={false}
-        className="h-8 min-w-0 flex-1 rounded-md border border-border/70 bg-app py-0 pl-2 pr-1 text-[12px] text-text outline-none placeholder:text-muted2 focus:border-accent/50"
+        className="h-[34px] min-w-0 flex-1 rounded-full bg-transparent py-0 pl-2 pr-1 text-[12px] text-text outline-none placeholder:text-muted2"
       />
       {byImage.busy ? (
         <button type="button" data-testid="search-busy" aria-label={t("search.cancel")} title={t("search.imageBusy")}

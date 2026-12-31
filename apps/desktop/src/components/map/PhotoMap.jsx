@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Button } from "../../ui";
 import { loadMapCoreData, loadMapDetailData, loadMaplibre } from "./mapData";
 import { createMarkerElement, updateMarkerElement, sortPointsForCover } from "./PhotoClusterMarker";
 import { createAppleBase } from "./appleBase";
@@ -852,9 +853,9 @@ export default function PhotoMap({
           {loadState === "error" ? (
             <>
               <span>{statusLabels?.error || "Map couldn't load"}</span>
-              <button type="button" onClick={() => setRetryKey((value) => value + 1)}>
+              <Button size="sm" onClick={() => setRetryKey((value) => value + 1)}>
                 {statusLabels?.retry || "Retry"}
-              </button>
+              </Button>
             </>
           ) : (
             <>

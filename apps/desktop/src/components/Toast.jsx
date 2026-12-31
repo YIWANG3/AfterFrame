@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Z } from "../ui";
+import { Button, Z } from "../ui";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 
@@ -96,7 +96,7 @@ function ToastItem({ toast, onDismiss }) {
         <button
           type="button"
           onClick={onDismiss}
-          className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded text-muted2 transition-colors hover:bg-hover hover:text-text"
+          className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full text-muted2 transition-colors hover:bg-hover hover:text-text"
           aria-label={t("dismiss")}
         >
           <X className="h-4 w-4" />
@@ -105,22 +105,17 @@ function ToastItem({ toast, onDismiss }) {
       {toast.actions?.length ? (
         <div className="mt-2 flex gap-2">
           {toast.actions.map((action, i) => (
-            <button
+            <Button
               key={i}
-              type="button"
               onClick={() => {
                 action.onClick?.();
                 if (action.dismissOnClick !== false) onDismiss();
               }}
-              className={[
-                "rounded-md px-2.5 py-1 text-[11px] transition-colors",
-                action.primary
-                  ? "bg-[rgb(var(--accent-color))] text-accentInk hover:opacity-90"
-                  : "border border-border/60 bg-app text-text hover:border-border hover:bg-hover",
-              ].join(" ")}
+              size="xs"
+              variant={action.primary ? "primary" : "secondary"}
             >
               {action.label}
-            </button>
+            </Button>
           ))}
         </div>
       ) : null}

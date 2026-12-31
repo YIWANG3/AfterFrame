@@ -49,7 +49,7 @@ export default function ExportSize({ scale = null, size = null, edge = null, lim
   );
   return (
     <div className="flex flex-col gap-1.5" data-export="true">
-      <div className="grid grid-cols-2 gap-1">
+      <div className="grid grid-cols-2 gap-1 [&>button]:justify-center [&>button]:px-1.5">
         {chip("native", t("artboard.exportNative"), () => choose({ mode: "native" }))}
         {EXPORT_EDGES.map((px) => {
           // Past the photo's own size it would be that size: not offered, but the one chosen

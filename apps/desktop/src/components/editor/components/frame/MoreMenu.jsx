@@ -18,7 +18,7 @@ import { Z } from "../../../../ui/zIndex";
 
 const MARGIN = 8;
 
-const MORE = "flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted2 transition-colors hover:bg-hover hover:text-text";
+const MORE = "flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-muted2 transition-colors hover:bg-hover hover:text-text";
 
 /**
  * @param {object} props

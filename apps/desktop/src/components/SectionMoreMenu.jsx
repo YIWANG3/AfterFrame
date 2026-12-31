@@ -43,7 +43,7 @@ export default function SectionMoreMenu({ testId, sort = null, items = [] }) {
       <button
         type="button"
         data-testid={testId}
-        className="rounded p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
+        className="rounded-full p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
         title={t("sidebar.more")}
         aria-label={t("sidebar.more")}
         aria-expanded={open}

@@ -16,7 +16,7 @@ import CameraLogosBlock from "../CameraLogosBlock";
 import MyLogosRow from "../MyLogosRow";
 import LogoColors from "./LogoColors";
 
-const CHIP = "flex h-6 items-center gap-1 rounded-md bg-[var(--fill)] pl-1.5 pr-2 text-[11px] transition-colors hover:bg-[var(--fill-2)] hover:text-text";
+const CHIP = "flex h-6 items-center gap-1 rounded-full bg-[var(--fill)] pl-2 pr-2.5 text-[11px] transition-colors hover:bg-[var(--fill-2)] hover:text-text";
 const NAME = "w-[48px] flex-none truncate rounded text-left text-[10px] text-muted2 transition-colors hover:text-text";
 
 /**
@@ -92,7 +92,7 @@ export default function FrameInfo({
       title={t("frame.remove", { name })}
       aria-label={t("frame.remove", { name })}
       onClick={() => onRemove(row.id)}
-      className="-mr-1 flex h-5 w-5 flex-none items-center justify-center rounded text-muted2 transition-colors hover:bg-hover hover:text-text"
+      className="-mr-1 flex h-5 w-5 flex-none items-center justify-center rounded-full text-muted2 transition-colors hover:bg-hover hover:text-text"
     >
       <X className="h-3 w-3" />
     </button>
@@ -157,7 +157,7 @@ export default function FrameInfo({
                     <button
                       type="button"
                       onClick={() => onOpen(row.id)}
-                      className="h-6 min-w-0 flex-1 truncate rounded-[6px] bg-[var(--fill-2)] px-2 text-left text-[11px] text-muted transition-colors hover:bg-[var(--fill-3)] hover:text-text"
+                      className="h-6 min-w-0 flex-1 truncate rounded-full bg-[var(--fill-2)] px-2.5 text-left text-[11px] text-muted transition-colors hover:bg-[var(--fill-3)] hover:text-text"
                     >
                       {t(row.isMine ? "frame.customLogos" : "layers.names.logo")}
                     </button>

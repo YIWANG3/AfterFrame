@@ -12,9 +12,9 @@ import { Conditions, SearchTrouble } from "./SearchStrip";
 
 const NEW_COLLECTION = "__new__";
 const LOOK = {
-  many: "border-amber-400/50 bg-amber-400/10 text-text",
-  none: "border-rose-500/40 bg-rose-500/10 text-rose-500",
-  broad: "border-border/50 text-muted2 line-through",
+  many: "bg-amber-400/15 text-text",
+  none: "bg-rose-500/[0.14] text-rose-500",
+  broad: "bg-[var(--fill)] text-muted2 line-through",
 };
 
 export default function PickListStrip({
@@ -75,11 +75,11 @@ export default function PickListStrip({
         {broad > 0 && <span>{t("findList.tooBroad", { count: broad })}</span>}
       </span>
       {unsure.length > 0 && (
-        <span className="flex max-h-[76px] min-w-0 flex-wrap gap-1 overflow-y-auto">
+        <span className="flex max-h-20 min-w-0 flex-wrap gap-1 overflow-y-auto">
           {unsure.map((entry) => (
             <button key={entry.keyword} type="button" data-find-keyword={entry.keyword} data-status={entry.status} title={title(entry)}
               aria-label={t("findList.remove", { keyword: entry.keyword })} disabled={pending} onClick={() => onRemove(entry.keyword)}
-              className={cx("group inline-flex items-center gap-1 rounded-md border px-1.5 py-px text-[11px] tabular-nums", LOOK[entry.status])}>
+              className={cx("group inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px] tabular-nums", LOOK[entry.status])}>
               <span className="max-w-[260px] truncate">{entry.keyword}</span>
               {entry.count > 1 && <span className="text-[9.5px] opacity-80">{entry.count > list.limit ? `${list.limit}+` : entry.count}</span>}
               <X aria-hidden="true" className="h-3 w-3 opacity-50 group-hover:opacity-100" />
@@ -94,17 +94,17 @@ export default function PickListStrip({
           {t("findList.aside", { what: list.aside.join(t("findList.asideSeparator")) })}
         </span>
       )}
-      <span className="ml-auto flex items-center gap-1.5">
+      <span className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
         {adding ? (
           <>
-            <Select value={folderId} onChange={setFolderId} aria-label={t("findList.destination")} data-testid="find-list-folder" className="max-w-[160px]">
+            <Select size="md" value={folderId} onChange={setFolderId} aria-label={t("findList.destination")} data-testid="find-list-folder" className="max-w-[160px]">
               <option value={NEW_COLLECTION}>{t("findList.newFolder")}</option>
               {folders.map((folder) => (
                 <option key={folder.collection_id} value={folder.collection_id}>{`${"  ".repeat(folder.depth || 0)}${folder.name}`}</option>
               ))}
             </Select>
             {isNew && (
-              <TextInput autoFocus value={folderName} onChange={setFolderName} placeholder={t("findList.defaultFolder")} aria-label={t("findList.defaultFolder")}
+              <TextInput autoFocus size="md" value={folderName} onChange={setFolderName} placeholder={t("findList.defaultFolder")} aria-label={t("findList.defaultFolder")}
                 className="w-[140px]" data-testid="find-list-folder-name"
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !event.nativeEvent.isComposing) void apply();
@@ -114,7 +114,7 @@ export default function PickListStrip({
             <Button size="sm" variant="primary" disabled={busy || locked || !count} onClick={() => void apply()} data-testid="find-list-apply">
               {t("findList.apply", { count })}
             </Button>
-            <Button size="sm" variant="ghost" aria-label={t("findList.cancel")} title={t("findList.cancel")} onClick={() => setAdding(false)}>
+            <Button size="sm" variant="icon" aria-label={t("findList.cancel")} title={t("findList.cancel")} onClick={() => setAdding(false)}>
               <X className="h-3 w-3" />
             </Button>
           </>

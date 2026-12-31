@@ -42,19 +42,29 @@ export function watchGraphics() {
   if (typeof ctx?.fillRect !== "function") return;
   ctx.fillRect(0, 0, 16, 16); // one that was never drawn on has nothing to lose
   sentinel = canvas;
-  canvas.addEventListener("contextlost", () => {
-    losses += 1;
-    if (!waiting) {
-      waiting = {};
-      waiting.promise = new Promise((resolve) => { waiting.resolve = resolve; });
-    }
-    const over = () => { if (sentinel === canvas) isBack(); }; // once, by whichever comes first
-    const timer = setTimeout(over, BACK_WITHIN_MS);
-    canvas.addEventListener("contextrestored", () => {
-      clearTimeout(timer);
-      setTimeout(over, ALL_BACK_MS);
-    }, { once: true });
+  canvas.addEventListener("contextlost", () => isLost(canvas), { once: true });
+}
+
+// `canvas`, the one that listens, is lost, and all others with it: as its event says, or
+// before that, by noticeLoss.
+function isLost(canvas) {
+  if (waiting || canvas !== sentinel) return; // the event of a loss that was noticed, or is over
+  losses += 1;
+  waiting = {};
+  waiting.promise = new Promise((resolve) => { waiting.resolve = resolve; });
+  const over = () => { if (sentinel === canvas) isBack(); }; // once, by whichever comes first
+  const timer = setTimeout(over, BACK_WITHIN_MS);
+  canvas.addEventListener("contextrestored", () => {
+    clearTimeout(timer);
+    setTimeout(over, ALL_BACK_MS);
   }, { once: true });
+}
+
+// A canvas can be known to be lost some 10 ms before its event comes. A save that was refused
+// in between took the canvases to be back at once, was tried again while they were still
+// away, and failed.
+function noticeLoss() {
+  if (!waiting && sentinel?.getContext("2d")?.isContextLost?.()) isLost(sentinel);
 }
 
 function isBack() {
@@ -82,14 +92,21 @@ export const graphicsBacks = () => back;
 export const useGraphicsBack = () => useSyncExternalStore(onGraphicsBack, graphicsBacks, () => 0);
 
 /** Resolves once canvases can be drawn on: at once where they can. */
-export const graphicsBack = () => waiting?.promise ?? Promise.resolve();
+export function graphicsBack() {
+  noticeLoss();
+  return waiting?.promise ?? Promise.resolve();
+}
 
 /** Taken before the first thing is drawn, for throwIfLost. */
-export const graphicsMark = () => (waiting ? -1 : losses);
+export function graphicsMark() {
+  noticeLoss();
+  return waiting ? -1 : losses;
+}
 
 /** Throws GraphicsLost where canvases were lost since `mark`: asked once their pixels have
  *  been read, before anything is made of those. */
 export async function throwIfLost(mark) {
   await nextTask(); // the event of a loss comes in a task of its own
-  if (mark !== losses || waiting || sentinel?.getContext("2d")?.isContextLost?.()) throw new GraphicsLost();
+  noticeLoss();
+  if (mark !== losses || waiting) throw new GraphicsLost();
 }

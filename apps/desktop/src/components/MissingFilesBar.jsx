@@ -29,7 +29,7 @@ export default function MissingFilesBar({ selected = 0, busy = false, checking =
           </Button>
         ) : null}
         {onRemove ? (
-          <Button type="button" variant="soft" className="gap-1.5" disabled={busy || checking} onClick={onRemove}>
+          <Button type="button" className="gap-1.5" disabled={busy || checking} onClick={onRemove}>
             <Trash2 className="h-4 w-4" />
             {selected ? t("missingView.removeSome", { count: selected }) : t("missingView.removeAll")}
           </Button>

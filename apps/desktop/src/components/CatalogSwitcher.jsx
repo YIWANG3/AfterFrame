@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ChevronsUpDown, FolderOpen, FolderSearch, History, Images, Plus } from "lucide-react";
 import api from "../api";
-import { cx, Z } from "../ui";
+import { Button, Z, cx } from "../ui";
 import { pressedByKeys } from "../ui/layers";
 import { popoverOrigin } from "../ui/surfaces";
 import useDismiss from "../ui/useDismiss";
@@ -222,10 +222,10 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
           ) : null}
           <div className="mt-1 flex gap-1 border-t border-border/50 pt-1">
             {[["new", Plus, onCreate], ["open", FolderOpen, onOpen], ["all", History, showCatalogHistory]].map(([key, Icon, action]) => (
-              <button key={key} type="button" data-testid={`library-${key}`} onClick={close(action)}
-                className="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg text-[12px] text-muted transition-colors hover:bg-hover hover:text-text">
+              <Button key={key} data-testid={`library-${key}`} onClick={close(action)}
+                variant="ghost" className="flex-1 gap-1.5">
                 <Icon className="h-4 w-4" />{t(key)}
-              </button>
+              </Button>
             ))}
           </div>
         </div>,

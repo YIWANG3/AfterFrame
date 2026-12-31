@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Star } from "lucide-react";
+import { FACET_ITEM, FACET_OFF, FACET_PILL } from "./Popover";
 import { setOrDelete } from "./filterValues";
 
 // Stars compared at least / exactly / at most; "Unrated" is at most 0.
@@ -34,7 +35,7 @@ export default function RatingFilter({ filters, onChange }) {
     onChange({ ...next, ...extra });
   };
   return (
-    <div className="flex h-6 items-center gap-0.5 rounded-md border border-border/70 bg-app px-1" data-facet-rating="true" data-rating-mode={mode}>
+    <div className={`${FACET_PILL} ${FACET_OFF} gap-0.5 px-1`} data-facet-rating="true" data-rating-mode={mode}>
       <button
         type="button"
         data-rating-mode-toggle="true"
@@ -44,7 +45,7 @@ export default function RatingFilter({ filters, onChange }) {
           setMode(nextMode);
           if (stars != null) apply(stars, nextMode);
         }}
-        className="w-3.5 text-center text-[11px] tabular-nums text-muted transition-colors hover:text-text"
+        className="facet-item w-3.5 rounded-full text-center text-[11px] tabular-nums text-muted transition-colors hover:text-text"
       >
         {RATING_SIGNS[mode]}
       </button>
@@ -54,7 +55,7 @@ export default function RatingFilter({ filters, onChange }) {
           type="button"
           title={t(RATING_TITLES[mode], { n })}
           onClick={() => apply(stars === n ? null : n, mode)}
-          className="p-0.5"
+          className="facet-item rounded-full p-0.5"
         >
           <Star className={["h-3 w-3", stars != null && n <= stars ? "fill-accent text-accent" : "text-muted2"].join(" ")} />
         </button>
@@ -64,7 +65,7 @@ export default function RatingFilter({ filters, onChange }) {
         data-rating-unrated="true"
         aria-pressed={unrated}
         onClick={() => (unrated ? apply(null, mode) : apply(null, mode, { rating_max: 0 }))}
-        className={["ml-0.5 rounded px-1 text-[10px] transition-colors", unrated ? "bg-accent/15 text-text" : "text-muted2 hover:text-text"].join(" ")}
+        className={`${FACET_ITEM} ml-0.5 ${unrated ? "bg-accent/15 text-text" : "text-muted2 hover:text-text"}`}
       >
         {t("filter.unrated")}
       </button>

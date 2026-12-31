@@ -79,7 +79,7 @@ export default function RepaintSettings() {
                   size="md"
                   value={prefs.selectedModels?.[inst.id] || ""}
                   onChange={(id) => selectModel(inst.id, id)}
-                  className="w-[180px] shrink-0"
+                  className="w-[188px] shrink-0"
                   options={dedupeModels(modelsFor(prefs, inst)).map((m) => ({ value: m.id, label: m.name || m.id }))}
                 />
                 <IconActionButton

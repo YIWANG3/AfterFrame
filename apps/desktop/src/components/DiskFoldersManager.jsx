@@ -208,7 +208,7 @@ export default function DiskFoldersManager({ diskFolders, tabs, onOpen, onImport
             "absolute left-2 top-2 flex h-[18px] w-[18px] items-center justify-center rounded-full border transition",
             isSelected ? "border-accent bg-accent text-accentInk opacity-100" : "border-white/70 bg-black/35 text-white opacity-0 group-hover/card:opacity-100",
           ))}
-          <button type="button" aria-label={t("manager.more")} onClick={(event) => openMenu(folder, event)} className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded bg-black/45 text-white opacity-0 transition group-hover/card:opacity-100">
+          <button type="button" aria-label={t("manager.more")} onClick={(event) => openMenu(folder, event)} className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/45 text-white opacity-0 transition group-hover/card:opacity-100">
             <MoreHorizontal className="h-4 w-4" />
           </button>
         </div>
@@ -347,7 +347,7 @@ export default function DiskFoldersManager({ diskFolders, tabs, onOpen, onImport
       <main ref={scrollRef} data-testid="gallery-scroll" className="min-h-0 flex-1 overflow-y-auto p-6 pb-24">
         {byLevel && (
           <nav data-testid="manager-trail" aria-label={t("manager.trail")} className="-mt-2 mb-4 flex h-8 items-center gap-1 text-[12px]">
-            <button type="button" data-trail-level="" onClick={() => enter(null)} className={cx("rounded px-1.5 py-0.5 transition-colors hover:bg-hover", currentLevel ? "text-muted hover:text-text" : "text-text")}>
+            <button type="button" data-trail-level="" onClick={() => enter(null)} className={cx("rounded-full px-2 py-0.5 transition-colors hover:bg-hover", currentLevel ? "text-muted hover:text-text" : "text-text")}>
               {t("manager.allFolders")}
             </button>
             {trail.map((folder, index) => (
@@ -358,7 +358,7 @@ export default function DiskFoldersManager({ diskFolders, tabs, onOpen, onImport
                   data-trail-level={folder.path}
                   onClick={() => enter(folder.path)}
                   title={folder.path}
-                  className={cx("truncate rounded px-1.5 py-0.5 transition-colors hover:bg-hover", index === trail.length - 1 ? "text-text" : "text-muted hover:text-text")}
+                  className={cx("truncate rounded-full px-2 py-0.5 transition-colors hover:bg-hover", index === trail.length - 1 ? "text-text" : "text-muted hover:text-text")}
                 >
                   {folder.name}
                 </button>

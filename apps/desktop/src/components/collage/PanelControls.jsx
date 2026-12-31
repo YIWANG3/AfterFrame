@@ -4,7 +4,7 @@ import { Plus, RotateCcw, Shuffle, X } from "lucide-react";
 import ColorPickerPopover from "./ColorPickerPopover";
 import { ASPECTS, aspectRatioOf } from "../../../shared/aspectRatios.mjs";
 import AspectChoice, { RatioInputs } from "../AspectChoice";
-import { Checkbox, Chip, SliderRow, cx } from "../../ui";
+import { Button, Checkbox, Chip, SliderRow, cx } from "../../ui";
 import { fileName, localFileUrl } from "../../utils/format";
 
 // Shared building blocks for CollagePanel (single mode) and BatchPanel
@@ -41,7 +41,7 @@ export function ImagesSection({ images, onRemove, onAdd, onShuffle = null, drawn
     <button
       type="button"
       data-testid="collage-shuffle"
-      className="rounded p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
+      className="rounded-full p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
       title={t("shuffleOrder")}
       aria-label={t("shuffleOrder")}
       onClick={onShuffle}
@@ -72,7 +72,7 @@ export function ImagesSection({ images, onRemove, onAdd, onShuffle = null, drawn
               <span className={cx("min-w-0 flex-1 truncate text-[11px]", leftOut ? "text-muted2" : "text-muted")}>{name}</span>
               <button
                 type="button"
-                className="rounded p-0.5 text-muted2 opacity-0 transition-opacity group-hover:opacity-100 hover:text-text"
+                className="rounded-full p-0.5 text-muted2 opacity-0 transition-opacity group-hover:opacity-100 hover:text-text"
                 onClick={() => onRemove(item, i)}
                 title={t("remove")}
               >
@@ -83,14 +83,10 @@ export function ImagesSection({ images, onRemove, onAdd, onShuffle = null, drawn
         })}
       </div>
       {children}
-      <button
-        type="button"
-        className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-border/60 py-2 text-[11px] text-muted transition-colors hover:border-border hover:text-text"
-        onClick={onAdd}
-      >
-        <Plus className="h-3 w-3" />
+      <Button className="mt-2 w-full gap-1.5" onClick={onAdd}>
+        <Plus className="h-4 w-4" />
         {t("addImages")}
-      </button>
+      </Button>
     </Section>
   );
 }
@@ -204,7 +200,7 @@ export function CanvasSection({ canvas, exportWidth }) {
     <button
       type="button"
       data-testid="collage-canvas-reset"
-      className="-my-0.5 flex h-4 items-center gap-1 rounded px-1 text-[10px] text-muted2 transition-colors hover:bg-hover hover:text-text"
+      className="-my-1 flex h-5 items-center gap-1 rounded-full px-1.5 text-[10px] text-muted2 transition-colors hover:bg-hover hover:text-text"
       title={t("resetCanvasHint")}
       onClick={() => { onReset(); setShowColorPicker(false); }}
     >
@@ -227,7 +223,6 @@ export function CanvasSection({ canvas, exportWidth }) {
             />
             <RatioInputs
               value={custom}
-              isOn={!!custom}
               isValid={({ width, height }) => width > 0 && height > 0}
               onCommit={({ width, height }) => onCanvasRatioChange(width / height)}
               labels={{ width: t("editor:split.customWidth"), height: t("editor:split.customHeight") }}

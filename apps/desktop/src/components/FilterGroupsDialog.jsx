@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Modal } from "../ui";
+import { Button, Modal } from "../ui";
 import { useTranslation } from "react-i18next";
 import { Plus, Split, X } from "lucide-react";
 import api from "../api";
@@ -74,7 +74,7 @@ export default function FilterGroupsDialog({ groups, folders, onApply, onClose }
                   title={t("filter.groups.removeGroup")}
                   aria-label={t("filter.groups.removeGroup")}
                   onClick={() => remove(group.key)}
-                  className="rounded p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
+                  className="rounded-full p-0.5 text-muted2 transition-colors hover:bg-hover hover:text-text"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -95,31 +95,27 @@ export default function FilterGroupsDialog({ groups, folders, onApply, onClose }
         ))}
       </div>
       <div className="flex items-center justify-between gap-2 border-t border-border/60 px-4 py-3">
-        <button
-          type="button"
+        <Button
           onClick={add}
           data-filter-groups-add="true"
-          className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] text-muted transition-colors hover:bg-hover hover:text-text"
+          className="gap-1"
         >
           <Plus className="h-4 w-4" />
           {t("filter.groups.addGroup")}
-        </button>
+        </Button>
         <div className="flex gap-2">
-          <button
-            type="button"
+          <Button
             onClick={onClose}
-            className="rounded-lg border border-border px-3 py-1.5 text-[12.5px] font-medium text-text transition-colors hover:bg-hover"
           >
             {t("filter.groups.cancel")}
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
             data-filter-groups-apply="true"
             onClick={apply}
-            className="rounded-lg bg-accent px-3 py-1.5 text-[12.5px] font-medium text-accentInk transition-opacity hover:opacity-90"
+            variant="primary"
           >
             {t("filter.groups.apply")}
-          </button>
+          </Button>
         </div>
       </div>
     </Modal>

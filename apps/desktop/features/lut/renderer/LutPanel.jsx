@@ -12,7 +12,7 @@ import {
   Star, StarOff, Grid2x2, Grid3x3,
 } from "lucide-react";
 import api from "../../../src/api";
-import { Spinner, TextInput } from "../../../src/ui";
+import { Button, Spinner, TextInput } from "../../../src/ui";
 import PanelFooter from "../../../src/components/editor/components/PanelFooter";
 import FaceMenu from "../../../src/components/FaceMenu";
 import { formatBytes } from "../../../src/utils/format";
@@ -52,18 +52,19 @@ export function AddLuts({ tool: { importing, importPaths, addFolder } }) {
   );
   return (
     <div ref={ref} className="relative">
-      <button
-        type="button"
+      <Button
         data-testid="lut-add"
-        className="flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] text-text transition-colors hover:bg-hover disabled:opacity-50"
+        size="sm"
+        className="gap-1"
         onClick={() => setOpen((v) => !v)}
         disabled={importing}
+        aria-busy={importing || undefined}
         aria-expanded={open}
       >
         {/* Busy in place: text below would change the panel's height. */}
         {importing ? <Spinner className="h-3.5 w-3.5" /> : <Plus className="h-4 w-4" />}
         {importing ? t("importing") : t("add")}
-      </button>
+      </Button>
       {open ? (
         <div className="absolute right-0 top-8 z-30 w-max rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" data-testid="lut-add-menu">
           {item("lut-import", FileInput, t("importFiles"), t("importFilesHint"), () => importPaths(null))}
@@ -92,7 +93,7 @@ function LutInfo({ entry, library, t }) {
       {builtIn ? null : (
         <button
           type="button"
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted2 transition-colors hover:bg-hover hover:text-text"
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted2 transition-colors hover:bg-hover hover:text-text"
           onClick={() => api.revealLut(entry.id)}
           title={t("revealInFinder")}
           aria-label={t("revealInFinder")}
@@ -247,9 +248,10 @@ export default function LutPanel({
               <span className="line-clamp-2 min-w-0 flex-1 break-words text-[12px] font-medium leading-snug text-text" title={lutName(lut, t)} data-testid="lut-selected-name">{lutName(lut, t)}</span>
               {selectedEntry?.log ? <LogBadge t={t} /> : null}
               {selectedEntry ? (
-                <button
-                  type="button"
-                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted transition-colors hover:bg-hover hover:text-text"
+                <Button
+                  variant="icon"
+                  size="xs"
+                  className="shrink-0"
                   onClick={() => toggleFavorite(selectedEntry)}
                   title={selectedEntry.favorite ? t("unfavorite") : t("favorite")}
                   aria-label={selectedEntry.favorite ? t("unfavorite") : t("favorite")}
@@ -257,18 +259,19 @@ export default function LutPanel({
                   data-testid="lut-favorite-toggle"
                 >
                   <Star className={["h-4 w-4", selectedEntry.favorite ? "fill-amber-300 text-amber-300" : ""].join(" ")} />
-                </button>
+                </Button>
               ) : null}
-              <button
-                type="button"
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted transition-colors hover:bg-hover hover:text-text"
+              <Button
+                variant="icon"
+                size="xs"
+                className="shrink-0"
                 onClick={() => select(null)}
                 title={t("remove")}
                 aria-label={t("remove")}
                 data-testid="lut-clear"
               >
                 <X className="h-4 w-4" />
-              </button>
+              </Button>
             </div>
             {selectedEntry ? <LutInfo entry={selectedEntry} library={library} t={t} /> : null}
             <LutFault fault={fault} />
@@ -276,10 +279,10 @@ export default function LutPanel({
               <div className="mt-1.5 text-[10.5px] leading-snug text-amber-300/80">{t("logHint")}</div>
             ) : null}
             <LutStrength strength={lut.strength ?? 1} onStrength={setStrength} />
-            <button
-              type="button"
+            <Button
               data-testid="lut-compare"
-              className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-md border border-border/60 py-1.5 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text active:bg-selected"
+              size="sm"
+              className="mt-2 w-full gap-1.5"
               onPointerDown={(e) => { e.currentTarget.setPointerCapture?.(e.pointerId); setComparing(true); }}
               onPointerUp={stopComparing}
               onPointerCancel={stopComparing}
@@ -287,7 +290,7 @@ export default function LutPanel({
             >
               <Eye className="h-4 w-4" />
               {grading ? t("applying") : t("holdToCompare")}
-            </button>
+            </Button>
           </div>
         ) : null}
 
@@ -313,21 +316,20 @@ export default function LutPanel({
               />
             </div>
             {[[2, Grid2x2, t("largeThumbs")], [3, Grid3x3, t("smallThumbs")]].map(([cols, Icon, label]) => (
-              <button
+              <Button
                 key={cols}
-                type="button"
                 data-testid={`lut-columns-${cols}`}
                 aria-pressed={columns === cols}
                 title={label}
                 aria-label={label}
-                className={[
-                  "flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors",
-                  columns === cols ? "bg-selected text-text" : "text-muted hover:bg-hover hover:text-text",
-                ].join(" ")}
+                variant="icon"
+                size="sm"
+                on={columns === cols}
+                className="shrink-0"
                 onClick={() => setView({ columns: cols })}
               >
                 <Icon className="h-4 w-4" />
-              </button>
+              </Button>
             ))}
           </div>
         ) : null}
@@ -340,12 +342,12 @@ export default function LutPanel({
               {t("folderMissing", { name: folder.name })}
             </div>
             <div className="mt-1.5 flex gap-1.5">
-              <button type="button" className="rounded px-2 py-1 text-[10.5px] text-text hover:bg-hover" onClick={() => relocateFolder(folder.path)}>
+              <Button size="xs" onClick={() => relocateFolder(folder.path)}>
                 {t("relocate")}
-              </button>
-              <button type="button" className="rounded px-2 py-1 text-[10.5px] text-muted hover:bg-hover hover:text-text" onClick={() => removeFolder(folder.path)}>
+              </Button>
+              <Button size="xs" onClick={() => removeFolder(folder.path)}>
                 {t("removeFolder")}
-              </button>
+              </Button>
             </div>
           </div>
         ))}
@@ -355,33 +357,30 @@ export default function LutPanel({
             {/* What the list shows: everything or the favourites, Log LUTs or not. */}
             <div className="mt-2 flex items-center gap-1" data-testid="lut-filters">
               {[["all", t("filterAll")], ["favorites", t("filterFavorites")]].map(([key, label]) => (
-                <button
+                <Button
                   key={key}
-                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  on={view.filter === key}
                   data-testid={`lut-filter-${key}`}
                   aria-pressed={view.filter === key}
-                  className={[
-                    "rounded-md px-2 py-1 text-[11px] transition-colors",
-                    view.filter === key ? "bg-selected text-text" : "text-muted hover:bg-hover hover:text-text",
-                  ].join(" ")}
                   onClick={() => setView({ filter: key })}
                 >
                   {label}
-                </button>
+                </Button>
               ))}
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="xs"
+                on={view.hideLog}
+                className="ml-auto"
                 data-testid="lut-hide-log"
                 aria-pressed={view.hideLog}
-                className={[
-                  "ml-auto rounded-md px-2 py-1 text-[11px] transition-colors",
-                  view.hideLog ? "bg-selected text-text" : "text-muted hover:bg-hover hover:text-text",
-                ].join(" ")}
                 onClick={() => setView({ hideLog: !view.hideLog })}
                 title={t("hideLogHint")}
               >
                 {t("hideLog")}
-              </button>
+              </Button>
             </div>
             {/* How many, and all groups open or shut. As high without that. */}
             <div className="mt-1.5 flex min-h-6 items-center gap-1 text-[10.5px] text-muted2">
@@ -392,7 +391,7 @@ export default function LutPanel({
                 <button
                   type="button"
                   data-testid="lut-toggle-all"
-                  className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-muted transition-colors hover:bg-hover hover:text-text"
+                  className="flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-muted transition-colors hover:bg-hover hover:text-text"
                   onClick={() => toggleCollapsed()}
                 >
                   {allCollapsed ? <ChevronsUpDown className="h-3 w-3" /> : <ChevronsDownUp className="h-3 w-3" />}

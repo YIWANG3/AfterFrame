@@ -351,7 +351,7 @@ export default function FoldersView({
             onKeyDown={(event) => { if (event.key === "Escape" && query) { event.stopPropagation(); setQuery(""); } }}
             placeholder={t("folders.searchPlaceholder")}
             aria-label={t("folders.searchPlaceholder")}
-            className="h-8 w-full rounded-md border border-border/70 bg-app py-0 pl-7 pr-2 text-[12px] text-text outline-none placeholder:text-muted2 focus:border-accent/50"
+            className="h-[34px] w-full rounded-full bg-transparent py-0 pl-7 pr-2 text-[12px] text-text outline-none placeholder:text-muted2"
           />
         </label>
 
@@ -447,7 +447,7 @@ export default function FoldersView({
       >
         {byLevel && (
           <nav data-testid="folders-trail" aria-label={t("manager.trail")} className="-mt-2 mb-4 flex h-8 items-center gap-1 text-[12px]">
-            <button type="button" data-trail-level="" onClick={() => enter(null)} className={cx("rounded px-1.5 py-0.5 transition-colors hover:bg-hover", currentLevel ? "text-muted hover:text-text" : "text-text")}>
+            <button type="button" data-trail-level="" onClick={() => enter(null)} className={cx("rounded-full px-2 py-0.5 transition-colors hover:bg-hover", currentLevel ? "text-muted hover:text-text" : "text-text")}>
               {t("folders.allCollections")}
             </button>
             {trail.map((folder, index) => (
@@ -457,7 +457,7 @@ export default function FoldersView({
                   type="button"
                   data-trail-level={folder.collection_id}
                   onClick={() => enter(folder.collection_id)}
-                  className={cx("truncate rounded px-1.5 py-0.5 transition-colors hover:bg-hover", index === trail.length - 1 ? "text-text" : "text-muted hover:text-text")}
+                  className={cx("truncate rounded-full px-2 py-0.5 transition-colors hover:bg-hover", index === trail.length - 1 ? "text-text" : "text-muted hover:text-text")}
                 >
                   {folder.name}
                 </button>
@@ -533,7 +533,7 @@ export default function FoldersView({
                       type="button"
                       aria-label={t("folders.open")}
                       onClick={(event) => openMenu(folder, event)}
-                      className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded bg-black/45 text-white opacity-0 transition group-hover/card:opacity-100"
+                      className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/45 text-white opacity-0 transition group-hover/card:opacity-100"
                     >
                       <MoreHorizontal className="h-4 w-4" />
                     </button>

@@ -12,7 +12,8 @@ const i18n = vi.hoisted(() => ({ t: (key, values) => (values?.count === undefine
 vi.mock("react-i18next", () => ({ useTranslation: () => i18n }));
 vi.mock("../../../src/api", () => ({ default: {} }));
 const search = vi.hoisted(() => ({ props: null })); // what the search field was given last
-vi.mock("../../../src/ui", () => ({
+vi.mock("../../../src/ui", async () => ({
+  Button: (await vi.importActual("../../../src/ui/Button")).default,
   SliderRow: ({ value }) => `${value}%`,
   Spinner: () => null,
   TextInput: (props) => { search.props = props; return null; },

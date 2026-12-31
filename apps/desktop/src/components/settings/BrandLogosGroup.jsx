@@ -114,7 +114,7 @@ export default function BrandLogosGroup() {
   }
 
   const nameCell = (key, shown, original, sub) => (renaming === key ? (
-    <div className="max-w-xs rounded border border-border bg-app text-[12px]">
+    <div className="max-w-xs">
       <InlineEdit initial={cameraNames[key] || shown} onConfirm={(name) => rename(key, name)} onCancel={() => setRenaming(null)} />
     </div>
   ) : (

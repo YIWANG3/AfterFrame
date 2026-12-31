@@ -100,7 +100,7 @@ function DisplayModeDropdown({ displayMode, setDisplayMode }) {
         <button
           {...button}
           data-testid="display-mode-trigger"
-          className="flex h-8 cursor-pointer items-center gap-1 rounded-md px-1.5 text-muted transition-colors hover:bg-hover hover:text-text"
+          className="flex h-7 cursor-pointer items-center gap-1 rounded-full px-2 text-muted transition-colors hover:bg-[var(--fill-2)] hover:text-text"
           title={t("toolbar.displayMode")}
         >
           <CurrentIcon className="h-4 w-4" />

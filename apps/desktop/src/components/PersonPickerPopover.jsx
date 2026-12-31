@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { popoverOrigin } from "../ui/surfaces";
 import useDismiss from "../ui/useDismiss";
-import { Z } from "../ui";
+import { TextInput, Z } from "../ui";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ScanFace } from "lucide-react";
@@ -37,12 +37,12 @@ export default function PersonPickerPopover({ anchorRect, excludeGroupId, subjec
     !query.trim() || group.name.toLowerCase().includes(query.trim().toLowerCase()));
   return createPortal(
     <div ref={ref} className="motion-popover fixed w-[240px] rounded-lg border border-border/60 bg-chrome p-2 shadow-overlay" style={{ left, top, transformOrigin: popoverOrigin(anchorRect, left, top), zIndex: Z.popover }}>
-      <input
+      <TextInput
         autoFocus
         value={query}
-        onChange={(e) => setQuery(e.target.value)}
+        onChange={setQuery}
         placeholder={t("people.pickerPlaceholder")}
-        className="mb-1.5 w-full rounded border border-border/60 bg-app px-2 py-1 text-[11px] text-text outline-none placeholder:text-muted2 focus:border-accent/50"
+        className="mb-1.5 w-full"
       />
       <div className="popover-scroll max-h-[220px] overflow-y-auto">
         {groups === null ? (

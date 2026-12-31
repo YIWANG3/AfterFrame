@@ -142,7 +142,7 @@ export default function AnnotationConsent({ request, suspended, onClose, onConne
         <div className="flex flex-wrap justify-end gap-2">
           <Button size="sm" autoFocus disabled={sending} onClick={onClose}>{t(trial ? "consent.hide" : "consent.cancel")}</Button>
           {error && <Button size="sm" onClick={() => setAttempt((n) => n + 1)}>{t("consent.retry")}</Button>}
-          {!trial && (provider || error || review?.saved) && <Button size="sm" disabled={sending} variant="ghost"
+          {!trial && (provider || error || review?.saved) && <Button size="sm" disabled={sending}
             onClick={() => onConnect(null)}>{t("consent.change")}</Button>}
           {review && !provider && !review.saved && !error && !trial && <>
             <Button size="sm" onClick={() => onConnect("anthropic")}>{t("consent.connect")}</Button>

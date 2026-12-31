@@ -24,10 +24,8 @@ export default function OverlayLayerInspector({ layer, update }) {
     update(layer.id, next);
   };
   const edgeBtn = (active) => [
-    "flex h-6 w-6 items-center justify-center rounded border transition-colors",
-    active
-      ? "border-[rgb(var(--accent-color)/0.4)] bg-[rgb(var(--accent-color)/0.08)] text-[rgb(var(--accent-color))]"
-      : "border-border/60 bg-app text-muted2 hover:bg-hover hover:text-text",
+    "flex h-6 w-6 items-center justify-center rounded-full transition-colors",
+    active ? "bg-[var(--fill-3)] text-text" : "bg-[var(--fill)] text-muted2 hover:bg-[var(--fill-2)] hover:text-text",
   ].join(" ");
   return (
     <>

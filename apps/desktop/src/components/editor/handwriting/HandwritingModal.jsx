@@ -11,7 +11,7 @@ import { useRepaintPreferences } from "../../../../features/repaint/renderer/ind
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { X, Sparkles, Loader2, ImagePlus, ChevronDown } from "lucide-react";
-import { cx, Modal, Select, TextArea, TextInput } from "../../../ui";
+import { Button, Modal, Select, TextArea, TextInput, cx } from "../../../ui";
 import ColorPickerPopover from "../../collage/ColorPickerPopover";
 import {
   HANDWRITING_STYLES,
@@ -327,13 +327,13 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
         <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">
           {t("handwriting.title")}
         </div>
-        <button
-          type="button"
-          className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-hover hover:text-text"
+        <Button
+          variant="icon"
+          size="xs"
           onClick={onClose}
         >
           <X className="h-4 w-4" />
-        </button>
+        </Button>
       </div>
 
       <div className="flex max-h-[72vh] flex-col gap-3 overflow-y-auto px-4 py-3">
@@ -359,7 +359,7 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
             <button
               type="button"
               onClick={() => setPresetsExpanded((v) => !v)}
-              className="flex h-5 w-5 items-center justify-center rounded text-muted2 hover:bg-hover hover:text-text"
+              className="flex h-5 w-5 items-center justify-center rounded-full text-muted2 hover:bg-hover hover:text-text"
             >
               <ChevronDown className={`h-4 w-4 transition-transform ${presetsExpanded ? "rotate-180" : ""}`} />
             </button>
@@ -406,25 +406,24 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
               <span className="min-w-0 flex-1 truncate text-[11px] text-muted">
                 {t("handwriting.referenceActive")}
               </span>
-              <button
-                type="button"
+              <Button
                 onClick={() => setRefPath(null)}
-                className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-hover hover:text-text"
+                variant="icon"
+                size="xs"
                 title={t("handwriting.referenceClear")}
               >
                 <X className="h-4 w-4" />
-              </button>
+              </Button>
             </>
           ) : (
-            <button
-              type="button"
+            <Button
               onClick={pickReference}
-              className="flex h-8 items-center gap-1.5 rounded-md border border-dashed border-border/70 bg-app px-2.5 text-[11px] text-muted transition-colors hover:border-border hover:bg-hover hover:text-text"
+              className="gap-1.5"
               data-testid="handwriting-pick-ref"
             >
               <ImagePlus className="h-4 w-4" />
               {t("handwriting.referencePick")}
-            </button>
+            </Button>
           )}
         </div>
 
@@ -436,7 +435,6 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
             {t("handwriting.customPrompt")}
           </div>
           <TextArea
-            className="resize-none"
             rows={4}
             value={promptText}
             placeholder={t("handwriting.customPromptPlaceholder")}
@@ -453,7 +451,7 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
                     p.trimEnd() + (isCjkText(text) ? "书写内容：「{text}」。" : ' Write the words: "{text}".')
                   )
                 }
-                className="shrink-0 rounded border border-amber-400/40 px-1.5 py-0.5 text-amber-400/90 transition-colors hover:bg-amber-400/10"
+                className="h-6 shrink-0 rounded-full bg-amber-400/10 px-2.5 text-amber-400/90 transition-colors hover:bg-amber-400/20"
               >
                 {t("handwriting.insertText")}
               </button>
@@ -568,25 +566,23 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
       </div>
 
       <div className="flex items-center justify-end gap-2 border-t border-border/60 px-4 py-3">
-        <button
-          type="button"
+        <Button
           onClick={generate}
           disabled={!canGenerate}
-          className="flex h-8 items-center gap-1.5 rounded-md border border-border/70 bg-app px-3 text-[12px] text-text transition-colors hover:border-border hover:bg-hover disabled:pointer-events-none disabled:opacity-40"
+          className="gap-1.5"
           data-testid="handwriting-generate"
         >
           <Sparkles className="h-4 w-4" />
           {candidate ? t("handwriting.regenerate") : t("handwriting.generate")}
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
           onClick={addToCanvas}
           disabled={!candidate || generating}
-          className="flex h-8 items-center rounded-md bg-[rgb(var(--accent-color))] px-3 text-[12px] font-medium text-accentInk transition-opacity hover:opacity-90 disabled:pointer-events-none disabled:opacity-40"
+          variant="primary"
           data-testid="handwriting-add"
         >
           {t("handwriting.add")}
-        </button>
+        </Button>
       </div>
     </Modal>
   );

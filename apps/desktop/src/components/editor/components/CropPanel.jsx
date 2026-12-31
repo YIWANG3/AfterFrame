@@ -11,11 +11,8 @@ import { CROP_ASPECTS } from "../../../../shared/aspectRatios.mjs";
 import AspectChoice from "../../AspectChoice";
 import { MAX_IMAGE_ZOOM } from "../imageMath";
 import PanelFooter from "./PanelFooter";
-import { SliderRow } from "../../../ui";
+import { Button, SliderRow } from "../../../ui";
 import { CornerRoom } from "../../CornerCards";
-
-// The turns and the mirrors: each press does it once more, so none of them is "on".
-const ACTION_BUTTON = "flex items-center justify-center gap-2 rounded-md bg-app px-3 py-2 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text";
 
 export default function CropPanel({
   t,
@@ -49,39 +46,36 @@ export default function CropPanel({
 
           <div className="border-b border-border/60 px-4 py-3">
             <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("overlay.tools.transform")}</div>
+            {/* Each press does it once more, so none of them is "on". */}
             <div className="mt-3 grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                className={ACTION_BUTTON}
+              <Button
+                className="gap-2"
                 onClick={() => onTurn(-1)}
               >
                 <RotateCcw className="h-4 w-4" />
                 {t("overlay.rotateLeft")}
-              </button>
-              <button
-                type="button"
-                className={ACTION_BUTTON}
+              </Button>
+              <Button
+                className="gap-2"
                 onClick={() => onTurn(1)}
               >
                 <RotateCw className="h-4 w-4" />
                 {t("overlay.rotateRight")}
-              </button>
-              <button
-                type="button"
-                className={ACTION_BUTTON}
+              </Button>
+              <Button
+                className="gap-2"
                 onClick={() => onMirror("h")}
               >
                 <FlipHorizontal2 className="h-4 w-4" />
                 {t("overlay.flipH")}
-              </button>
-              <button
-                type="button"
-                className={ACTION_BUTTON}
+              </Button>
+              <Button
+                className="gap-2"
                 onClick={() => onMirror("v")}
               >
                 <FlipVertical2 className="h-4 w-4" />
                 {t("overlay.flipV")}
-              </button>
+              </Button>
             </div>
           </div>
 

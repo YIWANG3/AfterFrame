@@ -4,6 +4,7 @@
 // being composed (Chinese, Japanese input) only ends that. `allowEmpty`: an
 // emptied name is one too, confirmed as "" (a layer's, back to its own).
 import { useEffect, useRef, useState } from "react";
+import { FIELD_CHROME } from "../ui/fields";
 import { blurLeftWindow, useRefocusOnWindowReturn } from "../hooks/useWindowSwitch";
 
 export default function InlineEdit({ initial, onConfirm, onCancel, placeholder, allowEmpty = false }) {
@@ -28,7 +29,7 @@ export default function InlineEdit({ initial, onConfirm, onCancel, placeholder, 
   return (
     <input
       ref={ref}
-      className="w-full rounded-md bg-hover px-2 py-0.5 text-[13px] text-text outline-none border border-accent/50"
+      className={`h-6 w-full rounded-full px-2.5 text-[13px] ${FIELD_CHROME}`}
       value={value}
       placeholder={placeholder}
       onChange={(e) => setValue(e.target.value)}

@@ -1,5 +1,5 @@
 // The facet chip and the panel it opens, the include / exclude switch at
-// the top of a list, and the class the bar's action chips share.
+// the top of a list, and the classes the bar's chips share.
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -8,6 +8,15 @@ import { Check, ChevronDown, CircleMinus } from "lucide-react";
 import { Z } from "../../ui";
 import { popoverOrigin } from "../../ui/surfaces";
 import useDismiss from "../../ui/useDismiss";
+
+// A facet's pill, a button of its own or the group of a few. The floating bar
+// makes it 28 px and bare until it is on (index.css 6, .facet-pill); elsewhere,
+// the condition groups' dialog, it is the 24 px fill written here.
+export const FACET_PILL = "facet-pill flex h-6 items-center rounded-full text-[11px] transition-colors";
+export const FACET_ON = "bg-[var(--fill-3)] text-text";
+export const FACET_OFF = "bg-[var(--fill)] text-muted";
+// One of a group's few.
+export const FACET_ITEM = "facet-item inline-flex h-5 items-center gap-1 rounded-full px-1.5 text-[10.5px] transition-colors";
 
 // Shared popover shell. The panel is portaled to <body> and fixed-positioned
 // under the trigger, so it can't be clipped or covered by sibling panels
@@ -57,8 +66,9 @@ export default function Popover({ label, active, summary, children, width = 220,
         onClick={() => setOpen((c) => !c)}
         data-excluded={excluded ? "true" : undefined}
         className={[
-          "flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors",
-          active ? "border-accent/50 bg-accent/10 text-text" : "border-border/70 bg-app text-muted hover:border-border hover:text-text",
+          FACET_PILL,
+          "gap-1 px-2",
+          active ? FACET_ON : `${FACET_OFF} hover:bg-[var(--fill-2)] hover:text-text`,
         ].join(" ")}
       >
         {active && <Marker aria-hidden="true" className="filter-marker hidden h-3 w-3 shrink-0" />}
@@ -87,7 +97,7 @@ const MODE_LABELS = { any: "filter.match.any", by_group: "filter.match.byGroup",
 export function MatchModes({ modes, mode, onMode }) {
   const { t } = useTranslation("nav");
   return (
-    <div className="mb-1.5 flex gap-1 rounded bg-app p-0.5" data-facet-match="true">
+    <div className="mb-1.5 flex gap-1 rounded-full bg-[var(--fill)] p-0.5" data-facet-match="true">
       {modes.map((option) => (
         <button
           key={option}
@@ -96,8 +106,8 @@ export function MatchModes({ modes, mode, onMode }) {
           aria-pressed={mode === option}
           onClick={() => onMode(option)}
           className={[
-            "h-5 flex-1 rounded text-[10px] transition-colors",
-            mode === option ? "bg-selected text-text" : "text-muted2 hover:text-text",
+            "h-5 flex-1 rounded-full text-[10px] transition-colors",
+            mode === option ? "bg-[var(--fill-3)] text-text" : "text-muted2 hover:text-text",
           ].join(" ")}
         >
           {t(MODE_LABELS[option])}
@@ -109,7 +119,7 @@ export function MatchModes({ modes, mode, onMode }) {
 
 // In the floating bar the shared scroll edge backs these actions. Inside a
 // popover they keep their own fill beside the fields.
-export const ACTION_CHIP = "flex h-6 items-center gap-1 rounded border border-border/70 bg-app px-2 text-[11px] text-muted transition-colors hover:border-border hover:text-text";
+export const ACTION_CHIP = "facet-pill flex h-6 shrink-0 items-center gap-1 rounded-full bg-[var(--fill-2)] px-2 text-[11px] text-text transition-colors enabled:hover:bg-[var(--fill-3)]";
 
 // What a facet's panel says when the photos in view give it nothing to offer
 // (no camera data, a single ISO): its chip stays on the bar, ticked, and this

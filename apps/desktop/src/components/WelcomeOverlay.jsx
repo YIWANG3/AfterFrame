@@ -96,7 +96,6 @@ export default function WelcomeOverlay({ onSetup, onCreate, onOpen, onHistory, o
           <Button
             type="button"
             onClick={onOpen}
-            variant="soft"
             className="catalog-action w-full"
           >
             <FolderOpen className="h-4 w-4" />
@@ -107,7 +106,7 @@ export default function WelcomeOverlay({ onSetup, onCreate, onOpen, onHistory, o
             type="button"
             onClick={onSample}
             disabled={sampleBusy}
-            variant={web ? "primary" : "soft"}
+            variant={web ? "primary" : "secondary"}
             className="catalog-action w-full"
           >
             {sampleBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Images className="h-4 w-4" />}

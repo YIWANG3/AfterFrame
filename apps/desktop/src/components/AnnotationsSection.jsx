@@ -5,6 +5,7 @@
 //   - revisiting an already-loaded asset is synchronous (no flicker)
 
 import api from "../api";
+import { Button, TextInput } from "../ui";
 import { activeAnnotationProvider } from "../../shared/annotationProviders.mjs";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
@@ -203,7 +204,7 @@ export default function AnnotationsSection({
   if (!known) {
     return (
       <Section title={t("section.ai")}>
-        <div className="h-[30px] w-full animate-pulse rounded-md border border-border/30 bg-app" />
+        <div className="h-8 w-full animate-pulse rounded-full bg-[var(--fill)]" />
         <div className="mt-2 h-[13px] w-3/4 animate-pulse rounded-sm bg-app" />
       </Section>
     );
@@ -217,15 +218,14 @@ export default function AnnotationsSection({
     if (!api.can("annotation")) {
       return (
         <Section title={t("section.ai")}>
-          <button
-            type="button"
+          <Button
             disabled
             title={t(LOCKED_HINT_KEY, { ns: "common" })}
-            className="flex w-full cursor-default items-center justify-center gap-1.5 rounded-md border border-border/40 bg-app px-3 py-1.5 text-[11px] font-medium text-muted2"
+            className="w-full gap-1.5"
           >
             <Sparkles className="h-3 w-3" />
             {t("annotate")}
-          </button>
+          </Button>
           <div className="mt-2 text-[10px] leading-snug text-muted2">
             {t(LOCKED_HINT_KEY, { ns: "common" })}
           </div>
@@ -235,24 +235,15 @@ export default function AnnotationsSection({
     const enabled = providerKnown && !running && !!imagePath && !!onRequestAnnotation;
     return (
       <Section title={t("section.ai")}>
-        <button
-          type="button"
+        <Button
           onClick={() => run()}
           disabled={!enabled}
           title={providerKnown && !hasProvider ? t("configureTip") : undefined}
-          className={[
-            "flex w-full items-center justify-center gap-1.5 rounded-md border px-3 py-1.5",
-            "text-[11px] font-medium transition-colors",
-            running
-                ? "cursor-not-allowed border-accent/40 bg-accent/10 text-accent opacity-60"
-                : enabled
-                  ? "border-accent/40 bg-accent/10 text-accent hover:bg-accent/20"
-                  : "cursor-not-allowed border-border/40 bg-app text-muted2 opacity-60",
-          ].join(" ")}
+          className="w-full gap-1.5"
         >
           <Sparkles className="h-3 w-3" />
           {running ? t("annotating") : t("annotate")}
-        </button>
+        </Button>
         {error && <div className="mt-2 text-[10px] text-error">{error}</div>}
         <div className="mt-2 text-[10px] leading-snug text-muted2">
           {providerKnown && !hasProvider
@@ -276,16 +267,17 @@ export default function AnnotationsSection({
         title={t("section.aiAnalysis")}
         collapsible
         action={
-          <button
-            type="button"
+          <Button
             onClick={() => run()}
             disabled={running || !imagePath || !onRequestAnnotation || !api.can("annotation")}
             title={!hasProvider ? t("configureTip") : t("reanalyzeTip")}
-            className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] font-medium text-muted2 transition-colors hover:bg-hover hover:text-text disabled:cursor-not-allowed disabled:opacity-40"
+            variant="ghost"
+            size="xs"
+            className="gap-1 !px-1.5"
           >
             <RotateCcw className={`h-3 w-3 ${running ? "animate-spin" : ""}`} />
             {running ? t("analyzing") : t("analyzeAgain")}
-          </button>
+          </Button>
         }
       >
         <div className="select-text text-[10px] leading-snug text-muted2" data-testid="annotation-meta">
@@ -327,7 +319,7 @@ export default function AnnotationsSection({
                   onClick={() => setHintOpen((v) => !v)}
                   disabled={running}
                   title={t("loc.hintTip")}
-                  className="rounded p-1 text-muted2 transition-colors hover:bg-hover hover:text-text disabled:opacity-40"
+                  className="rounded-full p-1 text-muted2 transition-colors hover:bg-hover hover:text-text disabled:opacity-40"
                 >
                   {running ? <LoaderCircle className="h-3 w-3 animate-spin" /> : <Wand2 className="h-3 w-3" />}
                 </button>
@@ -337,7 +329,7 @@ export default function AnnotationsSection({
                     onClick={() => onSetLocation([assetId])}
                     disabled={running}
                     title={t("loc.setTip")}
-                    className="rounded p-1 text-muted2 transition-colors hover:bg-hover hover:text-text disabled:opacity-40"
+                    className="rounded-full p-1 text-muted2 transition-colors hover:bg-hover hover:text-text disabled:opacity-40"
                     data-testid="annotation-set-location"
                   >
                     <Pencil className="h-3 w-3" />
@@ -348,39 +340,38 @@ export default function AnnotationsSection({
                   onClick={() => void clearLocation()}
                   disabled={running}
                   title={t("loc.clearTip")}
-                  className="rounded p-1 text-muted2 transition-colors hover:bg-hover hover:text-red-400 disabled:opacity-40"
+                  className="rounded-full p-1 text-muted2 transition-colors hover:bg-hover hover:text-red-400 disabled:opacity-40"
                 >
                   <MapPinOff className="h-3 w-3" />
                 </button>
                 {hintOpen && (
                   <div className="absolute right-0 top-full z-50 mt-1 w-60 rounded-md border border-border/60 bg-chrome p-2 shadow-overlay">
                     <div className="mb-1 text-[10px] leading-snug text-muted2">{t("loc.hintLabel")}</div>
-                    <input
+                    <TextInput
                       autoFocus
                       value={hintText}
-                      onChange={(e) => setHintText(e.target.value)}
+                      onChange={setHintText}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") submitHint();
                         else if (e.key === "Escape") { setHintOpen(false); setHintText(""); }
                       }}
                       placeholder={t("loc.hintPlaceholder")}
-                      className="w-full rounded-md border border-accent/50 bg-app px-2 py-1 text-[11px] text-text outline-none placeholder:text-muted2"
+                      className="w-full"
                     />
                     <div className="mt-1.5 flex items-center justify-end gap-1">
-                      <button
-                        type="button"
+                      <Button
                         onClick={() => { setHintOpen(false); setHintText(""); }}
-                        className="rounded px-1.5 py-0.5 text-[10px] text-muted2 transition-colors hover:bg-hover hover:text-text"
+                        size="xs"
                       >
                         {t("loc.hintCancel")}
-                      </button>
-                      <button
-                        type="button"
+                      </Button>
+                      <Button
                         onClick={submitHint}
-                        className="rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent transition-colors hover:bg-accent/25"
+                        variant="primary"
+                        size="xs"
                       >
                         {t("loc.hintRun")}
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 )}
