@@ -1,12 +1,14 @@
 const readline = require("node:readline");
 const { expect } = require("@playwright/test");
 
+// Each of the sidecar's answers: when it came (`at`), and when it was asked for (`since`).
 function traceImport(app) {
   const asked = [];
   const trace = readline.createInterface({ input: app.process().stdout, crlfDelay: Infinity });
   trace.on("line", (line) => {
-    const match = /\[sidecar:resident\] (\S+) (\S+) in \d+ms/.exec(line);
-    if (match) asked.push({ at: Date.now(), command: match[2], done: match[1] === "done" });
+    const match = /\[sidecar:resident\] (\S+) (\S+) in (\d+)ms/.exec(line);
+    const at = Date.now();
+    if (match) asked.push({ at, since: at - Number(match[3]), command: match[2], done: match[1] === "done" });
   });
   return asked;
 }

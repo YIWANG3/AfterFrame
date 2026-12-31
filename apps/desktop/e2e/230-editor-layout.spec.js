@@ -41,6 +41,9 @@ const LIBRARY = [
   "startColorAnalysis", "startVisualAnalysis", "startOrientationScan",
 ];
 
+// What the app asks once of a library it has opened (App.jsx).
+const ONCE_PER_LIBRARY = ["rawPairsStatus", "semanticStatus"];
+
 let ctx;
 let out;
 // The parts of the app that were loaded.
@@ -53,10 +56,6 @@ test.beforeAll(async () => {
   // Open, the layers panel makes a picture of the photo for its row.
   ctx = await launchApp({ testName: "editor-layout", layersPanel: "collapsed" });
   await expect(galleryCards(ctx.window).first()).toBeVisible({ timeout: 15_000 });
-  // The photos are asked for before the library is (useWorkspace.js, refreshAll), and can be
-  // there first. What is asked once per library follows its name: not the editor's either.
-  await expect(ctx.window.getByTestId("library-switcher")).toContainText("14 assets", { timeout: 15_000 });
-  ctx.window.on("request", noteScript);
   // Each method of the bridge the page calls, by its name. The computer's fonts are one of ours.
   await ctx.app.evaluate(({ ipcMain }, methods) => {
     globalThis.asked = [];
@@ -66,6 +65,17 @@ test.beforeAll(async () => {
       ipcMain.handle(channel, (...args) => { globalThis.asked.push(method); return answer(...args); });
     }
   }, IPC_METHODS);
+  // Opened again, with every ask on record, and none of the page before. What is asked once per
+  // library comes after its name is drawn, on a slow machine well after: not the editor's
+  // either, and over before it opens.
+  await ctx.app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].webContents.once("did-navigate", () => { globalThis.asked = []; });
+  });
+  await ctx.window.reload();
+  await expect(galleryCards(ctx.window).first()).toBeVisible({ timeout: 15_000 });
+  await expect.poll(async () => (await asked()).filter((method) => ONCE_PER_LIBRARY.includes(method)), { timeout: 15_000 }).toEqual(ONCE_PER_LIBRARY);
+  await forgetAsked();
+  ctx.window.on("request", noteScript);
 });
 test.afterAll(async () => {
   if (ctx) await closeApp(ctx.app, ctx.userDataDir);

@@ -18,6 +18,7 @@ const { writeUniqueJpeg } = require("./helpers/images");
 const FILE_DELAY_MS = 2_000;
 const FILES = 12;
 const LIVE_REFRESH_MS = 4_000; // useImportPipeline.js
+const FOLDERS_REFRESH_MS = 30_000; // BUSY_REFRESH_INTERVAL_MS, useDiskFolders.js
 
 test.describe.configure({ mode: "serial" });
 
@@ -57,6 +58,12 @@ test.beforeAll(async () => {
   ctx = await launchApp({ testName: "import-refresh-lighter", env: { AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS: String(FILE_DELAY_MS) } });
   asked = traceImport(ctx.app);
   await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
+  // The launch asks for the folders too: as the window opens, which takes the sidecar seconds on
+  // a slow machine, and again once the library's counts are in, held back until the first is
+  // answered (refreshGate.js). Answered during an import, they counted as the import's. The
+  // sidecar answers in turn: after these two, both have been.
+  await expect(w().getByTestId("library-switcher")).toContainText("14 assets", { timeout: 15_000 });
+  for (let i = 0; i < 2; i += 1) await w().evaluate(() => window.mediaWorkspace.listFolders());
 });
 
 test.afterAll(async () => {
@@ -76,7 +83,15 @@ test("the grid follows an import while the folder tree and filters limit refresh
     requestsDuringImport(asked, traceStart, "list-folders"),
     requestsDuringImport(asked, traceStart, "facet-values"),
   ]);
-  expect(folders.length, "folder lists during import").toBeLessThanOrEqual(2);
+  // One as it starts, one as it ends, and another every 30 s: none for the 12 files, unless the
+  // machine takes that long. It ends as the window asks for its result (get-job, useJobs.js);
+  // what was asked for until then is the import's, also where it was answered after.
+  expect(folders.length, `folder lists during a ${seconds} s import`).toBeLessThanOrEqual(2 + Math.floor((endedAt - startedAt) / FOLDERS_REFRESH_MS));
+  const end = asked.find((ask, i) => i >= traceStart && ask.command === "get-job" && ask.done).since - 100;
+  const during = asked.slice(traceStart).filter(({ command, since }) => command === "list-folders" && since < end);
+  for (const [i, { since }] of during.slice(1).entries()) {
+    expect(since - during[i].since, `between two of the folder lists of a ${seconds} s import`).toBeGreaterThan(FOLDERS_REFRESH_MS - 500);
+  }
   expect(facets.length, "filter options during import").toBeLessThanOrEqual(1);
 
   const row = await revealDiskFolder(w(), shoot, 5_000);
