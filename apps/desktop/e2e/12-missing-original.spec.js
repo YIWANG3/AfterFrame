@@ -185,12 +185,13 @@ test.describe("Missing original handling", () => {
 
       await relinkInLightbox.click();
       await question().getByRole("button", { name: "Relink", exact: true }).click();
-      await expect(lightbox.getByRole("button", { name: "Relink", exact: true })).toHaveCount(0, { timeout: 10_000 });
-      const linked = await window.evaluate(async (id) => {
+      // The button says "Relinking…" until it is done, so its going away says nothing yet.
+      const linked = () => window.evaluate(async (id) => {
         const rows = await window.mediaWorkspace.browseImages({ status: "all", limit: 50 });
         return rows.find((row) => row.asset_id === id)?.image_path;
       }, assetId);
-      expect(path.basename(linked)).toBe(path.basename(other));
+      await expect.poll(async () => path.basename(await linked()), { timeout: 10_000 }).toBe(path.basename(other));
+      await expect(lightbox.getByTestId("inspector-missing")).toHaveCount(0, { timeout: 10_000 });
       await window.keyboard.press("Escape");
       await expect(lightbox).toHaveCount(0);
     } finally {
