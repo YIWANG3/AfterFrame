@@ -96,8 +96,9 @@ export function TextInput({ value, onChange, type = "text", placeholder, monospa
   );
 }
 
-// A multi-line field. Grows with `rows`; the radius is the 28 px fields'. The keys coming to one
-// bring all of it into sight: the browser scrolls to its caret alone.
+// A multi-line field. As tall as `rows`, with no handle to drag; the radius is
+// the 28 px fields'. The keys coming to one bring all of it into sight: the
+// browser scrolls to its caret alone.
 export function TextArea({ value, onChange, onFocus, className = "", rows = 3, ...rest }) {
   return (
     <textarea
@@ -108,7 +109,7 @@ export function TextArea({ value, onChange, onFocus, className = "", rows = 3, .
         if (pressedByKeys(e.currentTarget)) e.currentTarget.scrollIntoView({ block: "nearest" });
         onFocus?.(e);
       }}
-      className={cx("w-full resize-y rounded-[8px] px-2.5 py-2 text-[12px] leading-relaxed", FIELD_CHROME, className)}
+      className={cx("w-full resize-none rounded-[8px] px-2.5 py-2 text-[12px] leading-relaxed", FIELD_CHROME, className)}
       {...rest}
     />
   );

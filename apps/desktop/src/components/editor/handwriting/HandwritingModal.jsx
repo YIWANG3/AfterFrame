@@ -436,7 +436,6 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
             {t("handwriting.customPrompt")}
           </div>
           <TextArea
-            className="resize-none"
             rows={4}
             value={promptText}
             placeholder={t("handwriting.customPromptPlaceholder")}

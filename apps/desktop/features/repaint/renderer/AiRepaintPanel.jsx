@@ -657,7 +657,6 @@ export default function AiRepaintPanel({
                 onChange={setCustomPrompt}
                 placeholder={t("onetimePrompt")}
                 rows={2}
-                className="resize-none"
               />
               {customPrompt.trim() && (
                 <button
