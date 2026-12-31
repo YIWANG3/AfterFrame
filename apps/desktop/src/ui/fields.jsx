@@ -18,7 +18,7 @@ export const FIELD_SIZE = {
   lg: "h-8 rounded-full px-3 text-[12px]",   // dialogs, the AI panel
 };
 export const FIELD_CHROME =
-  "bg-[var(--fill-2)] text-text outline-none placeholder:text-muted2/60 focus:shadow-[inset_0_0_0_1px_var(--fill-3)] focus-within:shadow-[inset_0_0_0_1px_var(--fill-3)] disabled:opacity-50";
+  "bg-[var(--fill-2)] text-text outline-none placeholder:text-muted2 focus:shadow-[inset_0_0_0_1px_var(--fill-3)] focus-within:shadow-[inset_0_0_0_1px_var(--fill-3)] disabled:opacity-50";
 
 export function Toggle({ on, onChange, disabled, label }) {
   return (
@@ -80,7 +80,7 @@ export function TextInput({ value, onChange, type = "text", placeholder, monospa
       onChange={(e) => onChange?.(e.target.value)}
       placeholder={placeholder}
       className={cx(
-        leading ? "h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted2/60" : cx(FIELD_SIZE[size], FIELD_CHROME),
+        leading ? "h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted2" : cx(FIELD_SIZE[size], FIELD_CHROME),
         monospace && "font-mono",
         !leading && className,
       )}

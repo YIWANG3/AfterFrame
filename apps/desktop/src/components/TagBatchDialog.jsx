@@ -51,11 +51,13 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, assetIds.join("|")]);
 
-  // Past its six lines the field scrolls: what was added last, and the box to type in, stay in sight.
+  // Past its six lines the field scrolls: a tag that comes, and the box to type in, are in sight.
+  // One taken away further up leaves it where it is.
+  const lastTag = tags.at(-1);
   useEffect(() => {
     const field = inputRef.current?.parentElement;
     if (field) field.scrollTop = field.scrollHeight;
-  }, [tags]);
+  }, [lastTag]);
 
   function switchMode(next) {
     if (next === mode) return;
@@ -155,7 +157,7 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
                   }
                 }}
                 placeholder={tags.length ? "" : t("batch.placeholder")}
-                className="h-6 min-w-[120px] flex-1 bg-transparent px-1.5 text-[12px] text-text outline-none placeholder:text-muted2/60"
+                className="h-6 min-w-[120px] flex-1 bg-transparent px-1.5 text-[12px] text-text outline-none placeholder:text-muted2"
                 data-testid="tag-batch-input"
               />
             </div>

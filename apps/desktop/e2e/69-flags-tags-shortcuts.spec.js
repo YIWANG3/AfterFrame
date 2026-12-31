@@ -191,6 +191,12 @@ test("however many tags are typed, the buttons and the box to type in stay in si
   for (const shown of [ctx.window.getByTestId("tag-batch-apply"), input, dialog.locator("[data-batch-tag]").last()]) {
     await expect(shown).toBeInViewport({ ratio: 1 });
   }
+  // It is the field that scrolls, and it stays where it is when an early tag goes.
+  const chosen = dialog.locator("[data-batch-tag]");
+  await expect(chosen.first()).not.toBeInViewport();
+  await chosen.first().getByRole("button").click();
+  await expect(chosen).toHaveCount(23);
+  await expect(chosen.first()).toBeInViewport({ ratio: 1 });
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(dialog).toHaveCount(0);
 });
