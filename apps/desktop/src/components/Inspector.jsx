@@ -531,25 +531,27 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
       </DetailRow>
       )}
       {detail.raw_path && detail.match_status === "pending_confirmation" ? (
-        <div className="flex items-center justify-end gap-1.5 pb-[3px]" data-testid="inspector-raw-source-pending">
+        <div className="flex flex-wrap items-center justify-end gap-1.5 pb-[3px]" data-testid="inspector-raw-source-pending">
           <span className="mr-auto shrink-0 rounded bg-[rgba(239,159,39,0.14)] px-1.5 py-px text-[10.5px] text-[#EF9F27]">{t("rawSource.pending")}</span>
-          <Button
-            disabled={decidingSource}
-            onClick={() => void decideRawSource(false)}
-            size="xs"
-            data-testid="inspector-raw-source-reject"
-          >
-            {t("rawSource.reject")}
-          </Button>
-          <Button
-            disabled={decidingSource}
-            onClick={() => void decideRawSource(true)}
-            variant="primary"
-            size="xs"
-            data-testid="inspector-raw-source-confirm"
-          >
-            {t("rawSource.confirm")}
-          </Button>
+          <span className="flex shrink-0 gap-1.5">
+            <Button
+              disabled={decidingSource}
+              onClick={() => void decideRawSource(false)}
+              size="xs"
+              data-testid="inspector-raw-source-reject"
+            >
+              {t("rawSource.reject")}
+            </Button>
+            <Button
+              disabled={decidingSource}
+              onClick={() => void decideRawSource(true)}
+              variant="primary"
+              size="xs"
+              data-testid="inspector-raw-source-confirm"
+            >
+              {t("rawSource.confirm")}
+            </Button>
+          </span>
         </div>
       ) : null}
       {imageMeta.software ? <DetailRow label={t("rows.lastEditedBy")}>{imageMeta.software}</DetailRow> : null}

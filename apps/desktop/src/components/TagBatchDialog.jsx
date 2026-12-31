@@ -169,7 +169,7 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
                     >
                       {entry.pinned && <Pin className="h-3 w-3 shrink-0 text-muted2" />}
                       <span className="min-w-0 truncate">{labelOf(entry.value)}</span>
-                      {entry.group_id && <span title={groupLabelOf(entry.group_id)} className="max-w-[40%] shrink-0 truncate text-[9.5px] text-muted2">{groupLabelOf(entry.group_id)}</span>}
+                      {entry.group_id && <span title={groupLabelOf(entry.group_id)} className="max-w-[140px] shrink-0 truncate text-[9.5px] text-muted2">{groupLabelOf(entry.group_id)}</span>}
                       <span className="text-[9.5px] tabular-nums text-muted2">{entry.count}</span>
                     </button>
                   ))}
@@ -198,7 +198,7 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
                 >
                   {on && <Check className="h-2.5 w-2.5 shrink-0 text-red-400 stroke-[1.5]" />}
                   <span className="min-w-0 truncate">{labelOf(entry.tag)}</span>
-                  {entry.group_id && <span title={groupLabelOf(entry.group_id)} className="max-w-[40%] shrink-0 truncate text-[9.5px] text-muted2">{groupLabelOf(entry.group_id)}</span>}
+                  {entry.group_id && <span title={groupLabelOf(entry.group_id)} className="max-w-[140px] shrink-0 truncate text-[9.5px] text-muted2">{groupLabelOf(entry.group_id)}</span>}
                   <span className="text-[9.5px] tabular-nums text-muted2">{entry.count}</span>
                 </button>
               );

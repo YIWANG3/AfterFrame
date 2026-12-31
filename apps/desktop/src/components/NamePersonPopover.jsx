@@ -190,8 +190,9 @@ export default function NamePersonPopover({
             variant="primary"
             size="sm"
             className="mt-1.5 w-full"
+            title={exactMatch ? t("people.mergeAction", { name: exactMatch.name }) : undefined}
           >
-            {exactMatch ? t("people.mergeAction", { name: exactMatch.name }) : t("people.nameAction")}
+            <span className="min-w-0 truncate">{exactMatch ? t("people.mergeAction", { name: exactMatch.name }) : t("people.nameAction")}</span>
           </Button>
         </div>
       )}

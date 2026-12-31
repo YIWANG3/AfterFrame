@@ -22,7 +22,7 @@ function Action({ isPrimary, isBusy, disabled, label, widest, ...props }) {
       aria-busy={isBusy || undefined}
       data-primary={isPrimary}
       className={cx(
-        "grid h-6 items-center justify-items-center whitespace-nowrap rounded-full px-2.5 text-[11px] font-medium transition disabled:opacity-50",
+        "grid h-6 items-center justify-items-center whitespace-nowrap rounded-full px-2 text-[11px] font-medium transition disabled:opacity-50",
         isPrimary ? "bg-accent text-accentInk enabled:hover:opacity-90" : "bg-[var(--fill-2)] text-text enabled:hover:bg-[var(--fill-3)]",
       )}
       {...props}

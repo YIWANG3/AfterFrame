@@ -288,7 +288,7 @@ export default function PeopleInspector({ people, onOpenGroup, onCreateAlbum, pu
             title={t("people.reassign")}
             onClick={(e) => setPicking({ faceIds: [...selectedFaces], anchorRect: e.currentTarget.getBoundingClientRect() })}
             size="sm"
-            className="gap-1.5"
+            className="gap-1.5 !px-2"
           >
             <UserRoundPen className="h-4 w-4" />
             {t("peoplePanel.reassignShort")}
@@ -297,7 +297,7 @@ export default function PeopleInspector({ people, onOpenGroup, onCreateAlbum, pu
             title={t("people.removeFromGroup")}
             onClick={() => removeFaces([...selectedFaces])}
             size="sm"
-            className="gap-1.5"
+            className="gap-1.5 !px-2"
           >
             <UserRoundX className="h-4 w-4" />
             {t("peoplePanel.removeShort")}
