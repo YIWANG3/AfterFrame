@@ -59,7 +59,7 @@ const watcherModule = require("./watcher");
 const { createMcpServer } = require("./mcp/server");
 const { createSidecarCommands } = require("./sidecar/commands");
 const { createSidecarTransport } = require("./sidecar/transport");
-const { createSettingsStore } = require("./settingsStore");
+const { createSettingsStore, finishWrites } = require("./settingsStore");
 const { createCatalogState } = require("./catalog");
 const { createSampleCatalog } = require("./sampleCatalog");
 const { IPC_METHODS } = require("../shared/ipcChannels.mjs");
@@ -648,6 +648,7 @@ app.on("will-quit", () => {
   services.people.cancelTransfer();
   browse.cancelReferences();
   removeUnfinished();
+  finishWrites();
   heldOriginals.releaseAll();
   stopResidentSidecar();
 });

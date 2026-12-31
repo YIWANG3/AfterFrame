@@ -8,6 +8,7 @@
 import api from "../../../api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { testHooks } from "../../../testHooks";
+import { changeUserTemplates } from "../../../userTemplates";
 import { valueEquals } from "../../../../shared/editDocument.mjs";
 import { RESOURCE_KINDS as KINDS, createFrameResources } from "../doc/frameResources";
 import { FRAME_FONTS } from "../frameTemplates";
@@ -179,10 +180,7 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
     if (needed && !active) loadUserData();
   }, [needed, active, item?.asset_id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function saveUserTemplates(next) {
-    const saved = await api.saveFrameTemplates(next);
-    setUserTemplates(Array.isArray(saved) ? saved : next);
-  }
+  const changeTemplates = async (change) => { setUserTemplates(await changeUserTemplates(change)); };
 
   // The logo registry: { base, registry, svgs, brandLogos, … } (loadLogoRegistry), with
   // the user's choice of logo for each camera brand. Read once; a preset clicked before
@@ -268,7 +266,7 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
 
   return {
     exif, exifKey, profile, userTemplates, logos,
-    loadLogos, loadUserData, saveUserTemplates,
+    loadLogos, loadUserData, changeTemplates,
     frame, subscribe,
     /** Whether the reads are done, and rendered. */
     caughtUp: () => readingRef.current === 0

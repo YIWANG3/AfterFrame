@@ -47,7 +47,7 @@ async function writeThrough(file, bytes) {
   }
 }
 
-const unfinished = new Set(); // the temporary files being written
+const unfinished = new Set(); // the temporary files being written, settingsStore.js's too
 
 // `write` makes the content, at the path it is given. The temporary name starts
 // with a dot and has no image extension, so neither the folder watcher nor an
@@ -167,4 +167,4 @@ function removeUnfinished() {
   }
 }
 
-module.exports = { renameWithRetry, assertReplaceable, throughTemp, replaceFile, writeWhole, writeNew, writeOver, removeUnfinished };
+module.exports = { renameWithRetry, assertReplaceable, throughTemp, replaceFile, writeWhole, writeNew, writeOver, unfinished, removeUnfinished };

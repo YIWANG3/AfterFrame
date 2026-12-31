@@ -228,7 +228,7 @@ export function useFrameTool({
   // The user's own templates first, then the built-ins.
   const templates = useMemo(() => [...userTemplates, ...FRAME_TEMPLATES], [userTemplates]);
 
-  const persistTemplates = resources.saveUserTemplates;
+  const { changeTemplates } = resources;
   // What is on the artboard as it is seen, as a new template (doc/userTemplate.js): the
   // edit's document and its layout with the colours the app gives (useEditDocument's),
   // and what the layout measures text with (useLayoutEnv's). Returns how many layers
@@ -238,19 +238,21 @@ export function useFrameTool({
     const id = `${USER_TEMPLATE_PREFIX}${crypto.randomUUID()}`;
     const stickers = await stickersFor(doc);
     const { template, ...left } = userTemplateFromArtboard(doc, layout, { id, name, measure, exif: labelledExif(exif, logos), stickers });
-    await persistTemplates([template, ...userTemplates]);
+    await changeTemplates((list) => [template, ...list]);
     return { template, ...left };
   }
   // The id never changes: an agent holding it keeps working after a rename.
-  const renameTemplate = (id, name) => persistTemplates(userTemplates.map((t) => (t.id === id ? { ...t, name } : t)));
+  const renameTemplate = (id, name) => changeTemplates((list) => list.map((t) => (t.id === id ? { ...t, name } : t)));
   const duplicateTemplate = (id, name) => {
     const source = userTemplates.find((t) => t.id === id);
     if (!source) return null;
     const copy = { ...JSON.parse(JSON.stringify(source)), id: `${USER_TEMPLATE_PREFIX}${crypto.randomUUID()}`, name };
-    const at = userTemplates.indexOf(source) + 1;
-    return persistTemplates([...userTemplates.slice(0, at), copy, ...userTemplates.slice(at)]);
+    return changeTemplates((list) => {
+      const at = list.findIndex((t) => t.id === id) + 1;
+      return [...list.slice(0, at), copy, ...list.slice(at)];
+    });
   };
-  const deleteTemplate = (id) => persistTemplates(userTemplates.filter((t) => t.id !== id));
+  const deleteTemplate = (id) => changeTemplates((list) => list.filter((t) => t.id !== id));
 
   return {
     templates,
