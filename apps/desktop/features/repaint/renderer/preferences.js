@@ -66,10 +66,16 @@ async function update(change, configured) {
   publish({ prefs: await api.updateAiPreferences(change), configured });
 }
 
+/** What it answers to a request under way is of no use any more. */
+function stopListing(id) {
+  if (modelRequests.delete(id) && snapshot) publish({ listing: { [id]: null } });
+}
+
 /** With a key, the provider is asked for its models. */
 export async function saveProvider(provider, token, mode, activate = false) {
   const { id } = provider;
   if (token) {
+    stopListing(id);
     await api.setAiProviderToken(id, token);
     checking.delete(id);
   }
@@ -79,7 +85,7 @@ export async function saveProvider(provider, token, mode, activate = false) {
 
 export async function removeProvider(id) {
   checking.delete(id);
-  modelRequests.delete(id);
+  stopListing(id);
   await api.deleteAiProviderToken(id);
   await update({ kind: "remove", id });
 }
@@ -105,7 +111,7 @@ export async function refreshModels({ id, type }) {
   modelRequests.set(id, request);
   publish({ listing: { [id]: { busy: true } } });
   const answer = await request;
-  // A newer refresh or a deletion supersedes this request.
+  // A newer refresh, a key change or a deletion supersedes this request.
   if (modelRequests.get(id) !== request) return;
   let failure = null;
   if (answer.length) await update({ kind: "models", id, models: answer, selectedAtStart }).catch(() => { failure = {}; });

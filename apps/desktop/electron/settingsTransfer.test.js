@@ -172,6 +172,13 @@ test("a model that was typed in is imported with its provider, and one that is n
   const bundle = { sections: { repaint: { providers: [typed, { ...odd, model: { id: "x" } }] } } };
   const merged = mergeBundle({ settings: {}, styles: null, bundle, sections: ["repaint"] });
   assert.deepEqual(merged.settings.aiPreferences.providers, [typed, odd]);
+  assert.deepEqual(merged.settings.aiPreferences.selectedModels, { a: "my/own" });
+
+  // Taken out on the one machine, it is out on the other.
+  const { model, ...cleared } = typed;
+  const again = mergeBundle({ settings: merged.settings, styles: null, bundle: { sections: { repaint: { providers: [cleared] } } }, sections: ["repaint"] });
+  assert.deepEqual(again.settings.aiPreferences.providers, [cleared, odd]);
+  assert.deepEqual(again.settings.aiPreferences.selectedModels, {});
 });
 
 test("unselected sections neither merge nor unlock their tokens", async () => {

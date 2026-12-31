@@ -8,6 +8,7 @@
 
 const crypto = require("node:crypto");
 const { promisify } = require("node:util");
+const { pickTyped } = require("../shared/aiPreferences.mjs");
 
 const pbkdf2 = promisify(crypto.pbkdf2);
 
@@ -293,9 +294,9 @@ function mergeBundle({ settings: localSettings = {}, styles: localStyles = null,
     const next = { ...prefs, providers };
     const active = pickActive(prefs.activeProvider, imported.activeProvider, providers);
     if (active) next.activeProvider = active;
-    if (isObject(imported.selectedModels)) {
-      next.selectedModels = { ...(prefs.selectedModels || {}), ...stringMap(imported.selectedModels) };
-    }
+    const local = new Map(providerList(prefs.providers).map((provider) => [provider.id, provider]));
+    for (const provider of importedProviders) next.selectedModels = pickTyped(next, provider, local.get(provider.id));
+    next.selectedModels = { ...next.selectedModels, ...stringMap(imported.selectedModels) };
     settings.aiPreferences = next;
     const importedStyles = styleList(imported.styles);
     if (importedStyles) {

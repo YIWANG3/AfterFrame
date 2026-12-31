@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { modelsFor, refreshModels, saveProvider, useModelListings } from "./preferences";
+import { modelsFor, refreshModels, removeProvider, saveProvider, useModelListings } from "./preferences";
 
 const api = vi.hoisted(() => ({}));
 vi.mock("../../../src/api", () => ({ default: api }));
@@ -38,7 +38,8 @@ it("has the model in use among the ones offered", () => {
 it("has done asking for the models however that ends", async () => {
   const full = async () => { throw new Error("the disk is full"); };
   Object.assign(api, {
-    getAiPreferences: async () => ({ providers: [provider] }), updateAiPreferences: full, setAiProviderToken: full,
+    getAiPreferences: async () => ({ providers: [provider] }),
+    updateAiPreferences: vi.fn(full), setAiProviderToken: full, deleteAiProviderToken: full,
   });
   useModelListings();
   const leave = store.subscribe(() => {});
@@ -50,14 +51,19 @@ it("has done asking for the models however that ends", async () => {
   await refreshModels(provider).catch(() => {});
   expect(listing()).toEqual({});
 
-  // A new key couldn't be saved while the provider was asked with the one it has.
-  let answer;
-  api.listAiModels = () => new Promise((resolve) => { answer = resolve; });
-  const asked = refreshModels(provider);
-  expect(listing()).toEqual({ busy: true });
-  await expect(saveProvider(provider, "new", "edit")).rejects.toThrow("full");
-  answer({ error: { reason: "key", status: 401 } });
-  await asked;
-  expect(listing()).toEqual({ reason: "key", status: 401 });
+  // A new key, or the provider's removal, couldn't be saved while it was asked. The answer to the old key is dropped.
+  for (const change of [() => saveProvider(provider, "new", "edit"), () => removeProvider(provider.id)]) {
+    let answer;
+    api.listAiModels = () => new Promise((resolve) => { answer = resolve; });
+    api.updateAiPreferences.mockClear();
+    const asked = refreshModels(provider);
+    expect(listing()).toEqual({ busy: true });
+    const changed = change();
+    answer([{ id: "of the old key", name: "Old" }]);
+    await expect(changed).rejects.toThrow("full");
+    await asked;
+    expect(listing()).toBe(null);
+    expect(api.updateAiPreferences).not.toHaveBeenCalled();
+  }
   leave();
 });

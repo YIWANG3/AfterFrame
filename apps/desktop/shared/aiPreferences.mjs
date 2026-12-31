@@ -6,8 +6,8 @@ function metadata({ id, type, name, model }) {
   return { id, type, name, ...(model && { model }) };
 }
 
-// A model that is typed in is picked with that. Once it is taken out again, the provider's first is.
-function pickTyped({ selectedModels = {}, modelsCache = {} }, { id, model }, old) {
+// Typing a model in picks it. Taking it out picks the provider's first, unless another was picked since.
+export function pickTyped({ selectedModels = {}, modelsCache = {} }, { id, model }, old) {
   if (model === old?.model) return selectedModels;
   const { [id]: picked, ...others } = selectedModels;
   if (model) return { ...others, [id]: model };
