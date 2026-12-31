@@ -4,6 +4,8 @@
 // choice: the canvas's export reads an original only where the HD preview is
 // too small (./collageExportSources.js), render_collage reads originals.
 
+import { roundRectPath } from "../editor/render/roundRect";
+
 function getDrawSize(img, cellW, cellH, zoom) {
   const imgAspect = img.naturalWidth / img.naturalHeight;
   const cellAspect = cellW / cellH;
@@ -16,21 +18,6 @@ function getDrawSize(img, cellW, cellH, zoom) {
     drawH = drawW / imgAspect;
   }
   return { drawW, drawH };
-}
-
-export function roundRectPath(ctx, x, y, w, h, r) {
-  r = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
 }
 
 // Canvas strokes are centred on their path. Drawing a CSS-pixel stroke around
@@ -91,14 +78,8 @@ function drawSource(ctx, img, draw) {
 export function drawCellImage(ctx, img, cellRect, pan, zoom, borderRadius) {
   const { x, y, w, h } = cellRect;
   ctx.save();
-  if (borderRadius > 0) {
-    roundRectPath(ctx, x, y, w, h, borderRadius);
-    ctx.clip();
-  } else {
-    ctx.beginPath();
-    ctx.rect(x, y, w, h);
-    ctx.clip();
-  }
+  roundRectPath(ctx, x, y, w, h, borderRadius);
+  ctx.clip();
   drawSource(ctx, img, getImageRect(img, cellRect, pan, zoom));
   ctx.restore();
 }

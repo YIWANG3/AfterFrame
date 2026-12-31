@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { onGraphicsBack, useGraphicsBack } from "../../../graphicsLoss";
 import { testHooks } from "../../../testHooks";
 import { localFileUrl } from "../../../utils/format";
+import { loadImage } from "../../../utils/loadImage";
 import { createDerivedStore } from "../derived/derivedStore";
 import { IN_MEMORY } from "../render/canvasHelpers";
 import { depthFieldOf, depthLastKey, depthStatus, depthStoreKey, isAnswerFor, pickDepthField } from "./sceneDepthModel";
@@ -34,13 +35,7 @@ export function depthAvailable() {
 
 /** A field out of a file (a path or a URL), on a canvas in memory. */
 export async function decodeField(fieldPath) {
-  const img = new Image();
-  img.crossOrigin = "anonymous";
-  await new Promise((resolve, reject) => {
-    img.onload = resolve;
-    img.onerror = () => reject(new Error("Failed to load depth field"));
-    img.src = localFileUrl(fieldPath);
-  });
+  const img = await loadImage(localFileUrl(fieldPath), "Failed to load depth field");
   const canvas = document.createElement("canvas");
   canvas.width = img.naturalWidth;
   canvas.height = img.naturalHeight;

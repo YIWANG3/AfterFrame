@@ -4,6 +4,7 @@ import api from "../api";
 import { useTranslation } from "react-i18next";
 import ActivityCenter from "./ActivityCenter";
 import SearchBox from "./SearchBox";
+import ToolbarDropdown, { ToolbarSortDropdown } from "./ToolbarDropdown";
 import { LOCKED_HINT_KEY } from "./DesktopOnly";
 import { COLLECTION_SORTS, LIBRARY_SORTS, RELEVANCE } from "../hooks/workspaceLogic";
 import { Button, cx, Z } from "../ui";
@@ -15,7 +16,6 @@ import {
   RotateCw,
   Search,
   X,
-  ArrowUpDown,
   LayoutGrid,
   Grid2x2,
   LayoutDashboard,
@@ -26,7 +26,6 @@ import {
   Play,
   Sparkles,
   Images,
-  Check,
   Tags,
   SlidersHorizontal,
   Map as MapIcon,
@@ -90,110 +89,45 @@ function IconButton({ className = "", ...props }) {
 // current mode's icon) instead of four toolbar buttons.
 function DisplayModeDropdown({ displayMode, setDisplayMode }) {
   const { t } = useTranslation("nav");
-  const [open, setOpen] = useState(false);
-  const ref = useRef(null);
-
-  useDismiss(ref, () => setOpen(false), { enabled: open, z: Z.dropdown });
-
-  const current = DISPLAY_MODES.find((mode) => mode.key === displayMode) || DISPLAY_MODES[0];
-  const CurrentIcon = current.icon;
-
+  const CurrentIcon = (DISPLAY_MODES.find((mode) => mode.key === displayMode) || DISPLAY_MODES[0]).icon;
   return (
-    <div ref={ref} className="relative">
-      <button
-        type="button"
-        data-testid="display-mode-trigger"
-        aria-expanded={open}
-        className="flex h-8 cursor-pointer items-center gap-1 rounded-md px-1.5 text-muted transition-colors hover:bg-hover hover:text-text"
-        title={t("toolbar.displayMode")}
-        onClick={() => setOpen((c) => !c)}
-      >
-        <CurrentIcon className="h-4 w-4" />
-        <ChevronDown className="h-3 w-3 text-muted2" />
-      </button>
-      {open && (
-        <div className="motion-popover motion-from-right absolute right-0 top-full mt-1.5 min-w-[150px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ zIndex: Z.dropdown }}>
-          {DISPLAY_MODES.map(({ key, icon: Icon }) => (
-            <button
-              key={key}
-              type="button"
-              data-testid={`display-mode-${key}`}
-              className={cx(
-                "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-hover",
-                displayMode === key ? "text-text" : "text-muted",
-              )}
-              onClick={() => { setDisplayMode(key); setOpen(false); }}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              <span className="flex-1">{t(`toolbar.display.${key}`)}</span>
-              {displayMode === key && <Check className="h-3 w-3 text-accent" />}
-            </button>
-          ))}
-        </div>
+    <ToolbarDropdown
+      value={displayMode}
+      onChange={setDisplayMode}
+      options={DISPLAY_MODES.map(({ key, icon }) => ({ value: key, icon, label: t(`toolbar.display.${key}`), testId: `display-mode-${key}` }))}
+    >
+      {(button) => (
+        <button
+          {...button}
+          data-testid="display-mode-trigger"
+          className="flex h-8 cursor-pointer items-center gap-1 rounded-md px-1.5 text-muted transition-colors hover:bg-hover hover:text-text"
+          title={t("toolbar.displayMode")}
+        >
+          <CurrentIcon className="h-4 w-4" />
+          <ChevronDown className="h-3 w-3 text-muted2" />
+        </button>
       )}
-    </div>
+    </ToolbarDropdown>
   );
 }
+
+// The orders whose label says no direction: "Rating", not "Imported ↓".
+const UNDIRECTED_SORTS = [RELEVANCE, "rating-desc"];
 
 // "Added" only means something inside a folder, so it is only offered there.
 // `searching`: a search's photos, the best first until another order is picked.
 function SortDropdown({ sort, setSort, inFolder = false, searching = false, compact = false }) {
-  const SORT_OPTIONS = [...(searching ? [RELEVANCE] : []), ...(inFolder ? COLLECTION_SORTS : []), ...LIBRARY_SORTS];
   const { t } = useTranslation("nav");
-  const [open, setOpen] = useState(false);
-  const ref = useRef(null);
-
-  useDismiss(ref, () => setOpen(false), { enabled: open, z: Z.dropdown });
-
-  const current = SORT_OPTIONS.includes(sort) ? sort : null;
-  const label = current ? t(`toolbar.sort.${current}`) : t("toolbar.sortFallback");
-
+  const sorts = [...(searching ? [RELEVANCE] : []), ...(inFolder ? COLLECTION_SORTS : []), ...LIBRARY_SORTS];
   return (
-    <div ref={ref} className={cx("relative ml-1", compact && "compact-sort")}>
-      {compact ? (
-        <IconButton
-          aria-label={t("toolbar.sortFallback")}
-          aria-expanded={open}
-          title={label}
-          onClick={() => setOpen((c) => !c)}
-        >
-          <ArrowUpDown className="h-4 w-4" />
-        </IconButton>
-      ) : <button
-        type="button"
-        title={label}
-        aria-label={label}
-        aria-expanded={open}
-        className="toolbar-sort flex h-8 cursor-pointer items-center justify-center rounded-md border border-transparent px-2 text-[12px] text-text transition-colors"
-        onClick={() => setOpen((c) => !c)}
-      >
-        <ArrowUpDown className="hidden h-4 w-4" aria-hidden="true" />
-        <span className="flex items-center gap-1">
-          {label}
-          {(!current || current === "rating-desc" || current === RELEVANCE) && <ChevronDown aria-hidden="true" className="h-3 w-3 text-muted" />}
-        </span>
-      </button>}
-      {open && (
-        <div className="motion-popover motion-from-right absolute right-0 top-full mt-1.5 min-w-[160px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ zIndex: Z.dropdown }}>
-          {SORT_OPTIONS.map((value) => (
-            <button
-              key={value}
-              type="button"
-              className={cx(
-                "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-hover",
-                sort === value ? "text-text" : "text-muted",
-              )}
-              onClick={() => { setSort(value); setOpen(false); }}
-            >
-              <span className="flex h-3.5 w-3.5 items-center justify-center">
-                {sort === value && <Check className="h-3 w-3 text-accent" />}
-              </span>
-              {t(`toolbar.sort.${value}`)}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+    <ToolbarSortDropdown
+      value={sort}
+      onChange={setSort}
+      options={sorts.map((value) => ({ value, label: t(`toolbar.sort.${value}`), directed: !UNDIRECTED_SORTS.includes(value) }))}
+      title={t("toolbar.sortFallback")}
+      shrinks
+      compact={compact}
+    />
   );
 }
 

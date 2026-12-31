@@ -12,6 +12,7 @@
 
 import { ASPECTS } from "../../shared/aspectRatios.mjs";
 import { localFileUrl } from "../utils/format";
+import { loadImage } from "../utils/loadImage";
 import TEMPLATES from "../components/collage/collageTemplates";
 import { getTemplatesForCount } from "../components/collage/collageTemplates";
 import { renderCollagePage } from "../components/collage/collageRender";
@@ -21,6 +22,7 @@ import { FRAME_TEMPLATES } from "../components/editor/frameTemplates";
 import { exifFromItem } from "../components/editor/state/useFrameResources";
 import { frameOf } from "../components/editor/doc/frameCommands";
 import { labelledExif, loadLogoRegistry } from "../components/editor/render/brandLogos";
+import { canvasToBlob } from "../components/editor/render/canvasHelpers";
 import { checkFrame, frameTemplateOf, saveFrame } from "./applyFrame";
 import { checkDocument } from "./checkDocument";
 import { frameCameras } from "./frameOptions";
@@ -35,26 +37,7 @@ import api from "../api";
 let loads = Date.now();
 const urlOf = (filePath) => localFileUrl(filePath, /^(data|blob):/.test(filePath) ? null : loads++);
 
-function loadImage(filePath) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    // media:// is CORS-enabled; without this the canvas is tainted and
-    // toBlob throws (Electron 43 gotcha — see project_electron_43 notes).
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`could not load image: ${filePath}`));
-    img.src = urlOf(filePath);
-  });
-}
-
-function canvasToPng(canvas) {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => (blob ? blob.arrayBuffer().then(resolve, reject) : reject(new Error("toBlob failed"))),
-      "image/png",
-    );
-  });
-}
+const loadPicture = (filePath) => loadImage(urlOf(filePath), `could not load image: ${filePath}`);
 
 function findCollageTemplate(count, templateId) {
   const candidates = getTemplatesForCount(count);
@@ -77,8 +60,8 @@ async function handleCollage(payload) {
   const { files, templateId, canvasRatio, gap, padding, borderRadius, edgeBlend, bgColor, width, savePath, sourceAssetIds } = payload;
   const images = await Promise.all(
     files.map(async (f) => {
-      try { return await loadImage(f.imagePath); }
-      catch (e) { if (f.previewPath) return loadImage(f.previewPath); throw e; }
+      try { return await loadPicture(f.imagePath); }
+      catch (e) { if (f.previewPath) return loadPicture(f.previewPath); throw e; }
     }),
   );
   const template = findCollageTemplate(images.length, templateId);
@@ -93,7 +76,7 @@ async function handleCollage(payload) {
     width: width || 4096,
   });
   // Lossless, like CollageOverlay's export: saveImage encodes it once.
-  const buffer = await canvasToPng(canvas);
+  const buffer = await (await canvasToBlob(canvas, "image/png")).arrayBuffer();
   await api.saveImage(savePath, buffer, files[0].imagePath);
   // A collage has no recipe: that of a file it is written over goes.
   const asset = await api.quickRegister(savePath, files[0].imagePath, { collageSourceIds: sourceAssetIds, editRecipe: null });
@@ -113,9 +96,9 @@ async function frameContext() {
 // `originPath`, with its EXIF, and in the catalog, or the edit failed.
 async function handleEdit(payload) {
   if (payload.document) checkDocument(payload.document);
-  const picture = await loadImage(payload.pixelPath);
-  const ready = payload.document && await readyToSave(payload.document, payload, { picture, loadImage, ...await frameContext() });
-  const saved = await (ready ? ready.save() : saveRecipe(payload, { picture, loadImage }));
+  const picture = await loadPicture(payload.pixelPath);
+  const ready = payload.document && await readyToSave(payload.document, payload, { picture, loadImage: loadPicture, ...await frameContext() });
+  const saved = await (ready ? ready.save() : saveRecipe(payload, { picture, loadImage: loadPicture }));
   return {
     saved_path: saved.path,
     layers: payload.textOverlay ? 1 : payload.layers?.length ?? 0,
@@ -149,16 +132,16 @@ async function handleFrame(payload) {
   // What is refused, before anything is loaded.
   const template = frameTemplateOf(payload, mine);
   if (payload.document) return replaceFrame(payload, template);
-  const [picture, context] = await Promise.all([loadImage(payload.pixelPath), frameContext()]);
+  const [picture, context] = await Promise.all([loadPicture(payload.pixelPath), frameContext()]);
   return frameAnswer(await saveFrame(payload, { picture, mine, ...context }));
 }
 
 async function replaceFrame(payload, template) {
   let ready;
   try {
-    const [picture, context] = await Promise.all([loadImage(payload.pixelPath), frameContext()]);
+    const [picture, context] = await Promise.all([loadPicture(payload.pixelPath), frameContext()]);
     const exif = labelledExif(exifFromItem(payload.exifItem || {}), context.logos);
-    ready = await readyToSave(reframed(payload.document, template, { options: payload.options, exif }), payload, { picture, loadImage, ...context });
+    ready = await readyToSave(reframed(payload.document, template, { options: payload.options, exif }), payload, { picture, loadImage: loadPicture, ...context });
   } catch (error) {
     return { cannot: error?.message || String(error) };
   }

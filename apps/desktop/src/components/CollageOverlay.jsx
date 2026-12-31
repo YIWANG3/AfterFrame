@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Check, Download, Loader2, X, ChevronDown, Images, LayoutGrid, ArrowUpDown, Search, Album } from "lucide-react";
 import { browseCount, fileName, localFileUrl, pathSeparator } from "../utils/format";
 import ExportPresetPicker from "./ExportPresetPicker";
+import ToolbarDropdown from "./ToolbarDropdown";
 import { exportDirectory, exportName, exportOptions, saveTarget, useExportPresets } from "../exports/presets";
 import { claimExportSet } from "../exports/exportSet";
 import CollageCanvas from "./collage/CollageCanvas";
@@ -112,9 +113,7 @@ function ImagePickerModal({ excludeIds, collections, summary, onAdd, onClose, re
   const [viewportHeight, setViewportHeight] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
   const [showDropdown, setShowDropdown] = useState(false);
-  const [showSortDropdown, setShowSortDropdown] = useState(false);
   const dropdownRef = useRef(null);
-  const sortDropdownRef = useRef(null);
 
   // Same debounce cadence as the gallery search — one query per typing burst.
   useEffect(() => {
@@ -224,7 +223,6 @@ function ImagePickerModal({ excludeIds, collections, summary, onAdd, onClose, re
   const pickerRef = useRef(null);
   const pickerLayer = useLayer(true, { kind: "modal", z: Z.overlayTop, onEscape: () => onClose?.(), contains: insideRefs(pickerRef) });
   useDismiss(dropdownRef, () => setShowDropdown(false), { enabled: showDropdown });
-  useDismiss(sortDropdownRef, () => setShowSortDropdown(false), { enabled: showSortDropdown });
 
   // Items already on the canvas stay VISIBLE but disabled (grayed + check) —
   // hiding them read as "photos missing" rather than "already added".
@@ -391,38 +389,26 @@ function ImagePickerModal({ excludeIds, collections, summary, onAdd, onClose, re
               order on the desktop backend), so they hide there. */}
           {builtInItems.some((s) => s.id === source) && (
             <>
-              <div className="relative shrink-0" ref={sortDropdownRef}>
-                <button
-                  type="button"
-                  className="flex items-center gap-1.5 rounded-lg bg-app px-2.5 py-1.5 text-[11px] font-medium text-muted transition-colors hover:bg-hover hover:text-text"
-                  title={tNav(`toolbar.sort.${sort}`)}
-                  onClick={() => setShowSortDropdown((v) => !v)}
-                >
-                  <ArrowUpDown className="h-3 w-3 text-muted2" />
-                  <span className="max-w-[90px] truncate">{tNav(`toolbar.sort.${sort}`)}</span>
-                  <ChevronDown className="ml-0.5 h-3 w-3 text-muted2" />
-                </button>
-                {showSortDropdown && (
-                  <div className="absolute left-0 top-full z-10 mt-1 min-w-[160px] overflow-hidden rounded-lg border border-border/60 bg-chrome py-1 shadow-menu">
-                    {PICKER_SORT_OPTIONS.map((value) => (
-                      <button
-                        key={value}
-                        type="button"
-                        className={cx(
-                          "flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] transition-colors",
-                          sort === value ? "bg-selected text-text" : "text-muted hover:bg-hover hover:text-text",
-                        )}
-                        onClick={() => { setSort(value); setShowSortDropdown(false); }}
-                      >
-                        <span className="flex h-3 w-3 items-center justify-center">
-                          {sort === value && <Check className="h-3 w-3 text-accent" />}
-                        </span>
-                        {tNav(`toolbar.sort.${value}`)}
-                      </button>
-                    ))}
-                  </div>
+              <ToolbarDropdown
+                value={sort}
+                onChange={setSort}
+                options={PICKER_SORT_OPTIONS.map((value) => ({ value, label: tNav(`toolbar.sort.${value}`) }))}
+                align="left"
+                className="shrink-0"
+              >
+                {(button) => (
+                  <button
+                    {...button}
+                    data-testid="collage-picker-sort"
+                    className="flex items-center gap-1.5 rounded-lg bg-app px-2.5 py-1.5 text-[11px] font-medium text-muted transition-colors hover:bg-hover hover:text-text"
+                    title={tNav(`toolbar.sort.${sort}`)}
+                  >
+                    <ArrowUpDown className="h-3 w-3 text-muted2" />
+                    <span className="max-w-[90px] truncate">{tNav(`toolbar.sort.${sort}`)}</span>
+                    <ChevronDown className="ml-0.5 h-3 w-3 text-muted2" />
+                  </button>
                 )}
-              </div>
+              </ToolbarDropdown>
 
               <div className="flex h-[26px] min-w-0 flex-1 items-center gap-1.5 rounded-lg bg-app px-2.5 focus-within:ring-1 focus-within:ring-accent/40">
                 <Search className="h-3 w-3 shrink-0 text-muted2" />

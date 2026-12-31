@@ -16,7 +16,7 @@ import { recorder } from "../../../src/components/editor/render/testing/recordin
 import { cutoutNode, cutoutPixels, placementOf } from "./cutoutLayer";
 
 const made = vi.hoisted(() => ({ loadImage: null, encodeCanvas: null, inMemoryCopy: null }));
-vi.mock("./bakeOutline", () => ({ loadImage: (...args) => made.loadImage(...args) }));
+vi.mock("../../../src/utils/loadImage", () => ({ loadImage: (...args) => made.loadImage(...args) }));
 vi.mock("../../../src/components/editor/render/encodeCanvas", () => ({ encodeCanvas: (...args) => made.encodeCanvas(...args) }));
 vi.mock("../../../src/components/editor/render/inMemoryCopy", () => ({ inMemoryCopy: (...args) => made.inMemoryCopy(...args) }));
 

@@ -27,6 +27,7 @@ import { textBgRadius } from "./frameBackdrop";
 import { GRADIENT_ANGLE, fontWeightOf, getBgPadding, applyTextCase, withDrawnFill } from "../textState";
 import { drawPressed, pressShadows, pressedBox, shadowReach, stickerShadows, textShadows } from "./layerShadows";
 import { layerCut } from "./layerCut";
+import { roundRectPath } from "./roundRect";
 import { drawOutlined, outlinePad, outlinePxAt } from "./stickerOutline";
 
 // How a text is laid out and drawn: as the page does (the stage's text, TextCanvas; R5's
@@ -160,10 +161,7 @@ function drawTextBackground(ctx, layer, fontSize, { tw, th }) {
     ctx.fillStyle = hexToRgba(layer.bgColor, bgOp);
   }
   const bw = tw + padL + padR, bh = th + padT + padB;
-  const r = textBgRadius(layer, bw, bh);
-  ctx.beginPath();
-  if (r > 0 && typeof ctx.roundRect === "function") ctx.roundRect(-tw / 2 - padL, -th / 2 - padT, bw, bh, r);
-  else ctx.rect(-tw / 2 - padL, -th / 2 - padT, bw, bh);
+  roundRectPath(ctx, -tw / 2 - padL, -th / 2 - padT, bw, bh, textBgRadius(layer, bw, bh));
   ctx.fill();
 }
 

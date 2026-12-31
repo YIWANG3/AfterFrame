@@ -66,7 +66,7 @@ function register({
   }
 
   function defaultExportName() {
-    const date = new Date().toISOString().slice(0, 10);
+    const date = new Date().toLocaleDateString("sv"); // the day it is here, 2026-12-30: how Swedish writes one
     return path.join(app.getPath("documents"), `AfterFrame Settings ${date}.afsettings`);
   }
 

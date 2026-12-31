@@ -20,7 +20,8 @@ import { gradePicturesWith, lutsReplaced } from "../../../src/components/editor/
 import { lutOf, setLut } from "../../../src/components/editor/doc/canvasCommands";
 import { photoOf } from "../../../src/components/editor/doc/commands";
 import { UPRIGHT } from "../../../src/components/editor/doc/photoDoc";
-import { numberIn, readPref, writePref } from "../../../src/utils/prefs";
+import { adoptLegacyPref, bool, fields, numberIn, oneOf, readPref, writePref } from "../../../src/utils/prefs";
+import { usePref } from "../../../src/hooks/usePref";
 import { IN_MEMORY, releaseCanvasImage } from "../../../src/components/editor/render/canvasHelpers";
 import { paint } from "../../../src/components/editor/render/executors/canvas2d";
 import { inMemoryCopy } from "../../../src/components/editor/render/inMemoryCopy";
@@ -720,14 +721,8 @@ export function useLutTool({
   // ── view: what the list shows, and how big ──────────────────────────────
   // A per-person convenience, so the browser keeps it (not the history, not
   // the settings file).
-  const [view, setViewState] = useState(readView);
-  const setView = useCallback((patch) => {
-    setViewState((v) => {
-      const next = { ...v, ...patch };
-      try { localStorage.setItem(VIEW_KEY, JSON.stringify(next)); } catch { /* private mode: not remembered */ }
-      return next;
-    });
-  }, []);
+  const [view, keepView] = usePref(VIEW_PREF, VIEW_DEFAULT, checkView);
+  const setView = useCallback((patch) => keepView((v) => ({ ...v, ...patch })), [keepView]);
 
   // ── list for the panel ──────────────────────────────────────────────────
   // Favourites and Recent come first (when the filter is All), then each pack
@@ -786,17 +781,9 @@ export function useLutTool({
   };
 }
 
-const VIEW_KEY = "afterframe.lut.view";
+const VIEW_PREF = "lut.view";
 const VIEW_DEFAULT = { filter: "all", hideLog: false, columns: 3 };
-function readView() {
-  try {
-    const stored = JSON.parse(localStorage.getItem(VIEW_KEY) || "null");
-    return {
-      filter: stored?.filter === "favorites" ? "favorites" : "all",
-      hideLog: stored?.hideLog === true,
-      columns: stored?.columns === 2 ? 2 : 3,
-    };
-  } catch {
-    return { ...VIEW_DEFAULT };
-  }
-}
+const viewFields = fields({ filter: oneOf(["all", "favorites"]), hideLog: bool, columns: oneOf([2, 3]) });
+const checkView = (stored) => ({ ...VIEW_DEFAULT, ...viewFields(stored) });
+// Up to 0.6.1 a bare localStorage key; it moves once.
+adoptLegacyPref("afterframe.lut.view", VIEW_PREF, JSON.parse);

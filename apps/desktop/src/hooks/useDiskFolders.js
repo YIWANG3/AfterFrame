@@ -18,13 +18,13 @@ import { createRefreshGate } from "./refreshGate";
 import { usePref } from "./usePref";
 import { folderBase } from "./workspaceLogic";
 import { diskDeletedFiles, filesOfPhotos } from "./assetMutationLogic";
+import { strings } from "../utils/prefs";
 
 // How often the tree is asked again while an import runs.
 export const BUSY_REFRESH_INTERVAL_MS = 30_000;
 
 // What Move to Trash on a folder says it did (diskDeletedFiles).
 const DELETED_TOAST = { trash: "diskFolders.trashed", permanent: "diskFolders.deletedPermanently", mixed: "diskFolders.deletedMixed" };
-const pathList = (value) => (Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : undefined);
 
 export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, busy = false }) {
   const { t } = useTranslation("nav");
@@ -35,7 +35,7 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, bu
   // The top levels the user hid (Lightroom's Hide This Parent), by path, a
   // remembered choice of this Mac. The sidebar and the manager show the tree
   // without them; Sync All and a folder's own menu still work on the whole.
-  const [hiddenLevels, setHiddenLevels] = usePref("sidebar.diskFolderHiddenLevels", [], pathList);
+  const [hiddenLevels, setHiddenLevels] = usePref("sidebar.diskFolderHiddenLevels", [], strings);
   const shown = useMemo(() => withHiddenLevels(folders, hiddenLevels), [folders, hiddenLevels]);
 
   async function refresh() {

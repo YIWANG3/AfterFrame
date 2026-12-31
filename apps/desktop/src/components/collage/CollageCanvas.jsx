@@ -5,7 +5,9 @@ import { useLayer, useOwnsKeys } from "../../ui/layers";
 import { useTranslation } from "react-i18next";
 import { localFileUrl } from "../../utils/format";
 import { wheelZoomFactor } from "../../utils/wheelZoom";
-import { cellImageRect, computeCellRects, drawCollageCells, getPixelAlignedStrokeRect, roundRectPath, uncoveredStrips } from "./collageRender";
+import { canvasToBlob } from "../editor/render/canvasHelpers";
+import { roundRectPath } from "../editor/render/roundRect";
+import { cellImageRect, computeCellRects, drawCollageCells, getPixelAlignedStrokeRect, uncoveredStrips } from "./collageRender";
 import { exportCellImages } from "./collageExportSources";
 
 const MIN_ZOOM = 0.5;
@@ -252,14 +254,12 @@ const CollageCanvas = forwardRef(function CollageCanvas(
         // the same physical thickness, including at fractional UI scales.
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.fillStyle = `rgba(${accent},0.18)`;
-        if (outerRadius > 0) roundRectPath(ctx, ring.outer.x, ring.outer.y, ring.outer.w, ring.outer.h, outerRadius);
-        else { ctx.beginPath(); ctx.rect(ring.outer.x, ring.outer.y, ring.outer.w, ring.outer.h); }
+        roundRectPath(ctx, ring.outer.x, ring.outer.y, ring.outer.w, ring.outer.h, outerRadius);
         ctx.fill();
 
         ctx.strokeStyle = `rgb(${accent})`;
         ctx.lineWidth = ring.lineWidth;
-        if (strokeRadius > 0) roundRectPath(ctx, ring.stroke.x, ring.stroke.y, ring.stroke.w, ring.stroke.h, strokeRadius);
-        else { ctx.beginPath(); ctx.rect(ring.stroke.x, ring.stroke.y, ring.stroke.w, ring.stroke.h); }
+        roundRectPath(ctx, ring.stroke.x, ring.stroke.y, ring.stroke.w, ring.stroke.h, strokeRadius);
         ctx.stroke();
         ctx.restore();
       }
@@ -673,7 +673,7 @@ const CollageCanvas = forwardRef(function CollageCanvas(
         // Lossless: the format is chosen after this, in the save dialog, and
         // saveImage encodes once to it (JPEG at 92). A JPEG here was encoded a
         // second time on save, and a PNG save kept its artifacts.
-        const blob = await new Promise((resolve) => offscreen.toBlob(resolve, "image/png"));
+        const blob = await canvasToBlob(offscreen, "image/png");
         if (sources.fromOriginal.length) {
           console.info(`[Collage] ${targetWidth}x${targetH} export: cells ${sources.fromOriginal.join(", ")} drawn from originals (read in ${readMs} ms)`);
         }

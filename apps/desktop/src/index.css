@@ -928,7 +928,6 @@ aside.border-l .border-accent\/50 { border-color: transparent; }
   background: rgb(24, 24, 27);
   box-shadow: 0 12px 32px rgba(0, 0, 0, .48), 0 2px 8px rgba(0, 0, 0, .24);
 }
-.job-dock-track { background: rgb(var(--text-color) / .14); }
 :root[data-theme="light"] .floating-status-card {
   background: rgb(247, 247, 250);
   box-shadow: 0 12px 32px rgba(0, 0, 0, .14), 0 2px 8px rgba(0, 0, 0, .07);
@@ -1276,36 +1275,37 @@ html.electron .discover-drag-region { pointer-events: auto; -webkit-app-region: 
 [data-reorder-dragging] { opacity: .5; }
 
 /* ───────── 拖照片时底边升起来的合集(CollectionPockets.jsx) ─────────
-   四个最近用过的合集 + 「全部」;「全部」展开成一整面。底色不透明,不用 backdrop 模糊:它们在照片上面移动 */
-.pockets, .pocket-panel { --pocket-back: 33 33 37; --pocket-front: 47 47 53; --pocket-hot: 66 66 74; }
-:root[data-theme="light"] :is(.pockets, .pocket-panel) { --pocket-back: 222 222 226; --pocket-front: 244 244 246; --pocket-hot: 255 255 255; }
-.pockets { pointer-events: none; transform: translateY(136px); transition: transform var(--motion-strip) var(--motion-enter); }
+   四个最近用过的合集 + 「全部」,画成合集页的封面卡;「全部」展开成一整面。底色不透明,不用 backdrop 模糊:它们在照片上面移动 */
+.pockets { pointer-events: none; transform: translateY(calc(100% + 24px)); transition: transform var(--motion-strip) var(--motion-enter); }
 .pockets[data-up="true"] { transform: none; }
-.pocket { position: relative; flex: 0 1 132px; min-width: 0; height: 104px; }
-.pockets[data-up="true"] > .pocket { pointer-events: auto; }
-.pocket-in { position: absolute; inset: 0; }
-.pocket-back { position: absolute; inset: 10px 0 0; border-radius: 14px; background: rgb(var(--pocket-back)); box-shadow: 0 10px 30px rgba(0, 0, 0, .45); }
-.pocket-photo { position: absolute; top: 0; left: 14px; width: 74px; height: 56px; border-radius: 8px; object-fit: cover; transform: rotate(-4deg); box-shadow: 0 2px 8px rgba(0, 0, 0, .4); }
-.pocket-photo + .pocket-photo { left: 44px; transform: rotate(5deg) translateY(3px); }
-.pocket-front { position: absolute; inset: 46px 0 0; padding: 9px 12px; border-radius: 12px 12px 14px 14px; background: rgb(var(--pocket-front)); transform-origin: 50% 100%; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12); }
-.pocket-many { position: absolute; inset: 18px 14px auto; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
-.pocket-many > span { height: 24px; }
-.pocket-in, .pocket-photo, .pocket-front, .pocket-many { transition: transform var(--motion-surface) var(--motion-enter); }
-.pocket[data-over="true"] .pocket-in { transform: scale(1.07); }
-.pocket[data-over="true"] .pocket-photo { transform: rotate(-8deg) translateY(-9px); }
-.pocket[data-over="true"] .pocket-photo + .pocket-photo { transform: rotate(9deg) translateY(-7px); }
-.pocket[data-over="true"] .pocket-front { background: rgb(var(--pocket-hot)); }
-.pocket[data-over="true"] .pocket-many { transform: translateY(-8px); }
-.noise-overlay .pocket-panel.bg-chrome { background: rgb(var(--chrome-bg)); backdrop-filter: none; -webkit-backdrop-filter: none; }
+.pockets[data-up="true"] .pocket { pointer-events: auto; }
+@starting-style { .pockets[data-up="true"] { transform: translateY(calc(100% + 24px)); } }
+.noise-overlay .pocket-shelf { padding: 6px; border-radius: 18px; }   /* 卡片之间不留缝:从一张移到下一张,高亮不断 */
+.pocket { container-type: inline-size; width: 148px; min-width: 0; padding: 6px 6px 7px; border-radius: 13px; overflow: hidden; color: rgb(var(--text-color)); transition: background-color var(--motion-feedback), color var(--motion-feedback); }
+/* 窗口窄,卡片被压窄:名字多给一两行,平常放得下的名字这时也放得下 */
+@container (max-width: 116px) { .pocket > .line-clamp-2 { -webkit-line-clamp: 3; } }
+@container (max-width: 88px) { .pocket > .line-clamp-2 { -webkit-line-clamp: 4; } }
+.pocket-count { color: rgb(var(--muted-text)); }
+.pocket-cover { height: 102px; background-color: rgb(var(--chrome-bg)); }
+.pocket-cover:not([data-cover-count]) { background-color: var(--fill-2); color: rgb(var(--muted-text)); }
+/* 拖到哪张,哪张的照片铺满卡片、名字换成实色底,其余的退暗 */
+.pocket > * { transition: opacity var(--motion-feedback); }
+.pocket > .pocket-cover { transition: opacity var(--motion-feedback), margin var(--motion-surface) var(--motion-enter), height var(--motion-surface) var(--motion-enter), border-radius var(--motion-surface) var(--motion-enter); }
+.pockets[data-aimed="true"] .pocket[data-over="false"] > * { opacity: .55; }
+.pocket[data-over="true"] { background: rgb(var(--accent-color)); color: rgb(var(--accent-ink)); }
+.pocket[data-over="true"] > .pocket-count { color: rgb(var(--accent-ink) / .66); }
+.pocket[data-over="true"] > .pocket-cover { height: 108px; margin: -6px -6px 0; border-radius: 0; }
+.pocket[data-over="true"] > .pocket-cover:not([data-cover-count]) { background-color: rgb(var(--accent-ink) / .12); color: rgb(var(--accent-ink)); }
+.noise-overlay :is(.pocket-shelf, .pocket-panel).bg-chrome { background: rgb(var(--chrome-bg)); backdrop-filter: none; -webkit-backdrop-filter: none; }
 .pocket-panel { height: min(66%, 500px); border-radius: 18px; pointer-events: none; visibility: hidden; transform: translateY(105%);
   transition: transform var(--motion-drawer) var(--motion-enter), visibility 0s var(--motion-drawer); }
 .pocket-panel[data-up="true"] { pointer-events: auto; visibility: visible; transform: none; transition: transform var(--motion-drawer) var(--motion-enter), visibility 0s; }
-@starting-style { .pockets[data-up="true"] { transform: translateY(136px); } }
 .pocket-list { flex: 1; min-height: 0; overflow: hidden auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 6px; align-content: start; padding: 2px 12px 14px; }
 .pocket-list > button { display: flex; align-items: center; gap: 11px; height: 56px; min-width: 0; padding: 0 8px; border-radius: 12px; text-align: left; background: var(--fill); }
 .pocket-list > button:hover, .pocket-list > button[data-active="true"] { background: var(--fill-2); }
-.pocket-list > button[data-over="true"] { background: var(--fill-3); box-shadow: inset 0 0 0 1.5px rgb(var(--accent-color) / .75); }
-@media (prefers-reduced-motion: reduce) { .pockets, .pocket-panel, .pocket-in, .pocket-photo, .pocket-front, .pocket-many { transition: none; } }
+.pocket-list > button[data-over="true"] { background: rgb(var(--accent-color)); }
+.pocket-list > button[data-over="true"] span span { color: rgb(var(--accent-ink)); }
+@media (prefers-reduced-motion: reduce) { .pockets, .pocket-panel, .pocket, .pocket > *, .pocket > .pocket-cover { transition: none; } }
 
 /* ───────── Windows 窗口外壳(html.platform-win32,见 electron/windowChrome.js) ─────────
    不透明窗口 + 36px 自绘标题条;原生最小化 / 最大化(含贴靠布局)/ 关闭按钮由 titleBarOverlay 画在标题条右端。

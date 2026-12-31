@@ -7,6 +7,7 @@
 import { mockupLayout } from "./mockupLayout";
 export { mockupHidesPhoto } from "./mockupLayout";
 import { mockupOfMaker, resolveMockupSpec } from "../mockups";
+import { roundRectPath } from "./roundRect";
 
 /** A template (built-in or the user's) with its camera mockup settled for a
  *  photo pw×ph ("auto" → the photo's own camera); the template itself when it
@@ -21,13 +22,6 @@ export function withMockupFor(template, exif, pw, ph) {
     ready.elements = template.elements.filter((el) => !(el.type === "text" && String(el.content || "").includes("{camera_model}")));
   }
   return ready;
-}
-
-function roundRectPath(ctx, x, y, w, h, r) {
-  const rad = Math.max(0, Math.min(r, w / 2, h / 2));
-  ctx.beginPath();
-  if (rad > 0 && typeof ctx.roundRect === "function") ctx.roundRect(x, y, w, h, rad);
-  else ctx.rect(x, y, w, h);
 }
 
 // A soft sheen across the glass: bright at the top left, gone past a clean

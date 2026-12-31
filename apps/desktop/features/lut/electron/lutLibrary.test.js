@@ -19,11 +19,15 @@ function cube(n, f = (r, g, b) => [r, g, b], header = "") {
 function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lut-library-"));
   let folders = [];
+  let full = false;
   const library = createLutLibrary({
     libraryDir: path.join(dir, "userData", "luts"),
     indexPath: path.join(dir, "userData", "luts-index.json"),
     readFolders: () => folders,
-    writeFolders: async (next) => { folders = next; },
+    writeFolders: async (next) => {
+      if (full) throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+      folders = next;
+    },
     logger: { warn() {} },
   });
   const write = (rel, text) => {
@@ -32,7 +36,7 @@ function setup() {
     fs.writeFileSync(file, text);
     return file;
   };
-  return { dir, library, write, folders: () => folders, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+  return { dir, library, write, folders: () => folders, fill: (yes) => { full = yes; }, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
 test("an empty library lists nothing and reports where it lives", async () => {
@@ -131,6 +135,28 @@ test("an added folder is read in place, never copied; it reports unavailable onc
     await library.removeFolder(path.join(dir, "Drive"));
     assert.deepEqual(folders(), []);
     assert.equal((await library.addFolder(path.join(dir, "nope"))).error, "not_a_folder");
+  } finally {
+    cleanup();
+  }
+});
+
+test("a folder that could not be saved, or be left out, answers why", async () => {
+  const { dir, library, folders, fill, cleanup } = setup();
+  try {
+    const drive = path.join(dir, "Drive");
+    fs.mkdirSync(drive);
+    fill(true);
+    assert.deepEqual(await library.addFolder(drive), { error: "not_saved" });
+    assert.deepEqual(folders(), []);
+    fill(false);
+    assert.deepEqual(await library.addFolder(drive), { ok: true, folder: drive });
+    fill(true);
+    assert.deepEqual(await library.addFolder(drive), { ok: true, folder: drive }, "there already: nothing to save");
+    assert.deepEqual(await library.removeFolder(drive), { error: "not_saved" });
+    assert.deepEqual(folders(), [drive]);
+    fill(false);
+    assert.deepEqual(await library.removeFolder(drive), { ok: true });
+    assert.deepEqual(folders(), []);
   } finally {
     cleanup();
   }

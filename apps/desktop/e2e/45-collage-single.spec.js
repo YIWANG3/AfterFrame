@@ -143,6 +143,39 @@ test("the picker lists the rest of the catalog, narrows by search and source, an
   expect(picked).toBeTruthy();
 });
 
+test("the picker's order is picked from a list; Esc closes the list and not the picker", async () => {
+  await ctx.window.getByRole("button", { name: "Add images", exact: true }).click();
+  const heading = ctx.window.getByText(/^Add Images/);
+  const items = ctx.window.locator("[data-picker-item]");
+  const names = () => items.evaluateAll((els) => els.map((el) => el.querySelector("img")?.src.split("/").pop()));
+  await expect.poll(() => items.count(), { timeout: 10_000 }).toBeGreaterThanOrEqual(10);
+  const newest = await names();
+  const sort = ctx.window.getByTestId("collage-picker-sort");
+  const list = sort.locator("xpath=following-sibling::div");
+
+  await sort.click();
+  await expect(list.locator("button")).toHaveCount(7);
+  await expect(list.getByRole("button", { name: "Imported ↓", exact: true }).locator("svg")).toBeVisible();
+  // Under the button, from its left side, and inside the picker.
+  const [button, box] = [await sort.boundingBox(), await list.boundingBox()];
+  expect(Math.abs(box.x - button.x)).toBeLessThan(1);
+  expect(box.y).toBeGreaterThan(button.y + button.height);
+  await ctx.window.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+  await expect(heading).toBeVisible();
+
+  await sort.click();
+  await list.getByRole("button", { name: "Name Z-A", exact: true }).click();
+  await expect(list).toHaveCount(0);
+  await expect(sort).toHaveText("Name Z-A");
+  await expect.poll(async () => {
+    const shown = await names();
+    return shown.length >= 10 && shown.join() !== newest.join();
+  }, { timeout: 10_000 }).toBe(true);
+  await ctx.window.keyboard.press("Escape");
+  await expect(heading).toHaveCount(0);
+});
+
 test("the cell menu replaces one image through the picker; the image list removes another", async () => {
   await ctx.window.getByTitle("3 Columns", { exact: true }).click();
   const before = await ctx.window.getByTestId("collage-image-list").innerText();

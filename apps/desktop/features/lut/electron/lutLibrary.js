@@ -159,6 +159,16 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
     return Array.isArray(list) ? list.filter((p) => typeof p === "string" && p).slice(0, FOLDERS_MAX) : [];
   }
 
+  // `ok` with `done`, or why the list is still as it was. The settings store has logged it by then.
+  async function saveFolders(next, done) {
+    try {
+      await writeFolders(next);
+    } catch {
+      return { error: "not_saved" };
+    }
+    return { ok: true, ...done };
+  }
+
   async function scanRoot(root, source, label, seen) {
     let available;
     try {
@@ -400,17 +410,12 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
     // The library folder itself, or a folder inside it, is already listed.
     if (resolved === libraryDir || resolved.startsWith(libraryDir + path.sep)) return { error: "inside_library" };
     const current = folders();
-    if (!current.includes(resolved)) {
-      if (current.length >= FOLDERS_MAX) return { error: "too_many_folders" };
-      await writeFolders([...current, resolved]);
-    }
-    return { ok: true, folder: resolved };
+    if (current.includes(resolved)) return { ok: true, folder: resolved };
+    if (current.length >= FOLDERS_MAX) return { error: "too_many_folders" };
+    return saveFolders([...current, resolved], { folder: resolved });
   }
 
-  async function removeFolder(folder) {
-    await writeFolders(folders().filter((f) => f !== folder));
-    return { ok: true };
-  }
+  const removeFolder = (folder) => saveFolders(folders().filter((f) => f !== folder));
 
   async function setLogMark(id, mark) {
     loadIndex();

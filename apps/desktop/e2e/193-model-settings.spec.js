@@ -27,29 +27,29 @@ test("Photo Analysis lists only supported models and leaves optional files untou
     await nav(w, "Photo Analysis").click();
     const clip = w.getByTestId("semantic-model");
     await expect(clip).toBeVisible();
-    await expect(clip.getByRole("button", { name: /Search by what photos show/ })).toHaveAttribute("aria-expanded", "false");
-    await expect(button(clip, "Import folder…")).toBeHidden();
+    // What there is to do with a model is in its feature's row, in view.
+    const { available } = await w.evaluate(() => window.mediaWorkspace.semanticStatus(false));
+    for (const name of ["Download 1.54 GB", "View source", "Import from file…"]) await expect(button(clip, name)).toHaveCount(available ? 1 : 0);
     const pets = w.getByTestId("pet-model");
     if (!lacks("people")) {
-      await expect(w.getByTestId("face-model")).toContainText("ArcFace R100");
-      await expect(pets).toContainText("DINOv2 Small · 40 MB");
-      const download = button(pets, "Download model");
+      await expect(w.getByTestId("people-analysis")).toContainText("Comes with the app · 125 MB");
+      const download = button(pets, "Download 40 MB");
       await expect(download).toBeEnabled();
-      await w.mouse.move(4, 4);
-      await expect(download).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       await expect(download.locator("svg.lucide-download")).toBeVisible();
-      await download.hover();
-      await expect(download).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-      await w.mouse.move(4, 4);
-      await expect(w.getByTestId("depth-model")).toContainText("Depth Anything V2 Small");
+      await expect(w.getByTestId("depth-model")).toContainText("Comes with the app");
     } else {
       await expect(pets).toHaveCount(0);
       await expect(w.getByTestId("depth-model")).toHaveCount(0);
     }
-    if (process.platform === "win32") await expect(w.getByTestId("text-analysis")).toContainText("RapidOCR");
-    if (process.platform === "darwin") await expect(w.getByTestId("text-analysis")).toContainText("Apple Vision");
+    if (process.platform !== "linux") await expect(w.getByTestId("text-analysis")).toBeVisible();
+    // By what they are for: the models' own names are nowhere.
+    const pane = w.locator("[data-settings-overlay]");
+    const names = /SigLIP|DINOv2|ArcFace|Depth Anything|RapidOCR|Apple Vision|index/i;
+    await expect(pane).not.toContainText(names);
     await w.evaluate(() => window.__afterframeTest.setLocale("zh-CN"));
-    await expect(clip).toContainText("按画面内容搜索");
+    await expect(clip).toContainText("画面内容");
+    await expect(pane).not.toContainText(names);
+    await expect(pane).not.toContainText("索引");
     const shots = process.env.AF_MODEL_SHOTS;
     if (shots) {
       for (const theme of ["light", "dark"]) {
@@ -83,19 +83,17 @@ test("depth selection can be changed and reset without modifying the chosen file
     await w.keyboard.press("ControlOrMeta+,");
     await nav(w, "Photo Analysis").click();
     const row = w.getByTestId("depth-model");
-    await row.getByRole("button", { name: /Scene depth/ }).click();
     const other = path.join(userDataDir, "Alternate.mlpackage");
     fs.mkdirSync(other);
     await selectFile(app, other);
-    await button(row, "Choose depth model…").click();
+    await button(row, "Use another…").click();
     await expect(row).toContainText("Alternate.mlpackage");
-    await expect(row.getByText("Custom", { exact: true })).toBeVisible();
+    await expect(row).toContainText("Your own");
     await nav(w, "General").click();
     await nav(w, "Photo Analysis").click();
-    await row.getByRole("button", { name: /Scene depth/ }).click();
-    await button(row, "Use built-in model").click();
-    await expect(row).toContainText("Depth Anything V2 Small");
-    await expect(row.getByText("Built in", { exact: true })).toBeVisible();
+    await button(row, "Use the app’s own").click();
+    await expect(row).toContainText("Comes with the app");
+    await expect(button(row, "Use the app’s own")).toHaveCount(0);
     expect(fs.existsSync(other)).toBe(true);
   } finally {
     await closeApp(app, userDataDir);
@@ -110,17 +108,16 @@ test("a missing pet model links to setup, rejects a bad archive, and never block
     await w.evaluate(() => window.mediaWorkspace.setPetsEnabled(true));
     await w.getByRole("navigation").first().getByRole("button", { name: "People & Pets", exact: true }).click();
     await expect(button(w, "Scan").first()).toBeEnabled();
-    await expect(w.getByTestId("pet-model-needed")).toContainText("Pet recognition files are missing");
+    await expect(w.getByTestId("pet-model-needed")).toContainText("The files for cats and dogs are missing");
     await button(w.getByTestId("pet-model-needed"), "Recognize cats and dogs").click();
     await expect(w.getByTestId("pet-setup")).toContainText("already on for scans in all libraries");
     await w.keyboard.press("Escape");
     await button(w.getByTestId("pet-model-needed"), "Manage models").click();
     const row = w.getByTestId("pet-model");
-    await row.getByRole("button", { name: /Pet recognition/ }).click();
     await selectFile(app, __filename);
-    await button(row, "Import archive…").click();
-    await expect(w.getByRole("alert")).toContainText("Installation failed");
-    await expect(button(row, "Download model")).toBeEnabled();
+    await button(row, "Import from file…").click();
+    await expect(w.getByRole("alert")).toContainText("Import didn’t finish");
+    await expect(button(row, "Download 40 MB")).toBeEnabled();
     expect(fs.existsSync(pet.directory(userDataDir))).toBe(false);
     // Left on without its model, it can still be turned off, here in the same
     // row; then there is nothing to switch until the model is back.
@@ -128,7 +125,31 @@ test("a missing pet model links to setup, rejects a bad archive, and never block
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     await toggle.click();
     await expect(toggle).toHaveCount(0);
-    await expect(button(row, "Download model")).toBeEnabled();
+    await expect(button(row, "Download 40 MB")).toBeEnabled();
+
+    // Its download is drawn as the picture model's is (192). It has to start over.
+    await app.evaluate(({ ipcMain }) => {
+      const real = ipcMain._invokeHandlers.get("workspace:get-people-settings");
+      const mock = globalThis.petDownload = { progress: null };
+      ipcMain.removeHandler("workspace:get-people-settings");
+      ipcMain.handle("workspace:get-people-settings", async (e) => {
+        const current = await real(e);
+        current.pets.download.progress = mock.progress;
+        return current;
+      });
+      ipcMain.removeHandler("workspace:pet-model-action");
+      ipcMain.handle("workspace:pet-model-action", () => {
+        mock.progress = 0.5;
+        return new Promise((_, reject) => { mock.cut = () => { mock.progress = null; reject(new Error("socket hang up")); }; });
+      });
+    });
+    await button(row, "Download 40 MB").click();
+    await expect(row).toContainText("Downloading 20 MB / 40 MB");
+    await expect(row.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50");
+    await app.evaluate(() => globalThis.petDownload.cut());
+    await expect(row).toContainText("Download interrupted");
+    await expect(row.getByRole("progressbar")).toHaveCount(0);
+    await expect(button(row, "Try again")).toBeEnabled();
   } finally {
     await closeApp(app, userDataDir);
   }
@@ -142,29 +163,34 @@ test("official offline import preserves the old key, protects an enabled model a
     await w.keyboard.press("ControlOrMeta+,");
     await nav(w, "Photo Analysis").click();
     const row = w.getByTestId("pet-model");
-    await row.getByRole("button", { name: /Pet recognition/ }).click();
     await selectFile(app, archive);
-    await button(row, "Import archive…").click();
-    await expect(button(row, "Remove model")).toBeEnabled();
+    await button(row, "Import from file…").click();
+    await expect(button(row, "Remove")).toBeEnabled();
+    // The size the download said.
+    await expect(row).toContainText("Uses 40 MB");
     const state = await w.evaluate(() => window.mediaWorkspace.getPeopleSettings());
     expect(state.pets).toMatchObject({ enabled: false, activeModelKey: BUNDLED_PET_MODEL_KEY, activeModel: { source: "download" } });
     expect(pet.complete(pet.directory(userDataDir))).toBe(true);
-    await expect(row.getByText(/Custom model/)).toHaveCount(0);
+    await expect(row).not.toContainText("license");
     // The row is a switch now, and holds on to the model while it is on.
     const toggle = row.getByRole("switch");
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "true");
-    await expect(button(row, "Remove model")).toBeDisabled();
     await expect(w.evaluate(() => window.mediaWorkspace.petModelAction("remove"))).rejects.toThrow(/in use/);
+    // Removing it says what to do first, and asks once that is done.
+    const asked = row.getByRole("group", { name: /Remove from this computer/ });
+    await button(row, "Remove").click();
+    await expect(row).toContainText("Turn off Detect first");
+    await expect(asked).toHaveCount(0);
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "false");
-    await button(row, "Remove model").click();
-    await button(w, "Cancel").click();
+    await button(asked, "Cancel").click();
+    await expect(asked).toHaveCount(0);
     expect(pet.complete(pet.directory(userDataDir))).toBe(true);
-    await button(row, "Remove model").click();
-    await button(w, "Confirm").click();
-    await expect(button(row, "Download model")).toBeVisible();
+    await button(row, "Remove").click();
+    await button(asked, "Remove").click();
+    await expect(button(row, "Download 40 MB")).toBeVisible();
     expect(fs.existsSync(pet.directory(userDataDir))).toBe(false);
     expect(fs.existsSync(archive)).toBe(true);
   } finally {
@@ -238,6 +264,8 @@ test("People offers one local pet scan, cancels or retries setup and leaves futu
     await open.click();
     await button(dialog, "Download and scan").click();
     await expect(dialog).toContainText("30%");
+    await expect(dialog).toContainText("12 MB / 40 MB");
+    await expect(dialog.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "30");
     await button(dialog, "Cancel").click();
     await expect(dialog).toHaveCount(0);
     await open.click();
@@ -330,7 +358,7 @@ test("a completed pet download can be shared after switching libraries, the scan
     await button(w, "Recognize cats and dogs").click();
     const dialog = w.getByTestId("pet-setup");
     await button(dialog, "Download and scan").click();
-    await expect(dialog).toContainText("Downloading");
+    await expect(dialog.getByRole("progressbar")).toBeVisible();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("workspace:menu-action", "catalog:open"));
     await expect.poll(() => w.evaluate(async () => (await window.mediaWorkspace.getInfo()).catalogPath)).toBe(other);
     await expect(dialog).toHaveCount(0);

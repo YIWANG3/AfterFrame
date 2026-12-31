@@ -6,7 +6,7 @@
 import { useTranslation } from "react-i18next";
 import { JOB_META, isCancellable, jobLine } from "./ActivityCenter";
 import { Activity, Pause, Play } from "lucide-react";
-import { Z } from "../ui";
+import { ProgressBar, Z } from "../ui";
 import { PAUSABLE_JOBS } from "../../shared/jobs.mjs";
 
 // `inline` skips the fixed positioning so the dock can live inside a shared
@@ -79,12 +79,7 @@ export default function JobDock({ jobs, queuedNote, onCancel, onPause, onResume,
             {isImport && queuedNote ? (
               <div className="mt-0.5 truncate pl-[22px] text-[10px] text-muted">{queuedNote}</div>
             ) : null}
-            <div className="job-dock-track ml-[22px] mt-1.5 h-1.5 overflow-hidden rounded-full">
-              <div
-                className="h-full rounded-full bg-accent transition-[width] duration-300"
-                style={{ width: `${Math.round((job.progress || 0) * 100)}%` }}
-              />
-            </div>
+            <ProgressBar className="ml-[22px] mt-1.5" value={job.progress} label={t(`activity.jobs.${job.jobType}`, meta.label)} />
           </div>
         );
       })}

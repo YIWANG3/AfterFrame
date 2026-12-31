@@ -1029,7 +1029,7 @@ test("in a small window with the layers panel open, a job's card and the Saved o
       await call("setLayersPanel", true);
       await running([{ jobId: "e2e", jobType: "import", status: "running", progress: 0.4 }]);
       // Named: the jobs asked for before, whose answer is still to come, do not leave it out.
-      await ctx.window.evaluate(() => window.dispatchEvent(new CustomEvent("colors:started", { detail: { jobId: "e2e" } })));
+      await ctx.window.evaluate(() => window.dispatchEvent(new CustomEvent("analysis:started", { detail: { jobId: "e2e", jobType: "import" } })));
       await call("saveAs", path.join(out, "with-a-card.jpg"));
       const cards = [button("job-dock-card"), button("toast-card").filter({ hasText: "Saved" })];
       for (const it of cards) await expect(it).toBeVisible({ timeout: 15_000 });

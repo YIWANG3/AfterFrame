@@ -54,15 +54,11 @@ test.describe("with the built-in face model", () => {
   test("Settings shows the built-in model as active and not removable", async () => {
     await ctx.window.keyboard.press("ControlOrMeta+,");
     await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Photo Analysis" }).click();
-    const face = ctx.window.getByTestId("face-model");
-    await expect(face).toContainText(/ArcFace R100.* · 125 MB/);
-    await expect(face.getByText("Built in", { exact: true })).toBeVisible();
+    const face = ctx.window.getByTestId("people-analysis");
+    await expect(face).toContainText("Comes with the app · 125 MB");
     await expect(face.getByRole("button", { name: /Download/ })).toHaveCount(0);
-    await face.getByRole("button", { name: /Face recognition/ }).click();
-    await expect(face.getByRole("button", { name: "Choose model…" })).toBeVisible();
-    // The only model there is: the row itself, not a list of one under it.
-    await expect(ctx.window.getByText("Installed models", { exact: true })).toHaveCount(0);
-    await expect(ctx.window.getByTitle("Remove model")).toHaveCount(0);
-    await expect(ctx.window.getByRole("switch", { name: "Analyze after import" })).toBeEnabled();
+    await expect(face.getByRole("button", { name: "Use another…" })).toBeVisible();
+    await expect(face.getByRole("button", { name: "Remove" })).toHaveCount(0);
+    await expect(face.getByRole("switch", { name: "People: Auto" })).toBeEnabled();
   });
 });

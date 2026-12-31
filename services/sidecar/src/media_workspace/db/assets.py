@@ -864,6 +864,43 @@ def list_catalog_roots(connection: sqlite3.Connection) -> list[sqlite3.Row]:
     ).fetchall()
 
 
+# The files of the library's photos: where the gallery has each one, where its own record and
+# its RAW's are (of a RAW in two folders, that can be the other copy), and those of another
+# catalog; and the RAWs photos are matched to. Not every record is of one: a RAW whose source
+# was removed keeps its record while a photo remembers that it was ruled out.
+_ORIGINALS_SQL = """
+    SELECT image_path FROM image_lookup_registry
+    UNION SELECT path FROM raw_metadata_cache
+    UNION SELECT canonical_path FROM assets WHERE asset_id IN (
+        SELECT image_asset_id FROM image_lookup_registry
+        UNION ALL SELECT raw_asset_id FROM image_lookup_registry WHERE raw_asset_id IS NOT NULL
+        UNION ALL SELECT asset_id FROM catalog_source_items WHERE asset_id IS NOT NULL
+    )
+"""
+
+
+def originals_outside_roots(connection: sqlite3.Connection) -> list[str]:
+    """The library's originals that no folder on the import's list holds: those
+    linked again or moved to somewhere else, and those of another catalog.
+    The app shows files under a folder on that list, and these besides, each
+    by itself: the folder one is in now is not the library's to read, nor to
+    import. By the paths alone; no disk is looked at.
+
+    What is on a drive that was imported whole (D:\\) is listed too: the app
+    opens no whole drive (electron/media/allowlist.js)."""
+    roots = {str(row["path"]) for row in list_catalog_roots(connection)}
+    held: dict[str, bool] = {}
+
+    def is_held(folder: str) -> bool:
+        if folder not in held:
+            parent = os.path.dirname(folder)
+            held[folder] = parent != folder and (folder in roots or is_held(parent))
+        return held[folder]
+
+    paths = (str(row[0]) for row in connection.execute(_ORIGINALS_SQL))
+    return [path for path in paths if path not in roots and not is_held(os.path.dirname(path))]
+
+
 def list_repaint_history(connection: sqlite3.Connection, asset_path: str, *, catalog_root: Path | None = None) -> list[dict]:
     """Every AI repaint of the photo at *asset_path*, the newest first: those
     their jobs say were made of it, and those in its resource set. The set

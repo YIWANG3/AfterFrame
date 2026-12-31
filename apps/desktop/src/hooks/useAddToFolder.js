@@ -5,19 +5,21 @@
 // save/export button.
 
 import { useEffect, useState } from "react";
+import { adoptLegacyPref, bool, readPref, writePref } from "../utils/prefs";
 
-const KEY = "afterframe-add-to-folder";
-// The collage had the box first, under its own key: an "off" set there still
-// counts until the box is changed again.
-const LEGACY_COLLAGE_KEY = "afterframe-collage-add-to-folder";
+const PREF = "addToFolder";
+// Up to 0.6.1 a bare localStorage key, "0" for off. The collage had the box
+// first, under its own key: an "off" set there still counts where the box
+// was never changed since. The first of them moves, once.
+const LEGACY_KEYS = ["afterframe-add-to-folder", "afterframe-collage-add-to-folder"];
 
 export function readAddToFolder() {
-  const stored = localStorage.getItem(KEY) ?? localStorage.getItem(LEGACY_COLLAGE_KEY);
-  return stored !== "0";
+  for (const key of LEGACY_KEYS) adoptLegacyPref(key, PREF, (raw) => raw !== "0");
+  return readPref(PREF, true, bool);
 }
 
 export function writeAddToFolder(checked) {
-  localStorage.setItem(KEY, checked ? "1" : "0");
+  writePref(PREF, checked);
 }
 
 // `sourceCollectionId` is the folder that was open when the tool opened; it

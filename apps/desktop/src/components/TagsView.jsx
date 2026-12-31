@@ -7,18 +7,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronDown, MoreHorizontal, Pin, Plus, Sparkles, Tags, X } from "lucide-react";
+import { Check, MoreHorizontal, Pin, Plus, Sparkles, Tags, X } from "lucide-react";
 import api from "../api";
 import { Button, cx, Z } from "../ui";
 import useDismiss from "../ui/useDismiss";
+import { usePref } from "../hooks/usePref";
+import { adoptLegacyPref, oneOf } from "../utils/prefs";
 import { groupLabel, invalidateTagGroups, invalidateTags, tagLabel } from "./annotation/tagStore";
 import InlineEdit from "./InlineEdit";
 import LibraryToolbar from "./LibraryToolbar";
+import { ToolbarSortDropdown } from "./ToolbarDropdown";
 import { confirm } from "./confirm";
 import { DEFAULT_TAG_PAGE_SORT, TAG_PAGE_SORTS, allTags, otherSpellings, tagSections } from "./tagsPage";
 
-const SORT_KEY = "tags.sort";
-const readSort = () => { try { const v = localStorage.getItem(SORT_KEY); return TAG_PAGE_SORTS.includes(v) ? v : DEFAULT_TAG_PAGE_SORT; } catch { return DEFAULT_TAG_PAGE_SORT; } };
+// Up to 0.6.1 a bare localStorage key; it moves once.
+const SORT_PREF = "tags.sort";
+adoptLegacyPref(SORT_PREF, SORT_PREF);
 
 // A small anchored menu, dismissed by a click elsewhere or Esc.
 function Menu({ anchor, onClose, children, testId }) {
@@ -39,42 +43,11 @@ function Menu({ anchor, onClose, children, testId }) {
 const ON_ROW = "opacity-0 group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100";
 const ITEM = "flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-[12px] text-muted hover:bg-hover hover:text-text";
 
-function SortDropdown({ sort, setSort }) {
-  const { t } = useTranslation("nav");
-  const [open, setOpen] = useState(false);
-  const ref = useRef(null);
-  useDismiss(ref, () => setOpen(false), { enabled: open, z: Z.dropdown });
-  return (
-    <div ref={ref} className="relative ml-1 shrink-0">
-      <button
-        type="button"
-        data-testid="tags-sort"
-        className="flex h-8 w-[110px] cursor-pointer items-center justify-center gap-1 rounded-md border border-border/70 bg-app px-2 text-[12px] text-text transition-colors hover:border-border"
-        onClick={() => setOpen((c) => !c)}
-      >
-        <span className="truncate">{t(`tags.sort.${sort}`)}</span>
-        <ChevronDown className="h-3 w-3 text-muted2" />
-      </button>
-      {open && (
-        <div className="absolute right-0 top-full mt-1.5 min-w-[150px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ zIndex: Z.dropdown }}>
-          {TAG_PAGE_SORTS.map((value) => (
-            <button key={value} type="button" className={cx(ITEM, sort === value && "text-text")} onClick={() => { setSort(value); setOpen(false); }}>
-              <span>{t(`tags.sort.${value}`)}</span>
-              {sort === value && <Check className="h-3 w-3 text-accent" />}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
   const { t, i18n } = useTranslation("nav");
   const [listed, setListed] = useState(null);
   const [query, setQuery] = useState("");
-  const [sort, setSortState] = useState(readSort);
-  const setSort = (value) => { setSortState(value); try { localStorage.setItem(SORT_KEY, value); } catch { /* private mode */ } };
+  const [sort, setSort] = usePref(SORT_PREF, DEFAULT_TAG_PAGE_SORT, oneOf(TAG_PAGE_SORTS));
   const [selected, setSelected] = useState(() => new Set());
   const [renaming, setRenaming] = useState(null); // a tag name
   const [renamingGroup, setRenamingGroup] = useState(null); // a group id
@@ -188,7 +161,12 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
                 {t("tags.newGroup")}
               </Button>
             </div>
-            <SortDropdown sort={sort} setSort={setSort} />
+            <ToolbarSortDropdown
+              value={sort}
+              onChange={setSort}
+              options={TAG_PAGE_SORTS.map((value) => ({ value, label: t(`tags.sort.${value}`) }))}
+              testId="tags-sort"
+            />
           </>
         )}
       />
