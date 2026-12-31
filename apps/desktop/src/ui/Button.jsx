@@ -10,6 +10,7 @@ import cx from "./cx";
 //             Export, the dev notice's Restart)
 //  icon       square icon-only (toolbar style)
 //  danger     destructive bordered (delete)
+//  destroy    destructive filled: the answer that does it, in a confirm dialog
 //
 //  md         h-8, 12px text — the app's default
 //  sm         h-7, 11px text — the editor and collage headers, Settings' rows
@@ -31,6 +32,7 @@ const LOOKS = {
   tint: "gap-1.5 bg-accent/10 font-medium text-accent hover:bg-accent/[0.18] disabled:opacity-60",
   icon: "text-muted hover:bg-hover hover:text-text disabled:cursor-default disabled:opacity-40",
   danger: "border border-rose-500/30 bg-app font-medium text-rose-400 hover:border-rose-500/50 hover:bg-rose-500/10",
+  destroy: "bg-red-600 font-medium text-white hover:bg-red-500",
 };
 
 const SIZES = {

@@ -1,5 +1,5 @@
 import { AlertTriangle } from "lucide-react";
-import { Modal } from "../ui";
+import { Button, Modal } from "../ui";
 import { TOP_LAYER_ATTR } from "../utils/topLayer";
 
 /* ─── ConfirmDialog ───────────────────────────────────────────
@@ -50,40 +50,23 @@ export default function ConfirmDialog({
       {choices?.length ? (
         <div className="mt-4 flex flex-col gap-2">
           {choices.map((choice) => (
-            <button
+            <Button
               key={choice.id}
-              type="button"
+              variant={choice.danger ? "destroy" : "secondary"}
               data-choice={choice.id}
               onClick={() => onChoose?.(choice.id)}
-              className={`rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors ${choice.danger ? "bg-red-600 text-white hover:bg-red-500" : "border border-border bg-transparent text-text hover:bg-hover"}`}
             >
               {choice.label}
-            </button>
+            </Button>
           ))}
-          <button
-            type="button"
-            onClick={onCancel}
-            className="rounded-lg px-3 py-1.5 text-[12.5px] font-medium text-muted transition-colors hover:bg-hover hover:text-text"
-          >
-            {cancelLabel}
-          </button>
+          <Button onClick={onCancel}>{cancelLabel}</Button>
         </div>
-      ) : <div className="mt-4 flex gap-2">
-        <button
-          type="button"
-          onClick={onCancel}
-          className="flex-1 rounded-lg border border-border bg-transparent px-3 py-1.5 text-[12.5px] font-medium text-text transition-colors hover:bg-hover"
-        >
-          {cancelLabel}
-        </button>
-        <button
-          type="button"
-          onClick={onConfirm}
-          className={`flex-1 rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors ${danger ? "bg-red-600 text-white hover:bg-red-500" : "bg-accent text-accentInk hover:bg-accent/90"}`}
-        >
-          {confirmLabel}
-        </button>
-      </div>}
+      ) : (
+        <div className="mt-4 flex gap-2">
+          <Button className="flex-1 whitespace-nowrap" onClick={onCancel}>{cancelLabel}</Button>
+          <Button className="flex-1 whitespace-nowrap" variant={danger ? "destroy" : "primary"} onClick={onConfirm}>{confirmLabel}</Button>
+        </div>
+      )}
     </Modal>
   );
 }
