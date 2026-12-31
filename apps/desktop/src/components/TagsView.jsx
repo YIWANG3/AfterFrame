@@ -43,6 +43,28 @@ function Menu({ anchor, onClose, children, testId }) {
 const ON_ROW = "opacity-0 group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100";
 const ITEM = "flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-[12px] text-muted hover:bg-hover hover:text-text";
 
+// The name the picked tags are merged into. What is typed goes with the bar: another selection
+// starts from its own first tag.
+function MergeName({ initial, placeholder, onConfirm, onCancel }) {
+  const [name, setName] = useState(initial);
+  return (
+    <TextInput
+      autoFocus
+      size="md"
+      value={name}
+      onChange={setName}
+      data-testid="tags-merge-input"
+      placeholder={placeholder}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === "Enter") void onConfirm(name);
+        else if (e.key === "Escape") onCancel();
+      }}
+      className="w-40"
+    />
+  );
+}
+
 export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
   const { t, i18n } = useTranslation("nav");
   const [listed, setListed] = useState(null);
@@ -52,7 +74,7 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
   const [renaming, setRenaming] = useState(null); // a tag name
   const [renamingGroup, setRenamingGroup] = useState(null); // a group id
   const [creating, setCreating] = useState(false);
-  const [merging, setMerging] = useState(null); // the name to merge into, while its box is open
+  const [merging, setMerging] = useState(false); // the merge-name box is open
   const [menu, setMenu] = useState(null); // { kind: "tag" | "group" | "move" | "bulkMove", key, x, y }
   const labelOf = useCallback((tag) => tagLabel(tag, i18n.language), [i18n.language]);
   const groups = useMemo(() => listed?.groups || [], [listed]);
@@ -122,7 +144,7 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
     if (!name || !picked.length) return;
     await edit(() => api.mergeTags(picked, name));
     clearSelection();
-    setMerging(null);
+    setMerging(false);
   }
 
   const openMenu = (kind, key, event) => { event.preventDefault(); event.stopPropagation(); setMenu({ kind, key, x: event.clientX, y: event.clientY }); };
@@ -175,23 +197,10 @@ export default function TagsView({ catalogRevision, onOpenTag, pushToast }) {
         <div className="flex items-center gap-2 border-b border-border/60 bg-chrome/60 px-4 py-1.5 text-[12px]" data-testid="tags-selection-bar">
           <span className="text-text">{t("tags.selected", { count: picked.length })}</span>
           <Button size="sm" data-testid="tags-bulk-move" onClick={(e) => openMenu("bulkMove", null, e)}>{t("tags.moveTo")}</Button>
-          {merging !== null ? (
-            <TextInput
-              autoFocus
-              size="md"
-              value={merging}
-              onChange={setMerging}
-              data-testid="tags-merge-input"
-              placeholder={t("tags.mergePlaceholder")}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return;
-                if (e.key === "Enter") void mergeInto(merging);
-                else if (e.key === "Escape") setMerging(null);
-              }}
-              className="w-40"
-            />
+          {merging ? (
+            <MergeName initial={picked[0]} placeholder={t("tags.mergePlaceholder")} onConfirm={mergeInto} onCancel={() => setMerging(false)} />
           ) : (
-            <Button size="sm" data-testid="tags-bulk-merge" onClick={() => setMerging(picked[0])}>{t("tags.mergeInto")}</Button>
+            <Button size="sm" data-testid="tags-bulk-merge" onClick={() => setMerging(true)}>{t("tags.mergeInto")}</Button>
           )}
           <Button variant="danger" size="sm" data-testid="tags-bulk-delete" onClick={() => void deleteTags(picked)}>{t("tags.delete")}</Button>
           <Button variant="icon" size="sm" className="ml-auto" onClick={clearSelection} title={t("tags.clearSelection")}>

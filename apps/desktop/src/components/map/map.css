@@ -32,20 +32,6 @@
   font-size: 12px;
 }
 
-.photo-map-status button {
-  height: 26px;
-  padding: 0 10px;
-  border: 1px solid rgb(var(--border-color));
-  border-radius: 999px;
-  background: rgb(var(--text-color) / 0.08);
-  color: rgb(var(--text-color));
-  cursor: pointer;
-}
-
-.photo-map-status button:hover {
-  background: rgb(var(--text-color) / 0.13);
-}
-
 .photo-map-status__spinner {
   width: 13px;
   height: 13px;

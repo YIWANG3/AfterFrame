@@ -21,7 +21,7 @@ import { FIELD_CHROME } from "./fields";
 // TextInput / Select.
 
 const SIZE = {
-  sm: "h-6 rounded-full px-2 text-[11px]",
+  sm: "h-6 rounded-full px-1.5 text-[11px]",
   md: "h-7 rounded-full px-2.5 text-[12px]",
 };
 const CHROME = cx(FIELD_CHROME, "tabular-nums");

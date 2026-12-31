@@ -353,6 +353,9 @@ select {
 }
 
 /* AI Generate button — animated gradient while running */
+/* Transparent, not the button's own accent: the gradient's stops are that accent, thinner. At
+   work, so not dimmed as a button that can't be pressed is. */
+button.ai-generating-btn[aria-disabled] { background-color: transparent; opacity: 1; }
 .ai-generating-btn {
   background-size: 200% 100%;
   background-image: linear-gradient(
@@ -756,7 +759,7 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"]::-webki
 /* 分组胶囊(布局 / 地图):内部按钮 28 高、全圆角,高亮态与外壳同心 */
 .app-toolbar > .toolbar-modes, .app-toolbar > .toolbar-group { padding: 0 3px; gap: 2px; }
 .app-toolbar > .toolbar-modes button, .app-toolbar > .toolbar-group button { height: 28px; min-width: 28px; border-radius: 999px; padding-left: 8px; padding-right: 8px; }
-.app-toolbar > .toolbar-modes button:where(:hover), .app-toolbar > .toolbar-group button:where(:hover), .app-toolbar button.rounded-md:where(:hover) { background: var(--fill-2); }
+.app-toolbar > .toolbar-modes button:where(:hover), .app-toolbar > .toolbar-group button:where(:hover:not([aria-checked="true"])), .app-toolbar button.rounded-md:where(:hover) { background: var(--fill-2); }
 /* The manager's tabs read as the title: no pill, the skin's title type. */
 .app-toolbar [role="tablist"] button { height: auto; min-width: 0; border-radius: 0; background: transparent; }
 /* 单按钮的胶囊(排序 / 筛选 / 后台活动 / 加号):外壳不留内边距,按钮撑满,发丝边与填充重合 */

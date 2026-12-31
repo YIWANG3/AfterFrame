@@ -200,7 +200,7 @@ export function CanvasSection({ canvas, exportWidth }) {
     <button
       type="button"
       data-testid="collage-canvas-reset"
-      className="-my-0.5 flex h-4 items-center gap-1 rounded-full px-1.5 text-[10px] text-muted2 transition-colors hover:bg-hover hover:text-text"
+      className="-my-1 flex h-5 items-center gap-1 rounded-full px-1.5 text-[10px] text-muted2 transition-colors hover:bg-hover hover:text-text"
       title={t("resetCanvasHint")}
       onClick={() => { onReset(); setShowColorPicker(false); }}
     >

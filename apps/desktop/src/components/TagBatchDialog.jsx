@@ -116,8 +116,8 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
                 height for its corners, so one line is a pill. */}
             <div className={`mt-3 flex min-h-8 flex-wrap items-center gap-1 rounded-[16px] px-1.5 py-1 ${FIELD_CHROME}`}>
               {tags.map((tag) => (
-                <span key={tag} className="inline-flex h-6 items-center gap-1 rounded-full bg-accent/15 px-2 text-[11px] text-accent" data-batch-tag={tag}>
-                  {labelOf(tag)}
+                <span key={tag} title={labelOf(tag)} className="inline-flex h-6 max-w-full items-center gap-1 rounded-full bg-accent/15 px-2 text-[11px] text-accent" data-batch-tag={tag}>
+                  <span className="min-w-0 truncate">{labelOf(tag)}</span>
                   <button
                     type="button"
                     aria-label={t("batch.removeTag", { tag })}
@@ -163,12 +163,13 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
                       key={entry.value}
                       type="button"
                       onClick={() => addTag(entry.value)}
-                      className="inline-flex h-6 items-center gap-1 rounded-full bg-[var(--fill)] px-2 text-[11px] text-muted transition-colors hover:bg-[var(--fill-2)] hover:text-text"
+                      title={labelOf(entry.value)}
+                      className="inline-flex h-6 max-w-full items-center gap-1 rounded-full bg-[var(--fill)] px-2 text-[11px] text-muted transition-colors hover:bg-[var(--fill-2)] hover:text-text"
                       data-tag-suggestion={entry.value}
                     >
-                      {entry.pinned && <Pin className="h-3 w-3 text-muted2" />}
-                      {labelOf(entry.value)}
-                      {entry.group_id && <span className="text-[9.5px] text-muted2">{groupLabelOf(entry.group_id)}</span>}
+                      {entry.pinned && <Pin className="h-3 w-3 shrink-0 text-muted2" />}
+                      <span className="min-w-0 truncate">{labelOf(entry.value)}</span>
+                      {entry.group_id && <span className="shrink-0 text-[9.5px] text-muted2">{groupLabelOf(entry.group_id)}</span>}
                       <span className="text-[9.5px] tabular-nums text-muted2">{entry.count}</span>
                     </button>
                   ))}
@@ -189,14 +190,15 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
                   aria-checked={on}
                   onClick={() => toggleRemove(entry.tag)}
                   data-batch-present-tag={entry.tag}
+                  title={labelOf(entry.tag)}
                   className={[
-                    "inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px] transition-colors",
+                    "inline-flex h-6 max-w-full items-center gap-1 rounded-full px-2 text-[11px] transition-colors",
                     on ? "bg-red-500/[0.14] text-text" : "bg-[var(--fill)] text-muted hover:bg-[var(--fill-2)] hover:text-text",
                   ].join(" ")}
                 >
-                  {on && <Check className="h-2.5 w-2.5 text-red-400 stroke-[1.5]" />}
-                  {labelOf(entry.tag)}
-                  {entry.group_id && <span className="text-[9.5px] text-muted2">{groupLabelOf(entry.group_id)}</span>}
+                  {on && <Check className="h-2.5 w-2.5 shrink-0 text-red-400 stroke-[1.5]" />}
+                  <span className="min-w-0 truncate">{labelOf(entry.tag)}</span>
+                  {entry.group_id && <span className="shrink-0 text-[9.5px] text-muted2">{groupLabelOf(entry.group_id)}</span>}
                   <span className="text-[9.5px] tabular-nums text-muted2">{entry.count}</span>
                 </button>
               );

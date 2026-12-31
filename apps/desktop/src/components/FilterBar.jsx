@@ -446,7 +446,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
             onClick={() => onEditNames(names)}
             disabled={!onEditNames || excludedFacets.includes("name_contains")}
             title={names.join(", ")}
-            className="flex h-full items-center gap-1 rounded-full pl-2 pr-1 disabled:cursor-default"
+            className="facet-item flex h-full items-center gap-1 rounded-full pl-2 pr-1 disabled:cursor-default"
           >
             <NamesIcon aria-hidden="true" className="h-3 w-3 shrink-0" />
             <span className="max-w-[160px] truncate tabular-nums">
@@ -458,7 +458,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
             aria-label={t("filter.clearFileNames")}
             title={t("filter.clearFileNames")}
             onClick={() => onChange(setFacet("name_contains", "name_contains", undefined))}
-            className="flex h-full items-center pl-0.5 pr-1.5 text-muted2 hover:text-text"
+            className="facet-item flex h-full items-center rounded-full pl-0.5 pr-1.5 text-muted2 hover:text-text"
             data-testid="name-filter-clear"
           >
             <X className="h-3 w-3" />

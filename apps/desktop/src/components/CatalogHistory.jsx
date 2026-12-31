@@ -96,7 +96,7 @@ export default function CatalogHistory({ current, onSwitch, onShow }) {
       </div>
       <div className="mt-4 flex items-center justify-end gap-2 text-xs text-muted">
         {confirmClear && <>{t("clearConfirm")}<Button size="sm" onClick={() => setConfirmClear(false)}>{t("cancel")}</Button></>}
-        <Button size="sm" variant={confirmClear ? "danger" : "ghost"} disabled={busy || !rows.length}
+        <Button size="sm" variant={confirmClear ? "destroy" : "ghost"} disabled={busy || !rows.length}
           onClick={() => confirmClear ? act("clear") : setConfirmClear(true)}>{t("clear")}</Button>
       </div>
     </Modal>

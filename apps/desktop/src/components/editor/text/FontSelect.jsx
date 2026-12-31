@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronDown } from "lucide-react";
 import { FONT_OPTIONS } from "../textState";
 import { loadSystemFontFamilies } from "../fontFamilies";
-import { FIELD_CHROME, FIELD_SIZE, Select, cx } from "../../../ui";
+import { FIELD_CHROME, FIELD_SIZE, Select, TextInput, cx } from "../../../ui";
 import useDismiss from "../../../ui/useDismiss";
 
 const WEIGHT_OPTIONS = [
@@ -153,14 +153,13 @@ export default function FontSelect({ value, onChange }) {
       </button>
       {open && (
         <div className="absolute left-0 right-0 top-full z-50 mt-1 rounded-md border border-border bg-chrome shadow-lg">
-          <div className="border-b border-border/60 px-2 py-1.5">
-            <input
+          <div className="border-b border-border/60 p-1.5">
+            <TextInput
               ref={inputRef}
-              type="text"
-              className="w-full bg-transparent text-[11px] text-text outline-none placeholder:text-muted2"
+              className="w-full"
               placeholder={t("text.searchFonts")}
               value={filter}
-              onChange={(e) => setFilter(e.target.value)}
+              onChange={setFilter}
               onKeyDown={handleKeyDown}
             />
           </div>

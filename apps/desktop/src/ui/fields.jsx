@@ -88,9 +88,17 @@ export function TextInput({ value, onChange, type = "text", placeholder, monospa
     />
   );
   if (!leading) return input;
-  // An icon inside the field (a key, a magnifier): the wrapper wears the chrome.
+  // An icon inside the field (a key, a magnifier): the wrapper wears the chrome, and a press
+  // anywhere on it is a press on the field.
   return (
-    <div className={cx("flex items-center gap-2", FIELD_SIZE[size], FIELD_CHROME, className)}>
+    <div
+      onMouseDown={(e) => {
+        if (e.target.tagName === "INPUT") return;
+        e.preventDefault();
+        e.currentTarget.querySelector("input").focus();
+      }}
+      className={cx("flex items-center gap-2", FIELD_SIZE[size], FIELD_CHROME, className)}
+    >
       <span className="flex shrink-0 items-center text-muted2">{leading}</span>
       {input}
     </div>

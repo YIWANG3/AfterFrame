@@ -392,6 +392,14 @@ test("the Tags page makes a group and moves, merges, renames and pins tags", asy
   await page.locator("[data-tag-select='cloudy']").click();
   await ctx.window.getByTestId("tags-bulk-merge").click();
   const mergeBox = ctx.window.getByTestId("tags-merge-input");
+  // A name typed for tags that are no longer picked is not there for the next ones.
+  await mergeBox.fill("left over");
+  await page.locator("[data-tag-select='sunny']").click();
+  await page.locator("[data-tag-select='cloudy']").click();
+  await expect(mergeBox).toHaveCount(0);
+  await page.locator("[data-tag-select='sunny']").click();
+  await page.locator("[data-tag-select='cloudy']").click();
+  await expect(mergeBox).toHaveValue(/^(sunny|cloudy)$/);
   await mergeBox.fill("sunny");
   await mergeBox.press("Enter");
   await expect(page.locator("[data-tag-row='cloudy']")).toHaveCount(0);

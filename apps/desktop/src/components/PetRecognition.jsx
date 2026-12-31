@@ -116,7 +116,7 @@ export default function PetRecognition({ people, catalogPath, onOpenSettings }) 
             <div className="flex flex-wrap justify-end gap-2">
               <Button size="sm" autoFocus onClick={close}>{t(pending === "download" || pending === "import" ? "petCancel" : "petsPromptDismiss")}</Button>
               {!busy && (incomplete ? (
-                <Button size="sm" variant={remove ? "danger" : "secondary"} disabled={scan.active} onClick={() => remove ? run("remove-incomplete") : setRemove(true)}>
+                <Button size="sm" variant={remove ? "destroy" : "secondary"} disabled={scan.active} onClick={() => remove ? run("remove-incomplete") : setRemove(true)}>
                   {t("petRemove")}
                 </Button>
               ) : activeModel ? (
