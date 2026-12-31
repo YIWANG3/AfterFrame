@@ -19,11 +19,11 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { countBusy, readJobs, readOurs } from "../../../.github/scripts/route-e2e.mjs";
-import { OUTPUT_STARTS, POOLS, USAGE, chooseMachine, digest, isStale, parseArguments, requestId, snapshot, specsOutput, takeTurn } from "./lib/e2e-remote.mjs";
+import { OUTPUT_STARTS, POOLS, USAGE, chooseMachine, digest, isStale, parseArguments, requestId, snapshot, specsOutput, takeTurn, whenAllowed } from "./lib/e2e-remote.mjs";
 
 const WORKFLOW = "e2e-on-request.yml";
 const WORKFLOW_BRANCH = "main";
-const POLL_MS = 5_000;
+const POLL_MS = 30_000; // several checkouts ask at once, out of one 5,000 calls an hour
 const LONGEST_WAIT_MS = 45 * 60_000; // for a machine
 
 const desktop = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -46,9 +46,11 @@ function git(args, env = {}) {
   return execFileSync("git", args, { cwd: desktop, encoding: "utf8", env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-async function gh(...args) {
+async function ghOnce(...args) {
   return (await run("gh", args, { cwd: desktop, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 })).stdout;
 }
+
+const gh = (...args) => whenAllowed(() => ghOnce(...args), { onWait: () => console.log("GitHub's calls for this hour are used up: asking again every minute") });
 
 // The network goes away now and then during a run of many minutes.
 async function patiently(call) {
@@ -78,6 +80,7 @@ async function pickMachine(system, on, account) {
   const pool = POOLS[system];
   if (on === "github") return chooseMachine(pool, { on });
   const where = { base: "https://api.github.com", ...account };
+  await gh("api", `repos/${account.repo}`, "--silent"); // waits here while GitHub refuses, which the next two don't
   const [ours, { jobs }] = await Promise.all([readOurs(pool, where), readJobs(pool, where)]);
   const canRunHere = system === "mac" && process.platform === "darwin";
   return chooseMachine(pool, { on, ...ours, suite: countBusy(jobs, pool).oursBusy > 0, canRunHere });
@@ -102,8 +105,8 @@ async function request({ system, machine, args, id, sha, account, started, child
   const api = `repos/${account.repo}/actions`;
   let runId;
   for (let i = 0; !runId; i++) {
-    if (i === 30) throw new Error("GitHub didn't start the run within a minute");
-    await sleep(2_000);
+    if (i === 12) throw new Error("GitHub didn't start the run within a minute");
+    await sleep(5_000);
     const { workflow_runs } = JSON.parse(await patiently(() => gh("api", `${api}/workflows/${WORKFLOW}/runs?per_page=30`)));
     runId = workflow_runs.find((candidate) => candidate.display_title.endsWith(` ${name}`))?.id;
   }
@@ -165,7 +168,7 @@ async function main(argv) {
   const children = [];
   const stop = async () => {
     for (const child of children) child.kill();
-    await Promise.allSettled(started.map((runId) => gh("run", "cancel", String(runId), "--repo", repo)));
+    await Promise.allSettled(started.map((runId) => ghOnce("run", "cancel", String(runId), "--repo", repo)));
     if (remote) deleteRefs([id]);
   };
   for (const signal of ["SIGINT", "SIGTERM"]) {

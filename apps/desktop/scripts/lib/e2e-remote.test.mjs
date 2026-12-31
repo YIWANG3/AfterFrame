@@ -6,7 +6,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { OUTPUT_STARTS, POOLS, chooseMachine, digest, isStale, parseArguments, requestId, snapshot, specsOutput, takeTurn } from "./e2e-remote.mjs";
+import { OUTPUT_STARTS, POOLS, chooseMachine, digest, isStale, parseArguments, requestId, snapshot, specsOutput, takeTurn, whenAllowed } from "./e2e-remote.mjs";
 
 test("the arguments: a Mac unless told otherwise, and specs by any path", () => {
   assert.deepEqual(parseArguments(["227-cutout"]), { systems: ["mac"], on: "any", args: ["227-cutout"] });
@@ -64,6 +64,23 @@ test("specs on this computer take turns", async () => {
   await giveBack();
   await (await second)();
   assert.deepEqual(order, ["waits", "first is done", "second"]);
+});
+
+test("a call GitHub refuses for the hour's limit is made again, any other failure isn't", async () => {
+  const refused = Object.assign(new Error("Command failed: gh api"), { stderr: "gh: API rate limit exceeded for user ID 1. (HTTP 403)" });
+  let calls = 0;
+  let waits = 0;
+  const answer = await whenAllowed(async () => { if (++calls < 4) throw refused; return "run"; }, { every: 1, onWait: () => waits++ });
+  assert.deepEqual([answer, calls, waits], ["run", 4, 1]);
+
+  calls = 0;
+  await assert.rejects(whenAllowed(async () => { calls++; throw refused; }, { every: 1, limit: 3 }), refused);
+  assert.equal(calls, 4, "it gives up in the end");
+
+  calls = 0;
+  const forbidden = Object.assign(new Error("Command failed: gh api"), { stderr: "gh: Resource not accessible (HTTP 403)" });
+  await assert.rejects(whenAllowed(async () => { calls++; throw forbidden; }, { every: 1 }), forbidden);
+  assert.equal(calls, 1);
 });
 
 test("a request's name tells how old it is", () => {

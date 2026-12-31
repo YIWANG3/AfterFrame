@@ -95,6 +95,22 @@ export async function takeTurn({ port = 42_099, limit = 45 * 60_000, every = 2_0
   }
 }
 
+// GitHub answers 5,000 calls an hour to everything a person runs, together. One
+// over that isn't carried out, so it can be made again, whatever it does. How
+// many are left isn't asked: /rate_limit has said thousands while every call
+// was refused.
+export async function whenAllowed(call, { every = 60_000, limit = 65 * 60_000, onWait } = {}) {
+  for (let waited = 0; ; waited += every) {
+    try {
+      return await call();
+    } catch (error) {
+      if (waited >= limit || !/rate limit/i.test(`${error.message}\n${error.stderr ?? ""}`)) throw error;
+      if (!waited) onWait?.();
+      await sleep(every);
+    }
+  }
+}
+
 // A request's name starts with when it was made, so what an interrupted one
 // left can be told by its name.
 export function requestId(now = Date.now()) {
