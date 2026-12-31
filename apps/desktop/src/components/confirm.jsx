@@ -14,12 +14,17 @@ import ConfirmDialog from "./ConfirmDialog";
 
 let request = null;
 let dismiss = null;
+let closed = 0;
 
 // The question that is open is put away, as if it was cancelled: what it is
 // about isn't there any more (another library is opened).
 export function closeQuestion() {
+  closed += 1;
   dismiss?.();
 }
+
+// How many times it was: once this has changed, a question still to come is about the library that was left.
+export const timesClosed = () => closed;
 
 export function confirm(options) {
   if (!request) return Promise.resolve(false);
