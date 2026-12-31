@@ -7,8 +7,10 @@ import json
 import mimetypes
 import os
 import shutil
+import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from http.client import BadStatusLine, IncompleteRead
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -291,18 +293,66 @@ def _said_in(body: str) -> str:
     return next((words for words in said if words and isinstance(words, str)), body)
 
 
+# What a transfer that breaks off is raised as. While the request is still being
+# sent, `urlopen` makes a URLError of it; after that it comes as it is, and the
+# last two are no OSError. Not all of HTTPException, which they come under: so
+# does InvalidURL, and nothing was sent then.
+_TRANSFER_ERRORS = (OSError, IncompleteRead, BadStatusLine)
+_NOT_RECEIVED = "The picture may have been generated and charged, but it could not be received."
+# The seconds between one try to download a picture and the next.
+DOWNLOAD_PAUSES = (1, 3, 8)
+
+
+def _what_went_wrong(error: Exception) -> str:
+    if isinstance(error, HTTPError):
+        return f"HTTP {error.code}"
+    cause = error.reason if isinstance(error, URLError) else error
+    if isinstance(cause, TimeoutError):
+        return "the connection timed out"
+    return str(cause) if isinstance(error, URLError) else "the connection broke off"
+
+
 def _post_image_api(provider_label: str, url: str, *, data: bytes, headers: dict[str, str]) -> dict:
-    """POST to a provider image endpoint, wrapping transport errors uniformly."""
+    """POST to a provider image endpoint, wrapping transport errors uniformly.
+    Sent once, whatever becomes of it: each one can cost money."""
     request = Request(url=url, data=data, headers=headers, method="POST")
     try:
         with urlopen(request, timeout=300) as response:
             body = response.read().decode("utf-8")
     except HTTPError as error:
-        said = _said_in(error.read().decode("utf-8", errors="replace"))
+        try:
+            said = _said_in(error.read().decode("utf-8", errors="replace"))
+        except _TRANSFER_ERRORS:
+            said = str(error.reason)
         raise RuntimeError(f"{provider_label} request failed: HTTP {error.code}: {said}") from error
     except URLError as error:
         raise RuntimeError(f"{provider_label} request failed: {error.reason}") from error
+    except _TRANSFER_ERRORS as error:
+        raise RuntimeError(
+            f"{provider_label} request failed: {_what_went_wrong(error)} before the whole answer arrived. {_NOT_RECEIVED}"
+        ) from error
     return json.loads(body)
+
+
+def _download_picture(provider_label: str, url: str) -> tuple[bytes, str]:
+    """(bytes, mime) of the picture an answer has a link to. Tried again when
+    the transfer fails, as the picture is there and to fetch it costs nothing."""
+    pauses = iter(DOWNLOAD_PAUSES)
+    while True:
+        try:
+            with urlopen(url, timeout=120) as response:
+                content_type = response.headers.get("Content-Type", "image/png")
+                mime = "image/jpeg" if "jpeg" in content_type or "jpg" in content_type else "image/png"
+                return response.read(), mime
+        except _TRANSFER_ERRORS as error:
+            # A server that refuses (a link that has run out) will the next time too.
+            is_refused = isinstance(error, HTTPError) and error.code < 500
+            pause = None if is_refused else next(pauses, None)
+            if pause is None:
+                raise RuntimeError(
+                    f"{provider_label} request failed: the picture could not be downloaded ({_what_went_wrong(error)}). {_NOT_RECEIVED}"
+                ) from error
+        time.sleep(pause)
 
 
 def _extract_data_image(payload: dict, provider_label: str) -> tuple[bytes, str]:
@@ -316,10 +366,7 @@ def _extract_data_image(payload: dict, provider_label: str) -> tuple[bytes, str]
     if b64:
         return base64.b64decode(b64), "image/png"
     if img_url:
-        with urlopen(img_url, timeout=120) as dl_resp:
-            output_bytes = dl_resp.read()
-            ct = dl_resp.headers.get("Content-Type", "image/png")
-        return output_bytes, ("image/jpeg" if "jpeg" in ct or "jpg" in ct else "image/png")
+        return _download_picture(provider_label, img_url)
     raise RuntimeError(f"{provider_label} response missing both b64_json and url.")
 
 
@@ -805,8 +852,6 @@ def _jimeng_submit_poll_extract(vs, submit_body: dict[str, Any], req_key: str) -
         raise RuntimeError(f"Jimeng submit failed ({code}): {msg}")
     task_id = submit_resp["data"]["task_id"]
 
-    import time
-
     poll_resp: dict[str, Any] = {}
     consecutive_errors = 0
     for attempt in range(180):  # up to ~6 minutes (plus 50430 backoff)
@@ -1123,7 +1168,9 @@ def _ark_generate(
         "model": model or DEFAULT_ARK_MODEL,
         "prompt": prompt,
         "size": _ark_size(aspect_ratio, image_size),
-        "response_format": "b64_json",
+        # A link (good for 24 hours) and not the picture itself: a transfer that
+        # breaks off can then be tried again without generating it again.
+        "response_format": "url",
         "watermark": False,
     }
     # Seedream takes one image as a string and several as a list (the photo
