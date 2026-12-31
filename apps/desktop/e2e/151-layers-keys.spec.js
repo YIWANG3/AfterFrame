@@ -239,7 +239,7 @@ test("with the photo's LUTs open the arrows go through them, and nothing is nudg
   await call("selectLayers", []);
   await openTool(window(), "lut");
   await call("refreshLuts");
-  const cells = window().locator("[data-lut-cell]");
+  const cells = window().locator("[data-lut-cell]:not([data-lut-cell^='builtin:'])");
   await expect(cells).toHaveCount(2, { timeout: 10_000 });
   const [first, second] = await cells.evaluateAll((els) => els.map((el) => el.dataset.lutName));
   await cells.first().click();

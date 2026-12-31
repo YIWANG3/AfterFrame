@@ -18,8 +18,6 @@
   "holdToCompare": "Hold to see the original",
   "search": "Search LUTs",
   "loading": "Reading the LUT library…",
-  "empty": "No LUTs yet",
-  "emptyHint": "Or drop .cube files or folders here",
   "noMatch": "No LUT matches",
   "ungrouped": "Ungrouped",
   "folderMissing": "“{{name}}” can't be read: the folder was moved or renamed, or its drive isn't connected.",
@@ -40,6 +38,7 @@
   "largeThumbs": "Large previews, 2 per row",
   "smallThumbs": "Small previews, 3 per row",
   "noFavorites": "No favorites yet. Right-click a LUT and choose Add to Favorites, or click the star once it's chosen.",
+  "infoBuiltIn": "Built-in",
   "infoLibrary": "In the LUT library",
   "infoFolder": "Folder “{{name}}”",
   "libraryFooter": "LUT library · {{count}} · {{size}}",
@@ -61,6 +60,30 @@
   "failedCount_other": "{{count}} could not be read",
   "importDone": "LUTs imported",
   "importNothing": "No LUT was imported",
+  "builtIn": {
+    "groups": {
+      "natural": "Natural",
+      "cinematic": "Cinematic",
+      "film": "Film",
+      "mono": "Black & White"
+    },
+    "names": {
+      "clear-air": "Clear Air",
+      "soft-portrait": "Soft Portrait",
+      "teal-orange": "Teal Orange",
+      "violet-dusk": "Violet Dusk",
+      "silver": "Silver",
+      "warm-print": "Warm Print",
+      "rich-negative": "Rich Negative",
+      "vivid-slide": "Vivid Slide",
+      "honey": "Honey",
+      "tungsten-night": "Tungsten Night",
+      "cinema-print": "Cinema Print",
+      "old-album": "Old Album",
+      "mono": "Mono",
+      "bold-mono": "Bold Mono"
+    }
+  },
   "errors": {
     "bad_number": "A value in the file is not a number",
     "bad_row": "A data row is malformed",

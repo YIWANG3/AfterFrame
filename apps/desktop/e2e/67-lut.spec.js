@@ -15,6 +15,8 @@ const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, closeEditor, expectSoundDocument, importAndWait, mcpCall, openEditorOn, waitForEditor, galleryCards, openTool, pickTool } = require("./helpers/app");
 const { writeSyntheticDng } = require("./helpers/images");
 const { registerPhoto } = require("./helpers/slices");
+const { BUILT_IN_LUTS } = require("../features/lut/builtIn/list.mjs");
+const { groups: GROUP_NAMES } = require("../features/lut/renderer/locales/en.json").builtIn;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -45,7 +47,9 @@ const displayPixel = (fx, fy) => ctx.window.evaluate(([x, y]) => window.__afterf
 const near = (a, b, tolerance) => a.slice(0, 3).every((v, i) => Math.abs(v - b[i]) <= tolerance);
 // A LUT also shows in Favorites and Recently used once it's there; its own
 // pack's or folder's cell is the one whose group key is "source|root|group".
-const PACK_CELL = "[data-lut-cell][data-lut-group-key*='|']";
+// The app's own come after them, by `builtin:`.
+const ANY_CELL = "[data-lut-cell][data-lut-group-key*='|']";
+const PACK_CELL = `${ANY_CELL}:not([data-lut-cell^='builtin:'])`;
 const cell = (name) => ctx.window.locator(`${PACK_CELL}[data-lut-name='${name}']`);
 // The cells in view: each one's name, and its thumbnail's width over its
 // height (null: no thumbnail yet).
@@ -97,7 +101,7 @@ test.describe("LUTs (macOS)", () => {
     if (work) fs.rmSync(work, { recursive: true, force: true });
   });
 
-  test("the rail has a button for the LUTs, and an empty library says how to add LUTs", async () => {
+  test("the rail has a button for the LUTs, and a new user's list has the app's own, by style", async () => {
     await openEditorOnFirstAsset(ctx.window);
     // The untouched save, for the graded one to be checked against.
     await ctx.window.evaluate((p) => window.__afterframeTest.saveAs(p), path.join(work, "plain.jpg"));
@@ -109,20 +113,66 @@ test.describe("LUTs (macOS)", () => {
     await expect(ctx.window.getByTestId("tool-lut")).toHaveAttribute("aria-pressed", "true");
     await expect(ctx.window.getByTestId("lut-panel")).toBeVisible();
     await expect(ctx.window.getByTestId("lut-selected")).toHaveCount(0);
-    await expect(ctx.window.getByTestId("lut-list")).toContainText("No LUTs yet", { timeout: 10_000 });
-    // Two plain buttons; what each does to the files is the hover hint.
-    const importButton = ctx.window.getByTestId("lut-empty-import");
-    await expect(importButton).toHaveText("Import LUT files…");
-    await expect(importButton).toHaveAttribute("title", /Copied into the LUT library/);
-    await expect(ctx.window.getByTestId("lut-empty-add-folder")).toHaveAttribute("title", /nothing copied/);
-    // The filled button's text reads in both themes: the accent is white in
-    // the dark one, so white text vanished there.
-    for (const theme of ["dark", "light"]) {
-      await ctx.window.evaluate((name) => document.documentElement.setAttribute("data-theme", name), theme);
-      const [text, fill] = await importButton.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor]);
-      expect(text, `${theme} theme`).not.toBe(fill);
-    }
-    await ctx.window.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+
+    await expect(ctx.window.locator(ANY_CELL)).toHaveCount(BUILT_IN_LUTS.length, { timeout: 10_000 });
+    const listed = await ctx.window.locator(ANY_CELL).evaluateAll((els) => els.map((el) => [el.dataset.lutCell, el.textContent]));
+    expect(listed).toEqual(BUILT_IN_LUTS.map(({ id, name }) => [id, name]));
+    const groups = await ctx.window.locator("[data-lut-group]").evaluateAll((els) => els.map((el) => el.dataset.lutGroup));
+    expect(groups).toEqual([...new Set(BUILT_IN_LUTS.map(({ group }) => GROUP_NAMES[group]))]);
+    // The photo through each of those in view.
+    expect((await thumbsInView()).length).toBeGreaterThan(0);
+    await expect.poll(blankInView, { timeout: 15_000 }).toEqual([]);
+    // Nothing of the user's yet: no library folder at the foot.
+    await expect(ctx.window.getByTestId("lut-library-footer")).toHaveCount(0);
+    await ctx.window.getByTestId("lut-search").fill("cinem");
+    const cinematic = BUILT_IN_LUTS.filter(({ name, group }) => /cinem/i.test(`${name} ${GROUP_NAMES[group]}`));
+    await expect.poll(() => ctx.window.locator(ANY_CELL).evaluateAll((els) => els.map((el) => el.dataset.lutCell))).toEqual(cinematic.map(({ id }) => id));
+    await ctx.window.getByTestId("lut-search").fill("");
+  });
+
+  test("a built-in LUT goes on with a click, saves and comes back with the edit; there is no file of it to delete", async () => {
+    const at = [0.3, 0.4];
+    const isGray = ([r, g, b]) => Math.max(r, g, b) - Math.min(r, g, b) <= 2;
+    expect(isGray(await displayPixel(...at))).toBe(false);
+    const mono = ctx.window.locator("[data-lut-cell='builtin:mono']").last();
+    await mono.click();
+    await expect.poll(async () => (await lutState()).gradedReady, { timeout: 15_000 }).toBe(true);
+    await expect.poll(async () => isGray(await displayPixel(...at)), { timeout: 5_000 }).toBe(true);
+    await expect(ctx.window.getByTestId("lut-info")).toHaveText("33³ · Built-in");
+    await expect(ctx.window.getByTestId("lut-info-reveal")).toHaveCount(0);
+
+    // Its menu is a favourite's alone, and the bridge refuses what the menu leaves out.
+    await mono.click({ button: "right" });
+    const menu = ctx.window.locator("[data-menu-item]");
+    await expect(menu.first()).toBeVisible();
+    expect(await menu.evaluateAll((els) => els.map((el) => el.dataset.menuItem))).toEqual(["fav"]);
+    await ctx.window.keyboard.press("Escape");
+    expect(await ctx.window.evaluate(() => window.mediaWorkspace.trashLut("builtin:mono"))).toEqual({ error: "not_in_library" });
+    expect(await ctx.window.evaluate(() => window.mediaWorkspace.revealLut("builtin:mono"))).toBe(false);
+
+    const out = path.join(work, "mono.jpg");
+    await ctx.window.evaluate((p) => window.__afterframeTest.saveAs(p), out);
+    await expect.poll(() => fs.existsSync(out), { timeout: 30_000 }).toBe(true);
+    const { data, info } = await sharp(out).raw().toBuffer({ resolveWithObject: true });
+    let widest = 0;
+    for (let p = 0; p < data.length; p += info.channels * 7) widest = Math.max(widest, Math.abs(data[p] - data[p + 1]), Math.abs(data[p + 1] - data[p + 2]));
+    expect(widest, "the saved file is black and white").toBeLessThanOrEqual(3);
+    await closeEditor(ctx.window);
+
+    // Emptying the user's library takes nothing of the app's.
+    expect(await ctx.window.evaluate(() => window.mediaWorkspace.clearLutLibrary())).toEqual({ ok: true });
+    // Opened as the app's own actions open a file that has an edit: on its photo, with that edit.
+    const rows = await ctx.window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 200 }));
+    await ctx.window.evaluate((row) => window.__afterframeTest.openEditor(row, {}), rows.find(({ image_path: file }) => file === out));
+    await waitForEditor(ctx.window, { preview: true });
+    await openTool(ctx.window, "lut");
+    expect((await lutState()).lut).toMatchObject({ id: "builtin:mono", name: "Mono", strength: 1 });
+    await expect.poll(async () => (await lutState()).gradedReady, { timeout: 15_000 }).toBe(true);
+    await expect(ctx.window.getByTestId("lut-selected-name")).toHaveText("Mono");
+    await expect(ctx.window.getByTestId("lut-selected-error")).toHaveCount(0);
+    await closeEditor(ctx.window);
+    await openEditorOnFirstAsset(ctx.window);
+    await pickTool(ctx.window, "lut");
   });
 
   test("importing a folder copies its LUTs into the library, keeps the pack's name, and skips duplicates", async () => {
@@ -137,9 +187,13 @@ test.describe("LUTs (macOS)", () => {
     expect(fs.existsSync(path.join(lib, "SLog3", "Phntm_Test_Slog3.cube"))).toBe(true);
 
     await ctx.window.evaluate(() => window.__afterframeTest.refreshLuts());
-    await expect(ctx.window.locator("[data-lut-cell]")).toHaveCount(3);
+    // Each once: none of them is a favorite or was used lately.
+    await expect(ctx.window.locator("[data-lut-cell]:not([data-lut-cell^='builtin:'])")).toHaveCount(3);
     await expect(ctx.window.locator(PACK_CELL)).toHaveCount(3);
     await expect(ctx.window.getByTestId("lut-library-footer")).toContainText("3");
+    // The user's own first, then the app's.
+    const inOrder = await ctx.window.locator(ANY_CELL).evaluateAll((els) => els.map((el) => el.dataset.lutCell.startsWith("builtin:")));
+    expect(inOrder).toEqual([...Array(3).fill(false), ...Array(BUILT_IN_LUTS.length).fill(true)]);
   });
 
   test("a LUT named for Log footage carries the Log badge; a Rec709 one doesn't", async () => {
@@ -365,7 +419,7 @@ test.describe("LUTs (macOS)", () => {
     await ctx.window.keyboard.press("Escape");
     await expect(ctx.window.getByTestId("lut-add-menu")).toHaveCount(0);
 
-    // Recently used, Test Pack / STANDARD and Test Pack / SLog3.
+    // Recently used, Test Pack / STANDARD, Test Pack / SLog3 and the app's own.
     const toggle = ctx.window.getByTestId("lut-toggle-all");
     await expect(toggle).toHaveText("Collapse all");
     await toggle.click();
@@ -503,7 +557,7 @@ test.describe("LUTs (macOS)", () => {
     await pickTool(ctx.window, "lut");
     await expect(ctx.window.locator(PACK_CELL)).toHaveCount(3, { timeout: 10_000 });
     // The pack cells in the order shown: the arrows walk them like text.
-    const order = await ctx.window.locator(PACK_CELL).evaluateAll((els) => els.map((el) => el.dataset.lutName));
+    const order = await ctx.window.locator(ANY_CELL).evaluateAll((els) => els.map((el) => el.dataset.lutName));
     const currentCell = ctx.window.locator("[data-lut-cell][data-current='true']");
     const expectAt = async (name) => {
       await expect.poll(async () => (await lutState()).lut?.name, { timeout: 5_000 }).toBe(name);
@@ -519,8 +573,15 @@ test.describe("LUTs (macOS)", () => {
     await expectAt(order[1]);
     await ctx.window.keyboard.press("ArrowRight");
     await expectAt(order[2]);
-    // Past the last one: stays.
+    // Past the last of the user's own: the app's first.
     await ctx.window.keyboard.press("ArrowRight");
+    await expectAt(order[3]);
+    // Past the last one: stays.
+    await ctx.window.locator(ANY_CELL).last().click();
+    await expectAt(order.at(-1));
+    await ctx.window.keyboard.press("ArrowRight");
+    await expectAt(order.at(-1));
+    await cell(order[2]).click();
     await expectAt(order[2]);
     await ctx.window.keyboard.press("ArrowLeft");
     await expectAt(order[1]);

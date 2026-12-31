@@ -5,6 +5,9 @@
 //    subfolders are groups. Deduplicated by content on import.
 //  • Folders the user adds: read where they are, never copied (a LUT pack on
 //    an external drive costs nothing). Unavailable while the drive is away.
+//  • The app's own (../builtIn/list.mjs), which come last. Not files the user
+//    has: never changed, deleted or shown in Finder, and part of the app's
+//    archive, where a file can only be read whole.
 //
 // A LUT's id is a hash of its absolute path: stable while it stays put, and
 // what the editor refers to. The user's "Log" mark goes by name and size, so
@@ -19,9 +22,12 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const { promisify } = require("node:util");
+const { brotliDecompress } = require("node:zlib");
 const { writeJsonAtomic } = require("../../../electron/settingsStore");
 const { readCubeHeader } = require("../../../shared/cubeLut.mjs");
 const { guessLogInput } = require("../../../shared/lutLogGuess.mjs");
+const { BUILT_IN_LUTS, BUILT_IN_SIZE } = require("../builtIn/list.mjs");
 
 const INDEX_VERSION = 1;
 const HEADER_BYTES = 64 * 1024; // headers are a few lines; data starts early
@@ -31,7 +37,12 @@ const MAX_DEPTH = 8;
 const FOLDERS_MAX = 20;
 const RECENT_MAX = 12;
 const IO_CONCURRENCY = 16;
+const BUILT_IN_DIR = path.join(__dirname, "..", "builtIn");
+const BUILT_IN = "builtin"; // their source, and their revision: they have no other
+const builtInFile = (slug) => path.join(BUILT_IN_DIR, `${slug}.cube.br`);
+const BUILT_IN_PLACES = new Map(BUILT_IN_LUTS.map(({ id, slug }) => [id, { path: builtInFile(slug), source: BUILT_IN, key: id }]));
 
+const unpack = promisify(brotliDecompress);
 const isCube = (name) => /\.cube$/i.test(name) && !name.startsWith(".");
 // What the user's "Log" mark is remembered by: the file's name and size, so
 // it survives the file being moved to another folder (its id, the path,
@@ -123,7 +134,7 @@ async function describe(file, stat) {
 
 function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, logger = console }) {
   let index = null;
-  let byId = new Map(); // id → { path, source } from the last scan
+  let byId = new Map(); // id → { path, source, key } from the last scan; key: what its mark, favourite and last use go by
 
   function loadIndex() {
     if (index) return index;
@@ -203,6 +214,7 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
       const guess = guessLogInput({ name, folders: source === "library" ? dirs : [label, ...dirs], title: info.title, comments: info.comments });
       return {
         id,
+        key,
         name,
         source,
         root,
@@ -216,13 +228,23 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
         logGuess: guess,
         log: mark === "log" ? true : mark === "normal" ? false : !!guess,
         logMarked: mark === "log" || mark === "normal",
-        favorite: !!index.favorites[key],
-        // 0 = used last; -1 = not among the recent ones.
-        recent: index.recent.indexOf(key),
+        ...usedBy(key),
       };
     });
     return { available, entries: entries.filter(Boolean), bytes };
   }
+
+  const usedBy = (key) => ({
+    favorite: !!index.favorites[key],
+    // 0 = used last; -1 = not among the recent ones.
+    recent: index.recent.indexOf(key),
+  });
+
+  const builtIns = () => BUILT_IN_LUTS.map(({ id, slug, name, group }) => ({
+    id, key: id, name, group, source: BUILT_IN, root: "", path: builtInFile(slug),
+    revision: BUILT_IN, lutSize: BUILT_IN_SIZE, title: name, error: null,
+    logGuess: null, log: false, logMarked: false, ...usedBy(id),
+  }));
 
   async function list() {
     loadIndex();
@@ -240,7 +262,8 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
     const sortEntries = (a, b) => naturalCompare(a.group, b.group) || naturalCompare(a.name, b.name);
     const luts = [...lib.entries.sort(sortEntries)];
     for (const f of extra) luts.push(...f.entries.sort(sortEntries));
-    byId = new Map(luts.map((l) => [l.id, { path: l.path, source: l.source, name: l.name, bytes: l.bytes }]));
+    luts.push(...builtIns());
+    byId = new Map(luts.map((l) => [l.id, { path: l.path, source: l.source, key: l.key }]));
     return {
       library: { dir: libraryDir, count: lib.entries.length, bytes: lib.bytes },
       folders: extra.map((f) => ({
@@ -259,9 +282,14 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
   // the text of the next, nor half of each. `hash` is of the same bytes: what a saved edit
   // knows its LUT by, as the revision and the id are of this computer alone.
   async function read(id) {
-    const where = await locate(id);
+    // One of the app's own waits for no scan: a folder of the user's may be on a slow drive.
+    const where = BUILT_IN_PLACES.get(id) ?? await locate(id);
     if (!where) return { error: "missing" };
     try {
+      if (where.source === BUILT_IN) {
+        const bytes = await unpack(await fs.promises.readFile(where.path));
+        return { text: bytes.toString("utf8"), revision: BUILT_IN, hash: sha1(bytes) };
+      }
       for (let tries = 0; tries < READ_TRIES; tries += 1) {
         const handle = await fs.promises.open(where.path, "r");
         try {
@@ -276,7 +304,7 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
       }
       return { error: "unreadable" };
     } catch {
-      return { error: "missing" };
+      return { error: where.source === BUILT_IN ? "unreadable" : "missing" }; // no user moved a file of the app's
     }
   }
 
@@ -421,9 +449,9 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
     loadIndex();
     const where = await locate(id);
     if (!where) return { error: "missing" };
-    const key = markKey(where.name, where.bytes);
-    if (mark === "log" || mark === "normal") index.logMarks[key] = mark;
-    else delete index.logMarks[key];
+    if (where.source === BUILT_IN) return { error: "not_in_library" };
+    if (mark === "log" || mark === "normal") index.logMarks[where.key] = mark;
+    else delete index.logMarks[where.key];
     await saveIndex();
     return { ok: true };
   }
@@ -434,9 +462,8 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
     loadIndex();
     const where = await locate(id);
     if (!where) return { error: "missing" };
-    const key = markKey(where.name, where.bytes);
-    if (on) index.favorites[key] = true;
-    else delete index.favorites[key];
+    if (on) index.favorites[where.key] = true;
+    else delete index.favorites[where.key];
     await saveIndex();
     return { ok: true, favorite: !!on };
   }
@@ -447,15 +474,15 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
     loadIndex();
     const where = await locate(id);
     if (!where) return { error: "missing" };
-    const key = markKey(where.name, where.bytes);
+    const { key } = where;
     index.recent = [key, ...index.recent.filter((k) => k !== key)].slice(0, RECENT_MAX);
     await saveIndex();
-    const idByKey = new Map([...byId].map(([lid, w]) => [markKey(w.name, w.bytes), lid]));
+    const idByKey = new Map([...byId].map(([lid, w]) => [w.key, lid]));
     return { ok: true, recent: index.recent.map((k) => idByKey.get(k)).filter(Boolean) };
   }
 
   // Only the library's own copies can be deleted from the app; a referenced
-  // folder belongs to the user.
+  // folder belongs to the user, and the built-in ones to the app.
   async function libraryPath(id) {
     const where = await locate(id);
     return where?.source === "library" ? where.path : null;

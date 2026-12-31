@@ -284,7 +284,7 @@ test.describe("a picture put in while a change waits to become a step", () => {
     }
     expect((await page().evaluate((folder) => window.mediaWorkspace.importLuts([folder]), pack)).imported).toHaveLength(2);
     await openEditorOn(page(), inDir("photo.png"), "lut");
-    await expect(page().locator("[data-lut-cell]")).toHaveCount(2);
+    await expect(page().locator("[data-lut-cell]:not([data-lut-cell^='builtin:'])")).toHaveCount(2);
     const id = await putWhileChanging(await fileToDrop("two colours.png"), "lut");
     const without = await expectItsPicture(id, LOGO_LEFT);
     expect(photoIn(without).adjustments.map(({ kind }) => kind)).toEqual(["lut"]);
