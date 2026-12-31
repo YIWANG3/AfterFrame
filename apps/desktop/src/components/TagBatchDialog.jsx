@@ -51,6 +51,12 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, assetIds.join("|")]);
 
+  // Past its six lines the field scrolls: what was added last, and the box to type in, stay in sight.
+  useEffect(() => {
+    const field = inputRef.current?.parentElement;
+    if (field) field.scrollTop = field.scrollHeight;
+  }, [tags]);
+
   function switchMode(next) {
     if (next === mode) return;
     setMode(next);
@@ -112,9 +118,9 @@ export default function TagBatchDialog({ assetIds = [], count, mode: initialMode
 
         {mode === "add" ? (
           <>
-            {/* A field (ui/fields.jsx) that grows by a line as tags fill it: half of one line's
-                height for its corners, so one line is a pill. */}
-            <div className={`mt-3 flex min-h-8 flex-wrap items-center gap-1 rounded-[16px] px-1.5 py-1 ${FIELD_CHROME}`}>
+            {/* A field (ui/fields.jsx) that grows by a line as tags fill it, up to six: half of
+                one line's height for its corners, so one line is a pill. */}
+            <div className={`mt-3 flex max-h-[172px] min-h-8 flex-wrap overflow-y-auto items-center gap-1 rounded-[16px] px-1.5 py-1 ${FIELD_CHROME}`}>
               {tags.map((tag) => (
                 <span key={tag} title={labelOf(tag)} className="inline-flex h-6 max-w-full items-center gap-1 rounded-full bg-accent/15 px-2 text-[11px] text-accent" data-batch-tag={tag}>
                   <span className="min-w-0 truncate">{labelOf(tag)}</span>
