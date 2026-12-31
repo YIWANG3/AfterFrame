@@ -13,7 +13,7 @@ function PanelLabel({ children }) {
   return <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{children}</div>;
 }
 
-// To be shut down: gpt-image-2 on February 10, 2027.
+// To be shut down: gpt-image-2 on February 10, 2027, gemini-2.5-flash-image on March 15.
 const OPENAI_MODELS = [
   { id: "gpt-image-2.6-sunburst", name: "GPT Image 2.6 Sunburst" },
   { id: "gpt-image-2.6-flare", name: "GPT Image 2.6 Flare" },
@@ -75,8 +75,8 @@ const PROVIDER_TYPES = [
     capability: "Image generation & editing",
     placeholder: "Ark API Key",
     defaultModels: [
-      { id: "doubao-seedream-5-0-pro-260628", name: "Seedream 5.0 Pro" },
       { id: "doubao-seedream-5-5-261028", name: "Seedream 5.5" },
+      { id: "doubao-seedream-5-0-pro-260628", name: "Seedream 5.0 Pro" },
       { id: "doubao-seedream-5-0-flash-260915", name: "Seedream 5.0 Flash" },
       { id: "doubao-seedream-4-0-260415", name: "Seedream 4.0" },
     ],
@@ -86,6 +86,9 @@ const PROVIDER_TYPES = [
 export function getProviderType(typeKey) {
   return PROVIDER_TYPES.find((t) => t.type === typeKey) || null;
 }
+
+/** Whether 4K is among the resolutions the model has. Of Ark's, Seedream 4.0 alone has it. */
+export const has4K = (typeKey, modelId) => typeKey !== "ark" || /seedream-4-/.test(modelId);
 
 function generateInstanceId() {
   return `p_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;

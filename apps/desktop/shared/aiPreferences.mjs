@@ -63,14 +63,17 @@ export function applyAiPreference(prefs = {}, change) {
       const { models, selectedAtStart } = change;
       if (!models?.length) return prefs;
       const selected = selectedModels[id];
-      const stillAvailable = models.some((m) => m.id === selected);
+      const isListed = (model) => models.some((m) => m.id === model);
+      const stillAvailable = isListed(selected);
       // A late response doesn't get to undo a more recent choice, even if
       // that choice is missing from the old response.
       if (!stillAvailable && selected !== selectedAtStart) return prefs;
+      // Google's previews go as the model itself comes, under the same name.
+      const released = selected?.replace(/-preview$/, "");
       return {
         ...prefs,
         modelsCache: { ...modelsCache, [id]: models },
-        selectedModels: stillAvailable ? selectedModels : { ...selectedModels, [id]: models[0].id },
+        selectedModels: stillAvailable ? selectedModels : { ...selectedModels, [id]: isListed(released) ? released : models[0].id },
       };
     }
     default:

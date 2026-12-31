@@ -32,9 +32,8 @@ ARK_PROVIDER = "ark"
 
 # Ark (方舟) serves the newer Seedream models over an OpenAI-style JSON API
 # (Bearer key), unlike the legacy AK/SK-signed jimeng CV channel. GET /models
-# works with the same key (validated 2026-08). The default is what Ark names in
-# place of Seedream 4.5, which it shut down in November 2026.
-DEFAULT_ARK_MODEL = "doubao-seedream-5-0-pro-260628"
+# works with the same key (validated 2026-08).
+DEFAULT_ARK_MODEL = "doubao-seedream-5-5-261028"
 
 
 def _default_first(models: list[dict[str, str]], default: str) -> list[dict[str, str]]:
@@ -99,10 +98,10 @@ JIMENG_MODELS = [
 DEFAULT_JIMENG_MODEL = "jimeng_t2i_v40"
 
 
-def _draws_pictures(gemini_model: str) -> bool:
+def _draws_pictures(model: str) -> bool:
     """By its name, as Google's listing has no field for what a model answers
     with. The newest are gemini-nano-banana-*, with no "image" in it."""
-    return any(word in gemini_model.lower() for word in ("image", "banana"))
+    return any(word in model.lower() for word in ("image", "banana"))
 
 
 def _takes_image_size(gemini_model: str) -> bool:
@@ -113,31 +112,17 @@ def _takes_image_size(gemini_model: str) -> bool:
     return not gemini_model.startswith("gemini-2.") and "-lite" not in gemini_model
 
 
-# Where the listing can't be had. The first is the one in use until another is
-# picked. The last is to be shut down on March 15, 2027.
-GEMINI_FALLBACK_MODELS = [
-    {"id": DEFAULT_GEMINI_MODEL, "name": "Nano Banana Pro"},
-    {"id": "gemini-nano-banana-3", "name": "Nano Banana 3"},
-    {"id": "gemini-nano-banana-2.1", "name": "Nano Banana 2.1"},
-    {"id": "gemini-3.1-flash-image", "name": "Nano Banana 2"},
-    {"id": "gemini-3.1-flash-lite-image", "name": "Nano Banana 2 Lite"},
-    {"id": "gemini-2.5-flash-image", "name": "Nano Banana"},
-]
-
-
 def list_gemini_models(api_key: str) -> list[dict[str, str]]:
-    """Fetch Gemini models that support image generation."""
+    """Fetch Gemini models that support image generation. Raises what urlopen
+    raises."""
     request = Request(
         # All of them: 50 come on a page unless more are asked for.
         url=f"{GEMINI_API_BASE}/models?pageSize=1000",
         headers={"x-goog-api-key": api_key},
         method="GET",
     )
-    try:
-        with urlopen(request, timeout=15) as response:
-            body = json.loads(response.read().decode("utf-8"))
-    except (OSError, ValueError):
-        return GEMINI_FALLBACK_MODELS
+    with urlopen(request, timeout=15) as response:
+        body = json.loads(response.read().decode("utf-8"))
 
     # Google lists several ids under one displayName (e.g. gemini-3-pro-image
     # AND gemini-3-pro-image-preview are both "Nano Banana Pro") — dedupe by
@@ -154,8 +139,7 @@ def list_gemini_models(api_key: str) -> list[dict[str, str]]:
         prev = by_name.get(display)
         if prev is None or (prev["id"].endswith("-preview") and not model_id.endswith("-preview")):
             by_name[display] = entry
-    results = list(by_name.values())
-    return results if results else GEMINI_FALLBACK_MODELS
+    return _default_first(list(by_name.values()), DEFAULT_GEMINI_MODEL)
 
 
 def fetch_openai_model_ids(api_key: str | None, base_url: str | None = None, *, timeout: float = 15) -> list[str]:
@@ -170,12 +154,20 @@ def fetch_openai_model_ids(api_key: str | None, base_url: str | None = None, *, 
     return [str(entry["id"]) for entry in body.get("data") or [] if entry.get("id")]
 
 
-def list_openai_models(api_key: str, base_url: str = OPENAI_API_BASE) -> list[dict[str, str]]:
+def list_openai_models(api_key: str) -> list[dict[str, str]]:
     """Fetch OpenAI models that are image-related. Raises what urlopen raises."""
-    ids = fetch_openai_model_ids(api_key, base_url)
-    # A compatible service has its own way of writing it: Qwen/Qwen-Image-Edit.
-    models = [{"id": mid, "name": mid} for mid in ids if "image" in mid.lower() or "dall-e" in mid.lower()]
+    models = [{"id": mid, "name": mid} for mid in fetch_openai_model_ids(api_key) if _draws_pictures(mid)]
     return _default_first(models, DEFAULT_OPENAI_MODEL)
+
+
+def list_compatible_models(api_key: str, base_url: str) -> list[dict[str, str]]:
+    """All that the service has: any maker's, under names of its own, and
+    nothing in the answer says which draw pictures. Those that are known to are
+    first. Raises what urlopen raises."""
+    makers = ("flux", "seedream", "dall-e", "stable-diffusion", "sdxl", "imagen", "kolors", "ideogram", "recraft")
+    ids = fetch_openai_model_ids(api_key, base_url)
+    ids.sort(key=lambda mid: not (_draws_pictures(mid) or any(maker in mid.lower() for maker in makers)))
+    return _default_first([{"id": mid, "name": mid} for mid in ids], DEFAULT_OPENAI_MODEL)
 
 
 def list_provider_models(provider: str, api_key: str, base_url: str | None = None) -> list[dict[str, str]]:
@@ -185,7 +177,7 @@ def list_provider_models(provider: str, api_key: str, base_url: str | None = Non
     if provider == OPENAI_PROVIDER:
         return list_openai_models(api_key)
     if provider == OPENAI_COMPATIBLE_PROVIDER:
-        return list_openai_models(api_key, base_url=base_url or OPENAI_API_BASE)
+        return list_compatible_models(api_key, base_url or OPENAI_API_BASE)
     if provider == JIMENG_PROVIDER:
         return JIMENG_MODELS
     if provider == ARK_PROVIDER:
@@ -1097,9 +1089,9 @@ def run_openai_text_image(
 
 
 def _ark_size(aspect_ratio: str | None, image_size: str | None = None) -> str:
-    # Ark wants 'WIDTHxHEIGHT' (or the '1K'/'2K'/'4K' presets) and ≥3,686,400
-    # total pixels (Seedream 4.5's floor — validated 2026-08); ratio strings
-    # are rejected. An explicit aspect band wins (pixel dims, ~2K tier);
+    # Ark wants 'WIDTHxHEIGHT' (or the '1K'/'2K' presets, and '4K' for Seedream
+    # 4.0 alone); ratio strings are rejected. An explicit aspect band wins
+    # (pixel dims, ~2K tier);
     # without one the requested size tier passes through as a preset — the
     # repaint path's common case (preserve input aspect, user-picked size).
     mapping = {

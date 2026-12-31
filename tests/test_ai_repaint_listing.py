@@ -1,5 +1,6 @@
 """The models AI Repaint offers for OpenAI, the services compatible with it and
-Ark, and what is sent to a model that takes other settings than its siblings.
+Ark, what a listing that failed says, and what is sent to a model that takes
+other settings than its siblings. Google's are in test_ai_repaint_models.
 No request leaves the machine: the answers are written from the providers'
 documentation of December 2026."""
 from __future__ import annotations
@@ -11,6 +12,7 @@ import json
 import tempfile
 import unittest
 from email.message import Message
+from http.client import IncompleteRead
 from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError, URLError
@@ -26,12 +28,17 @@ def _listed(provider: str, answer: dict, base_url: str | None = None) -> list[di
 
 
 class ListingTest(unittest.TestCase):
-    def test_a_service_compatible_with_openai_can_write_image_as_it_likes(self) -> None:
-        answer = {"data": [{"id": name} for name in ("Qwen/Qwen-Image-Edit", "gpt-image-2.6-flare", "gpt-6-luna")]}
+    def test_a_compatible_service_has_all_its_models_the_known_picture_models_first(self) -> None:
+        names = ("gpt-6-luna", "Qwen/Qwen-Image-Edit", "a-new-one", "black-forest-labs/FLUX.2-pro", "doubao-seedream-5-5", "nano-banana-3")
+        answer = {"data": [{"id": name} for name in names]}
         self.assertEqual(
             [model["id"] for model in _listed("openai_compatible", answer, "https://service/v1")],
-            ["Qwen/Qwen-Image-Edit", "gpt-image-2.6-flare"],
+            ["Qwen/Qwen-Image-Edit", "black-forest-labs/FLUX.2-pro", "doubao-seedream-5-5", "nano-banana-3", "gpt-6-luna", "a-new-one"],
         )
+
+    def test_openai_has_its_picture_models(self) -> None:
+        answer = {"data": [{"id": name} for name in ("gpt-6-luna", "gpt-image-2.6-flare", "sora-3")]}
+        self.assertEqual([model["id"] for model in _listed("openai", answer)], ["gpt-image-2.6-flare"])
 
     def test_the_default_comes_first(self) -> None:
         for provider, default in (("openai", ai_repaint.DEFAULT_OPENAI_MODEL), ("ark", ai_repaint.DEFAULT_ARK_MODEL)):
@@ -60,35 +67,47 @@ class ListingTest(unittest.TestCase):
             {"id": "doubao-seedream-4-0-260415", "name": "Seedream 4.0"},
         ])
 
-    def test_a_listing_that_fails_is_no_listing(self) -> None:
+    def test_a_listing_that_fails_says_why_and_is_no_list(self) -> None:
         # The app keeps the models it has. Given others in their place it took
         # them for the provider's, and changed the model that was picked.
-        refused = HTTPError("https://provider", 401, "Unauthorized", Message(), io.BytesIO(b"{}"))
-        self.addCleanup(refused.close)
-        for provider in ("openai", "openai_compatible", "ark"):
-            for error, words in ((refused, "HTTP Error 401: Unauthorized"), (URLError("offline"), "offline"), (TimeoutError("timed out"), "timed out")):
-                said = io.StringIO()
-                with self.subTest(provider, error=words), mock.patch.object(ai_repaint, "urlopen", side_effect=error), \
-                        tempfile.TemporaryDirectory() as temp_dir, contextlib.redirect_stdout(said):
-                    code = cli.main(["--catalog", str(Path(temp_dir) / "c.sqlite"), "list-ai-models", "--provider", provider, "--api-key", "secret"])
-                    self.assertEqual(code, 0)  # with another the app runs it again, by itself
-                    self.assertIn(words, json.loads(said.getvalue())["error"])
+        def refused(status: int) -> HTTPError:
+            error = HTTPError("https://provider", status, "No", Message(), io.BytesIO(b"{}"))
+            self.addCleanup(error.close)
+            return error
+
+        for provider, error, why in (
+            *((provider, refused(401), {"reason": "key", "status": 401}) for provider in ("nanobanana", "openai", "openai_compatible", "ark")),
+            ("nanobanana", refused(400), {"reason": "key", "status": 400}),  # what Google says of a wrong key
+            ("openai", refused(400), {"reason": "refused", "status": 400}),
+            ("openai", refused(503), {"reason": "refused", "status": 503}),
+            ("ark", URLError("offline"), {"reason": "offline", "status": None}),
+            ("ark", TimeoutError("timed out"), {"reason": "offline", "status": None}),
+            ("openai", IncompleteRead(b""), {"reason": "offline", "status": None}),
+        ):
+            with self.subTest(provider, error=error), mock.patch.object(ai_repaint, "urlopen", side_effect=error):
+                self.assertEqual(self._said(provider), {"error": why})
+        with mock.patch.object(ai_repaint, "urlopen", lambda _request, timeout: io.BytesIO(b"<html>")):
+            self.assertEqual(self._said("openai"), {"error": {"reason": "none", "status": None}})
 
     def test_why_a_listing_failed_is_said_without_the_key(self) -> None:
         # A key pasted with a line break in it is no header, and what Python
         # says of it has all of it.
-        for base_url in ("http://127.0.0.1:9/v1", "http://127.0.0.1:9/with a space"):
-            said = io.StringIO()
-            with self.subTest(base_url), tempfile.TemporaryDirectory() as temp_dir, contextlib.redirect_stdout(said):
-                cli.main([
-                    "--catalog", str(Path(temp_dir) / "c.sqlite"), "list-ai-models", "--provider", "openai_compatible",
-                    "--api-key", "a-secret\nkey", "--base-url", base_url,
-                ])
-                self.assertTrue(json.loads(said.getvalue())["error"])
-                self.assertNotIn("secret", said.getvalue())
+        for base_url in ("http://127.0.0.1:9/v1", "http://127.0.0.1:9/with a space", "no-address"):
+            with self.subTest(base_url):
+                self.assertEqual(self._said("openai_compatible", "a-secret\nkey", base_url), {"error": {"reason": "offline", "status": None}})
+
+    def _said(self, provider: str, key: str = "k", base_url: str = "https://service/v1") -> object:
+        said = io.StringIO()
+        with tempfile.TemporaryDirectory() as temp_dir, contextlib.redirect_stdout(said):
+            code = cli.main([
+                "--catalog", str(Path(temp_dir) / "c.sqlite"), "list-ai-models", "--provider", provider,
+                "--api-key", key, "--base-url", base_url,
+            ])
+        self.assertEqual(code, 0)  # with another the app runs it again, by itself
+        return json.loads(said.getvalue())
 
     def test_a_listing_with_no_picture_model_is_empty(self) -> None:
-        for provider in ("openai", "openai_compatible", "ark"):
+        for provider in ("nanobanana", "openai", "ark"):
             for answer in ({}, {"data": []}, {"data": [{"id": "gpt-6-luna"}]}):
                 with self.subTest(provider, answer=answer):
                     self.assertEqual(_listed(provider, answer), [])

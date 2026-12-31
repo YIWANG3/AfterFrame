@@ -10,7 +10,6 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
-from urllib.error import URLError
 from urllib.request import Request
 
 from PIL import Image
@@ -48,8 +47,8 @@ class GeminiListingTest(unittest.TestCase):
         with mock.patch.object(ai_repaint, "urlopen", answer):
             models = ai_repaint.list_provider_models("nanobanana", "k")
         self.assertEqual(models, [
+            {"id": "gemini-3-pro-image", "name": "Nano Banana Pro"},  # the default
             {"id": "gemini-2.5-flash-image", "name": "Nano Banana"},
-            {"id": "gemini-3-pro-image", "name": "Nano Banana Pro"},
             {"id": "gemini-3.1-flash-image", "name": "Nano Banana 2"},
             {"id": "gemini-3.1-flash-lite-image", "name": "Nano Banana 2 Lite"},
             {"id": "gemini-nano-banana-2.1", "name": "Nano Banana 2.1"},
@@ -57,13 +56,6 @@ class GeminiListingTest(unittest.TestCase):
         ])
         # Google lists more than the 50 that come unasked, and the rest would be missing.
         self.assertEqual([request.full_url for request in asked], [f"{ai_repaint.GEMINI_API_BASE}/models?pageSize=1000"])
-
-    def test_without_the_listing_the_default_is_offered_first(self) -> None:
-        with mock.patch.object(ai_repaint, "urlopen", side_effect=URLError("offline")):
-            models = ai_repaint.list_provider_models("nanobanana", "k")
-        self.assertEqual(models[0]["id"], ai_repaint.DEFAULT_GEMINI_MODEL)
-        # Google shuts a preview down soon after its model is out.
-        self.assertEqual([model["id"] for model in models if "preview" in model["id"]], [])
 
 
 class GeminiImageSizeTest(unittest.TestCase):

@@ -116,7 +116,7 @@ it("offers the models that draw pictures, of all that Google lists", async () =>
     ].map(([id, displayName, method = "generateContent"]) => ({ name: `models/${id}`, displayName, supportedGenerationMethods: [method] })) });
   });
   expect((await aiMethods.listAiModels("g")).map(({ id }) => id))
-    .toEqual(["gemini-2.5-flash-image", "gemini-3-pro-image", "gemini-nano-banana-2.1", "gemini-nano-banana-3"]);
+    .toEqual(["gemini-3-pro-image", "gemini-2.5-flash-image", "gemini-nano-banana-2.1", "gemini-nano-banana-3"]); // the default first
   // 50 come on a page unless more are asked for.
   expect(asked).toEqual([expect.stringMatching(/\/models\?pageSize=1000$/)]);
 });

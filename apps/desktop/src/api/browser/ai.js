@@ -141,7 +141,8 @@ export const aiMethods = {
           seen.set(label, { id, name: label });
         }
       }
-      return [...seen.values()];
+      // The first is taken where none was picked, and Google lists them in any order.
+      return [...seen.values()].sort((a, b) => (b.id === DEFAULT_GEMINI_MODEL) - (a.id === DEFAULT_GEMINI_MODEL));
     } catch { return []; }
   },
 

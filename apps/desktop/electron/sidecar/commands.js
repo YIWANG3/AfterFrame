@@ -886,10 +886,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
     listAiModels({ providerType, apiKey, baseUrl } = {}) {
       const argv = ["list-ai-models", "--provider", String(providerType), "--api-key", String(apiKey)];
       if (baseUrl) argv.push("--base-url", String(baseUrl));
-      return callJson(argv).then((rows) => {
-        if (rows?.error) throw new Error(rows.error);
-        return rows || [];
-      });
+      return callJson(argv).then((rows) => rows || []);
     },
 
     annotateAsset({

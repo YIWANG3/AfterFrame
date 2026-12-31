@@ -171,7 +171,7 @@ test("Generate waits for the provider key check", async () => {
 
 test("the models offered are the provider's, and stay with the one picked while it can't be asked", async () => {
   const provider = await fakeRepaintProvider();
-  provider.models(["gpt-image-2.6-flare", "Qwen/Qwen-Image-Edit", "gpt-6-luna"]);
+  provider.models(["gpt-6-luna", "gpt-image-2.6-flare", "Qwen/Qwen-Image-Edit"]);
   const { app, window: w, userDataDir } = await launchApp({ testName: "repaint-model-list" });
   try {
     await expect(galleryCards(w).first()).toBeVisible({ timeout: 15_000 });
@@ -179,7 +179,9 @@ test("the models offered are the provider's, and stay with the one picked while 
     await openPhoto(w);
     await pickTool(w, "repaint");
     const model = w.locator('[data-editor-panel="repaint"]').getByRole("combobox", { name: "Model" });
-    await expect(model.locator("option")).toHaveText(["gpt-image-2.6-flare", "Qwen/Qwen-Image-Edit"]);
+    // All of them, as nothing says which draw pictures. The ones known to are first, and the first is in use.
+    await expect(model.locator("option")).toHaveText(["gpt-image-2.6-flare", "Qwen/Qwen-Image-Edit", "gpt-6-luna"]);
+    await expect(model).toHaveValue("gpt-image-2.6-flare");
     await model.selectOption("Qwen/Qwen-Image-Edit");
     await expect(model).toHaveValue("Qwen/Qwen-Image-Edit");
     const prefs = () => w.evaluate(() => window.mediaWorkspace.getAiPreferences());
@@ -199,6 +201,53 @@ test("the models offered are the provider's, and stay with the one picked while 
     expect(await prefs()).toEqual(before);
   } finally {
     provider.close();
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("4K is offered, and asked for, where Ark's model has it", async () => {
+  const { app, window: w, userDataDir } = await launchApp({ testName: "repaint-ark-4k" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible({ timeout: 15_000 });
+    await app.evaluate(({ ipcMain }) => {
+      globalThis.repaints = [];
+      ipcMain.removeHandler("workspace:list-ai-models");
+      ipcMain.handle("workspace:list-ai-models", () => [
+        { id: "doubao-seedream-5-5-261028", name: "Seedream 5.5" }, { id: "doubao-seedream-4-0-260415", name: "Seedream 4.0" },
+      ]);
+      ipcMain.removeHandler("workspace:ai-repaint-start"); // no request leaves the machine
+      ipcMain.handle("workspace:ai-repaint-start", (_event, options) => {
+        globalThis.repaints.push([options.model, options.resolution]);
+        throw new Error("not in this test");
+      });
+    });
+    await w.evaluate(async () => {
+      await window.mediaWorkspace.setAiProviderToken("p_ark", "test-token");
+      await window.mediaWorkspace.updateAiPreferences({ kind: "add", provider: { id: "p_ark", type: "ark", name: "Ark" } });
+    });
+    await openPhoto(w);
+    await pickTool(w, "repaint");
+    const panel = w.locator('[data-editor-panel="repaint"]');
+    const model = panel.getByRole("combobox", { name: "Model" });
+    const resolution = panel.getByRole("combobox", { name: "Resolution" });
+    const repaints = () => app.evaluate(() => globalThis.repaints);
+    const generate = panel.getByRole("button", { name: "Generate", exact: true });
+    await panel.getByPlaceholder("Enter a one-time prompt...").fill("make it blue");
+
+    await expect(model).toHaveValue("doubao-seedream-5-5-261028");
+    await expect(resolution.locator("option")).toHaveText(["1K", "2K"]);
+    await expect(resolution).toHaveValue("2k");
+    await generate.click();
+    await expect.poll(repaints).toEqual([["doubao-seedream-5-5-261028", "2k"]]);
+
+    // The 4K that is the panel's own default was never given up.
+    await model.selectOption("doubao-seedream-4-0-260415");
+    await expect(resolution.locator("option")).toHaveText(["1K", "2K", "4K"]);
+    await expect(resolution).toHaveValue("4k");
+    await expect(generate).toBeEnabled();
+    await generate.click();
+    await expect.poll(repaints).toEqual([["doubao-seedream-5-5-261028", "2k"], ["doubao-seedream-4-0-260415", "4k"]]);
+  } finally {
     await closeApp(app, userDataDir);
   }
 });
