@@ -32,6 +32,7 @@ import {
   rulesFromScope,
   scopeFromRules,
   searchScopeOf,
+  isSameChoice,
   scopeKeyOf,
   scopeSelectsByRating,
   scopeShowsMissingOnly,
@@ -466,6 +467,17 @@ describe("scopeKeyOf", () => {
     for (const patch of [{ status: "rated" }, { collectionId: "c1" }, { sort: "name-asc" }, { filters: { tag: "x" } }]) {
       expect(scopeKeyOf({ ...DEFAULT_SCOPE, ...patch }), JSON.stringify(patch)).not.toBe(base);
     }
+  });
+});
+
+describe("isSameChoice", () => {
+  const scope = { ...DEFAULT_SCOPE, query: "D850 1723", smartCollectionId: "a" };
+  it("is so whatever the text was found to say", () => {
+    expect(isSameChoice(scope, { ...scope, ignore: [], filters: {}, found: { ids: ["x"] } })).toBe(true);
+  });
+  it.each([{ smartCollectionId: "b" }, { asList: true }, { ignore: ["camera"] }, { reference: { thumbnail: "t" } }, { filters: { camera: "X" } }, { query: "" }])("is not with %o", (patch) => {
+    expect(isSameChoice(scope, { ...scope, ...patch })).toBe(false);
+    expect(isSameChoice({ ...scope, ...patch }, scope)).toBe(false);
   });
 });
 
