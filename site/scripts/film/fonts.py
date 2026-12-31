@@ -63,6 +63,8 @@ class Words(HTMLParser):
         self.said += dict(attrs).get("data-label") or ""
 
     def handle_endtag(self, tag):
+        if tag in VOID:  # <br /> is a start and an end
+            return
         while self.open and self.open.pop()[0] != tag:
             pass
 
