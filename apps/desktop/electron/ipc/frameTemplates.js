@@ -14,7 +14,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { processLogo, LogoError } = require("../personalLogos");
-const { writeJsonAtomic } = require("../settingsStore");
+const { readJson, writeJsonAtomic } = require("../settingsStore");
 
 const AUTHOR_MAX = 80;
 const TEMPLATES_MAX = 200;
@@ -162,13 +162,7 @@ function register({ app, ipcMain, dialog, getMainWindow, sharp, readAppSettings,
     return next;
   });
 
-  ipcMain.handle("app:frame-templates", () => {
-    try {
-      return cleanTemplates(JSON.parse(fs.readFileSync(templatesPath(), "utf-8"))?.templates);
-    } catch {
-      return [];
-    }
-  });
+  ipcMain.handle("app:frame-templates", () => cleanTemplates(readJson(templatesPath())?.templates));
 
   ipcMain.handle("app:save-frame-templates", async (_event, templates) => {
     const next = cleanTemplates(templates);

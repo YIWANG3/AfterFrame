@@ -8,12 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const files = vi.hoisted(() => ({ saved: [], stickers: [], asked: 0 }));
 const stored = vi.hoisted(() => ({ profile: {} }));
 vi.mock("../../../api", () => {
-  const templates = [];
   // Each read is another object, as one over IPC is.
   return { default: {
     getAssetDetailById: async () => null,
     getWatermarkProfile: async () => structuredClone(stored.profile),
-    listFrameTemplates: async () => structuredClone(templates),
+    listFrameTemplates: async () => structuredClone(files.saved.at(-1) ?? []),
     saveFrameTemplates: async (next) => {
       files.saved.push(next);
       return next;
@@ -365,6 +364,13 @@ describe("Save as template", () => {
     expect(await saved()).toBe(camera.id);
     labels.camera = camera.name;
     expect(await saved()).toBe("auto");
+  });
+
+  it("keeps both of two saved at once: the second waits, and is put to what the first left", async () => {
+    await show();
+    const shown = { ...onBlack(), measure };
+    await act(async () => { await Promise.all([tool.saveTemplate("One", shown), tool.saveTemplate("Two", shown)]); });
+    expect(files.saved.map((list) => list.map(({ name }) => name))).toEqual([["One"], ["Two", "One"]]);
   });
 
   it("is nothing without a picture", async () => {

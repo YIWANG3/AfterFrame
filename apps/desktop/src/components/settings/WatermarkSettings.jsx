@@ -9,6 +9,7 @@ import api from "../../api";
 import { confirm } from "../confirm";
 import InlineEdit from "../InlineEdit";
 import { localFileUrl } from "../../utils/format";
+import { changeUserTemplates } from "../../userTemplates";
 import { invalidatePersonalLogos } from "../editor/render/personalLogos";
 import { FieldRow, Group, IconActionButton, SecondaryButton, TextInput } from "./SettingsPrimitives";
 import BrandLogosGroup from "./BrandLogosGroup";
@@ -76,8 +77,7 @@ export default function WatermarkSettings() {
       confirmLabel: t("watermark.delete"), cancelLabel: t("actions.cancel", { ns: "common" }), danger: true,
     });
     if (!ok) return;
-    const next = await api.saveFrameTemplates(templates.filter((x) => x.id !== tpl.id));
-    setTemplates(Array.isArray(next) ? next : []);
+    setTemplates(await changeUserTemplates((list) => list.filter((x) => x.id !== tpl.id)));
   }
 
   return (

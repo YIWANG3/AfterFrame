@@ -523,6 +523,39 @@ test("a template saved on a black ground gives light text where it is put on, in
   await closeEditor(window);
 });
 
+// Windows refuses to rename a new file over one that something has open, if only for a moment:
+// an antivirus, or the app itself reading the list. The template was not saved then, and the
+// app said so. Refused here on every system, twice.
+test("a template is saved also where the file of them is held open for a moment", async () => {
+  if (!(await window.evaluate(() => window.__afterframeTest.getEditorOpen()))) await openFrameOn(LANDSCAPE);
+  await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
+  await expect.poll(async () => (await editorState()).leaves.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
+  await app.evaluate(() => {
+    const files = process.getBuiltinModule("node:fs").promises;
+    const { rename } = files;
+    globalThis.refused = 0;
+    files.rename = async (from, to) => {
+      if (/frame-templates\.json$/.test(String(to)) && globalThis.refused < 2) {
+        globalThis.refused += 1;
+        throw Object.assign(new Error("EPERM: operation not permitted, rename"), { code: "EPERM" });
+      }
+      return rename(from, to);
+    };
+    globalThis.renameAsBefore = () => { files.rename = rename; };
+  });
+  try {
+    await saveAsTemplate("Held open");
+    const file = path.join(userDataDir, "afterframe", "frame-templates.json");
+    const written = () => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf-8")).templates.map((t) => t.name) : []);
+    await expect.poll(written).toContain("Held open");
+    expect(await app.evaluate(() => globalThis.refused)).toBe(2);
+    expect((await templates()).map((t) => t.name)).toContain("Held open");
+  } finally {
+    await app.evaluate(() => globalThis.renameAsBefore());
+  }
+  await closeEditor(window);
+});
+
 // The inner border is part of the look: in a user template, on another photo, and in a preset
 // under the corners and the shadow an agent asks for.
 test("a template saved with an inner border has it on another photo, in the editor and by apply_frame", async () => {

@@ -1,6 +1,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const { renameWithRetry, unfinished } = require("./atomicReplace");
 
 function readJsonObject(filePath) {
   if (!filePath) return {};
@@ -12,27 +13,74 @@ function readJsonObject(filePath) {
   }
 }
 
-async function writeJsonAtomic(filePath, value) {
-  const directory = path.dirname(filePath);
-  await fs.promises.mkdir(directory, { recursive: true });
-  const temporaryPath = path.join(
-    directory,
-    `.${path.basename(filePath)}.${process.pid}.${crypto.randomUUID()}.tmp`,
-  );
+const lastWrites = new Map(); // file → its last write { value, over }, until that is over
+
+// One file's writes go in the order they were asked for: one that has to try again would else
+// put what it has over what a later one wrote meanwhile.
+function writeJsonAtomic(filePath, value) {
+  const file = path.resolve(filePath);
+  const write = (lastWrites.get(file)?.over || Promise.resolve()).then(() => replaceJson(file, value));
+  const last = {
+    value,
+    over: write.catch(() => {}).finally(() => { if (lastWrites.get(file) === last) lastWrites.delete(file); }),
+  };
+  lastWrites.set(file, last);
+  return write;
+}
+
+// What a file is asked to have last, as a write can wait a second, or has: null where there is
+// none, or no JSON in it. One in use is an error, for nobody to write "none" over it.
+function readJson(filePath) {
+  const waiting = lastWrites.get(path.resolve(filePath));
+  if (waiting) return JSON.parse(textOf(waiting.value));
+  try {
+    return JSON.parse(fs.readFileSync(filePath, "utf-8"));
+  } catch (error) {
+    if (error.code && error.code !== "ENOENT") throw error;
+    return null;
+  }
+}
+
+// Quitting, after removeUnfinished(): what still waits is written here and now, or not at all.
+function finishWrites() {
+  for (const [file, { value }] of lastWrites) {
+    const temporaryPath = temporaryPathFor(file);
+    try {
+      fs.writeFileSync(temporaryPath, textOf(value), { flag: "wx", mode: 0o600 });
+      fs.renameSync(temporaryPath, file);
+    } catch {
+      try { fs.rmSync(temporaryPath, { force: true }); } catch { /* nothing more to do for it */ }
+    }
+  }
+}
+
+const textOf = (value) => `${JSON.stringify(value, null, 2)}\n`;
+const temporaryPathFor = (file) => path.join(
+  path.dirname(file),
+  `.${path.basename(file)}.${process.pid}.${crypto.randomUUID()}.tmp`,
+);
+
+async function replaceJson(filePath, value) {
+  await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+  const temporaryPath = temporaryPathFor(filePath);
   let handle = null;
+  unfinished.add(temporaryPath);
   try {
     handle = await fs.promises.open(temporaryPath, "wx", 0o600);
-    await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, "utf-8");
+    await handle.writeFile(textOf(value), "utf-8");
     await handle.sync();
     await handle.close();
     handle = null;
-    await fs.promises.rename(temporaryPath, filePath);
+    // Refused on Windows while anything has the old file open, the app's own read included.
+    await renameWithRetry(temporaryPath, filePath);
   } catch (error) {
     if (handle) {
       try { await handle.close(); } catch { /* best-effort cleanup */ }
     }
     try { await fs.promises.rm(temporaryPath, { force: true }); } catch { /* best-effort cleanup */ }
     throw error;
+  } finally {
+    unfinished.delete(temporaryPath);
   }
 }
 
@@ -119,4 +167,6 @@ function createSettingsStore({ getAppSettingsPath, logger = console }) {
 module.exports = {
   createSettingsStore,
   writeJsonAtomic,
+  readJson,
+  finishWrites,
 };

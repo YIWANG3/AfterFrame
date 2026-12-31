@@ -7,7 +7,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { writeJsonAtomic } = require("../settingsStore");
+const { readJson, writeJsonAtomic } = require("../settingsStore");
 const transfer = require("../settingsTransfer");
 
 const BACKUPS_KEPT = 3;
@@ -31,13 +31,7 @@ function register({
   // Written by ipc/frameTemplates.js; same directory.
   const frameTemplatesPath = () => path.join(path.dirname(getAppSettingsPath()), "frame-templates.json");
 
-  function readFrameTemplates() {
-    try {
-      return JSON.parse(fs.readFileSync(frameTemplatesPath(), "utf-8"))?.templates || [];
-    } catch {
-      return [];
-    }
-  }
+  const readFrameTemplates = (sections) => (sections.includes("watermark") && readJson(frameTemplatesPath())?.templates) || [];
 
   function readStyles() {
     try {
@@ -98,7 +92,7 @@ function register({
       const { bundle, secretCount, unreadable } = await transfer.buildBundle({
         settings,
         styles: readStyles(),
-        frameTemplates: readFrameTemplates(),
+        frameTemplates: readFrameTemplates(sections),
         theme: typeof options.theme === "string" ? options.theme : undefined,
         sections,
         includeSecrets,
@@ -162,13 +156,19 @@ function register({
       await backup(stylesPath(), stamp);
       await backup(frameTemplatesPath(), stamp);
 
+      const merge = (current) => transfer.mergeBundle({
+        settings: current, styles: readStyles(), frameTemplates: readFrameTemplates(sections), bundle, sections,
+      });
       let plan = null;
       await updateAppSettings((current) => {
-        plan = transfer.mergeBundle({ settings: current, styles: readStyles(), frameTemplates: readFrameTemplates(), bundle, sections });
+        plan = merge(current);
         return plan.settings;
       });
       if (plan.styles) await writeJsonAtomic(stylesPath(), plan.styles);
-      if (plan.frameTemplates) await writeJsonAtomic(frameTemplatesPath(), { version: 1, templates: plan.frameTemplates });
+      // With the list as it is by now: the dialog can be closed, and a template saved, meanwhile.
+      if (plan.frameTemplates) {
+        await writeJsonAtomic(frameTemplatesPath(), { version: 1, templates: merge(plan.settings).frameTemplates });
+      }
 
       // Keys follow their providers: only namespaces referenced by an imported
       // section are written, so unticking a section also skips its keys.
