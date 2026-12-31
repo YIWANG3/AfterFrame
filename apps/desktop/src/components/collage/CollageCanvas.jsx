@@ -5,6 +5,7 @@ import { useLayer, useOwnsKeys } from "../../ui/layers";
 import { useTranslation } from "react-i18next";
 import { localFileUrl } from "../../utils/format";
 import { wheelZoomFactor } from "../../utils/wheelZoom";
+import { canvasToBlob } from "../editor/render/canvasHelpers";
 import { cellImageRect, computeCellRects, drawCollageCells, getPixelAlignedStrokeRect, roundRectPath, uncoveredStrips } from "./collageRender";
 import { exportCellImages } from "./collageExportSources";
 
@@ -673,7 +674,7 @@ const CollageCanvas = forwardRef(function CollageCanvas(
         // Lossless: the format is chosen after this, in the save dialog, and
         // saveImage encodes once to it (JPEG at 92). A JPEG here was encoded a
         // second time on save, and a PNG save kept its artifacts.
-        const blob = await new Promise((resolve) => offscreen.toBlob(resolve, "image/png"));
+        const blob = await canvasToBlob(offscreen, "image/png");
         if (sources.fromOriginal.length) {
           console.info(`[Collage] ${targetWidth}x${targetH} export: cells ${sources.fromOriginal.join(", ")} drawn from originals (read in ${readMs} ms)`);
         }

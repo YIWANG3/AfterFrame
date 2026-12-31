@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { releaseCanvasImage } from "../render/canvasHelpers";
 import { inMemoryCopy } from "../render/inMemoryCopy";
+import { roundRectPath } from "../render/roundRect";
 import { thumbPhoto } from "../render/thumbPhoto";
 
 // 20 css px, drawn at twice that.
@@ -32,11 +33,8 @@ function paint(canvas, small) {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const { x, y, w, h } = containRect(small.width, small.height, canvas.width);
   ctx.save();
-  if (typeof ctx.roundRect === "function") {
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, CORNER);
-    ctx.clip();
-  }
+  roundRectPath(ctx, x, y, w, h, CORNER);
+  ctx.clip();
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(small, x, y, w, h);
   ctx.restore();

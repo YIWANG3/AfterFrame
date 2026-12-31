@@ -4,12 +4,12 @@
 // texture survives as real translucency — the reason we generate black-on-white
 // instead of green-screen or provider-side transparency.
 //
-// A per-pixel ImageData transform; the recolor is frameLogos.prepareLogo's
-// (source-in).
+// A per-pixel ImageData transform; the recolor is fillDrawn's, as a logo's is.
 
 import { HANDWRITING_MATTE } from "../../../../shared/editDocument.mjs";
 import { onGraphicsBack } from "../../../graphicsLoss";
-import { angledLinearGradient } from "./canvasHelpers";
+import { loadImage } from "../../../utils/loadImage";
+import { angledLinearGradient, fillDrawn } from "./canvasHelpers";
 
 // Gemini outputs photographed paper (grey-ish, textured) rather than digital
 // white, so the white point is estimated per image: the histogram mode of the
@@ -94,30 +94,27 @@ export function colorizeHandwriting(alphaCanvas, fill) {
   canvas.height = h;
   const ctx = canvas.getContext("2d");
   ctx.drawImage(alphaCanvas, 0, 0);
-  ctx.globalCompositeOperation = "source-in";
   // `opacity` (0-100) is the fill's own alpha — matches text fillOpacity.
   ctx.globalAlpha = (fill?.opacity ?? 100) / 100;
-  if (fill?.mode === "gradient") {
-    ctx.fillStyle = angledLinearGradient(
-      ctx,
-      {
-        angle: fill.angle ?? 90,
-        from: fill.from,
-        fromOpacity: fill.fromOpacity ?? 1,
-        to: fill.to,
-        toOpacity: fill.toOpacity ?? 1,
-      },
-      w,
-      h
-    );
-  } else {
-    ctx.fillStyle = fill?.color || "#ffffff";
-  }
-  ctx.fillRect(0, 0, w, h);
+  fillDrawn(ctx, w, h, fill?.mode === "gradient" ? angledLinearGradient(
+    ctx,
+    {
+      angle: fill.angle ?? 90,
+      from: fill.from,
+      fromOpacity: fill.fromOpacity ?? 1,
+      to: fill.to,
+      toOpacity: fill.toOpacity ?? 1,
+    },
+    w,
+    h
+  ) : fill?.color || "#ffffff");
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = "source-over";
   return canvas;
 }
+
+/** What is said where what was written cannot be read (loadImage). */
+export const HANDWRITING_UNREAD = "Failed to load handwriting image";
 
 // Re-coloring a PLACED handwriting sticker re-mattes from the cached raw
 // generation; the alpha canvas is memoized per source so slider drags stay
@@ -129,7 +126,7 @@ const ALPHA_CACHE_MAX = 8;
 onGraphicsBack(() => alphaCache.clear()); // blank
 export async function handwritingAlphaFromUrl(url) {
   if (alphaCache.has(url)) return alphaCache.get(url);
-  const img = await loadHandwritingImage(url);
+  const img = await loadImage(url, HANDWRITING_UNREAD);
   const alpha = matteHandwriting(img);
   if (alpha) {
     alphaCache.set(url, alpha);
@@ -138,16 +135,4 @@ export async function handwritingAlphaFromUrl(url) {
     }
   }
   return alpha;
-}
-
-export function loadHandwritingImage(url) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    // Pixel access ahead (getImageData) — without this, media:// sources taint
-    // the canvas under Electron 43+. Same as useStickerImageCache.
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("Failed to load handwriting image"));
-    img.src = url;
-  });
 }
