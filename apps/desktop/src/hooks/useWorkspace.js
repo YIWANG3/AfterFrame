@@ -86,16 +86,27 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // below browses it. Nothing reads status/filters/query as separate state
   // across an await any more — that is what let a background refresh, or an
   // older click, land last with a scope the user had already left (#68).
-  const [scope, setScopeState] = useState(startScope);
+  const [scope, drawScope] = useState(startScope);
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
-  const updateScope = useCallback((patch) => setScopeState((current) => ({ ...current, ...patch })), []);
-  const replaceScope = useCallback((next) => setScopeState({ ...DEFAULT_SCOPE, ...next }), []);
+  // The last one written, which React draws a moment later: until then `scope`
+  // and scopeRef are the one before it. A click goes by this one.
+  const latestScopeRef = useRef(scope);
+  const setScopeState = useCallback((write) => {
+    latestScopeRef.current = typeof write === "function" ? write(latestScopeRef.current) : write;
+    drawScope(latestScopeRef.current);
+  }, []);
+  const updateScope = useCallback((patch) => setScopeState((current) => ({ ...current, ...patch })), [setScopeState]);
+  const replaceScope = useCallback((next) => setScopeState({ ...DEFAULT_SCOPE, ...next }), [setScopeState]);
   // What the search box holds. It narrows the current page locally at once and
-  // becomes scope.query after the debounce.
-  const [typedQuery, setTypedQuery] = useState("");
+  // becomes scope.query after the debounce. The ref has the last text written,
+  // drawn or not, as latestScopeRef has the scope.
+  const [typedQuery, drawTypedQuery] = useState("");
   const typedQueryRef = useRef(typedQuery);
-  typedQueryRef.current = typedQuery;
+  const setTypedQuery = useCallback((text) => {
+    typedQueryRef.current = text;
+    drawTypedQuery(text);
+  }, []);
   const [facetValues, setFacetValues] = useState(null); // dropdown/slider options
   const [selectedAssetId, setSelectedAssetIdState] = useState(null);
   const selectedAssetIdRef = useRef(null);
@@ -191,10 +202,12 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     return ++read.wanted;
   }
   const isReadShown = () => readRef.current.shown === readRef.current.wanted;
+  // The scope to read again: also one a reveal has just brought, not drawn yet.
+  const scopeShown = () => (scopeKeyOf(latestScopeRef.current) === loadedScopeRef.current ? latestScopeRef : scopeRef).current;
   // A read given up for a reveal, or not begun during one, is begun again.
   function readWhatWasMissed() {
     if (isReadShown() || revealRef.current || readRef.current.request === browserRequestIdRef.current) return;
-    void loadBrowser({ scope: scopeRef.current, preserveView: true });
+    void loadBrowser({ scope: scopeShown(), preserveView: true });
   }
   // Numbers every loadedBrowse set. The rendered loadedBrowse carries its
   // number, so a reveal can tell whether the last one set has been drawn.
@@ -210,15 +223,19 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // must not supersede it mid-way ("Selected N photos" with nothing selected).
   // User scope changes still win — they go through the effect, not this gate.
   const revealRef = useRef(null);
+  // revealAsset's: whether that one still has the gallery (`holds`), and
+  // whether it began in the contact sheet (`dense`).
+  const revealHoldRef = useRef(null);
   // Settles when the reveal in flight ends (holdReveal): a background
   // refresh waits for it instead of superseding it (refreshAll).
   const revealSettledRef = useRef(null);
-  function holdReveal(id) {
+  function holdReveal(id, hold = null) {
     revealRef.current = id;
+    revealHoldRef.current = hold;
     let settle;
     revealSettledRef.current = new Promise((resolve) => { settle = resolve; });
     return () => {
-      if (revealRef.current === id) revealRef.current = null;
+      if (revealRef.current === id) revealRef.current = revealHoldRef.current = null;
       settle();
     };
   }
@@ -388,15 +405,15 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   const isTypedAhead = ({ query }) => typedQueryRef.current.trim() !== query.trim();
   function searchSoon() {
     clearTimeout(searchTimerRef.current);
-    if (isTypedAhead(scopeRef.current)) searchTimerRef.current = setTimeout(searchTyped, 250);
+    if (isTypedAhead(latestScopeRef.current)) searchTimerRef.current = setTimeout(searchTyped, 250);
   }
   function searchTyped() {
     clearTimeout(searchTimerRef.current);
-    if (isTypedAhead(scopeRef.current)) updateScope(searchFor(scopeRef.current, typedQueryRef.current));
+    if (isTypedAhead(latestScopeRef.current)) updateScope(searchFor(latestScopeRef.current, typedQueryRef.current));
   }
   // What the user means at a click: also what is typed and not asked yet.
   function scopeAsTyped() {
-    const now = scopeRef.current;
+    const now = latestScopeRef.current;
     return isTypedAhead(now) ? { ...now, ...searchFor(now, typedQueryRef.current) } : now;
   }
 
@@ -540,6 +557,9 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       if (!loadedScopeRef.current) setBrowserLoading(true);
       return;
     }
+    // A photo clicked after this scope was written and before it was drawn: the
+    // reveal began in it, and has the grid. Looked at again when it is over.
+    const hold = revealHoldRef.current?.holds() ? revealHoldRef.current : null;
     if (scopeKey === loadedScopeRef.current) {
       // The same photos asked for in other words: "cat", then "find cat".
       const loaded = loadedRowsRef.current;
@@ -548,19 +568,22 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       // All there was may be loaded, and a refresh that began before the zoom
       // still bring a first page of more.
       const pageComing = pageRequestRef.current && pageRequestRef.current === browserRequestIdRef.current;
-      if (dense && indexedKey !== scopeKey && (browserHasMore || pageComing)) {
+      if (dense && !hold?.dense && indexedKey !== scopeKey && (browserHasMore || pageComing)) {
         // Zoom itself changes no photos. Keep any earlier invalidations.
         void loadBrowser({ scope: scopeRef.current, preserveView: true, changedIds: [] });
       }
       return;
     }
-    void loadBrowser({ scope: scopeRef.current });
+    if (!hold) void loadBrowser({ scope: scopeRef.current });
   });
   // `navigation` counts the times goTo cleared the grid: a cleared grid is
   // always browsed again, even when the scope it ends on is the one it started
-  // from (away and back within one batch of updates).
+  // from (away and back within one batch of updates). And the reveals that
+  // ended: one may have brought no photos, or not all a contact sheet shows.
   const [navigation, setNavigation] = useState(0);
-  useEffect(() => { browseCurrentScope(); }, [scopeKey, awaitingFind, navigation, dense]);
+  // And whenever other rows land: those of a reveal may do so just as the user
+  // goes back to where it began, which leaves scopeKey as it was.
+  useEffect(() => { browseCurrentScope(); }, [scopeKey, awaitingFind, navigation, dense, loadedBrowse?.key]);
   // Words find photos that were not in the text index yet. A search is asked
   // again first: the number of a file can let one in that is then found by its
   // look. What it comes to is browsed for being another scope; the same one,
@@ -571,7 +594,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     if (wordsKnown == null || wordsKnown === wordsReadRef.current) return;
     wordsReadRef.current = wordsKnown;
     await revealSettled();
-    const scope = scopeRef.current;
+    const scope = scopeShown();
     const { search, base } = searchScopeOf(scope);
     // Also when the first read of a place just opened is still out.
     if ((search || base) && readRef.current.words < wordsReadRef.current) {
@@ -889,7 +912,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   }
   async function readAgain(changedIds) {
     if (revealRef.current) wantRead();
-    else await loadBrowser({ scope: scopeRef.current, preserveView: true, changedIds });
+    else await loadBrowser({ scope: scopeShown(), preserveView: true, changedIds });
   }
 
   // A view of missing originals: its photos are the ones the catalog flags
@@ -1072,18 +1095,21 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     // debounce from browsing on its own behind this reveal.
     clearTimeout(searchTimerRef.current);
     const requestId = ++browserRequestIdRef.current;
-    const startText = typedQuery;
+    const startText = typedQueryRef.current;
     let startScope = scopeAsTyped();
-    const startKey = scopeKeyOf(scopeRef.current);
+    const startKey = scopeKeyOf(latestScopeRef.current);
     // Superseded by a newer reveal, a newer browse, a scope the user changed,
     // or a search typed since: installing would put back the search this
     // started with over the one now in the box (seen on the Windows runner,
-    // a search typed 80 ms after the click and before the page landed).
+    // a search typed 80 ms after the click and before the page landed). A
+    // scope written before the click and drawn after it is not one changed
+    // since: a version clicked just as the search was answered came to nothing
+    // (e2e/06 on CI).
     const isCurrent = () => navigationId === relatedNavigationRef.current
       && requestId === browserRequestIdRef.current
-      && scopeKeyOf(scopeRef.current) === startKey
+      && scopeKeyOf(latestScopeRef.current) === startKey
       && typedQueryRef.current === startText;
-    const releaseReveal = holdReveal(navigationId);
+    const releaseReveal = holdReveal(navigationId, { holds: isCurrent, dense });
     setBrowserLoading(true);
     setBrowserLoadingMore(false);
     try {
@@ -1121,7 +1147,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       const shown = () => {
         if (inAllAssets) return loadedItems;
         if (drawn) return filteredItems;
-        return typedQuery.trim() === queued.query ? loadedItems : filterItemsByQuery(loadedItems, typedQuery);
+        return startText.trim() === queued.query ? loadedItems : filterItemsByQuery(loadedItems, startText);
       };
       if (sameLoadedScope && shown().some((item) => item.asset_id === assetId)) {
         log("already loaded");
@@ -1172,9 +1198,12 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     } finally {
       releaseReveal();
       if (requestId === browserRequestIdRef.current) setBrowserLoading(false);
-      readWhatWasMissed();
-      // A text it took into no scope is still to be asked.
-      if (!revealRef.current) searchSoon();
+      if (!revealRef.current) {
+        readWhatWasMissed();
+        if (readRef.current.request !== browserRequestIdRef.current) setNavigation((count) => count + 1);
+        // A text it took into no scope is still to be asked.
+        searchSoon();
+      }
     }
   }
 
@@ -1186,7 +1215,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   async function revealAssets(assetIds) {
     const wanted = new Set((assetIds || []).filter(Boolean));
     if (!wanted.size) return { found: [], missing: [] };
-    const target = { ...DEFAULT_SCOPE, sort: scopeRef.current.sort };
+    const target = { ...DEFAULT_SCOPE, sort: latestScopeRef.current.sort };
     const whole = dense;
     installLoadedScope(target, { indexed: whole });
     const requestId = browserRequestIdRef.current + 1;
@@ -1232,14 +1261,16 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
         // photo, and it is still to be selected. Unless a later reveal has the
         // gallery, or something was selected or another place opened since.
         const mine = revealRef.current === requestId && relatedNavigationRef.current === selections
-          && scopeKeyOf(scopeRef.current) === scopeKeyOf(target);
+          && scopeKeyOf(latestScopeRef.current) === scopeKeyOf(target);
         if (primary && mine) setSelectedAssetId(primary);
         return { found, missing: [...wanted] };
       }
       seedAnnotations(complete);
       seedTags(complete);
       readRef.current.shown = read;
-      setItems(appendPage([], collected));
+      const rows = appendPage([], collected);
+      noteLoadedBrowse(scopeKeyOf(target), target.query.trim(), () => rows, offset);
+      setItems(rows);
       setBrowserOffset(offset);
       if (!lastPageFull) pageRequestRef.current = 0;
       setBrowserHasMore(lastPageFull);
@@ -1519,7 +1550,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       await revealSettled();
       afterReveal = true;
     }
-    const target = explicitScope || scopeRef.current;
+    const target = explicitScope || scopeShown();
     // A full refresh (the toolbar's Refresh, a relink, an import's end): ask
     // about the originals in view again too (a drive plugged back in, a file
     // put back or deleted).
@@ -1747,7 +1778,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     found: question == null || (unanswered && !awaitingFind) ? null : scope.found,
     // Enter: what is typed is not waited for, what is there is asked again.
     searchNow: () => {
-      if (isTypedAhead(scopeRef.current)) searchTyped();
+      if (isTypedAhead(latestScopeRef.current)) searchTyped();
       else if (!unanswered) changed("again");
     },
     // One person is taken off by name: another may stay.

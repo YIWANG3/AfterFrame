@@ -2,6 +2,7 @@
 // for the sidecar, with an answer held while the user zooms out to the contact
 // sheet, which needs every photo at once and asks for no further pages.
 import { act } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import api from "../api";
@@ -150,12 +151,89 @@ it("shows the whole sheet when the zoom out comes while a refresh of a library o
   expect(cards()).toBe(400);
 });
 
+it.each([["before", false], ["in", true]])("shows the whole sheet with a version clicked %s it while its place is on its way", async (_, dense) => {
+  await show({ dense });
+  const place = hold("browseImages");
+  act(() => workspace.browseTo({ status: "rated" }));
+  await settle();
+  expect(place.asked).toHaveBeenCalledTimes(1);
+  const locating = hold("locateImageAsset");
+  act(() => { void workspace.revealAsset("photo-390"); });
+  await settle();
+  await show({ dense: true });
+  await place.release();
+  await locating.release();
+  await settle();
+  expect(cards()).toBe(400);
+  expect(workspace).toMatchObject({ status: "rated", selectedAssetId: "photo-390", browserLoading: false });
+});
+
+it("shows the whole sheet of a place just opened, with a version clicked before it was drawn", async () => {
+  library = 1000;
+  await show({ dense: true });
+  act(() => {
+    workspace.browseTo({ status: "rated" });
+    void workspace.revealAsset("photo-601"); // the 400th
+  });
+  await settle();
+  expect(workspace).toMatchObject({ status: "rated", selectedAssetId: "photo-601", revealAssetRequest: { assetId: "photo-601" }, browserLoading: false });
+  expect(cards()).toBe(1000);
+});
+
+it("shows a version clicked in the sheet before the one clicked first was drawn, and the whole sheet", async () => {
+  library = 1000;
+  await show({ dense: true });
+  vi.spyOn(api, "locateImageAsset").mockImplementation(async ({ assetId }) => ({ index: library - Number(assetId.slice("photo-".length)) }));
+  await act(async () => {
+    workspace.browseTo({ status: "rated" });
+    await workspace.revealAsset("photo-601");
+    void workspace.revealAsset("photo-1");
+  });
+  await settle();
+  expect(workspace).toMatchObject({ selectedAssetId: "photo-1", revealAssetRequest: { assetId: "photo-1" }, browserLoading: false });
+  expect(cards()).toBe(1000);
+});
+
+// What waited for it goes by the place it opened, which is not drawn yet.
+it.each([
+  ["the library was read again", () => workspace.refreshAll({ preserveView: true })],
+  ["words of photos were indexed", () => catalogChanged({ scope: "search", reason: "indexed" })],
+])("keeps a version past the first page of the library, shown from a folder while %s", async (_, change) => {
+  act(() => workspace.openFolder("/photos"));
+  await settle();
+  vi.spyOn(api, "locateImageAsset").mockImplementation(async ({ base }) => ({ index: base ? null : 399 }));
+  const page = hold("browseImages");
+  act(() => { void workspace.revealAsset("photo-1"); });
+  await settle();
+  expect(page.asked).toHaveBeenCalledTimes(1);
+  const browse = vi.spyOn(api, "browseImages");
+  browse.mockClear();
+  await act(async () => { void change(); });
+  await settle();
+  await page.release();
+  await settle();
+  expect(browse.mock.calls.filter(([options]) => options.base)).toEqual([]);
+  expect(workspace).toMatchObject({ activeFolderPath: null, selectedAssetId: "photo-1", revealAssetRequest: { assetId: "photo-1" } });
+  expect(cards()).toBe(400);
+});
+
 // An agent shows photos (MCP show_in_app).
 const reveal = async (...ids) => {
   let result;
   await act(async () => { result = await workspace.revealAssets(ids); });
   return result;
 };
+
+it("keeps an agent's photo past the first page when a refresh was waiting for it", async () => {
+  await act(async () => {
+    const shown = workspace.revealAssets(["photo-1"]);
+    void workspace.refreshAll({ preserveView: true });
+    await shown;
+  });
+  await settle();
+  expect(workspace.selectedAssetId).toBe("photo-1");
+  expect(cards()).toBe(400);
+});
 
 it("keeps every photo in the open sheet when an agent shows one, however far down", async () => {
   library = 3000;
@@ -837,6 +915,141 @@ describe("searching", () => {
     await settle(2000);
     expect(browses.map(({ search }) => search.ids)).toEqual([["b", "a"]]);
     expect(workspace).toMatchObject({ query: "sea", found: { ids: ["b", "a"] }, searchPending: false, browserLoading: false, revealAssetRequest: { assetId: "a" } });
+  });
+
+  // The scope had been written, and React had yet to draw it: the click went by
+  // the one on screen, and the drawing took the grid from it (e2e/06 on CI).
+  // Here nothing is drawn until the act is over, as a click may find it.
+  describe("a version clicked before the window has drawn", () => {
+    const PLACES = { version: undefined, a: ["b", "a"] }; // outside the search, in it
+    beforeEach(() => {
+      api.browseImages.mockImplementation(async (options) => {
+        browses.push(options);
+        return options.search ? [{ asset_id: "b" }, { asset_id: "a" }] : [{ asset_id: "version" }, { asset_id: "other" }];
+      });
+      vi.spyOn(api, "locateImageAsset").mockImplementation(async ({ assetId, search }) => ({
+        index: search ? (assetId === "a" ? 1 : null) : ["version", "other"].indexOf(assetId),
+      }));
+    });
+    const click = async (assetId, before) => {
+      await act(async () => {
+        await before();
+        for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+        void workspace.revealAsset(assetId);
+      });
+      await settle();
+    };
+    const shown = () => browses.map(({ search }) => search?.ids ?? search);
+
+    it.each(Object.entries(PLACES))("the answer that came: %s", async (assetId, ids) => {
+      await type("sea");
+      await click(assetId, () => questions[0].answer({ words: "sea", ...EMPTY, ids: ["b", "a"] }));
+      expect(questions).toHaveLength(1);
+      expect(shown()).toEqual([ids]);
+      expect(workspace).toMatchObject({ query: ids ? "sea" : "", revealAssetRequest: { assetId }, browserLoading: false });
+      expect(workspace.found?.ids).toEqual(ids);
+    });
+
+    it.each(Object.entries(PLACES))("the text that was asked: %s", async (assetId, ids) => {
+      act(() => workspace.setQuery("sea"));
+      await click(assetId, () => vi.advanceTimersByTimeAsync(250));
+      await answer(0, { ids: ["b", "a"] });
+      if (questions[1]) await answer(1, { ids: ["b", "a"] });
+      expect(shown()).toEqual([ids]);
+      expect(workspace).toMatchObject({ query: ids ? "sea" : "", revealAssetRequest: { assetId } });
+    });
+
+    it.each(Object.entries(PLACES))("the words alone, as the search takes long: %s", async (assetId, ids) => {
+      await type("sea");
+      await click(assetId, () => vi.advanceTimersByTimeAsync(1500));
+      await answer(1, { ids: ["b", "a"] }); // the click's own
+      await answer(0, { ids: ["b", "a"] });
+      expect(shown()).toEqual([ids]);
+      expect(workspace).toMatchObject({ query: ids ? "sea" : "", revealAssetRequest: { assetId } });
+    });
+
+    it("the version before it", async () => {
+      await type("sea");
+      await answer(0, { ids: ["b", "a"] });
+      await click("other", () => workspace.revealAsset("version"));
+      expect(workspace).toMatchObject({ query: "", selectedAssetId: "other", revealAssetRequest: { assetId: "other" } });
+    });
+
+    it("reads the search when the version can't be shown", async () => {
+      vi.spyOn(api, "locateImageAsset").mockRejectedValue(new Error("no"));
+      await type("sea");
+      await click("version", () => questions[0].answer({ words: "sea", ...EMPTY, ids: ["b", "a"] }));
+      expect(shown()).toEqual([["b", "a"]]);
+      expect(workspace).toMatchObject({ query: "sea", browserLoading: false, revealAssetRequest: null });
+    });
+
+    it.each([
+      ["another place", () => workspace.browseTo({ status: "rated" }), { status: "rated", query: "" }],
+      ["the same place without the search", () => workspace.setQuery(""), { status: "all", query: "" }],
+      ["another search", () => workspace.setQuery("sky"), { status: "all", query: "sky" }],
+      ["a filter", () => workspace.setFilters({ camera: "X" }), { status: "all", query: "sea", filters: { camera: "X" } }],
+      ["another photo", () => workspace.setSelectedAssetId("b"), { status: "all", query: "sea", selectedAssetId: "b" }],
+    ])("comes to nothing once the user has gone to %s", async (_, go, there) => {
+      await type("sea");
+      const locating = hold("locateImageAsset");
+      await click("version", () => questions[0].answer({ words: "sea", ...EMPTY, ids: ["b", "a"] }));
+      expect(locating.asked).toHaveBeenCalledTimes(1);
+      act(go);
+      await locating.release();
+      await settle(250);
+      for (const [index] of questions.entries()) await answer(index, { ids: ["b", "a"] });
+      expect(workspace).toMatchObject({ ...there, revealAssetRequest: null, browserLoading: false });
+      // The library itself is still what the grid has: the search never got to it.
+      const { status, search, filters } = browses.at(-1) ?? { status: "all" };
+      expect({ status, ids: search?.ids, filters }).toEqual({ status: there.status, ids: there.query ? ["b", "a"] : undefined, filters: there.filters });
+    });
+
+    it.each([["", false], [", and was read again", true]])("comes to nothing for a user who cleared the box as it came%s", async (_, again) => {
+      await type("sea", 100); // typed, and not in the scope the grid is of
+      const page = hold("browseImages");
+      act(() => { void workspace.revealAsset("a"); });
+      await settle();
+      await answer(0, { ids: ["b", "a"] });
+      expect(page.asked).toHaveBeenCalledTimes(1);
+      if (again) await act(async () => catalogChanged({ scope: "assets", ids: ["a"] }));
+      await act(async () => {
+        await page.release();
+        flushSync(() => workspace.setQuery(""));
+      });
+      await settle();
+      expect(workspace).toMatchObject({ query: "", browserLoading: false });
+      expect(shown()).toEqual([["b", "a"], ...(again ? [["b", "a"]] : []), undefined]);
+      expect(workspace.filteredItems.map((item) => item.asset_id)).toEqual(["version", "other"]);
+    });
+
+    it("a photo written to just as the version came", async () => {
+      await type("sea");
+      await answer(0, { ids: ["b", "a"] });
+      browses.length = 0;
+      await act(async () => {
+        await workspace.revealAsset("version");
+        catalogChanged({ scope: "assets", ids: ["version"] });
+      });
+      await settle();
+      expect(shown()).toEqual([undefined, undefined]);
+      expect(workspace).toMatchObject({ query: "", revealAssetRequest: { assetId: "version" } });
+    });
+
+    // Its photos are read once more: in the place it opened, not the one it left.
+    it("a photo written to while the version was on its way", async () => {
+      await type("sea");
+      await answer(0, { ids: ["b", "a"] });
+      browses.length = 0;
+      const page = hold("browseImages");
+      act(() => { void workspace.revealAsset("version"); });
+      await settle();
+      expect(page.asked).toHaveBeenCalledTimes(1);
+      await act(async () => catalogChanged({ scope: "assets", ids: ["version"] }));
+      await page.release();
+      await settle();
+      expect(shown()).toEqual([undefined, undefined]);
+      expect(workspace).toMatchObject({ query: "", revealAssetRequest: { assetId: "version" } });
+    });
   });
 
   it("looks the words up when the photo clicked meanwhile can't be shown, or the text is typed over", async () => {
