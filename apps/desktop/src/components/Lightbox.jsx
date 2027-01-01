@@ -329,6 +329,7 @@ export default function Lightbox({
   // H.264 proxy fallback for videos Chromium can't decode (e.g. 10-bit HEVC):
   // the clip it is for, and its file once that is made.
   const [proxy, setProxy] = useState(null);
+  const proxiesInTheMaking = useRef(new Map());
 
   const clampedIndex = Math.max(0, Math.min(currentIndex, Math.max((items?.length || 1) - 1, 0)));
   const currentItem = items?.[clampedIndex] || null;
@@ -407,20 +408,20 @@ export default function Lightbox({
   // On native decode failure (Chromium can't play this codec, or plays it with
   // no picture), transcode an H.264 proxy on demand and swap the <video>
   // source to it. That takes seconds: one that is done after stepping on is
-  // not the next clip's. Back on its clip it is asked for again, and the first
-  // to be done plays.
+  // not the next clip's, and back on its clip the same one is waited for.
   const requestVideoProxy = () => {
     if (!isVideo || ownProxy) return;
     const { asset_id: assetId, image_path: orig } = currentItem || {};
     if (!orig) return;
-    const asked = { assetId, src: null };
-    setProxy(asked);
-    Promise.resolve(api.videoProxy(orig)).catch(() => null)
-      .then((src) => setProxy((now) => {
-        if (now?.assetId !== assetId || now.src) return now;
-        if (src) return { assetId, src };
-        return now === asked ? null : now;
-      }));
+    setProxy({ assetId, src: null });
+    const making = proxiesInTheMaking.current;
+    if (!making.has(orig)) {
+      making.set(orig, Promise.resolve(api.videoProxy(orig)).catch(() => null).finally(() => making.delete(orig)));
+    }
+    making.get(orig).then((src) => setProxy((now) => {
+      if (now?.assetId !== assetId) return now;
+      return src ? { assetId, src } : null;
+    }));
   };
 
   const metaWidth = Number(currentItem?.image_metadata?.width || 0);

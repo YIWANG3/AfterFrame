@@ -10,7 +10,7 @@ const { launchApp, closeApp, importThroughToolbar, byImagePath } = require("./he
 
 const SAMPLE = path.join(__dirname, "fixtures", "test-videos", "z-sample-video.mp4");
 
-let ctx, dir, first, second, copy;
+let ctx, dir, first, second, copyOfFirst, copyOfSecond;
 
 test.beforeAll(async () => {
   dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-video-copy-")));
@@ -23,19 +23,18 @@ test.beforeAll(async () => {
     box.write("free", 4, "latin1");
     fs.writeFileSync(file, Buffer.concat([fs.readFileSync(SAMPLE), box, name]));
   }
-  copy = path.join(dir, "h264.mp4");
-  fs.copyFileSync(SAMPLE, copy);
+  [copyOfFirst, copyOfSecond] = ["h264-a", "h264-b"].map((name) => path.join(dir, `${name}.mp4`));
+  for (const file of [copyOfFirst, copyOfSecond]) fs.copyFileSync(SAMPLE, file);
 
   ctx = await launchApp({ testName: "video-copy", catalogFixture: "empty" });
   await importThroughToolbar(ctx.app, ctx.window, [first, second]);
   for (const file of [first, second]) await expect(card(file)).toHaveAttribute("data-asset-type", "video", { timeout: 30_000 });
   // The web player on macOS too, and copies that are done when the test says so.
   await ctx.app.evaluate(({ ipcMain }) => {
-    globalThis.copies = { asked: [], made: {} };
+    globalThis.copies = [];
     for (const channel of ["app:native-video-open", "app:video-proxy"]) ipcMain.removeHandler(channel);
     ipcMain.handle("app:native-video-open", () => null);
-    ipcMain.handle("app:video-proxy", (_event, file) => globalThis.copies.made[file]
-      || new Promise((done) => { globalThis.copies.asked.push({ file, done }); }));
+    ipcMain.handle("app:video-proxy", (_event, file) => new Promise((done) => { globalThis.copies.push({ file, done }); }));
   });
 });
 
@@ -45,59 +44,102 @@ test.afterAll(async () => {
 });
 
 const card = (file) => ctx.window.locator(`[data-gallery-item='true']${byImagePath(file)}`);
+const video = () => ctx.window.locator("[data-video-engine] video");
 const preparing = () => ctx.window.getByText("Preparing video…", { exact: true });
-const plays = (file) => expect(ctx.window.locator("[data-video-engine] video")).toHaveAttribute("src", new RegExp(path.basename(file).replace(".", "\\.")));
-// What the player says of a clip it can't decode. This machine may be able to.
-const cannotDecode = () => ctx.window.locator("[data-video-engine] video").dispatchEvent("error");
-const asked = (file) => ctx.app.evaluate((_electron, wanted) => globalThis.copies.asked.some((one) => one.file === wanted), file);
-// The first that was asked for is done; one asked for meanwhile is still being made.
-const finish = (file, result) => ctx.app.evaluate((_electron, { wanted, made }) => {
-  globalThis.copies.made[wanted] = made;
-  globalThis.copies.asked.find((one) => one.file === wanted).done(made);
-}, { wanted: file, made: result });
-// Which clip is up is what the filmstrip says: a machine that can't decode HEVC (GitHub's Windows)
-// asks for the copy by itself, and may be playing it already.
-const step = async (from, to) => {
+// Which file the player has. That a copy really plays is for 14-video.
+const hasFile = (file) => expect(video()).toHaveAttribute("src", new RegExp(path.basename(file).replace(".", "\\.")));
+const asked = (file) => ctx.app.evaluate((_electron, wanted) => globalThis.copies.filter((one) => one.file === wanted).length, file);
+// The last copy asked for of this clip is done, or couldn't be made (null), and the page knows.
+async function finish(file, made) {
+  await ctx.app.evaluate((_electron, { wanted, result }) => globalThis.copies.findLast((one) => one.file === wanted).done(result), { wanted: file, result: made });
+  await ctx.window.evaluate(async () => {
+    await window.mediaWorkspace.getSummary(); // answered after the copy was
+    for (let i = 0; i < 2; i += 1) await new Promise((drawn) => { requestAnimationFrame(drawn); });
+  });
+}
+// What the player says of a clip it can't decode, on a machine that can too. One that can't
+// (GitHub's Windows has no HEVC) says so by itself as the clip loads: after that.
+async function cannotDecode() {
+  await video().evaluate((v) => v.readyState >= 1 || v.error || new Promise((done) => {
+    for (const event of ["loadedmetadata", "error"]) v.addEventListener(event, () => done(), { once: true });
+  }));
+  await video().dispatchEvent("error");
+}
+// Not the clip the test before ended on: closed, the lightbox still has the copy of that one.
+async function open(file) {
+  await card(file).dblclick();
+  await hasFile(file);
+  await cannotDecode();
+  await expect.poll(() => asked(file)).toBe(1);
+  await expect(preparing()).toBeVisible();
+}
+async function step(from, to) {
   const order = await ctx.window.locator("[data-gallery-item='true']").evaluateAll((cards) => cards.map((one) => one.dataset.imagePath));
   await ctx.window.keyboard.press(order.indexOf(to) > order.indexOf(from) ? "ArrowRight" : "ArrowLeft");
-  await expect(ctx.window.locator("[data-layer='lightbox'] .lightbox-filmstrip [data-on='true']")).toHaveAttribute("title", path.basename(to));
-};
+  await hasFile(to);
+}
 
 test.afterEach(async () => {
+  await ctx.app.evaluate(() => { for (const one of globalThis.copies.splice(0)) one.done(null); });
   await ctx.window.keyboard.press("Escape");
   await expect(ctx.window.locator("[data-video-engine]")).toHaveCount(0);
 });
 
-test("a copy that is done after stepping on doesn't take the next clip's place, and is there on the way back", async () => {
-  await card(first).dblclick();
-  await plays(first);
-  await cannotDecode();
-  await expect(preparing()).toBeVisible();
-  await expect.poll(() => asked(first)).toBe(true);
-
+test("a copy that is done after stepping on doesn't take the next clip's place", async () => {
+  await open(first);
   await step(first, second);
-  await plays(second);
-  await finish(first, copy);
-  await ctx.window.waitForTimeout(1_000); // a fixed window: the copy must NOT come up during it
-  await plays(second);
+  await finish(first, copyOfFirst);
+  await hasFile(second);
 
-  // Back on the clip it was made for, the copy is what plays.
+  // Back on the clip it was made for, the copy is there.
   await step(second, first);
   await cannotDecode();
-  await plays(copy);
+  await expect.poll(() => asked(first)).toBe(2);
+  await finish(first, copyOfFirst);
+  await hasFile(copyOfFirst);
   await expect(preparing()).toHaveCount(0);
 });
 
-test("stepping on and back while the copy is made: it plays as soon as the first one is done", async () => {
-  await card(second).dblclick();
-  await plays(second);
-  await cannotDecode();
-  await expect.poll(() => asked(second)).toBe(true);
+test("stepping on and back while the copy is made waits for that one", async () => {
+  await open(second);
   await step(second, first);
   await step(first, second);
   await cannotDecode();
   await expect(preparing()).toBeVisible();
-  await finish(second, copy);
-  await plays(copy);
+  await finish(second, copyOfSecond);
+  await hasFile(copyOfSecond);
   await expect(preparing()).toHaveCount(0);
+  expect(await asked(second)).toBe(1);
+});
+
+test("two clips whose copies are made at once each get their own", async () => {
+  await open(first);
+  await step(first, second);
+  await cannotDecode();
+  await expect.poll(() => asked(second)).toBe(1);
+
+  await finish(first, copyOfFirst);
+  await hasFile(second);
+  await expect(preparing()).toBeVisible();
+
+  await finish(second, copyOfSecond);
+  await hasFile(copyOfSecond);
+  await expect(preparing()).toHaveCount(0);
+});
+
+test("a copy that couldn't be made is asked for again the next time", async () => {
+  await open(first);
+  await step(first, second);
+  await step(second, first);
+  await cannotDecode();
+  await expect(preparing()).toBeVisible();
+  await finish(first, null);
+  await expect(preparing()).toHaveCount(0);
+
+  await step(first, second);
+  await step(second, first);
+  await cannotDecode();
+  await expect.poll(() => asked(first)).toBe(2);
+  await finish(first, copyOfFirst);
+  await hasFile(copyOfFirst);
 });
