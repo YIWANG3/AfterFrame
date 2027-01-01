@@ -28,17 +28,9 @@ from media_workspace.db import (
 )
 from media_workspace.metadata import capture_ids, normalize_stem, stable_asset_id, stem_key
 from media_workspace.models import ImageCandidate, RawMetadata
-from media_workspace.reverse_lookup import (
-    CONFLICT,
-    SAME,
-    UNKNOWN,
-    rematch_unchanged_image,
-    resolve_image,
-    resolve_image_batch,
-    serial_relation,
-    shot_relation,
-)
+from media_workspace.reverse_lookup import rematch_unchanged_image, resolve_image, resolve_image_batch
 from media_workspace.scanner import scan_raw_directory
+from media_workspace.shot_ids import CONFLICT, SAME, UNKNOWN, serial_relation, shot_relation
 
 RENAMED = Path(__file__).resolve().parents[1] / "apps" / "desktop" / "e2e" / "fixtures" / "raw" / "renamed"
 

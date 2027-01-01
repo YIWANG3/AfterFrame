@@ -12,8 +12,9 @@ from typing import Any
 from ..source_presence import gone, probe, probe_all, verify_all
 from .assets import name_after_path
 from .browse import count_summary_views
+from .core import set_record_of
 from .edit_recipes import keep_recipes_of
-from .files import asset_id_at, is_in_library
+from .files import asset_id_at, is_in_library, is_photo
 from .locations import delete_asset_location
 from .raw_links import UNLINKED
 from .raw_pairs import files_of, hidden_raw_ids
@@ -324,9 +325,11 @@ def claim_moved_original(
     if len(moved) != 1:
         return None
     asset_id = str(moved[0]["asset_id"])
-    if known is not None:
-        if known == asset_id:
-            return None
+    if known == asset_id:
+        return None
+    if known is not None and is_photo(connection, known):
+        set_record_of(connection, new_str, asset_id)  # its old name: it is somewhere else
+    elif known is not None:
         give_back(connection, known, {new_str: asset_id})
     outcome = relink_asset(connection, asset_id, path, commit=False)
     return asset_id if outcome["status"] == "relinked" else None

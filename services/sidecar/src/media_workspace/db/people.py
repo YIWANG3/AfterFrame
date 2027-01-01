@@ -332,12 +332,14 @@ def _face_models(connection: sqlite3.Connection, asset_id: str) -> list[tuple[st
 
 
 def _faces(connection: sqlite3.Connection, asset_id: str, model: tuple[str, str]) -> list[sqlite3.Row]:
-    """Each face with the person it is in, and whether the user has said so:
-    that it is or isn't them, or who they are."""
+    """Each face with the person it is in, whether the user has said so (that
+    it is or isn't them, or who they are), and whether it is their cover: that
+    may have been picked too."""
     return connection.execute(
         """
         SELECT f.face_id, f.bbox_json, f.subject, pgf.group_id, pgf.membership_state, pgf.source, pgf.reviewed_at,
-               COALESCE(pgf.source != 'automatic' OR pgf.membership_state = 'rejected' OR pg.state != 'candidate', 0) AS decided
+               COALESCE(pgf.source != 'automatic' OR pgf.membership_state = 'rejected' OR pg.state != 'candidate', 0) AS decided,
+               COALESCE(pg.cover_face_id = f.face_id, 0) AS is_cover
         FROM asset_faces AS f
         LEFT JOIN person_group_faces AS pgf ON pgf.face_id = f.face_id
         LEFT JOIN person_groups AS pg ON pg.group_id = pgf.group_id
@@ -354,17 +356,18 @@ def _same_faces(faces: list[sqlite3.Row], others: list[sqlite3.Row]) -> list[tup
 def faces_disagree(connection: sqlite3.Connection, asset_id: str, other_id: str) -> bool:
     """Whether the user has said one thing about a face on a record, and
     another on the other record of the photo; or something, on `asset_id`,
-    about a face the other one doesn't have."""
+    about a face the other one doesn't have. A person's cover counts where
+    the other record has the face in someone else, and as more than a guess."""
     for model in set(_face_models(connection, asset_id)) & set(_face_models(connection, other_id)):
         faces = _faces(connection, asset_id, model)
         pairs = _same_faces(faces, _faces(connection, other_id, model))
         if any(
-            face["decided"] and other["decided"]
+            (face["decided"] and other["decided"] or face["is_cover"] and (other["decided"] or other["is_cover"]))
             and (face["group_id"], face["membership_state"]) != (other["group_id"], other["membership_state"])
             for face, other in pairs
         ):
             return True
-        if {face["face_id"] for face in faces if face["decided"]} - {face["face_id"] for face, _ in pairs}:
+        if {face["face_id"] for face in faces if face["decided"] or face["is_cover"]} - {face["face_id"] for face, _ in pairs}:
             return True
     return False
 
@@ -373,8 +376,8 @@ def take_over_faces(connection: sqlite3.Connection, from_id: str, to_id: str) ->
     """The faces of a record that goes, for the one of the same photo that
     stays. Where that one was never looked at, they become its own. Where it
     was, it keeps its faces, and what the user has said of the other's only
-    goes with the face in the same place (they don't disagree:
-    faces_disagree). Does not commit."""
+    goes with the face in the same place, as does a person's cover (they don't
+    disagree: faces_disagree). Does not commit."""
     known = _face_models(connection, to_id)
     for model in _face_models(connection, from_id):
         if model not in known:
@@ -384,7 +387,10 @@ def take_over_faces(connection: sqlite3.Connection, from_id: str, to_id: str) ->
                 )
             continue
         for face, same in _same_faces(_faces(connection, from_id, model), _faces(connection, to_id, model)):
-            if face["decided"] and not same["decided"]:
+            if (face["decided"] or face["is_cover"]) and not same["decided"]:
+                connection.execute(
+                    "UPDATE person_groups SET cover_face_id = NULL WHERE cover_face_id = ? AND group_id != ?", (same["face_id"], face["group_id"]),
+                )
                 connection.execute("DELETE FROM person_group_faces WHERE face_id IN (?, ?)", (face["face_id"], same["face_id"]))
                 connection.execute(
                     "INSERT INTO person_group_faces (group_id, face_id, membership_state, source, reviewed_at) VALUES (?, ?, ?, ?, ?)",

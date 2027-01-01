@@ -32,23 +32,26 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .. import formats
+from ..shot_ids import two_shots
 from .assets import mark_previews_stale, name_after_path
-from .core import _file_id, _preview_cache_key, backup_before_repair, mark_repaired, repair_is_due
+from .core import backup_before_repair, set_record_of
 from .edit_recipes import RELATION as EDIT_RECIPE
-from .locations import delete_asset_location, set_manual_asset_location
+from .locations import copy_manual_location, delete_asset_location
 from .people import faces_disagree, take_over_faces
 from .raw_links import NOT_SOURCE_OF, TWINS_SQL, UNLINKED
-from .raw_pairs import find_pair, is_merged, keep_apart, merged_raws, pair_asset, reconcile
+from .raw_pairs import find_pair, is_merged, merged_raws, pair_asset, reconcile, values_differ
 from .raw_sources import delete_raw_records, rows_with_candidates, set_candidates
 from .resource_sets import get_resource_set_for_asset, link_id, split_shared_asset_ids
 from .visual import measure_again
 
 log = logging.getLogger(__name__)
 
-_PHOTOS_TYPED_RAW_SQL = """
-    SELECT DISTINCT assets.asset_id, assets.canonical_path
+_PICTURES = ", ".join(f"'{extension}'" for extension in sorted(formats.IMAGE_EXTENSIONS))
+
+_PHOTOS_TYPED_RAW_SQL = f"""
+    SELECT DISTINCT assets.asset_id
     FROM assets JOIN image_lookup_registry AS registry ON registry.image_asset_id = assets.asset_id
-    WHERE assets.asset_type = 'raw'
+    WHERE assets.asset_type = 'raw' AND lower(assets.extension) IN ({_PICTURES})
 """
 
 
@@ -66,36 +69,58 @@ _AT_A_COPY_SQL = """
 """
 
 
+# Photos whose file went with their second record, when its source was removed.
+_WITHOUT_FILE_SQL = """
+    SELECT registry.image_path, registry.image_asset_id
+    FROM image_lookup_registry AS registry LEFT JOIN asset_files AS files ON files.path = registry.image_path
+    WHERE files.path IS NULL
+"""
+
+
 class _Plan(NamedTuple):
     # Second record -> {file: its photo}. More than one where the same bytes
     # are in several folders: to a source they are one record.
     twins: dict[str, dict[str, str]]
     typed: list[str]  # photos typed 'raw' that are no RAW
     at_a_copy: dict[str, str]  # photo -> its file
-    # A second record that stays, and the RAW beside it that says something
-    # else than it does: an import would make them one.
-    apart: list[tuple[str, str]]
+    without_file: dict[str, str]  # file -> its photo
+    itself: list[str]  # photos 0.6.3 matched to themselves
+    unsure: list[str]  # second records that stay
+
+    def is_empty(self) -> bool:
+        return not any(self[:-1])
 
 
 def repair(connection: sqlite3.Connection) -> None:
-    """Put a catalog right, if that is still due: the first thing the app does
-    with one it opens (the split-shared-assets command).
+    """Put a catalog right, where there is anything to: the first thing the
+    app does with one it opens (the split-shared-assets command). An older
+    version can have had it since, so each opening looks: a few reads, 0.15 s
+    for 40,000 photos.
 
     All of it is one transaction. Stopped half way it hasn't happened, and the
     next opening does it; so it is where anything fails, a full disk for one,
-    and the catalog opens all the same. The database is copied first. What
-    nothing needs any more of the previews goes once it has held."""
-    if not repair_is_due(connection):
-        return
+    and the catalog opens all the same. The database as it was is copied
+    before the changes are made good. What nothing needs any more of the
+    previews goes once they are."""
     try:
+        plan = _plan(connection)
+        if plan.unsure:
+            log.warning("%d photos stay as they are, recorded twice: the two records say different things", len(plan.unsure))
+        if plan.is_empty():
+            return
         connection.execute("BEGIN IMMEDIATE")
         previews: list[str] = []
-        if repair_is_due(connection):  # still: another process may have been at it
-            plan = _plan(connection)
-            if any(plan):
-                backup_before_repair(connection)
-                previews = _repair(connection, plan)
-            mark_repaired(connection)
+        done = 0
+        # Again: another process may have been at it. And once more after each
+        # time: with its copies sorted out, a file can turn out to have a
+        # second record too.
+        while done < 5 and (gone := _repair(connection, _plan(connection))) is not None:
+            previews += gone
+            done += 1
+        if not done:
+            connection.rollback()
+            return
+        backup_before_repair(connection)
         connection.commit()
     except Exception as error:
         connection.rollback()
@@ -104,9 +129,8 @@ def repair(connection: sqlite3.Connection) -> None:
         _delete_files(connection, previews)
 
 
-def _repair(connection: sqlite3.Connection, plan: _Plan) -> list[str]:
-    for pair in plan.apart:
-        keep_apart(connection, pair)
+def _repair(connection: sqlite3.Connection, plan: _Plan) -> list[str] | None:
+    """Returns the previews nothing needs then. None when nothing was done."""
     photos = [*plan.typed, *plan.at_a_copy]
     gone: dict[str, str] = {}  # second record -> photo
     renamed: dict[str, str] = {}  # the same, and those that stay for a source
@@ -131,12 +155,16 @@ def _repair(connection: sqlite3.Connection, plan: _Plan) -> list[str]:
             if done.gone:
                 gone[twin_id] = done.photo_id
 
+    if not photos and not plan.itself and not plan.without_file:
+        return None
+    for path, photo_id in plan.without_file.items():
+        set_record_of(connection, path, photo_id)
     for photo_id, path in plan.at_a_copy.items():
         connection.execute("UPDATE assets SET canonical_path = ? WHERE asset_id = ?", (path, photo_id))
         name_after_path(connection, photo_id, path)
     photos += _make_photos(connection, plan.typed)
     _name_in_json(connection, renamed)
-    _forget_self_matches(connection, photos, gone)
+    _forget_self_matches(connection, [*photos, *plan.itself], gone)
     for photo_id in photos:
         _forget_ruled_out(connection, photo_id)
     _pair(connection, photos)
@@ -145,37 +173,39 @@ def _repair(connection: sqlite3.Connection, plan: _Plan) -> list[str]:
 
 def _plan(connection: sqlite3.Connection) -> _Plan:
     """What there is to do, found with plain reads."""
+    twice = [row for row in connection.execute(TWINS_SQL).fetchall() if _is_picture(row["path"])]  # a RAW's record is the one typed 'raw'
+    # What the library shows a file as is the file's record, whatever it says.
+    # One it doesn't show was taken out of it, and is a source's now.
+    shown = dict(connection.execute("SELECT image_path, image_asset_id FROM image_lookup_registry")) if twice else {}
     found: dict[str, dict[str, str]] = {}
-    for row in connection.execute(TWINS_SQL).fetchall():
-        if _is_picture(row["path"]):  # a RAW's record is the one typed 'raw'
+    for row in twice:
+        if shown.get(row["path"]) in (row["twin_id"], row["photo_id"]):
             found.setdefault(str(row["twin_id"]), {})[str(row["path"])] = str(row["photo_id"])
     raws = merged_raws(connection, [photo_id for photos in found.values() for photo_id in photos.values()])
-    twins, apart = {}, []
+    twins, unsure = {}, []
     for twin_id, photos in found.items():
         try:
             certain = all(
-                _same_picture(connection, photo_id, twin_id) and not _disagree(connection, photo_id, twin_id, raws.get(photo_id))
-                for photo_id in photos.values()
+                (shown.get(path) == photo_id or _same_picture(connection, photo_id, twin_id)) and not _disagree(connection, photo_id, twin_id, raws.get(photo_id))
+                for path, photo_id in photos.items()
             )
         except (ValueError, LookupError, TypeError):  # something in them can't be read
             certain = False
         if certain:
             twins[twin_id] = photos
-            continue
-        pair = find_pair(connection, twin_id)
-        if pair is not None and _differ(connection, *pair):
-            apart.append(pair)
-    if len(twins) < len(found):
-        log.warning("%d photos stay as they are, recorded twice: the two records say different things", len(found) - len(twins))
-    typed = [
-        str(row["asset_id"]) for row in connection.execute(_PHOTOS_TYPED_RAW_SQL).fetchall()
-        if row["asset_id"] not in found and _is_picture(row["canonical_path"])
-    ]
+        else:
+            unsure.append(twin_id)
+    typed = [str(row[0]) for row in connection.execute(_PHOTOS_TYPED_RAW_SQL) if row[0] not in found]
     at_a_copy = {
         str(row["asset_id"]): str(row["path"]) for row in connection.execute(_AT_A_COPY_SQL).fetchall()
         if row["asset_id"] not in found
     }
-    return _Plan(twins, typed, at_a_copy, apart)
+    without_file = {str(row["image_path"]): str(row["image_asset_id"]) for row in connection.execute(_WITHOUT_FILE_SQL)}
+    itself = [
+        str(row[0]) for row in connection.execute("SELECT image_asset_id FROM image_lookup_registry WHERE raw_asset_id = image_asset_id")
+        if row[0] not in found
+    ]
+    return _Plan(twins, typed, at_a_copy, without_file, itself, unsure)
 
 
 def _delete_files(connection: sqlite3.Connection, relative_paths: list[str]) -> None:
@@ -206,16 +236,17 @@ def _read_at_different_times(connection: sqlite3.Connection, photo_id: str, twin
 def _same_picture(connection: sqlite3.Connection, photo_id: str, twin_id: str) -> bool:
     """A photo taken out of the library can have left its first record behind,
     and another photo be at its path now. Written over since, the file still
-    says when it was taken, and with what. Where neither of the two does, its
-    size tells (the same bytes elsewhere have their own time), but for formats
-    in which any two pictures can be of one size."""
+    says when it was taken, and with what, and which shot of a burst it is.
+    Where neither of the two does, its size tells (the same bytes elsewhere
+    have their own time), but for formats in which any two pictures can be of
+    one size."""
     if not _read_at_different_times(connection, photo_id, twin_id):
         return True
     one, other = connection.execute(
         "SELECT file_size, extension, json_extract(metadata_json, '$.capture_time') AS taken, "
-        "json_extract(metadata_json, '$.camera_model') AS camera FROM assets WHERE asset_id IN (?, ?)", (photo_id, twin_id),
+        "json_extract(metadata_json, '$.camera_model') AS camera, json_extract(metadata_json, '$.capture_ids') AS ids FROM assets WHERE asset_id IN (?, ?)", (photo_id, twin_id),
     ).fetchall()
-    if (one["taken"], one["camera"]) != (other["taken"], other["camera"]):
+    if (one["taken"], one["camera"]) != (other["taken"], other["camera"]) or two_shots(*(json.loads(row["ids"] or "{}") for row in (one, other))):
         return False
     return one["taken"] is not None or (
         one["file_size"] == other["file_size"] and one["extension"] not in (".tif", ".tiff", ".bmp")
@@ -225,7 +256,7 @@ def _same_picture(connection: sqlite3.Connection, photo_id: str, twin_id: str) -
 def _disagree(connection: sqlite3.Connection, photo_id: str, twin_id: str, raw_id: str | None) -> bool:
     """Whether the user wrote one thing on a photo, or on the RAW shown with
     it, and another on its second record."""
-    if any(_differ(connection, twin_id, other) for other in (photo_id, raw_id) if other is not None):
+    if any(values_differ(connection, twin_id, other) for other in (photo_id, raw_id) if other is not None):
         return True
     recipes = {
         str(row[0]) for row in connection.execute(
@@ -248,25 +279,6 @@ def _disagree(connection: sqlite3.Connection, photo_id: str, twin_id: str, raw_i
         if str(theirs["primary_asset_id"]) != twin_id and not _is_alone(connection, own, photo_id):
             return True
     return faces_disagree(connection, twin_id, photo_id)
-
-
-def _differ(connection: sqlite3.Connection, asset_id: str, other_id: str) -> bool:
-    """In a rating, a flag, a description or a place: one the user cleared
-    is their word too."""
-    places = {
-        tuple(row) for row in connection.execute(
-            "SELECT latitude, longitude, place_id FROM asset_locations WHERE asset_id IN (?, ?) AND source = 'manual'", (asset_id, other_id),
-        )
-    }
-    one, other = (
-        connection.execute(
-            "SELECT app_rating, rating_origin, app_flag, flag_origin, user_description FROM assets WHERE asset_id = ?", (which,)
-        ).fetchone() for which in (asset_id, other_id)
-    )
-    return len(places) > 1 or any(
-        one[origin] == other[origin] == "user" and (one[value] or 0) != (other[value] or 0)
-        for value, origin in (("app_rating", "rating_origin"), ("app_flag", "flag_origin"))
-    ) or (None not in (one["user_description"], other["user_description"]) and one["user_description"] != other["user_description"])
 
 
 def _is_alone(connection: sqlite3.Connection, stack: sqlite3.Row, photo_id: str) -> bool:
@@ -295,17 +307,11 @@ def give_back(connection: sqlite3.Connection, twin_id: str, photos: dict[str, st
             mark_previews_stale(connection, photo_id)
             measure_again(connection, [photo_id])
         _merge_values(connection, photo_id, twin_id)
-        connection.execute(
-            "UPDATE asset_files SET asset_id = ?, file_id = ? WHERE path = ?", (photo_id, _file_id(photo_id, path), path),
-        )
+        set_record_of(connection, path, photo_id)
         connection.execute(
             "UPDATE image_lookup_registry SET image_asset_id = ? WHERE image_path = ? AND image_asset_id = ?",
             (photo_id, path, twin_id),
         )
-        source = connection.execute("SELECT 1 FROM raw_metadata_cache WHERE raw_asset_id = ? AND path = ?", (twin_id, path))
-        if source.fetchone() is not None:
-            connection.execute("DELETE FROM raw_metadata_cache WHERE raw_asset_id = ?", (photo_id,))
-            connection.execute("UPDATE raw_metadata_cache SET raw_asset_id = ? WHERE raw_asset_id = ?", (photo_id, twin_id))
     left = connection.execute(
         "SELECT image_path FROM image_lookup_registry WHERE image_asset_id = ? ORDER BY image_path", (twin_id,)
     ).fetchone()
@@ -324,11 +330,11 @@ def give_back(connection: sqlite3.Connection, twin_id: str, photos: dict[str, st
         _leave_matches(connection, twin_id, photo_id)
     else:
         connection.execute("UPDATE image_lookup_registry SET raw_asset_id = ? WHERE raw_asset_id = ?", (photo_id, twin_id))
-    previews = _replace(connection, twin_id, photo_id)
+    _replace(connection, twin_id, photo_id)
     if source is not None:
-        return _Done(photo_id, False, [*previews, *_leave_to_the_source(connection, twin_id, str(source[0]))])
+        return _Done(photo_id, False, _leave_to_the_source(connection, twin_id, str(source[0])))
     connection.execute("DELETE FROM raw_metadata_cache WHERE raw_asset_id = ?", (twin_id,))
-    return _Done(photo_id, True, [*previews, *delete_raw_records(connection, [twin_id])])
+    return _Done(photo_id, True, delete_raw_records(connection, [twin_id]))
 
 
 def _leave_matches(connection: sqlite3.Connection, twin_id: str, photo_id: str) -> None:
@@ -404,10 +410,11 @@ def _merge_values(connection: sqlite3.Connection, photo_id: str, twin_id: str) -
     )
 
 
-def _replace(connection: sqlite3.Connection, twin_id: str, photo_id: str) -> list[str]:
+def _replace(connection: sqlite3.Connection, twin_id: str, photo_id: str) -> None:
     """Everything that names the second record as a photo names the photo, and
     what was read off the picture since is the photo's: it is the later
-    reading. Returns the previews it takes the place of."""
+    reading. Not the previews: a file of those is called by its record, and
+    the photo has its own."""
     _rename_links(connection, twin_id, photo_id)
     _merge_versions(connection, twin_id, photo_id)
     connection.execute("UPDATE OR IGNORE raw_pairs SET image_asset_id = ? WHERE image_asset_id = ?", (photo_id, twin_id))
@@ -424,17 +431,6 @@ def _replace(connection: sqlite3.Connection, twin_id: str, photo_id: str) -> lis
         if connection.execute(f"SELECT 1 FROM {table} WHERE asset_id = ?", (twin_id,)).fetchone() is not None:
             connection.execute(f"DELETE FROM {table} WHERE asset_id = ?", (photo_id,))
             connection.execute(f"UPDATE {table} SET asset_id = ? WHERE asset_id = ?", (photo_id, twin_id))
-    previews = []
-    for row in connection.execute("SELECT cache_key, kind FROM preview_entries WHERE asset_id = ? AND status = 'ready'", (twin_id,)).fetchall():
-        previews += [str(old[0]) for old in connection.execute(
-            "SELECT relative_path FROM preview_entries WHERE asset_id = ? AND kind = ?", (photo_id, row["kind"])
-        )]
-        connection.execute("DELETE FROM preview_entries WHERE asset_id = ? AND kind = ?", (photo_id, row["kind"]))
-        connection.execute(
-            "UPDATE preview_entries SET asset_id = ?, cache_key = ? WHERE cache_key = ?",
-            (photo_id, _preview_cache_key(photo_id, str(row["kind"])), row["cache_key"]),
-        )
-    return previews
 
 
 def _rename_links(connection: sqlite3.Connection, twin_id: str, photo_id: str) -> None:
@@ -598,25 +594,14 @@ def _drop_candidates(connection: sqlite3.Connection, row: sqlite3.Row, ids: set[
 
 def _pair(connection: sqlite3.Connection, photo_ids: list[str]) -> None:
     """Pair them with their RAWs, as an import does, and have the two of a
-    merged pair carry the same. Where the user wrote different things on the
-    two, one of them would lose: those stay two photos."""
+    merged pair carry the same: also the place set by hand on the RAW, which
+    isn't shown any more."""
     for photo_id in photo_ids:
         pair = find_pair(connection, photo_id)
-        if pair is not None and _differ(connection, *pair):
-            keep_apart(connection, pair)
-        elif pair is not None and pair_asset(connection, photo_id):
-            _take_over_place(connection, *pair)
+        if pair is not None and pair_asset(connection, photo_id, keep_both=True):
+            copy_manual_location(connection, pair[1], pair[0])
     if not is_merged(connection):
         return
     for photo_id, raw_id in merged_raws(connection, photo_ids).items():
-        if not _differ(connection, photo_id, raw_id):
+        if not values_differ(connection, photo_id, raw_id):
             reconcile(connection, photo_id, raw_id)
-
-
-def _take_over_place(connection: sqlite3.Connection, photo_id: str, raw_id: str) -> None:
-    """A place set by hand on the RAW is the photo's: the RAW isn't shown."""
-    places = {row["asset_id"]: row for row in connection.execute(
-        "SELECT asset_id, latitude, longitude FROM asset_locations WHERE asset_id IN (?, ?) AND source = 'manual'", (photo_id, raw_id),
-    )}
-    if raw_id in places and photo_id not in places:
-        set_manual_asset_location(connection, photo_id, places[raw_id]["latitude"], places[raw_id]["longitude"])

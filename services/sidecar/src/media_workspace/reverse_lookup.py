@@ -64,6 +64,7 @@ from .metadata import (
 )
 from .models import ImageCandidate, MatchDecision
 from .progress import ProgressCallback, report_progress
+from .shot_ids import CONFLICT, SAME, capture_ids_of, serial_relation, shot_relation, subsec_relation
 from .source_readiness import SourceNotReadyError, validate_source_ready
 from .video import is_video
 from .video import probe as probe_video
@@ -342,7 +343,6 @@ def _but_itself(export: ImageCandidate, rows: list[Row]) -> list[Row]:
 # One release writes one capture time into both files; 2 s as RAW+JPG pairs.
 CAPTURE_WINDOW = timedelta(seconds=2)
 CAPTURE_RECALL_LIMIT = 50
-SAME, CONFLICT, UNKNOWN = "same", "conflict", "unknown"
 # On the name route's scale: auto-bind at 0.90, confirm from 0.70 (Thresholds).
 METADATA_SCORES = {
     "same_shot": 0.98,     # same body, same shot number
@@ -354,51 +354,6 @@ METADATA_SCORES = {
 # From here the metadata route says it is this very shot: such a candidate
 # ranks above any it doesn't say that of, whatever their names score.
 METADATA_CERTAIN = METADATA_SCORES["same_subsec"]
-
-
-def _ids(value: dict[str, Any] | None) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def serial_relation(image_ids: dict[str, Any], raw_ids: dict[str, Any]) -> str:
-    """One body or two. A public and an internal serial are different
-    numbers for the same body (a Lightroom export of a Sony RAW): unknown."""
-    image_serial, raw_serial = image_ids.get("serial"), raw_ids.get("serial")
-    if not image_serial or not raw_serial:
-        return UNKNOWN
-    image_kind, _, image_value = str(image_serial).partition(":")
-    raw_kind, _, raw_value = str(raw_serial).partition(":")
-    if image_kind != raw_kind:
-        return UNKNOWN
-    return SAME if image_value == raw_value else CONFLICT
-
-
-def shot_relation(image_ids: dict[str, Any], raw_ids: dict[str, Any]) -> str:
-    """One shot or two, by the numbers the body gives each shot. Lightroom's
-    aux:ImageNumber is the shutter count for some makes only: agreeing with
-    it says one shot, differing from it says nothing."""
-    same = False
-    for key in ("unique_id", "shot_count"):
-        image_value, raw_value = image_ids.get(key), raw_ids.get(key)
-        if image_value is None or raw_value is None:
-            continue
-        if image_value != raw_value:
-            return CONFLICT
-        same = True
-    for one, other in ((image_ids, raw_ids), (raw_ids, image_ids)):
-        number = one.get("aux_image_number")
-        if number is not None and number == other.get("shot_count"):
-            same = True
-    return SAME if same else UNKNOWN
-
-
-def subsec_relation(image_ids: dict[str, Any], raw_ids: dict[str, Any]) -> str:
-    """The capture time's fraction of a second, to the digits both wrote."""
-    image_subsec, raw_subsec = image_ids.get("subsec"), raw_ids.get("subsec")
-    if not image_subsec or not raw_subsec:
-        return UNKNOWN
-    digits = min(len(str(image_subsec)), len(str(raw_subsec)))
-    return SAME if str(image_subsec)[:digits] == str(raw_subsec)[:digits] else CONFLICT
 
 
 def taken_together(export: ImageCandidate, raw: Row) -> bool:
@@ -418,7 +373,7 @@ def metadata_score(
     more than CAPTURE_WINDOW apart, or another body or shot."""
     if not taken_together(export, raw):
         return None, {}
-    image_ids, source_ids = _ids(export.capture_ids), _ids(raw_ids)
+    image_ids, source_ids = capture_ids_of(export.capture_ids), capture_ids_of(raw_ids)
     body = serial_relation(image_ids, source_ids)
     shot = shot_relation(image_ids, source_ids)
     subsec = subsec_relation(image_ids, source_ids)

@@ -12,7 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .. import formats
-from .core import _file_id, _json, _preview_cache_key
+from .core import _json, _preview_cache_key, set_record_of
 from .edit_recipes import _named, known_originals
 from .raw_links import TWINS_SQL
 
@@ -325,8 +325,8 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
     For each duplicate group, the first entry keeps the original asset record;
     additional entries get a new asset record with a path-aware stable ID.
 
-    Not the record a RAW source made of a photo that has one: it is
-    source_twins' to put right, or was left as it is.
+    Not one a RAW source made of a JPG (typed 'raw', or of a photo that has a
+    record): that is source_twins' to put right, or was left as it is.
     """
     from ..metadata import stable_asset_id
     from .assets import name_after_path
@@ -355,7 +355,7 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
         asset_row = connection.execute("""
             SELECT * FROM assets WHERE asset_id = ?
         """, (old_id,)).fetchone()
-        if not asset_row:
+        if not asset_row or (asset_row["asset_type"] == "raw" and formats.kind_of(Path(asset_row["canonical_path"])) == "image"):
             continue
 
         # Keep first entry on original asset, split the rest
@@ -409,10 +409,7 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
             """, (new_id, entry_path, old_id))
 
             # Update asset_files
-            connection.execute("""
-                UPDATE asset_files SET asset_id = ?, file_id = ?
-                WHERE asset_id = ? AND path = ?
-            """, (new_id, _file_id(new_id, entry_path), old_id, entry_path))
+            set_record_of(connection, entry_path, new_id)
 
             # Update resource_set_items: create new membership for the split asset
             rsi = connection.execute("""

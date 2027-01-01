@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from pathlib import PurePath
 from typing import Any
 
 from .folders import folder_clause
@@ -90,12 +91,33 @@ def copies_in(connection: sqlite3.Connection, root: str, others: list[str]) -> d
 def move_raw(
     connection: sqlite3.Connection, raw_id: str, path: str, *, stem: str, normalized_stem: str, stem_key: str,
 ) -> None:
+    """To a copy of it. The record of a photo of the library stays where that is."""
     connection.execute("DELETE FROM raw_metadata_cache WHERE path = ? AND raw_asset_id != ?", (path, raw_id))
-    for table, column, key in (("raw_metadata_cache", "path", "raw_asset_id"), ("assets", "canonical_path", "asset_id")):
+    for table, column, which in (
+        ("raw_metadata_cache", "path", "raw_asset_id = ?"),
+        ("assets", "canonical_path", "asset_id = ? AND asset_id NOT IN (SELECT image_asset_id FROM image_lookup_registry)"),
+    ):
         connection.execute(
-            f"UPDATE {table} SET {column} = ?, stem = ?, normalized_stem = ?, stem_key = ? WHERE {key} = ?",
+            f"UPDATE {table} SET {column} = ?, stem = ?, normalized_stem = ?, stem_key = ? WHERE {which}",
             (path, stem, normalized_stem, stem_key, raw_id),
         )
+
+
+def match_from(connection: sqlite3.Connection, root: str) -> None:
+    """Have the RAWs in `root` matched from there, also those that were read
+    at a copy since. A source folder imported as photos is on the import's
+    list as theirs: that it is a source too is known from these alone."""
+    from ..metadata import normalize_stem, stem_key
+
+    inside, params = _within("files.path", root)
+    there, there_params = _within("cache.path", root)
+    for raw_id, path in connection.execute(
+        "SELECT cache.raw_asset_id, MIN(files.path) FROM raw_metadata_cache AS cache "
+        f"JOIN asset_files AS files ON files.asset_id = cache.raw_asset_id WHERE {inside} AND NOT {there} GROUP BY cache.raw_asset_id",
+        [*params, *there_params],
+    ).fetchall():
+        stem = PurePath(path).stem
+        move_raw(connection, raw_id, path, stem=stem, normalized_stem=normalize_stem(stem), stem_key=stem_key(stem))
 
 
 def import_is_running(connection: sqlite3.Connection) -> bool:

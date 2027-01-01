@@ -33,6 +33,11 @@ def is_in_library(connection: sqlite3.Connection, path: str) -> bool:
     return connection.execute("SELECT 1 FROM image_lookup_registry WHERE image_path = ?", (path,)).fetchone() is not None
 
 
+def is_photo(connection: sqlite3.Connection, asset_id: str) -> bool:
+    """Whether a photo of the library goes by this record."""
+    return connection.execute("SELECT 1 FROM image_lookup_registry WHERE image_asset_id = ?", (asset_id,)).fetchone() is not None
+
+
 def asset_exists(connection: sqlite3.Connection, asset_id: str) -> bool:
     return connection.execute("SELECT 1 FROM assets WHERE asset_id = ?", (asset_id,)).fetchone() is not None
 

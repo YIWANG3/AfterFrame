@@ -52,7 +52,6 @@ for path in sys.argv[2:]:
     if raw is not None:
         db.execute("UPDATE raw_pairs SET image_asset_id = ? WHERE raw_asset_id = ?", (twin, raw[0]))
         db.execute("UPDATE asset_visual SET dup_group = ? WHERE asset_id IN (?, ?)", (f"group_{twin}", twin, raw[0]))
-# The next start goes over the catalog, as the first one of a new version does.
-db.execute("PRAGMA user_version = 0")
+        db.execute("UPDATE asset_visual SET phash = 12345 WHERE asset_id = ?", (raw[0],))
 db.commit()
 db.close()

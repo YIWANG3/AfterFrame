@@ -60,10 +60,14 @@ test.describe("a folder that is both imported and a RAW source", () => {
     await expect(allAssets()).toContainText("4", { timeout: 15_000 });
     await expect(galleryCards(w())).toHaveCount(4, { timeout: 15_000 });
     for (const name of SHOWN) await expect(card(name)).toBeVisible();
+    await expect.poll(() => galleryCards(w()).locator("img").evaluateAll(
+      (images) => images.length >= 4 && images.every((image) => image.complete && image.naturalWidth > 0),
+    ), { timeout: 15_000 }).toBe(true);
     expect(Object.keys(await photos()).sort()).toEqual(SHOWN);
     // The RAWs are in the library too, two of them shown with their JPGs; and
     // the app has compared all six files with one another, without being asked
-    // (12345 is the hash the seed gives the second records).
+    // (12345 is the hash the seed gives the second records, and the RAWs
+    // grouped with them).
     expect(catalog("SELECT COUNT(*) FROM raw_pairs WHERE state = 'paired'")).toBe("2");
     expect(catalog("SELECT COUNT(*) FROM image_lookup_registry")).toBe("6");
     await expect.poll(() => catalog(
@@ -142,6 +146,7 @@ test.describe("a folder that is both imported and a RAW source", () => {
     execFileSync(devPython(process.platform), [
       path.join(__dirname, "fixtures/seed-raw-source-twins.py"), catalogDir, ...["luna-morning.jpg", "luna-evening.jpg", "single.jpg"].map((name) => path.join(trip, name)),
     ]);
+    expect(sqlite(path.join(catalogDir, "catalog.sqlite3"), "SELECT COUNT(*) FROM asset_visual WHERE phash = 12345")).toBe("5");
     await launch({ reuseUserDataDir: userDataDir, keepCatalog: true });
     await expectWhatTheyWereGiven();
   });

@@ -389,12 +389,9 @@ class SourcesTest(Base):
         backup.mkdir()
         shutil.copy(moved, backup)
         self.source(backup)
-        # The copy is a source of its own; the photo's record stays with its file.
-        self.assertEqual(self.raw_assets(), ["Backup/DSC_0001.NEF", "Elsewhere/DSC_0001.NEF"])
+        # The record is the photo's, and stays with its file.
+        self.assertEqual(self.raw_assets(), ["Elsewhere/DSC_0001.NEF"])
         self.assertEqual(get_registry(self.connection, moved)["image_asset_id"], raw_id)
-        self.assertEqual(
-            self.connection.execute("SELECT canonical_path FROM assets WHERE asset_id = ?", (raw_id,)).fetchone()[0], str(moved),
-        )
         self.assertEqual(originals_outside_roots(self.connection), [str(moved)])
 
     def test_a_candidate_whose_source_is_gone_is_not_the_next_one(self):

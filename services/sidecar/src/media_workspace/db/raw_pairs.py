@@ -187,11 +187,20 @@ def find_pair(connection: sqlite3.Connection, asset_id: str) -> tuple[str, str] 
     return str(cover["asset_id"]), str(raw["asset_id"])
 
 
-def pair_asset(connection: sqlite3.Connection, asset_id: str) -> bool:
+def pair_asset(connection: sqlite3.Connection, asset_id: str, *, keep_both: bool = False) -> bool:
     """Pair this photo with its other half, if it has one (find_pair). True
-    when a pair was made. Does not commit."""
+    when a pair was made. Does not commit.
+
+    `keep_both`: where the user wrote one thing on one and another on the
+    other, they stay two photos, whatever is imported, rather than the JPG's
+    standing (reconcile). For those a version up to 0.6.3 kept from being a
+    pair: the repair asks for it, and a JPG it left recorded twice gets it
+    from any import."""
     pair = find_pair(connection, asset_id)
     if pair is None:
+        return False
+    if (keep_both or _left_recorded_twice(connection, pair[0])) and values_differ(connection, *pair):
+        connection.execute("INSERT INTO raw_pairs (image_asset_id, raw_asset_id, state) VALUES (?, ?, 'split')", pair)
         return False
     connection.execute("INSERT INTO raw_pairs (image_asset_id, raw_asset_id) VALUES (?, ?)", pair)
     if is_merged(connection):
@@ -199,9 +208,30 @@ def pair_asset(connection: sqlite3.Connection, asset_id: str) -> bool:
     return True
 
 
-def keep_apart(connection: sqlite3.Connection, pair: tuple[str, str]) -> None:
-    """Have this pair stay two photos, whatever is imported. Does not commit."""
-    connection.execute("INSERT INTO raw_pairs (image_asset_id, raw_asset_id, state) VALUES (?, ?, 'split')", pair)
+def _left_recorded_twice(connection: sqlite3.Connection, asset_id: str) -> bool:
+    return connection.execute(
+        "SELECT 1 FROM assets AS photo JOIN assets AS other ON other.stem_key = photo.stem_key "
+        "AND other.canonical_path = photo.canonical_path AND other.asset_id != photo.asset_id WHERE photo.asset_id = ?", (asset_id,),
+    ).fetchone() is not None
+
+
+def values_differ(connection: sqlite3.Connection, asset_id: str, other_id: str) -> bool:
+    """Whether the user gave these two records a different rating, flag,
+    description or place. One they cleared is their word too."""
+    places = {
+        tuple(row) for row in connection.execute(
+            "SELECT latitude, longitude, place_id FROM asset_locations WHERE asset_id IN (?, ?) AND source = 'manual'", (asset_id, other_id),
+        )
+    }
+    one, other = (
+        connection.execute(
+            "SELECT app_rating, rating_origin, app_flag, flag_origin, user_description FROM assets WHERE asset_id = ?", (which,)
+        ).fetchone() for which in (asset_id, other_id)
+    )
+    return len(places) > 1 or any(
+        one[origin] == other[origin] == "user" and (one[value] or 0) != (other[value] or 0)
+        for value, origin in (("app_rating", "rating_origin"), ("app_flag", "flag_origin"))
+    ) or (None not in (one["user_description"], other["user_description"]) and one["user_description"] != other["user_description"])
 
 
 def pair_all(connection: sqlite3.Connection) -> int:

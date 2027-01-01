@@ -14,11 +14,12 @@ from typing import Any, NamedTuple
 from ..models import ImageCandidate, MatchDecision, RawMetadata
 from ..source_presence import probe
 from .collection_scope import members_subquery, scope_collection_ids
-from .core import RESOLVER_VERSION, _file_id, _json, _preview_cache_key
-from .files import asset_id_at, canonical_path_of, is_in_library
+from .core import RESOLVER_VERSION, _json, _preview_cache_key, set_record_of
+from .files import asset_id_at, canonical_path_of, is_photo
 from .locations import upsert_asset_location_from_metadata
 from .raw_links import NOT_SOURCE_OF
 from .raw_pairs import HIDDEN_RAW_CLAUSE
+from .raw_sources import match_from
 from .resource_sets import get_resource_set_for_asset, link_assets, repaint_jobs, repaint_origin
 from .visual import measure_again
 
@@ -145,17 +146,7 @@ def _upsert_asset_row(
             app_rating,
         ),
     )
-    connection.execute(
-        """
-        INSERT INTO asset_files (file_id, asset_id, path, role)
-        VALUES (?, ?, ?, 'primary')
-        ON CONFLICT(path) DO UPDATE SET
-            file_id = excluded.file_id,
-            asset_id = excluded.asset_id,
-            role = excluded.role
-        """,
-        (_file_id(file.asset_id, file.path), file.asset_id, file.path),
-    )
+    set_record_of(connection, file.path, file.asset_id)
 
 
 def name_after_path(connection: sqlite3.Connection, asset_id: str, path: str) -> None:
@@ -174,53 +165,44 @@ def name_after_path(connection: sqlite3.Connection, asset_id: str, path: str) ->
     )
 
 
-def _record_to_import(connection: sqlite3.Connection, path: str) -> str | None:
+def _record_to_import(connection: sqlite3.Connection, path: str, file_size: int) -> str | None:
     """The record an import of the file at `path` goes on with, whatever kind
-    it has now: its own. None when the import makes one.
+    it has now. None when the import makes one.
 
-    A RAW source keeps the same bytes as one record, wherever they are; a
-    photo of the library is one file. So a file that shares its record with
-    others, and isn't shown as it yet, gets one of its own, and the shared
-    one stays theirs. One that was renamed is known by its old name too."""
+    The one the library shows the file as, where it does. Else the one a RAW
+    source made, which becomes the photo's; but the same bytes are one record
+    to a source, wherever they are, and a photo of the library is one file:
+    where it is another photo's, the import makes one. Not where that photo's
+    file is gone: then it is this one, under another name."""
+    shown = connection.execute("SELECT image_asset_id FROM image_lookup_registry WHERE image_path = ?", (path,)).fetchone()
+    if shown is not None:
+        return shown[0]
     asset_id = asset_id_at(connection, path)
-    if asset_id is None or is_in_library(connection, path):
-        return asset_id
-    others = [str(row[0]) for row in connection.execute(
-        "SELECT path FROM asset_files WHERE asset_id = ? AND path != ? ORDER BY path", (asset_id, path),
+    photos = [] if asset_id is None else [str(row[0]) for row in connection.execute(
+        "SELECT image_path FROM image_lookup_registry WHERE image_asset_id = ?", (asset_id,),
     )]
-    states = probe(others)
-    others = [other for other in others if states[other][0] != "missing"]
-    if not others:
+    if not photos:
         return asset_id
-    if canonical_path_of(connection, asset_id) == path:
-        connection.execute("UPDATE assets SET canonical_path = ? WHERE asset_id = ?", (others[0], asset_id))
-    if connection.execute("SELECT 1 FROM raw_metadata_cache WHERE raw_asset_id = ? AND path = ?", (asset_id, path)).fetchone() is not None:
-        connection.execute("DELETE FROM raw_metadata_cache WHERE path = ?", (others[0],))
-        connection.execute("UPDATE raw_metadata_cache SET path = ? WHERE raw_asset_id = ?", (others[0], asset_id))
-    name_after_path(connection, asset_id, str(canonical_path_of(connection, asset_id)))
+    size = connection.execute("SELECT file_size FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()[0]
+    if len(photos) == 1 and size == file_size and probe(photos)[photos[0]][0] == "missing":
+        connection.execute("UPDATE image_lookup_registry SET image_path = ? WHERE image_path = ?", (path, photos[0]))
+        return asset_id
     return None
 
 
 def _source_record(connection: sqlite3.Connection, metadata: RawMetadata) -> tuple[str, bool]:
     """Which record a file of a RAW source goes by, and whether it is a
-    photo's. The scan leaves a photo's as it is: the import read all there is
-    in the file, the scan only what matching needs. The same bytes are one
-    record to a source, wherever they are, but a copy of a photo of the
-    library isn't that photo: such copies have another one, all of them."""
-    from ..metadata import stable_asset_id
-
+    photo's. The scan leaves a photo's as it is, and where it is: the import
+    read all there is in the file, the scan only what matching needs, and of a
+    copy. The same bytes are one record to a source, wherever they are."""
     path = str(metadata.path)
+    shown = connection.execute("SELECT image_asset_id FROM image_lookup_registry WHERE image_path = ?", (path,)).fetchone()
+    if shown is not None:
+        return shown[0], True
     known = asset_id_at(connection, path)
-    if known is not None:
-        shown = _shown_as(connection, known)
-        if not shown or is_in_library(connection, path):
-            kind = connection.execute("SELECT asset_type FROM assets WHERE asset_id = ?", (known,)).fetchone()[0]
-            return known, shown or kind != "raw"
-    asset_id, times = metadata.asset_id, 0
-    while _shown_as(connection, asset_id):
-        times += 1
-        asset_id = stable_asset_id("raw", metadata.fingerprint, f"copy#{times}")
-    return asset_id, False
+    if known is not None and not is_photo(connection, known):
+        return known, connection.execute("SELECT asset_type FROM assets WHERE asset_id = ?", (known,)).fetchone()[0] != "raw"
+    return metadata.asset_id, is_photo(connection, metadata.asset_id)
 
 
 def _unused_id(connection: sqlite3.Connection, asset_id: str, fingerprint: str, path: str) -> str:
@@ -234,13 +216,6 @@ def _unused_id(connection: sqlite3.Connection, asset_id: str, fingerprint: str, 
         times += 1
         asset_id = stable_asset_id(kind, fingerprint, f"{path}#{times}")
     return asset_id
-
-
-def _shown_as(connection: sqlite3.Connection, asset_id: str) -> bool:
-    """Whether a photo of the library goes by this record."""
-    return connection.execute(
-        "SELECT 1 FROM image_lookup_registry WHERE image_asset_id = ?", (asset_id,)
-    ).fetchone() is not None
 
 
 def upsert_raw_asset(
@@ -267,7 +242,10 @@ def upsert_raw_asset(
         metadata.asset_id, of_photo = _source_record(connection, metadata)
     else:
         path = str(metadata.path)
-        metadata.asset_id = _record_to_import(connection, path) or _unused_id(connection, metadata.asset_id, metadata.fingerprint, path)
+        metadata.asset_id = (
+            _record_to_import(connection, path, metadata.file_size)
+            or _unused_id(connection, metadata.asset_id, metadata.fingerprint, path)
+        )
     asset_metadata = {
         **_file_metadata_fields(metadata),
         "metadata_level": metadata.metadata_level,
@@ -275,7 +253,11 @@ def upsert_raw_asset(
         "enrichment_status": metadata.enrichment_status,
     }
     if of_photo:
-        connection.execute("UPDATE assets SET exists_on_disk = 1 WHERE asset_id = ? AND exists_on_disk != 1", (metadata.asset_id,))
+        set_record_of(connection, str(metadata.path), metadata.asset_id)
+        connection.execute(
+            "UPDATE assets SET exists_on_disk = 1 WHERE asset_id = ? AND canonical_path = ? AND exists_on_disk != 1",
+            (metadata.asset_id, str(metadata.path)),
+        )
         # Read before matching read these: the next scan would read it again.
         connection.execute(
             "UPDATE assets SET metadata_json = json_set(metadata_json, '$.capture_ids', json(?)) "
@@ -405,7 +387,10 @@ def upsert_clip_asset(
 
 def upsert_image_asset(connection: sqlite3.Connection, export: ImageCandidate, commit: bool = True) -> str:
     path = str(export.path)
-    asset_id = _record_to_import(connection, path) or _unused_id(connection, export.asset_id, export.fingerprint, path)
+    asset_id = (
+        _record_to_import(connection, path, export.file_size)
+        or _unused_id(connection, export.asset_id, export.fingerprint, path)
+    )
     asset_metadata = _file_metadata_fields(export)
     _upsert_asset_row(connection, "image", _AssetFile.of(asset_id, export), asset_metadata, app_rating=export.rating)
     upsert_asset_location_from_metadata(connection, asset_id, asset_metadata)
@@ -927,6 +912,9 @@ def dedupe_preview_entries(connection: sqlite3.Connection, commit: bool = True) 
 
 def upsert_catalog_root(connection: sqlite3.Connection, root_type: str, path: Path, commit: bool = True) -> None:
     digest = sha1(f"{root_type}:{path.resolve()}".encode()).hexdigest()[:20]
+    was = connection.execute("SELECT root_type FROM catalog_roots WHERE path = ?", (str(path.resolve()),)).fetchone()
+    if was is not None and (was[0], root_type) == ("raw", "image"):
+        match_from(connection, str(path.resolve()))
     connection.execute(
         """
         INSERT INTO catalog_roots (root_id, root_type, path)

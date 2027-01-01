@@ -101,9 +101,9 @@ _LATEST_COLUMNS = [
 # what _apply_latest_schema runs, and the SQLite that ran it. A full init stores
 # it in the database header (PRAGMA user_version); a catalog carrying it needs
 # no init again.
-# One-time data fixes: a full init makes them, or says one is due; naming a new one here brings
+# One-time data fixes _apply_latest_schema makes; naming a new one here brings
 # every catalog through a full init once more, so it runs.
-_DATA_FIXES = ("asset-files-backfill", "hand-tag-stand-ins", "metadata-nul-padding", "raw-source-twins")
+_DATA_FIXES = ("asset-files-backfill", "hand-tag-stand-ins", "metadata-nul-padding")
 
 
 def _init_stamp(sqlite_version: str) -> int:
@@ -128,17 +128,6 @@ def _init_stamp(sqlite_version: str) -> int:
 
 
 INIT_STAMP = _init_stamp(sqlite3.sqlite_version)
-# The same, and source_twins.repair has yet to go over the catalog: the app's
-# next opening of it does (repair_is_due).
-_REPAIR_DUE = INIT_STAMP ^ 1
-
-
-def repair_is_due(connection: sqlite3.Connection) -> bool:
-    return connection.execute("PRAGMA user_version").fetchone()[0] == _REPAIR_DUE
-
-
-def mark_repaired(connection: sqlite3.Connection) -> None:
-    connection.execute(f"PRAGMA user_version = {INIT_STAMP}")
 
 
 def _is_current(connection: sqlite3.Connection) -> bool:
@@ -146,7 +135,7 @@ def _is_current(connection: sqlite3.Connection) -> bool:
     sidecar command runs init_db, and a full init takes the write lock: while
     an import held it for a preview batch, every other command (the sidebar's
     summary, browse, job polls) waited 5 s and failed "database is locked"."""
-    if connection.execute("PRAGMA user_version").fetchone()[0] not in (INIT_STAMP, _REPAIR_DUE):
+    if connection.execute("PRAGMA user_version").fetchone()[0] != INIT_STAMP:
         return False
     try:
         row = connection.execute(
@@ -219,9 +208,9 @@ def _repair_backup(connection: sqlite3.Connection) -> Path:
 
 
 def backup_before_repair(connection: sqlite3.Connection) -> None:
-    """Copy the catalog database next to itself before source_twins changes
-    it. Called before anything is written. The latest copy is kept until the
-    next schema upgrade has made its own, and has held (init_db)."""
+    """Copy the catalog as it was before the changes `connection` is about to
+    commit (source_twins) next to the database. The latest copy is kept until
+    the next schema upgrade has made its own, and has held (init_db)."""
     _copy_database(Path(connection.execute("PRAGMA database_list").fetchone()[2]), _repair_backup(connection))
 
 
@@ -309,7 +298,7 @@ def init_db(connection: sqlite3.Connection) -> None:
         # and the catch-up job would redo them all.
         if is_new or connection.execute("SELECT 1 FROM asset_colors LIMIT 1").fetchone() is None:
             mark_colors_current(connection)
-        connection.execute(f"PRAGMA user_version = {INIT_STAMP if is_new else _REPAIR_DUE}")
+        connection.execute(f"PRAGMA user_version = {INIT_STAMP}")
 
         connection.commit()
     except Exception:
@@ -472,6 +461,29 @@ def _json(value: object) -> str:
 def _file_id(asset_id: str, path: str) -> str:
     digest = sha1(path.encode("utf-8")).hexdigest()[:16]
     return f"file_{asset_id}_{digest}"
+
+
+def set_record_of(connection: sqlite3.Connection, path: str, asset_id: str) -> None:
+    """The file at `path` is this record's from now on, also as a file RAWs
+    are matched from. The row's id is made of the two. A record that was
+    relinked kept the id of the file it had first: given that one back, its
+    row for the other makes room."""
+    file_id = _file_id(asset_id, path)
+    connection.execute("UPDATE asset_files SET file_id = path WHERE file_id = ? AND path != ?", (file_id, path))
+    connection.execute(
+        """
+        INSERT INTO asset_files (file_id, asset_id, path, role)
+        VALUES (?, ?, ?, 'primary')
+        ON CONFLICT(path) DO UPDATE SET
+            file_id = excluded.file_id,
+            asset_id = excluded.asset_id,
+            role = excluded.role
+        """,
+        (file_id, asset_id, path),
+    )
+    if connection.execute("SELECT 1 FROM raw_metadata_cache WHERE path = ? AND raw_asset_id != ?", (path, asset_id)).fetchone() is not None:
+        connection.execute("DELETE FROM raw_metadata_cache WHERE raw_asset_id = ?", (asset_id,))
+        connection.execute("UPDATE raw_metadata_cache SET raw_asset_id = ? WHERE path = ?", (asset_id, path))
 
 
 def _preview_cache_key(asset_id: str, kind: str) -> str:

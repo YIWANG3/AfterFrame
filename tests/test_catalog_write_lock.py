@@ -20,7 +20,7 @@ from PIL import Image
 
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import connect, init_db, upsert_image_asset, upsert_registry
-from media_workspace.db.core import _is_current
+from media_workspace.db.core import INIT_STAMP
 from media_workspace.models import ImageCandidate, MatchDecision
 from media_workspace.preview_service import _MAX_WORKERS, PreviewService
 
@@ -66,7 +66,7 @@ class InitDbTest(CatalogTestCase):
         # Every catalog written before the stamp existed reads 0.
         self.connection.execute("PRAGMA user_version = 0")
         init_db(self.connection)
-        self.assertTrue(_is_current(self.connection))
+        self.assertEqual(self.connection.execute("PRAGMA user_version").fetchone()[0], INIT_STAMP)
 
     def test_a_catalog_whose_place_data_is_stale_is_not_taken_as_current(self) -> None:
         self.connection.execute("UPDATE catalog_info SET place_data_version = 'old' WHERE catalog_id = 1")
