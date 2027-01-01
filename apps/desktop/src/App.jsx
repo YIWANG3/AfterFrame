@@ -56,6 +56,9 @@ import FirstRunSetup from "./components/FirstRunSetup";
 import WelcomeOverlay from "./components/WelcomeOverlay";
 import SampleCatalogBanner from "./components/SampleCatalogBanner";
 import SampleTourSpotlight from "./components/SampleTourSpotlight";
+import useSampleTour from "./hooks/useSampleTour";
+import AnalysisOffer from "./components/AnalysisOffer";
+import useAnalysisOffer from "./hooks/useAnalysisOffer";
 import MissingFilesBar from "./components/MissingFilesBar";
 import useMissingFiles from "./hooks/useMissingFiles";
 import useRejectedPhotos from "./hooks/useRejectedPhotos";
@@ -1012,22 +1015,30 @@ export default function App() {
   const noCatalog = !!workspace.info && !workspace.info.catalogPath;
   const isSampleCatalog = !!workspace.info?.isSampleCatalog;
   const [setupComplete, setSetupComplete] = usePref("setup.complete", null, bool);
-  const [tourStep, setTourStep] = useState(null);
+  const tour = useSampleTour({
+    isSample: isSampleCatalog, inGallery: viewMode === "assets", hasPhotos: currentItems.length > 0,
+    lightboxOpen, editorOpen: !!editorItem, query: workspace.query, collections: workspace.collections,
+    selected: selectedIds.length > 0,
+    select: (another) => selectSingle(orderedIds[another ? (orderedIds.indexOf(workspace.selectedAssetId) + 1) % orderedIds.length : 0]),
+    focusSearch,
+  });
+  const beginTour = tour.setStep;
+  const analysisOffer = useAnalysisOffer({
+    catalogPath, isSample: isSampleCatalog, hasPhotos: workspace.summary?.browse_assets > 0,
+    finished: workspace.lastFinishedJob, pushToast, updateToast, dismissToasts, openSettings,
+  });
+  const armAnalysisOffer = analysisOffer.arm;
   const showSetup = noCatalog && !api.capabilities.web && (setupComplete === null ? workspace.info.firstRun : !setupComplete);
   useEffect(() => {
-    if (showSetup && setupComplete === null) setSetupComplete(false);
+    if (showSetup && setupComplete === null) {
+      setSetupComplete(false);
+      armAnalysisOffer();
+    }
     if (catalogPath && setupComplete === false) {
       setSetupComplete(true);
-      if (isSampleCatalog) setTourStep("view");
+      if (isSampleCatalog) beginTour("view");
     }
-  }, [showSetup, setupComplete, catalogPath, isSampleCatalog, setSetupComplete]);
-
-  // The tour follows the real sample gallery and lasts only for this visit.
-  useEffect(() => {
-    if (!tourStep) return;
-    if (!isSampleCatalog || (tourStep === "edit" && editorItem)) setTourStep(null);
-    else if (tourStep === "view" && lightboxOpen) setTourStep("rate");
-  }, [tourStep, isSampleCatalog, lightboxOpen, editorItem]);
+  }, [showSetup, setupComplete, catalogPath, isSampleCatalog, setSetupComplete, beginTour, armAnalysisOffer]);
 
   async function handleCreateCatalog() {
     const created = await api.createCatalog();
@@ -1267,13 +1278,7 @@ export default function App() {
     if (!targetIds.length) return;
     const saved = workspace.setAssetRating(targetIds, nextRating);
     if (advance) advanceAfter(targetIds);
-    // A sample may already have five stars. Count a successful rating even
-    // when it leaves the number of stars unchanged.
-    if (tourStep === "rate" && nextRating > 0) {
-      void saved.then((written) => {
-        if (written) setTourStep((step) => step === "rate" ? "edit" : step);
-      });
-    }
+    if (nextRating > 0) void saved.then((written) => { if (written) tour.rated(); });
   }
 
   // flag: "pick" | "reject" | "none" (P / X / U).
@@ -2035,7 +2040,6 @@ export default function App() {
       {api.platform === "win32" ? <WindowTitleBar /> : null}
       {showSetup ? (
         <FirstRunSetup
-          samplePhotosDir={workspace.info.samplePhotosDir}
           theme={workspace.theme}
           setTheme={workspace.setTheme}
           settingsOpen={settingsOpen}
@@ -2137,8 +2141,8 @@ export default function App() {
               <Menu className="h-4 w-4" />
             </button>
           ) : null}
-          {isSampleCatalog && galleryReady && tourStep && !lightboxOpen && !editorItem && !settingsOpen && (
-            <SampleTourSpotlight step={tourStep} layout={layoutItems} />
+          {tour.shown && !tour.underway && !lightboxOpen && !editorItem && !settingsOpen && (
+            <SampleTourSpotlight step={tour.step} layout={layoutItems} />
           )}
           {!noCatalog && isSampleCatalog ? (
             <SampleCatalogBanner
@@ -2146,10 +2150,15 @@ export default function App() {
               onReset={handleResetSampleCatalog}
               busy={sampleBusy}
               galleryReady={galleryReady}
-              step={tourStep}
-              setStep={setTourStep}
+              touring={tour.shown}
+              step={tour.step}
+              setStep={tour.setStep}
             />
           ) : null}
+          {analysisOffer.due && viewMode === "assets" && (
+            <AnalysisOffer key={catalogPath} catalogPath={catalogPath} revision={workspace.catalogRevision}
+              offer={analysisOffer} onAccount={() => openSettings("ai")} />
+          )}
           {noCatalog ? (
             <WelcomeOverlay
               web={!!api.capabilities.web}

@@ -7,14 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../testing/effectHost")).hooks }));
 
 import { effectHost } from "../testing/effectHost";
-import CornerCards, { CornerRoom, useEditorCorner } from "./CornerCards";
+import CornerCards, { CornerRoom, useCornerAbove, useEditorCorner } from "./CornerCards";
 import { INSERT_BAR_EDGE, INSERT_BAR_HEIGHT, LAYERS_PANEL_EDGE, PANEL_WIDTH, RAIL_WIDTH, RIGHT_CARDS_WIDTH } from "./editor/imageMath";
 
 let cards;
 let resized; // what the stack's observer calls
 beforeEach(() => {
+  resized = null;
   vi.stubGlobal("ResizeObserver", class {
-    constructor(report) { resized = report; }
+    constructor(report) { resized ??= report; }
     observe() {}
     disconnect() {}
   });
@@ -41,6 +42,42 @@ const IN_CORNER = [16, 16, undefined];
 // on the card, over its footer.
 const BESIDE = [RIGHT_CARDS_WIDTH + 2 * LAYERS_PANEL_EDGE, INSERT_BAR_HEIGHT + 2 * INSERT_BAR_EDGE, undefined];
 const ON_CARD = [LAYERS_PANEL_EDGE + RAIL_WIDTH + LAYERS_PANEL_EDGE + 8, LAYERS_PANEL_EDGE + 49 + 8, PANEL_WIDTH - 16];
+
+describe("a card at the gallery's foot", () => {
+  const cardAt = (right) => ({ current: {
+    getBoundingClientRect: () => ({ top: 600, right, width: 684 }), parentElement: {},
+  } });
+
+  it("has the stack above it where it reaches under it, and only while it is there", () => {
+    vi.stubGlobal("window", { innerWidth: 1280, innerHeight: 800 });
+    const host = effectHost(() => useCornerAbove(cardAt(950), true), {});
+    expect(place()).toEqual([16, 208, undefined]);
+    host.unmount();
+    expect(place()).toEqual(IN_CORNER);
+    effectHost(() => useCornerAbove(cardAt(900), true), {}).unmount();
+  });
+
+  it("keeps the stack in the window when there is no room above it", () => {
+    vi.stubGlobal("window", { innerWidth: 1280, innerHeight: 800 });
+    const host = effectHost(() => useCornerAbove(cardAt(950), true), {});
+    highAs(700);
+    expect(place()).toEqual([16, 56, undefined]);
+    host.unmount();
+  });
+
+  it("leaves the stack alone beside it, and gives way to the editor's place", () => {
+    vi.stubGlobal("window", { innerWidth: 1280, innerHeight: 800 });
+    const beside = effectHost(() => useCornerAbove(cardAt(900), true), {});
+    expect(place()).toEqual(IN_CORNER);
+    beside.unmount();
+    const under = effectHost(() => useCornerAbove(cardAt(950), true), {});
+    const editor = effectHost(useEditorCorner, { isOpen: true, mode: "crop" });
+    expect(place()).toEqual(ON_CARD);
+    editor.render({ isOpen: false });
+    expect(place()).toEqual([16, 208, undefined]);
+    under.unmount();
+  });
+});
 
 describe("the stack of jobs and toasts", () => {
   it("stands in the corner without the editor", () => {

@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, FolderPlus, FolderOpen, Images, Languages, Loader2 } from "lucide-react";
-import AppLogo from "./AppLogo";
+import { Check, Languages, Loader2 } from "lucide-react";
+import ChalkArt from "./ChalkArt";
 import { chooseLanguage, SUPPORTED_LOCALES } from "../i18n";
 import { Button, Z } from "../ui";
 import useDismiss from "../ui/useDismiss";
@@ -76,46 +76,27 @@ export default function WelcomeOverlay({ onSetup, onCreate, onOpen, onHistory, o
   const { t } = useTranslation("app");
 
   return (
-    <div className="flex h-full w-full items-center justify-center px-6">
-      <div className="flex w-[440px] max-w-full flex-col items-center text-center">
-        <AppLogo alt="AfterFrame" className="h-20 w-20" />
-        <h1 className="mt-5 text-[20px] font-semibold text-text">{t("welcome.title")}</h1>
-        <p className="mt-2 text-[13px] leading-relaxed text-muted">{t(web ? "welcome.webSubtitle" : "welcome.subtitle")}</p>
+    <div data-testid="welcome" className="chalk flex h-full w-full items-center justify-center overflow-y-auto px-6">
+      <div className="my-auto flex w-[480px] max-w-full flex-col items-center py-6 text-center">
+        <ChalkArt name="box" className="h-[196px] w-auto max-w-full" />
+        <h1 className="chalk-title mt-4 text-[30px] leading-tight text-text">{t(web ? "welcome.title" : "welcome.none")}</h1>
+        <p className="mt-2 text-[13px] leading-relaxed text-muted">{t(web ? "welcome.webSubtitle" : "welcome.noneHint")}</p>
 
-        <div className="catalog-actions welcome-actions mt-7 flex w-full max-w-[360px] flex-col gap-2.5">
+        <div className="catalog-actions welcome-actions mt-6 flex flex-wrap justify-center gap-2.5">
           {!web && <>
-          <Button
-            type="button"
-            onClick={onCreate}
-            variant="primary"
-            className="catalog-action w-full"
-          >
-            <FolderPlus className="h-4 w-4" />
-            {t("welcome.create")}
-          </Button>
-          <Button
-            type="button"
-            onClick={onOpen}
-            className="catalog-action w-full"
-          >
-            <FolderOpen className="h-4 w-4" />
-            {t("welcome.open")}
-          </Button>
+            <Button variant="primary" className="catalog-action" onClick={onCreate}>{t("welcome.create")}</Button>
+            <Button className="catalog-action" onClick={onOpen}>{t("welcome.open")}</Button>
           </>}
-          <Button
-            type="button"
-            onClick={onSample}
-            disabled={sampleBusy}
-            variant={web ? "primary" : "secondary"}
-            className="catalog-action w-full"
-          >
-            {sampleBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Images className="h-4 w-4" />}
-            {sampleBusy ? t("welcome.sampleLoading") : t("welcome.sample")}
+          <Button variant={web ? "primary" : "secondary"} className="catalog-action" onClick={onSample} disabled={sampleBusy}>
+            {sampleBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+            {t(sampleBusy ? "welcome.sampleLoading" : "welcome.sample")}
           </Button>
         </div>
 
-        {!web && (
-          <div className="peer mt-2 flex flex-wrap items-center justify-center gap-2">
+        {web ? (
+          <p className="mt-6 text-balance text-[11px] leading-relaxed text-muted2">{t("welcome.webExplainer")}</p>
+        ) : (
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
             <Button variant="ghost" onClick={onHistory}>{t("history.title")}</Button>
             <WelcomeLanguage disabled={sampleBusy} />
             {onSetup && (
@@ -125,7 +106,6 @@ export default function WelcomeOverlay({ onSetup, onCreate, onOpen, onHistory, o
             )}
           </div>
         )}
-        <p className="mt-6 text-balance text-[11px] leading-relaxed text-muted2 peer-has-[[role=menu]]:invisible">{t(web ? "welcome.webExplainer" : "welcome.explainer")}</p>
       </div>
     </div>
   );

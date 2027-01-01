@@ -22,7 +22,7 @@ async function dropPhoto(page, name) {
     const transfer = new DataTransfer();
     transfer.items.add(new File([blob], `${name}.jpg`, { type: "image/jpeg" }));
     const empty = Array.from(document.querySelectorAll("div")).find((d) => d.textContent === "No assets in this view");
-    const target = empty?.parentElement || document.querySelector('img[alt="AfterFrame"]')?.closest("section");
+    const target = empty?.parentElement || document.querySelector('[data-testid="welcome"]')?.closest("section");
     if (!target) throw new Error("no gallery drop target");
     for (const type of ["dragenter", "dragover", "drop"]) {
       target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer }));

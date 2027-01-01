@@ -1,6 +1,13 @@
 import { useLayoutEffect, useRef } from "react";
 import { Z } from "../ui";
 
+// The chalk ring's own margin round the target, across and down, by step. The
+// pictures (assets/onboarding/ring-*.webp) have RING_EDGE more round the line.
+const RINGS = { view: [2, 2], rate: [17, 16], edit: [2, 2], search: [14, 8], collect: [8, 12], own: [7, 6] };
+const RING_EDGE = 30;
+// How far the light reaches round a control.
+const CONTROL_PAD = { rate: 8, search: 2, collect: 5, own: 2 };
+
 function ratingTarget(root) {
   const panel = root.querySelector('[data-inspector-variant="panel"]');
   const stars = panel?.querySelector('[data-testid="inspector-rating"]');
@@ -12,6 +19,23 @@ function ratingTarget(root) {
   return { rect, kind: "rating" };
 }
 
+// A control that is where the user can see it: not in a folded sidebar, nor
+// scrolled out of one.
+function controlTarget(el) {
+  const rect = el?.getBoundingClientRect();
+  if (!rect?.width || !rect.height) return null;
+  const at = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+  return at && (el.contains(at) || at.contains(el)) ? { rect, kind: "control" } : null;
+}
+
+const CONTROLS = {
+  search: (root) => controlTarget(root.querySelector('[data-testid="search-box"]')),
+  // Typing the new collection's name, the user needs to see the list.
+  collect: (root) => (root.querySelector('[data-sidebar-folders] input') ? null
+    : controlTarget(root.querySelector('[data-sidebar-section-toggle="folders"]')?.parentElement)),
+  own: (root) => controlTarget(root.querySelector('[data-testid="library-switcher"]')),
+};
+
 // The selected photo is not necessarily on screen. Offer another visible
 // photo without changing the selection or scrolling the user's gallery.
 function photoTarget(scroll, layout) {
@@ -19,7 +43,7 @@ function photoTarget(scroll, layout) {
   const top = bounds.top + parseFloat(getComputedStyle(scroll).paddingTop);
   const primary = scroll.dataset.primary;
   let best = null;
-  let score = 0;
+  let score = -1;
   function consider(id, left, y, width, height) {
     const from = Math.max(top, y);
     const visible = Math.min(bounds.bottom, y + height) - from;
@@ -54,6 +78,7 @@ function photoTarget(scroll, layout) {
 
 export default function SampleTourSpotlight({ step, layout }) {
   const light = useRef(null);
+  const ring = useRef(null);
   useLayoutEffect(() => {
     const node = light.current;
     const root = node.closest(".noise-overlay");
@@ -61,16 +86,22 @@ export default function SampleTourSpotlight({ step, layout }) {
     function place() {
       frame = 0;
       const scroll = root.querySelector('[data-testid="gallery-scroll"]');
-      const target = scroll && ((step === "rate" && ratingTarget(root)) || photoTarget(scroll, layout));
+      const target = CONTROLS[step] ? CONTROLS[step](root)
+        : scroll && ((step === "rate" && ratingTarget(root)) || photoTarget(scroll, layout));
       node.hidden = !target;
       if (!target) return;
       const { rect, kind } = target;
-      const pad = kind === "rating" ? 8 : Math.min(4, rect.width / 8);
+      const pad = kind === "photo" ? Math.min(4, rect.width / 8) : CONTROL_PAD[step];
       node.dataset.target = kind;
       Object.assign(node.style, {
         left: rect.left - pad + "px", top: rect.top - pad + "px",
         width: rect.width + pad * 2 + "px", height: rect.height + pad * 2 + "px",
       });
+      // Round a photo it is a frame, also on the stars' step with no details open.
+      const shape = kind === "photo" && step === "rate" ? "view" : step;
+      const [x, y] = RINGS[shape].map((margin) => margin + RING_EDGE - pad);
+      ring.current.dataset.ring = shape;
+      Object.assign(ring.current.style, { inset: `${-y}px ${-x}px` });
     }
     function schedule() {
       if (!frame) frame = requestAnimationFrame(place);
@@ -95,5 +126,9 @@ export default function SampleTourSpotlight({ step, layout }) {
     };
   }, [step, layout]);
 
-  return <div ref={light} aria-hidden="true" className="sample-tour-spotlight" data-tour-spotlight={step} style={{ zIndex: Z.tour }} />;
+  return (
+    <div ref={light} aria-hidden="true" className="sample-tour-spotlight" data-tour-spotlight={step} style={{ zIndex: Z.tour }}>
+      <div key={step} ref={ring} className="sample-tour-ring" />
+    </div>
+  );
 }

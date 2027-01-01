@@ -1,40 +1,37 @@
+import { useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, ChevronRight, FolderPlus, RotateCcw, Play } from "lucide-react";
+import { ChevronLeft, FolderPlus, RotateCcw, Play } from "lucide-react";
+import { TOUR_STEPS } from "../hooks/useSampleTour";
 import { shortcutLabel, useShortcuts } from "../shortcuts/store";
-import { Button, cx, Z } from "../ui";
+import { Button, Z } from "../ui";
+import ChalkArt from "./ChalkArt";
+import { useCornerAbove } from "./CornerCards";
 
-const steps = [
-  { id: "view" },
-  { id: "rate", shortcut: "rating.5" },
-  { id: "edit", shortcut: "photo.edit" },
-];
+const SHORTCUTS = { rate: "rating.5", edit: "photo.edit" };
 
-function SampleTour({ step, setStep }) {
+function SampleTour({ step, setStep, onCreateOwn }) {
   const { t } = useTranslation("app");
   useShortcuts();
-  const index = steps.findIndex((tip) => tip.id === step);
-  const { id, shortcut } = steps[index];
-  const key = shortcut && shortcutLabel(shortcut);
-  const last = index === steps.length - 1;
+  const index = TOUR_STEPS.indexOf(step);
+  const key = SHORTCUTS[step] && shortcutLabel(SHORTCUTS[step]);
+  const last = index === TOUR_STEPS.length - 1;
   return (
-    <section aria-label={t("tour.title")} className="sample-tour flex items-center justify-between gap-3 border-b border-[var(--fill-2)] pb-2.5 pt-1">
-      <div className="pl-2" aria-live="polite" aria-atomic="true">
-        <h2 className="text-[13px] font-semibold">
-          <span className="mr-2 font-normal tabular-nums text-muted">{index + 1} / {steps.length}</span>
-          {t(`tour.${id}.title`)}
-        </h2>
-        <p className="mt-1 text-xs leading-relaxed text-muted">{t(`tour.${id}.${key ? "withKey" : "hint"}`, { key })}</p>
+    <section aria-label={t("tour.title")} className="sample-tour">
+      <div className="sample-tour-art"><ChalkArt name={step} /></div>
+      <div className="min-w-0 flex-1" aria-live="polite" aria-atomic="true">
+        <div className="text-[12px] leading-4 tabular-nums text-muted2">{index + 1} / {TOUR_STEPS.length}</div>
+        <h2 className="chalk-title mt-0.5 text-[20px] leading-[26px]">{t(`tour.${step}.title`)}</h2>
+        <p className="mt-1 text-balance text-[13px] leading-5 text-muted">{t(`tour.${step}.${key ? "withKey" : "hint"}`, { key })}</p>
       </div>
-      <div className="flex shrink-0 items-center gap-1">
-        {!last && <Button variant="ghost" onClick={() => setStep(null)}>{t("tour.skip")}</Button>}
+      <div className="sample-tour-go">
+        <Button variant="ghost" onClick={() => setStep(null)}>{t(last ? "tour.stay" : "tour.skip")}</Button>
         {index > 0 && (
-          <Button variant="icon" aria-label={t("tour.back")} title={t("tour.back")} onClick={() => setStep(steps[index - 1].id)}>
+          <Button variant="icon" aria-label={t("tour.back")} title={t("tour.back")} onClick={() => setStep(TOUR_STEPS[index - 1])}>
             <ChevronLeft className="h-4 w-4" />
           </Button>
         )}
-        <Button variant="ghost" className="gap-1 font-semibold !text-text" onClick={() => setStep(last ? null : steps[index + 1].id)}>
-          {t(last ? "tour.done" : "tour.next")}
-          {!last && <ChevronRight className="h-4 w-4" />}
+        <Button variant="primary" onClick={last ? onCreateOwn : () => setStep(TOUR_STEPS[index + 1])}>
+          {t(last ? "sample.createOwn" : "tour.next")}
         </Button>
       </div>
     </section>
@@ -43,20 +40,28 @@ function SampleTour({ step, setStep }) {
 
 // Reserve space for the tips so every photo stays clickable. When the tour
 // ends, return to the usual floating sample notice.
-export default function SampleCatalogBanner({ onCreateOwn, onReset, busy = false, galleryReady, step, setStep }) {
+export default function SampleCatalogBanner({ onCreateOwn, onReset, busy = false, galleryReady, touring, step, setStep }) {
   const { t } = useTranslation("app");
-  const touring = galleryReady && !!step;
+  const tips = useRef(null);
+  useCornerAbove(tips, !!touring);
 
+  if (touring) {
+    return (
+      <div style={{ zIndex: Z.tour }} className="sample-catalog-dock sample-tour-dock pointer-events-none order-last my-3 flex shrink-0 justify-center px-4">
+        <div ref={tips} className="floating-status-card sample-catalog-banner chalk pointer-events-auto w-[668px] max-w-full">
+          <SampleTour step={step} setStep={setStep} onCreateOwn={onCreateOwn} />
+        </div>
+      </div>
+    );
+  }
   return (
-    <div style={touring ? { zIndex: Z.tour } : undefined} className={cx("sample-catalog-dock pointer-events-none flex justify-center px-4",
-      touring ? "order-last my-3 shrink-0" : "absolute inset-x-0 bottom-4 z-20")}>
-      <div className={cx("floating-status-card sample-catalog-banner pointer-events-auto max-w-full p-2.5", touring && "w-[780px]")}>
-        {touring && <SampleTour step={step} setStep={setStep} />}
-        <div className={cx("sample-catalog-controls flex items-center gap-3", touring && "mt-1.5")}>
-          <p className="min-w-0 flex-1 pl-2 text-xs leading-5 text-muted">{t(touring ? "tour.sample" : "sample.banner")}</p>
+    <div className="sample-catalog-dock pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center px-4">
+      <div className="floating-status-card sample-catalog-banner pointer-events-auto max-w-full p-2.5">
+        <div className="sample-catalog-controls flex items-center gap-3">
+          <p className="min-w-0 flex-1 pl-2 text-xs leading-5 text-muted">{t("sample.banner")}</p>
           <div className="catalog-actions flex shrink-0 flex-wrap items-center justify-end gap-1">
-            {galleryReady && !touring && (
-              <Button onClick={() => setStep(steps[0].id)} disabled={busy} variant="ghost" className="catalog-action">
+            {galleryReady && (
+              <Button onClick={() => setStep(TOUR_STEPS[0])} disabled={busy} variant="ghost" className="catalog-action">
                 <Play className="h-4 w-4" />
                 {t("tour.title")}
               </Button>

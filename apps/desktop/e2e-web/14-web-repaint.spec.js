@@ -21,7 +21,7 @@ async function dropPhoto(page, name) {
     const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.95));
     const transfer = new DataTransfer();
     transfer.items.add(new File([blob], `${name}.jpg`, { type: "image/jpeg" }));
-    const target = document.querySelector('img[alt="AfterFrame"]').closest("section");
+    const target = document.querySelector('[data-testid="welcome"]').closest("section");
     for (const type of ["dragenter", "dragover", "drop"]) {
       target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer }));
     }

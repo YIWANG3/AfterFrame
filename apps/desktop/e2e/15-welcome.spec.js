@@ -56,7 +56,7 @@ test.describe("First run (no catalog)", () => {
   });
 
   test("shows the welcome guide with create/open/sample actions", async () => {
-    await expect(window.getByText("Welcome to AfterFrame")).toBeVisible({ timeout: 10_000 });
+    await expect(window.getByRole("heading", { name: "Start with one photo." })).toBeVisible({ timeout: 10_000 });
     await expect(window.getByRole("button", { name: "New Catalog" })).toBeVisible();
     await expect(window.getByRole("button", { name: /Open Existing/ })).toBeVisible();
     await expect(window.getByRole("button", { name: "Browse Sample Library" })).toBeVisible();
@@ -77,12 +77,14 @@ test.describe("First run (no catalog)", () => {
     // launch not included; the first photo alone may take two.
     test.setTimeout(270_000);
     await window.getByRole("button", { name: "Browse Sample Library" }).click();
-    // Switching in shows the persistent sample banner with its two exits.
-    await expect(window.getByText(/browsing the sample library/i)).toBeVisible({ timeout: 30_000 });
-    await expect(window.getByRole("button", { name: "Create My Library" })).toBeVisible();
-    await expect(window.getByRole("button", { name: "Reset Sample Library" })).toBeVisible();
     // The bundled photos import in the background and land in the gallery.
     await expect(galleryCards(window).first()).toBeVisible({ timeout: 120_000 });
+    // The tour begins with them. After it, the persistent sample banner with
+    // its two exits.
+    await window.getByRole("button", { name: "Skip tour" }).click();
+    await expect(window.getByText(/browsing the sample library/i)).toBeVisible();
+    await expect(window.getByRole("button", { name: "Create My Library" })).toBeVisible();
+    await expect(window.getByRole("button", { name: "Reset Sample Library" })).toBeVisible();
     await expectSampleOriginals(window, userDataDir);
   });
 
@@ -100,6 +102,7 @@ test.describe("First run (no catalog)", () => {
     const previousJob = await window.evaluate(() => window.mediaWorkspace.getImportStatus());
     const logStart = mainLogs.length;
 
+    await window.getByRole("button", { name: "Skip tour" }).click({ timeout: 120_000 });
     await window.getByRole("button", { name: "Reset Sample Library" }).click();
     await window.getByRole("button", { name: "Reset", exact: true }).click();
 
@@ -216,6 +219,7 @@ test("sample library: the photos show when their import ends before the window h
     await expectSampleOriginals(window, userDataDir);
 
     // Reset imports them again, into the same catalog.
+    await window.getByRole("button", { name: "Skip tour" }).click();
     await window.getByRole("button", { name: "Reset Sample Library" }).click();
     await window.getByRole("button", { name: "Reset", exact: true }).click();
     await expectEveryPhoto(1);

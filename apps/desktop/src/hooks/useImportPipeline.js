@@ -13,6 +13,7 @@ import { describeUnreadableFiles, skippedUnsupportedToast } from "../utils/skipp
 import { useEffect, useEffectEvent, useRef } from "react";
 import api from "../api";
 import { collapseRootPaths, determineImportMode, fileName } from "../utils/format";
+import { resolvePhase } from "../utils/importJob";
 import { maybeNoticeRawPairs } from "./rawPairsNotice";
 
 const LIVE_IMPORT_REFRESH_MS = 4000;
@@ -214,10 +215,7 @@ export default function useImportPipeline(bridgeRef, activeJobs, lastFinishedJob
     if (lastFinishedJob.status === "cancelled") return;
     if (lastImportToastRef.current === lastFinishedJob.jobId) return;
     lastImportToastRef.current = lastFinishedJob.jobId;
-    // The resolve phase key varies by mode, so find it by its payload shape.
-    const resolve = (lastFinishedJob.phaseResults || []).find(
-      (p) => p?.result && typeof p.result.already_in_catalog === "number",
-    );
+    const resolve = resolvePhase(lastFinishedJob);
     const already = resolve?.result?.already_in_catalog || 0;
     const added = resolve?.result?.newly_added || 0;
     const { t, pushToast } = bridgeRef.current;

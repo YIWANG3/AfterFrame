@@ -533,7 +533,7 @@ const OFFERED_IPC_METHODS = largeImage.available
   : IPC_METHODS.filter(([, channel]) => !largeImageIpc.CHANNELS.includes(channel));
 ipcMain.on("app:ipc-methods", (event) => { event.returnValue = OFFERED_IPC_METHODS; });
 
-ipcMain.handle("workspace:info", () => ({ ...catalog.info(), samplePhotosDir: samplePhotosSource }));
+ipcMain.handle("workspace:info", () => catalog.info());
 // The renderer owns the theme (dark / light / system). Mirror it into the
 // window's native appearance so macOS draws the traffic lights — and their
 // inactive grey state — for the right background; otherwise a light UI gets
@@ -563,8 +563,6 @@ app.whenReady().then(async () => {
   // userData dir is app-owned (settings, sticker library, depth-cache …) —
   // allowing only the afterframe/ subdir broke depth-field loading.
   addBaselineMediaDir(app.getPath("userData"));
-  // Setup displays the shipped photos before the user opens a catalog.
-  addBaselineMediaDir(samplePhotosSource);
   if (!isPackaged) addBaselineMediaDir(rootDir); // dev fixtures / demo assets
 
   // media:// (images; HEIF, PSD and TIFF originals rendered to JPEG on the

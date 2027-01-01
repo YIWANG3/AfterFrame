@@ -341,7 +341,7 @@ test("a provider added before a catalog is opened is asked for its models", asyn
   provider.models(["flux-2-pro"]);
   const { app, window: w, userDataDir } = await launchApp({ testName: "repaint-no-catalog", noCatalog: true });
   try {
-    await expect(w.getByText("Welcome to AfterFrame")).toBeVisible();
+    await expect(w.getByText("Start with one photo.")).toBeVisible();
     const settings = await openRepaintSettings(w);
     await addProvider(w, settings, provider, "Early");
     await expect(settings.getByRole("combobox").locator("option")).toHaveText(["flux-2-pro"]);
