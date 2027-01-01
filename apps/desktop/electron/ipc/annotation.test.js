@@ -32,6 +32,7 @@ async function fixture(t, { tasks = {}, launchSidecarJob } = {}) {
   const tokens = createTokenStore({ safeStorage, ...store });
   const service = register({
     ...store, tokens, getUserDataPath: () => dir, tasks, launchSidecarJob,
+    readCatalogSettings: () => ({ annotationImportApproval: "allowed" }),
     catalog: { state: () => ({ currentCatalogPath: dir, catalogHasDb: () => true }) },
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
     commands: {
@@ -218,4 +219,49 @@ test("queued saves retain other providers, keep secrets separate and activate th
   await save({ kind: "remove", id: cloud.id });
   await assert.rejects(save({ kind: "activate", id: cloud.id }), /unavailable/);
   assert.equal(read().aiAnnotation.activeProviderId, local.id);
+});
+
+// A start that couldn't write leaves the old model in the file.
+test("editing a provider whose model is retired carries over its permission, and no paused one", async (t) => {
+  const { createHash } = require("node:crypto");
+  const { invoke, file, save, read } = await fixture(t);
+  const catalogPath = path.dirname(file);
+  const digest = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const store = createSettingsStore({ getAppSettingsPath: () => file, logger: {} });
+  const provider = { id: "anthropic", type: "anthropic", name: "Claude", model: "claude-sonnet-4-5" };
+  for (const [approved, enabled] of [["claude-sonnet-4-5", true], ["claude-sonnet-5-6", false], ["claude-opus-4-5", false]]) {
+    await store.updateAppSettings((settings) => ({
+      ...settings,
+      aiAnnotation: { providers: [provider], activeProviderId: provider.id },
+      annotationImportApprovals: { [digest(catalogPath)]: { id: "allowed", service: digest([provider.id, provider.type, approved, null, null]) } },
+    }));
+    await save({ kind: "edit", provider: { ...provider, name: "Renamed" } });
+    assert.equal(read().aiAnnotation.providers[0].model, "claude-sonnet-5-6");
+    const policy = await invoke("annotation-import-policy", { catalogPath });
+    assert.deepEqual([policy.enabled, policy.paused], [enabled, !enabled], approved);
+  }
+});
+
+test("a retired model typed in is saved as the one in its place, which a paused permission doesn't cover", async (t) => {
+  const { createHash } = require("node:crypto");
+  const { invoke, file, save, read } = await fixture(t);
+  const catalogPath = path.dirname(file);
+  const digest = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const store = createSettingsStore({ getAppSettingsPath: () => file, logger: {} });
+  const provider = { id: "anthropic", type: "anthropic", name: "Claude" };
+  for (const [inUse, approved, enabled] of [
+    ["claude-haiku-4-5", "claude-sonnet-5-6", false],
+    ["claude-haiku-4-5", "claude-sonnet-4-5", false],
+    ["claude-sonnet-5-6", "claude-sonnet-5-6", true],
+  ]) {
+    await store.updateAppSettings((settings) => ({
+      ...settings,
+      aiAnnotation: { providers: [{ ...provider, model: inUse }], activeProviderId: provider.id },
+      annotationImportApprovals: { [digest(catalogPath)]: { id: "allowed", service: digest([provider.id, provider.type, approved, null, null]) } },
+    }));
+    await save({ kind: "edit", provider: { ...provider, model: "claude-sonnet-4-5" } });
+    assert.equal(read().aiAnnotation.providers[0].model, "claude-sonnet-5-6");
+    const policy = await invoke("annotation-import-policy", { catalogPath });
+    assert.deepEqual([policy.enabled, policy.paused], [enabled, !enabled], inUse + ", " + approved);
+  }
 });

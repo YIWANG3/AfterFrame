@@ -4,8 +4,8 @@ Single-asset path (no job system) — keeps it simple for the MVP. Batch can
 build on top by looping with a job for progress.
 
 Providers:
-    - anthropic            (Claude 4.5 family, vision via messages API)
-    - openai               (GPT-4o family)
+    - anthropic            (Claude, vision via messages API)
+    - openai               (GPT, vision via chat completions)
     - google               (Gemini vision)
     - openai_compatible    (Ollama or any OpenAI-compatible /v1 endpoint)
     - chatgpt              (the user's ChatGPT plan, Responses API, see call_chatgpt)
@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from . import raw_decode, video
 from .ai_repaint import fetch_openai_model_ids
@@ -81,6 +82,9 @@ Image.MAX_IMAGE_PIXELS = None
 THUMB_MAX_EDGE = 512
 JPEG_QUALITY = 85
 HTTP_TIMEOUT = 60
+# The limit for a whole answer. Current Claude and GPT models think before they
+# answer, and that counts too.
+MAX_ANSWER_TOKENS = 8192
 DEFAULT_MAX_TAGS = 10
 DEFAULT_MAX_CAPTION_CHARS = 200
 # v2: location gained structured admin1/locality (v1 had a fuzzy "region").
@@ -258,6 +262,7 @@ def build_system_prompt(
 # ── Anthropic adapter ────────────────────────────────────────────────────────
 
 ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
+ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models"
 
 
 def call_anthropic(
@@ -274,12 +279,16 @@ def call_anthropic(
         for (b64, mime) in images
     ]
     content.append({"type": "text", "text": prompt_text})
-    body = {
+    body: dict[str, Any] = {
         "model": model,
-        "max_tokens": 1024,
+        "max_tokens": MAX_ANSWER_TOKENS,
         "system": system_prompt,
         "messages": [{"role": "user", "content": content}],
     }
+    # Describing a photo needs little thought. Before Claude 5, not every model
+    # takes the field. The web app has this too (src/api/browser/annotation.js).
+    if re.match(r"claude-[a-z]+-5\b", model):
+        body["output_config"] = {"effort": "low"}
     req = urllib.request.Request(
         ANTHROPIC_MESSAGES_URL,
         data=json.dumps(body).encode("utf-8"),
@@ -306,6 +315,13 @@ def call_anthropic(
 
 # ── OpenAI-compatible adapter (covers OpenAI + Ollama + custom) ──────────────
 
+def _is_openai(base_url: str) -> bool:
+    """OpenAI itself (also eu.api.openai.com and the like), not a service that
+    speaks its API."""
+    host = urlsplit(base_url).hostname or ""
+    return host == "api.openai.com" or host.endswith(".api.openai.com")
+
+
 def call_openai_compatible(
     *,
     base_url: str,
@@ -320,14 +336,22 @@ def call_openai_compatible(
         for (b64, mime) in images
     ]
     content.append({"type": "text", "text": prompt_text})
-    body = {
+    body: dict[str, Any] = {
         "model": model,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": content},
         ],
-        "max_tokens": 1024,
     }
+    if _is_openai(base_url):
+        # OpenAI's models that think refuse max_tokens, which is all that many
+        # other services know.
+        body["max_completion_tokens"] = MAX_ANSWER_TOKENS
+        # As for the ChatGPT plan below. A model that doesn't think refuses it.
+        if model.startswith("gpt-6"):
+            body["reasoning_effort"] = "low"
+    else:
+        body["max_tokens"] = 1024
     headers = {"content-type": "application/json"}
     if api_key:
         headers["authorization"] = f"Bearer {api_key}"
@@ -952,7 +976,19 @@ def clear_ai_location(connection: sqlite3.Connection, asset_id: str) -> dict[str
 
 # ── Provider health checks + model listing ───────────────────────────────────
 
-ANTHROPIC_MODELS = ["claude-sonnet-4-5", "claude-haiku-4-5", "claude-opus-4-5"]
+# Shown where Anthropic can't be asked for its list.
+ANTHROPIC_MODELS = ["claude-sonnet-5-6", "claude-haiku-4-5", "claude-opus-5-6"]
+
+
+def fetch_anthropic_model_ids(api_key: str, *, timeout: float = 15) -> list[str]:
+    """The models this key can use, newest first. Raises what ask_provider raises."""
+    req = urllib.request.Request(
+        f"{ANTHROPIC_MODELS_URL}?limit=1000",
+        headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+    )
+    with ask_provider(req, timeout=timeout) as resp:
+        entries = json.loads(resp.read().decode("utf-8")).get("data") or []
+    return [entry["id"] for entry in entries]
 
 
 def sent_elsewhere(error: SentElsewhereError) -> dict[str, Any]:
@@ -966,22 +1002,7 @@ def test_connection(*, provider: str, api_key: str | None, base_url: str | None 
         if provider == "anthropic":
             if not api_key:
                 return {"ok": False, "error": "API key required for Anthropic."}
-            req = urllib.request.Request(
-                ANTHROPIC_MESSAGES_URL,
-                data=json.dumps({
-                    "model": "claude-haiku-4-5",
-                    "max_tokens": 1,
-                    "messages": [{"role": "user", "content": "hi"}],
-                }).encode("utf-8"),
-                headers={
-                    "x-api-key": api_key,
-                    "anthropic-version": "2023-06-01",
-                    "content-type": "application/json",
-                },
-                method="POST",
-            )
-            with ask_provider(req, timeout=15) as resp:
-                resp.read()
+            fetch_anthropic_model_ids(api_key)
             return {"ok": True, "info": "Reachable, key accepted."}
         elif provider in ("openai", "openai_compatible"):
             count = len(fetch_openai_model_ids(api_key, base_url))
@@ -1002,8 +1023,13 @@ def test_connection(*, provider: str, api_key: str | None, base_url: str | None 
 def list_models(*, provider: str, api_key: str | None, base_url: str | None = None) -> list[dict[str, str]]:
     """Return [{id, label}] for the provider. Local providers proxy /v1/models."""
     if provider == "anthropic":
-        # Anthropic has no public list-models endpoint — use a curated set.
-        return [{"id": m, "label": m} for m in ANTHROPIC_MODELS]
+        try:
+            models = fetch_anthropic_model_ids(api_key, timeout=20) if api_key else []
+        except SentElsewhereError:
+            raise
+        except Exception:  # noqa: BLE001 — offline, or a key Test connection says more about
+            models = []
+        return [{"id": m, "label": m} for m in models or ANTHROPIC_MODELS]
 
     if provider in ("openai", "openai_compatible"):
         return [{"id": mid, "label": mid} for mid in sorted(fetch_openai_model_ids(api_key, base_url, timeout=20))]

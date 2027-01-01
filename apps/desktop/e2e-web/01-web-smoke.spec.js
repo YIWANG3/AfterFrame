@@ -151,6 +151,29 @@ test("the Inspector checks AI gear against EXIF but keeps a camera in the pictur
   expect(requests).toBe(1);
 });
 
+test("Claude is asked to think little about a photo, and has room for it", async ({ page }) => {
+  let asked;
+  await page.route("https://api.anthropic.com/v1/messages", (route) => {
+    asked = route.request().postDataJSON();
+    const text = JSON.stringify({ caption: "Evening", tags: { subject: ["garden"] } });
+    return route.fulfill({ json: { content: [{ type: "thinking", thinking: "" }, { type: "text", text }] } });
+  });
+  await page.evaluate(() => {
+    localStorage.setItem("afterframe.annotationSettings", JSON.stringify({
+      providers: [{ id: "claude", type: "anthropic", name: "Claude", baseUrl: "", model: "claude-sonnet-4-5" }], // as an older version saved it
+      activeProviderId: "claude",
+    }));
+    localStorage.setItem("afterframe.aiTokens", JSON.stringify({ "annotation:claude": { token: "test-key" } }));
+    window.dispatchEvent(new CustomEvent("annotation-settings:changed"));
+  });
+  await dropFiles(page, [FIXTURE]);
+  await card(page, "IMG_0695-Enhanced-NR-3").click();
+  await page.getByRole("button", { name: "Annotate with AI", exact: true }).first().click();
+  await page.getByTestId("annotation-consent").getByRole("button", { name: "Send 1 preview" }).click();
+  await expect(page.getByTestId("inspector-tags").locator("[data-tag='garden']")).toBeVisible();
+  expect(asked).toMatchObject({ model: "claude-sonnet-5-6", max_tokens: 8192, output_config: { effort: "low" } });
+});
+
 test("search combines EXIF and filename, keeps phrases together and recovers from no matches", async ({ page }) => {
   const names = ["DSC_0012 Blue Moon.jpg", "DSC00012 Blue Full Moon.jpg"];
   await dropFiles(page, [FIXTURE, FIXTURE2], { names });

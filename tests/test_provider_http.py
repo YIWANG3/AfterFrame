@@ -111,7 +111,7 @@ class ProviderCase(unittest.TestCase):
         self.base = f"http://127.0.0.1:{server.port}/v1"
         for module, name, url in (
             (ai_repaint, "GEMINI_API_BASE", self.base), (ai_repaint, "OPENAI_API_BASE", self.base), (ai_repaint, "ARK_API_BASE", self.base),
-            (annotation, "ANTHROPIC_MESSAGES_URL", f"{self.base}/messages"),
+            (annotation, "ANTHROPIC_MESSAGES_URL", f"{self.base}/messages"), (annotation, "ANTHROPIC_MODELS_URL", f"{self.base}/models"),
         ):
             patcher = mock.patch.object(module, name, url)
             patcher.start()
@@ -137,6 +137,7 @@ class ProviderCase(unittest.TestCase):
             "a description by Anthropic": lambda: annotation.call_anthropic(api_key=KEY, **seen),
             "a description by a service": lambda: annotation.call_openai_compatible(base_url=self.base, api_key=KEY, **seen),
             "a description by ChatGPT, streamed": lambda: annotation.call_chatgpt(base_url=self.base, access_token=KEY, **seen),
+            "the models of Anthropic": lambda: annotation.fetch_anthropic_model_ids(KEY),
             "the models for descriptions": lambda: annotation.list_models(provider="openai_compatible", api_key=KEY, base_url=self.base),
         }
 
@@ -287,7 +288,7 @@ class ElsewhereTest(ProviderCase):
             self.assertEqual(said("list-ai-models", provider), {"error": {"reason": "elsewhere", "status": None, "address": address}})
         for command, provider in (
             ("annotation-test-connection", "anthropic"), ("annotation-test-connection", "openai_compatible"),
-            ("annotation-list-models", "openai_compatible"),
+            ("annotation-list-models", "anthropic"), ("annotation-list-models", "openai_compatible"),
         ):
             with self.subTest(command, provider=provider):
                 answer = said(command, provider)

@@ -1,7 +1,7 @@
 // AI annotation (Anthropic / OpenAI-compatible direct fetch, sidecar
 // annotation.py semantics), the photos' tags, and the batch annotation job.
 
-import { activeAnnotationProvider, applyAnnotationProvider } from "../../../shared/annotationProviders.mjs";
+import { activeAnnotationProvider, annotationSettings, applyAnnotationProvider } from "../../../shared/annotationProviders.mjs";
 import { assets, emitCatalogChanged, folderAssetIds, jobStatus, normalizeTag, sessionTokens, showDescription, TOKENS_KEY } from "./state";
 import { buildAnnotationSystemPrompt, encodeImageForLlm, parseLlmJson, parseTags } from "./llm";
 import { gearCheck } from "./annotationGear";
@@ -44,7 +44,8 @@ function writeKey(id, token) {
 // live key only after both succeed. A session-only key isn't a saved key.
 function updateAnnotationProvider(change) {
   const previous = localStorage.getItem(ANNOTATION_SETTINGS_KEY);
-  const { settings, id, apiKey } = applyAnnotationProvider(storedObject(previous), change, (key) => !!storedKey(key)?.token);
+  const { settings: changed, id, apiKey } = applyAnnotationProvider(storedObject(previous), change, (key) => !!storedKey(key)?.token);
+  const settings = annotationSettings(changed);
   localStorage.setItem(ANNOTATION_SETTINGS_KEY, JSON.stringify(settings));
   if (apiKey !== null) {
     try {
@@ -77,7 +78,10 @@ async function callAnnotationProvider({ provider, model, baseUrl, apiKey, system
       },
       body: JSON.stringify({
         model,
-        max_tokens: 1024,
+        // As in the sidecar (annotation.py): thinking counts toward the limit,
+        // and before Claude 5 not every model takes the effort.
+        max_tokens: 8192,
+        ...(/^claude-[a-z]+-5\b/.test(model) ? { output_config: { effort: "low" } } : {}),
         system: systemPrompt,
         messages: [{
           role: "user",
