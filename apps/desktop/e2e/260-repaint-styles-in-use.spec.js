@@ -8,6 +8,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, openEditorOn, pickTool } = require("./helpers/app");
+const { lockFile } = require("./helpers/lockFile");
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-repaint-styles-"));
 const photo = path.join(tmp, "harbour.jpg");
@@ -32,15 +33,7 @@ test("styles that can't be read stay as they are, and one added later is added t
   fs.writeFileSync(file, JSON.stringify(MINE)); // not as the app writes it: written again, other bytes
   const before = fs.readFileSync(file);
 
-  await app.evaluate((_electron, locked) => {
-    const files = process.getBuiltinModule("node:fs");
-    const { readFileSync } = files;
-    files.readFileSync = (from, ...rest) => {
-      if (from === locked) throw Object.assign(new Error("EBUSY: resource busy or locked, open"), { code: "EBUSY" });
-      return readFileSync(from, ...rest);
-    };
-    globalThis.unlockStyles = () => { files.readFileSync = readFileSync; };
-  }, file);
+  const unlock = await lockFile(app, file);
 
   const panel = w.locator('[data-editor-panel="repaint"]');
   const dialog = w.locator('[data-layer="overlayTop"]').filter({ has: w.getByPlaceholder("Style name") });
@@ -59,7 +52,7 @@ test("styles that can't be read stay as they are, and one added later is added t
     await expect(dialog.getByPlaceholder("Style name")).toHaveValue("My night look");
     expect(fs.readFileSync(file).equals(before)).toBe(true);
   } finally {
-    await app.evaluate(() => globalThis.unlockStyles());
+    await unlock();
   }
 
   await dialog.getByRole("button", { name: "Save style" }).click();

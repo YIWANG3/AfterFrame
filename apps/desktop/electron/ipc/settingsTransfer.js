@@ -8,7 +8,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { retryInUse } = require("../atomicReplace");
-const { changeList, readJsonInUse, writeJsonAtomic } = require("../settingsStore");
+const { changeList, readJson, writeJsonAtomic } = require("../settingsStore");
 const transfer = require("../settingsTransfer");
 const { withoutRetiredModels } = require("../annotationImport");
 
@@ -35,8 +35,10 @@ function register({
 
   // Each only where its section is asked for. One that can't be read is an error: taken for none,
   // an import would write only its own over it, and an export would be without them.
-  const readFrameTemplates = async (sections) => (sections.includes("watermark") && (await readJsonInUse(frameTemplatesPath()))?.templates) || [];
-  const readStyles = async (sections) => (sections.includes("repaint") ? readJsonInUse(stylesPath()) : null);
+  const readLists = (sections) => ({
+    styles: sections.includes("repaint") ? readJson(stylesPath()) : null,
+    frameTemplates: (sections.includes("watermark") && readJson(frameTemplatesPath())?.templates) || [],
+  });
 
   function toResult(error) {
     if (error instanceof transfer.TransferError) return { error: error.code };
@@ -88,8 +90,7 @@ function register({
       }
       const { bundle, secretCount, unreadable } = await transfer.buildBundle({
         settings,
-        styles: await readStyles(sections),
-        frameTemplates: await readFrameTemplates(sections),
+        ...await retryInUse(() => readLists(sections)),
         theme: typeof options.theme === "string" ? options.theme : undefined,
         sections,
         includeSecrets,
@@ -153,14 +154,14 @@ function register({
       if (sections.includes("repaint")) await backup(stylesPath(), stamp);
       if (sections.includes("watermark")) await backup(frameTemplatesPath(), stamp);
 
-      // Read first, for nothing to be imported where one can't be.
-      const lists = { styles: await readStyles(sections), frameTemplates: await readFrameTemplates(sections) };
-      const merge = (current, of = lists) => transfer.mergeBundle({ settings: current, ...of, bundle, sections });
+      const merge = (current, lists) => transfer.mergeBundle({ settings: current, ...lists, bundle, sections });
+      // Waited for here, and read again as the settings are changed: nothing is imported where one can't be.
+      await retryInUse(() => readLists(sections));
       let plan = null;
       await updateAppSettings((current) => {
         // First without the file's models: only what was in use here keeps its permission to annotate imports.
         const local = withoutRetiredModels(current);
-        plan = merge(local);
+        plan = merge(local, readLists(sections));
         plan.settings = withoutRetiredModels(plan.settings, local);
         return plan.settings;
       });

@@ -158,7 +158,7 @@ test("styles that can't be read for a moment are kept in an import", async (t) =
   const held = refuseReads(t, stylesPath, { refused: (n) => n === 1 });
   const { error } = await apply();
   assert.equal(error, undefined);
-  assert.equal(held.reads, 3); // refused, then to see that it can be read, and to change it
+  assert.equal(held.reads, 4); // refused; to see that it can be read; as the settings are changed; to change it
   assert.deepEqual(idsOf(await fs.promises.readFile(stylesPath, "utf-8")), ["a", "b", "imported"]);
   assert.equal(await fs.promises.readFile(copies.at(-1), "utf-8"), STYLES);
 });
@@ -175,6 +175,17 @@ test("where the styles can't be read nothing is imported, and trying again keeps
   const { error } = await apply();
   assert.equal(error, undefined);
   assert.deepEqual(idsOf(await fs.promises.readFile(stylesPath, "utf-8")), ["a", "b", "imported"]);
+});
+
+test("nothing is imported where a list can't be read any more as the settings are changed", async (t) => {
+  const { templatesPath, stylesPath, during, apply } = await withImport(t, ["repaint", "watermark"], {}, {}, [style("imported")]);
+  await writeJsonAtomic(templatesPath, { version: 1, templates: [template("user:a")] });
+  await fs.promises.writeFile(stylesPath, STYLES);
+  t.mock.method(console, "error", () => {});
+  refuseReads(t, templatesPath, { refused: (n) => n > 1 });
+  assert.equal((await apply()).error, "failed");
+  assert.equal(during.saved, undefined);
+  assert.equal(await fs.promises.readFile(stylesPath, "utf-8"), STYLES);
 });
 
 test("an export is not made without the styles it can't read", async (t) => {
