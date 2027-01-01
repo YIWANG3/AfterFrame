@@ -1,35 +1,35 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import api from "../../api";
 
 // The H.264 copy of a clip Chromium can't play (10-bit HEVC, say): made when the player says so,
-// which takes seconds, and played instead. Each clip has its own, whichever is shown when it is
-// done. `proxies` has them by asset: the file one is made from, and the copy once it is there.
+// which takes seconds, and played instead, if its clip is still the one shown by then. Back on a
+// clip it is asked for anew: the main process knows whether the one it made is still good.
 export default function useVideoProxy(item) {
-  const [proxies, setProxies] = useState({});
   const id = item?.asset_id;
-  const proxy = proxies[id];
+  const [proxy, setProxy] = useState(null); // whose it is, and its file once that is there
+  const shownRef = useRef(id);
+  const makingRef = useRef(new Map()); // how many are being made, by clip: going back starts another
 
-  // One being made is waited for, also by whoever comes back to its clip. One that is there is
-  // asked for anew the next time: the cache it is in lets old ones go.
-  useEffect(() => {
-    setProxies((all) => {
-      const kept = Object.entries(all).filter(([of, { src }]) => !src || of === id);
-      return kept.length === Object.keys(all).length ? all : Object.fromEntries(kept);
-    });
-  }, [id]);
+  useLayoutEffect(() => { shownRef.current = id; }, [id]);
+  // Not one this clip asked for as it came up, before this ran.
+  useEffect(() => { setProxy((now) => (now?.id === id ? now : null)); }, [id]);
+  const own = proxy?.id === id ? proxy : null;
 
   const requestProxy = () => {
-    const from = item?.image_path;
-    if (!from || proxy?.src || proxy?.from === from) return;
-    setProxies((all) => ({ ...all, [id]: { from, src: null } }));
-    Promise.resolve(api.videoProxy(from)).catch(() => null).then((src) => setProxies((all) => {
-      if (src) return { ...all, [id]: { from, src } };
-      // Not one of the same clip that was asked for since, from where its file is now.
-      if (all[id]?.from !== from || all[id].src) return all;
-      const { [id]: _failed, ...others } = all;
-      return others;
-    }));
+    const file = item?.image_path;
+    if (!file || own) return;
+    setProxy({ id, src: null });
+    const making = makingRef.current;
+    making.set(id, (making.get(id) || 0) + 1);
+    Promise.resolve(api.videoProxy(file)).catch(() => null).then((src) => {
+      const others = making.get(id) - 1;
+      if (others) making.set(id, others);
+      else making.delete(id);
+      if (shownRef.current !== id) return;
+      if (src) setProxy({ id, src });
+      else if (!others) setProxy((now) => (now?.id === id && !now.src ? null : now));
+    });
   };
 
-  return { proxySrc: proxy?.src || null, proxyPending: !!proxy && !proxy.src, requestProxy };
+  return { proxySrc: own?.src || null, proxyPending: !!own && !own.src, requestProxy };
 }

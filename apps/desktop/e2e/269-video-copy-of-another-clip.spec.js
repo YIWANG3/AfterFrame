@@ -49,9 +49,10 @@ const preparing = () => ctx.window.getByText("Preparing video…", { exact: true
 // Which file the player has. That a copy really plays is for 14-video.
 const hasFile = (file) => expect(video()).toHaveAttribute("src", new RegExp(path.basename(file).replace(".", "\\.")));
 const asked = (file) => ctx.app.evaluate((_electron, wanted) => globalThis.copies.filter((one) => one.file === wanted).length, file);
-// The last copy asked for of this clip is done, or couldn't be made (null), and the page knows.
-async function finish(file, made) {
-  await ctx.app.evaluate((_electron, { wanted, result }) => globalThis.copies.findLast((one) => one.file === wanted).done(result), { wanted: file, result: made });
+// A copy asked for of this clip, the last one unless told which, is done, or couldn't be made
+// (null), and the page knows.
+async function finish(file, made, which = -1) {
+  await ctx.app.evaluate((_electron, { wanted, result, n }) => globalThis.copies.filter((one) => one.file === wanted).at(n).done(result), { wanted: file, result: made, n: which });
   await ctx.window.evaluate(async () => {
     await window.mediaWorkspace.getSummary(); // answered after the copy was
     for (let i = 0; i < 2; i += 1) await new Promise((drawn) => { requestAnimationFrame(drawn); });
@@ -88,37 +89,43 @@ test.afterEach(async () => {
   await expect(ctx.window.locator("[data-video-engine]")).toHaveCount(0);
 });
 
-test("a copy that is done after stepping on doesn't take the next clip's place, and is there on the way back", async () => {
+test("a copy that is done after stepping on doesn't take the next clip's place", async () => {
   await open(first);
   await step(first, second);
+  await hasFile(second);
   await finish(first, copyOfFirst);
   await hasFile(second);
 
-  await step(second, first);
-  await hasFile(copyOfFirst);
-  await expect(preparing()).toHaveCount(0);
-  expect(await asked(first)).toBe(1);
-});
-
-test("stepping on and back while the copy is made waits for that one", async () => {
-  await open(first);
-  await step(first, second);
+  // Back on its clip, it is the one that plays.
   await step(second, first);
   await hasFile(first);
-  await expect(preparing()).toBeVisible();
   await cannotDecode();
+  await expect.poll(() => asked(first)).toBe(2);
   await finish(first, copyOfFirst);
   await hasFile(copyOfFirst);
   await expect(preparing()).toHaveCount(0);
-  expect(await asked(first)).toBe(1);
+});
+
+test("stepping on and back while the copy is made: the first that is there plays, also when the other can't be made", async () => {
+  await open(first);
+  await step(first, second);
+  await step(second, first);
+  await cannotDecode();
+  await expect.poll(() => asked(first)).toBe(2);
+  await finish(first, null);
+  await expect(preparing()).toBeVisible();
+  await finish(first, copyOfFirst, 0);
+  await hasFile(copyOfFirst);
+  await expect(preparing()).toHaveCount(0);
 });
 
 test("two clips whose copies are made at once each get their own", async () => {
   await open(first);
+  const before = await asked(second);
   await step(first, second);
   await hasFile(second);
   await cannotDecode();
-  await expect.poll(() => asked(second)).toBe(1);
+  await expect.poll(() => asked(second)).toBeGreaterThan(before);
 
   await finish(first, copyOfFirst);
   await hasFile(second);
@@ -127,19 +134,4 @@ test("two clips whose copies are made at once each get their own", async () => {
   await finish(second, copyOfSecond);
   await hasFile(copyOfSecond);
   await expect(preparing()).toHaveCount(0);
-});
-
-test("a copy that couldn't be made is asked for again the next time", async () => {
-  await open(first);
-  await finish(first, null);
-  await expect(preparing()).toHaveCount(0);
-  await hasFile(first);
-
-  await step(first, second);
-  await step(second, first);
-  await hasFile(first);
-  await cannotDecode();
-  await expect.poll(() => asked(first)).toBe(2);
-  await finish(first, copyOfFirst);
-  await hasFile(copyOfFirst);
 });
