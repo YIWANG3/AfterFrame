@@ -70,6 +70,9 @@ class DepthModelTests(unittest.TestCase):
         xmp = b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:Description tiff:Orientation="3"/></x:xmpmeta>'
         self.assert_upright(self.write("noted.avif", self.scene, quality=90, xmp=xmp), 1)
 
+    def test_a_photo_whose_exif_cannot_be_read_has_its_depth(self):
+        self.assert_upright(self.write("broken.jpg", self.scene, quality=95, exif=b"Exif\0\0no TIFF header"), 1)
+
     def test_a_tag_the_editor_does_not_turn_by_is_no_turn(self):
         # A WebP's: the editor shows it as it is stored.
         picture, width, height = read_upright(self.write("tagged.webp", self.scene, 6, lossless=True), 1)

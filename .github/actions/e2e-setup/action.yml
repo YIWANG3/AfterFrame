@@ -1,8 +1,8 @@
 name: E2E setup
 description: >-
   What the Electron E2E suite needs on a machine, after the checkout: Python
-  and the sidecar, Node and the app's packages, ExifTool, Electron, the native
-  tools and the depth model (Mac) or FFmpeg and sqlite3 (Windows), and the
+  and the sidecar, Node and the app's packages, ExifTool, Electron, the depth
+  model, the native tools (Mac) or FFmpeg and sqlite3 (Windows), and the
   built renderer.
 
 # quality.yml (every pull request) and e2e-on-request.yml (`npm run

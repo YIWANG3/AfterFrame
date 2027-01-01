@@ -54,6 +54,7 @@ def read_upright(source: Path, orientation: int) -> tuple[Image.Image, int, int]
         else:
             frame = image.convert("RGB")
     small = frame.resize((HEIGHT, WIDTH) if turn >= 5 else (WIDTH, HEIGHT), Image.Resampling.BILINEAR)
+    small.info.clear()  # the file's own EXIF, which may be none that can be read
     small.getexif()[_ORIENTATION] = turn
     return ImageOps.exif_transpose(small), width, height
 
