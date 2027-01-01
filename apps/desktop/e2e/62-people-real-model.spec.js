@@ -28,6 +28,7 @@ const readline = require("node:readline");
 const sharp = require("sharp");
 const { launchApp, closeApp, collectCoverage, galleryCards, byImagePath, importThroughToolbar } = require("./helpers/app");
 const { sqlite } = require("./helpers/sqlite");
+const { pathDigest } = require("../electron/peopleModel");
 
 const MODEL = path.resolve(__dirname, "..", "native", "FaceEmbedding.mlpackage", "Manifest.json");
 const PET_MODEL = path.resolve(__dirname, "..", "native", "PetEmbedding.mlpackage", "Manifest.json");
@@ -241,36 +242,45 @@ test.describe("a library scanned with the face model package shipped up to 0.6.3
     const db = path.join(ctx.catalogDir, "catalog.sqlite3");
     const facesOfFixture = () => sqlite(db, `SELECT face_id FROM asset_faces JOIN assets USING (asset_id)
       WHERE canonical_path != '${added}' ORDER BY face_id`).split("\n");
-    const groups = () => window.evaluate(() => window.mediaWorkspace.listPeopleGroups()
-      .then((listed) => listed.map((group) => [group.name || null, group.face_count])));
-    const before = { groups: await groups(), faces: facesOfFixture() };
-    expect(before.groups.sort()).toEqual([["Lin Xi", 5], [null, 4]].sort());
+    // Whose faces are together: the photos of Lin Xi, and of whoever has no name.
+    const photosIn = (named) => sqlite(db, `SELECT canonical_path FROM person_groups JOIN person_group_faces USING (group_id)
+      JOIN asset_faces USING (face_id) JOIN assets USING (asset_id) WHERE name ${named}`).split("\n").map((file) => path.basename(file)).sort();
+    const linxi = ["group_rooftop.jpg", "linxi_portrait.jpg", "linxi_solo_00.jpg", "linxi_solo_01.jpg", "linxi_solo_02.jpg"];
+    const chenmo = ["chenmo_portrait.jpg", "chenmo_solo_00.jpg", "chenmo_solo_01.jpg", "group_rooftop.jpg"];
+    const facesBefore = facesOfFixture();
+    expect(photosIn("= 'Lin Xi'")).toEqual(linxi);
+    expect(photosIn("IS NULL")).toEqual(chenmo);
+    expect(await window.evaluate(() => window.mediaWorkspace.listPeopleGroups().then((listed) => listed.length))).toBe(2);
 
     const settings = await window.evaluate(() => window.mediaWorkspace.getPeopleSettings());
     expect(settings.activeModel).toMatchObject({ source: "bundled", id: "arcface-r100-coreml", version: "b51b655", available: true });
     expect(settings.activeModel.manifestHash).not.toBe(EARLIER_HASH);
+    // And that is the package in native/, not one fetched before it changed.
+    expect((await pathDigest(path.dirname(MODEL))).sha256).toBe(settings.activeModel.manifestHash);
     expect(settings.models).toHaveLength(1);
 
     await importThroughToolbar(ctx.app, window, [dir]);
     await expect(window.locator(`[data-gallery-item='true']${byImagePath(added)}`)).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => window.evaluate(() => window.mediaWorkspace.getImportStatus().then((s) => !!s?.running)), { timeout: 30_000 }).toBe(false);
 
+    // The fixture comes with the scan that made it, which succeeded too.
+    const earlierScan = await window.evaluate(() => window.mediaWorkspace.getPeopleIndexStatus().then((s) => s.jobId));
     await window.getByRole("navigation").getByRole("button", { name: "People & Pets", exact: true }).click();
     await window.getByRole("button", { name: "Scan", exact: true }).first().click();
-    await expect.poll(() => window.evaluate(() => window.mediaWorkspace.getPeopleIndexStatus().then((s) => s?.status)), {
+    await expect.poll(() => window.evaluate(() => window.mediaWorkspace.getPeopleIndexStatus()), {
       timeout: 120_000, intervals: [500],
-    }).toBe("succeeded");
+    }).toMatchObject({ status: "succeeded", jobId: expect.not.stringMatching(`^${earlierScan}$`) });
     const { result } = await window.evaluate(() => window.mediaWorkspace.getPeopleIndexStatus());
 
     // Only the new photo was read; the library's own faces are the same rows.
     expect(result).toMatchObject({ analyzed: 1, skipped: 8, faces: 1, failed: 0 });
-    expect(facesOfFixture()).toEqual(before.faces);
+    expect(facesOfFixture()).toEqual(facesBefore);
     // Her name stays on the same five, and the new face is with his other four.
-    expect((await groups()).sort()).toEqual([["Lin Xi", 5], [null, 5]].sort());
+    expect(photosIn("= 'Lin Xi'")).toEqual(linxi);
+    expect(photosIn("IS NULL")).toEqual([...chenmo, path.basename(added)].sort());
+    expect(await window.evaluate(() => window.mediaWorkspace.listPeopleGroups().then((listed) => listed.length))).toBe(2);
     await window.getByRole("button", { name: "Refresh" }).first().click();
     await expect(window.getByRole("button", { name: "Lin Xi", exact: true })).toBeVisible({ timeout: 10_000 });
-    expect(sqlite(db, `SELECT count(*) FROM person_group_faces JOIN asset_faces USING (face_id) JOIN assets USING (asset_id)
-      WHERE canonical_path = '${added}'`)).toBe("1");
     expect(sqlite(db, "SELECT manifest_hash FROM face_models")).toBe(settings.activeModel.manifestHash);
   });
 });

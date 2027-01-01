@@ -108,8 +108,8 @@ async function waitFor(condition) {
 }
 
 // Every library's faces are filed under this id and version. Changing either
-// makes the next scan read every photo again and leaves the people already
-// named without new photos.
+// makes the next scan read every photo again, and the faces it finds are never
+// compared with those of the people already there.
 test("the bundled model keeps the id and version faces are filed under", () => {
   assert.equal(BUNDLED_ARCFACE_R100.id, "arcface-r100-coreml");
   assert.equal(BUNDLED_ARCFACE_R100.version, "b51b655");

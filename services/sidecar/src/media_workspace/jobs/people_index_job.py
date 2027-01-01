@@ -114,6 +114,7 @@ class _PeopleScan:
             "model_id": faces.id,
             "model_version": faces.version,
             "model_path": str(faces.path.resolve()),
+            "manifest_hash": faces.manifest_hash,
             **({
                 "pet_model_id": pets.id,
                 "pet_model_version": pets.version,

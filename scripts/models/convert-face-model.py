@@ -108,16 +108,17 @@ def check(onnx_path: Path, package: Path) -> None:
     session = onnxruntime.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
     model = ct.models.MLModel(str(package))
     noise = np.random.default_rng(0)
-    worst = 1.0
+    cosines = []
     for blur in range(1, 9):
         image = Image.fromarray(noise.integers(0, 256, (SIZE, SIZE, 3), dtype=np.uint8)).filter(ImageFilter.GaussianBlur(blur))
         pixels = np.asarray(image, dtype=np.float32)
         pixels = ((pixels - pixels.min()) / (pixels.max() - pixels.min()) * 255).round()
         want = session.run(None, {session.get_inputs()[0].name: pixels.transpose(2, 0, 1)[None]})[0].reshape(-1)
         got = np.asarray(model.predict({"faceImage": Image.fromarray(pixels.astype(np.uint8))})["embedding"]).reshape(-1)
-        worst = min(worst, float(got @ want / (np.linalg.norm(got) * np.linalg.norm(want))))
+        cosines.append(float(got @ want / (np.linalg.norm(got) * np.linalg.norm(want))))
+    worst = np.min(cosines)  # nan if any is
     print(f"saved {package}: {got.size} dimensions, lowest cosine(Core ML, ONNX) = {worst:.5f}")
-    if worst < 0.998:
+    if not worst >= 0.998:
         raise SystemExit("conversion check failed: Core ML and ONNX disagree")
 
 
