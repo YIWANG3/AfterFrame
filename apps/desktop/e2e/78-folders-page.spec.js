@@ -6,6 +6,7 @@
 
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, callTool: mcpTool, galleryCards } = require("./helpers/app");
+const { pauseForEver, endPauses, waitingSliders, dragSlider } = require("./helpers/filterSliders");
 
 let ctx;
 const w = () => ctx.window;
@@ -118,13 +119,14 @@ test("the photo count's slider keeps the albums with that many", async () => {
   const bar = w().getByTestId("folders-filter-bar");
   await bar.getByRole("button", { name: "Photos", exact: true }).click();
   const slider = w().locator("[data-popover-panel] input[type=range]").first();
-  const { x, y, width, height } = await slider.boundingBox();
-  await w().mouse.move(x + 8, y + height / 2);
-  await w().mouse.down();
-  await w().mouse.move(x + width - 8, y + height / 2, { steps: 12 });
+  await pauseForEver(w());
+  await dragSlider(w(), slider, 1);
   await expect(slider).toHaveValue("2");
+  await expect(cards()).toHaveCount(3);
+  expect(await waitingSliders(w())).toBe(1);
   await w().mouse.up();
   await expect.poll(names).toEqual(["Trip Tokyo"]);
+  await endPauses(w());
   await w().keyboard.press("Escape");
   await bar.getByRole("button", { name: /^Clear/ }).click();
   await expect(cards()).toHaveCount(3);

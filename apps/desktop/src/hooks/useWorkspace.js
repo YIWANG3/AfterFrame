@@ -1648,10 +1648,13 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     findAsList(listText(names), { filters });
   }
 
-  // `next`: the filters, or what makes them of the latest ones, drawn or not.
+  // `next`: the filters, or what makes them of the latest ones, drawn or not. As
+  // they are, too, is a choice of the user's, who has begun to move a slider.
   function applyFilters(next) {
+    movesRef.current += 1;
     setScopeState((current) => {
       const filters = typeof next === "function" ? next(current.filters) : next;
+      if (filters === current.filters) return current;
       return { ...current, filters: filters && typeof filters === "object" ? filters : {} };
     });
   }

@@ -2327,7 +2327,10 @@ export default function App() {
                   facetValues={workspace.facetValues}
                   facetsReady={workspace.facetsReady}
                   filters={workspace.filters}
-                  onChange={workspace.setFilters}
+                  onChange={(next) => {
+                    imageSearch.cancel();
+                    workspace.setFilters(next);
+                  }}
                   searching={!!workspace.query.trim()}
                   onClear={workspace.clearRefinement}
                   personGroup={peopleGroup}

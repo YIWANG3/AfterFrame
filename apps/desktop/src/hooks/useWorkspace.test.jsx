@@ -378,6 +378,20 @@ it("filters by what is made of the latest filters, also of those not drawn yet",
   await settle();
 });
 
+it("stays with the filters when one has begun to move since a photo was to be shown in All Assets", async () => {
+  act(() => workspace.setFilters({ camera: "X" }));
+  await settle();
+  vi.spyOn(api, "locateImageAsset").mockImplementation(async () => ({ index: 399 }));
+  const locating = hold("locateImageAsset");
+  act(() => { void workspace.revealInAllAssets("photo-1"); });
+  await settle();
+  expect(locating.asked).toHaveBeenCalledTimes(1);
+  act(() => workspace.setFilters((latest) => latest));
+  await locating.release();
+  await settle();
+  expect(workspace).toMatchObject({ filters: { camera: "X" }, revealAssetRequest: null, browserLoading: false });
+});
+
 it("does not read a view that cannot be read over and over, and does as it can again", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   // Near its end the grid asks at every render that nothing is out.

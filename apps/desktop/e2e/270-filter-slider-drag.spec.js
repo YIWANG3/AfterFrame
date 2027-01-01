@@ -8,6 +8,7 @@
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, callToolOk, galleryCards, showFacet } = require("./helpers/app");
+const sliders = require("./helpers/filterSliders");
 const { sqlite } = require("./helpers/sqlite");
 
 // One app across the file; each test starts from a cleared bar.
@@ -33,37 +34,9 @@ const askedAnew = () => ctx.app.evaluate(() => { globalThis.__asked = { browse: 
 const lastAsked = () => ctx.app.evaluate(() => globalThis.__lastFilters);
 const settled = () => expect(bar()).toHaveAttribute("data-facets-ready", "true");
 
-// From here on a slider that stops waits for ever (PAUSE_MS, UNANSWERED_PAUSE_MS
-// of useFilterDraft.js): what reaches the gallery, letting go or closing the panel has written.
-const pauseForEver = () => w().evaluate(() => {
-  const { setTimeout: start, clearTimeout: stop } = window;
-  const waiting = new Set();
-  window.setTimeout = (callback, delay, ...args) => {
-    const isPause = delay === 180 || delay === 1000;
-    const id = start(callback, isPause ? 3_600_000 : delay, ...args);
-    if (delay === 180) waiting.add(id);
-    return id;
-  };
-  window.clearTimeout = (id) => {
-    waiting.delete(id);
-    stop(id);
-  };
-  window.__pauses = { waiting, end() { Object.assign(window, { setTimeout: start, clearTimeout: stop, __pauses: undefined }); } };
-});
-// The sliders that have stopped and not been written yet; `settled` first, or
-// one may be waiting for the gallery's answer.
-const waiting = () => w().evaluate(() => window.__pauses.waiting.size);
-
-// Presses the thumb and takes it to `to` of the track (0 to 1) without a stop.
-// The button stays down.
-async function dragTo(slider, to, moves = 24) {
-  const { x, y, width, height } = await slider.boundingBox();
-  const from = await slider.evaluate((el) => (el.value - el.min) / (el.max - el.min));
-  const at = (part) => x + 8 + (width - 16) * part;
-  await w().mouse.move(at(from), y + height / 2);
-  await w().mouse.down();
-  await w().mouse.move(at(to), y + height / 2, { steps: moves });
-}
+const pauseForEver = () => sliders.pauseForEver(w());
+const waiting = () => sliders.waitingSliders(w());
+const dragTo = (slider, to) => sliders.dragSlider(w(), slider, to);
 
 async function openColour() {
   await chip("color").getByRole("button").click();
@@ -110,7 +83,7 @@ test.afterAll(async () => {
 
 test.afterEach(async () => {
   await w().mouse.up();
-  await w().evaluate(() => window.__pauses?.end());
+  await sliders.endPauses(w());
   if (await panel().count()) await w().keyboard.press("Escape");
   const clear = bar().getByRole("button", { name: /^Clear/ });
   if (await clear.count()) await clear.click();
@@ -240,8 +213,12 @@ test("a slider in a condition group is the group's when it is let go of", async 
   await dragTo(slider, 0.6);
   const reached = Number(await slider.inputValue());
   expect(reached).toBeGreaterThanOrEqual(700);
+  const noCondition = group.getByText("Pick at least one condition in a group");
+  await expect(noCondition).toBeVisible();
+  expect(await waiting()).toBe(1);
   await w().mouse.up();
-  await expect.poll(waiting).toBe(0);
+  await expect(noCondition).toHaveCount(0);
+  expect(await waiting()).toBe(0);
   await w().keyboard.press("Escape");
   await dialog.locator("[data-filter-groups-apply]").click();
   await expect(dialog).toHaveCount(0);
@@ -261,6 +238,36 @@ test("a slider still held when an agent opens another page has its last value", 
   await w().mouse.up();
   await w().getByRole("button", { name: /^All Assets/ }).click();
   await expect(bar()).toBeVisible();
+});
+
+test("a slider moved while an image is searched by is the later choice: its photos stay", async () => {
+  // The search answers when it is told to.
+  await ctx.app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("workspace:search-reference");
+    ipcMain.handle("workspace:search-reference", () => new Promise((resolve) => { globalThis.__answerSearch = resolve; }));
+  });
+  const [asset] = await w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1 }));
+  const box = w().locator("[data-toolbar-search]");
+  await box.focus();
+  await box.evaluate((input) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([new Uint8Array(8)], "copied.jpg", { type: "image/jpeg" }));
+    input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  });
+  await expect.poll(() => ctx.app.evaluate(() => typeof globalThis.__answerSearch)).toBe("function");
+
+  await chip("iso").getByRole("button").click();
+  await pauseForEver();
+  const slider = panel().locator("input[type=range]").first();
+  await dragTo(slider, 0.6);
+  const reached = Number(await slider.inputValue());
+  expect(reached).toBeGreaterThanOrEqual(700);
+  await ctx.app.evaluate((_, id) => globalThis.__answerSearch({ ids: [id], thumbnail: null, vision: "v" }), asset.asset_id);
+  await w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1 })); // the answer is in by then
+  await w().mouse.up();
+  await expect(galleryCards(w())).toHaveCount(withIso(reached));
+  await expect(slider).toHaveValue(String(reached));
+  await expect(w().getByTestId("gallery-title")).not.toHaveText("Matches");
 });
 
 // An agent shows the user a photo that the range leaves out: the view is cleared for it.
