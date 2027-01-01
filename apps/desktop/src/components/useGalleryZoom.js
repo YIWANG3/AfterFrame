@@ -40,15 +40,19 @@ export function useGalleryZoom({ containerRef, contentRef, layout, items, place,
     // A picture saved, an import: what is on screen stays there. At the top
     // of the gallery that is its top, with the new photos. While the sidebar
     // moves, its motion has the cards and the scroll (useSidebarReflow).
-    const keeps = node && layout?.positions.length && old && old.items !== items && place && old.place?.id === place.id
-      && node.scrollTop > 0 && !sidebarSlide.moving();
+    const isSamePlace = node && layout?.positions.length && old && old.items !== items && place && old.place?.id === place.id;
+    const reordered = isSamePlace && old.place.answer !== place.answer;
+    // At the top too where a search that answered again put the selected
+    // photo further on than the screen goes.
+    const keeps = isSamePlace && !sidebarSlide.moving() && (node.scrollTop > 0
+      || (reordered && layout.positions.find((entry) => entry.item.asset_id === selectedAssetId)?.top > viewportHeight));
     // Where it was: shorter than before, it may not go that far down any more,
     // and then the browser has put it back to its end already.
     const end = node ? node.scrollHeight - node.clientHeight : 0;
     const isCut = keeps && end - node.scrollTop < 1;
     const was = keeps ? Math.max(node.scrollTop - headerHeight, isCut ? old.scroll : -Infinity) : 0;
     const kept = keeps ? keptCard(old.layout.positions, layout.positions,
-      { scroll: was, viewportHeight, wanted: [selectedAssetId], reordered: old.place.answer !== place.answer }) : null;
+      { scroll: was, viewportHeight, wanted: [selectedAssetId], reordered }) : null;
     const to = kept && headerHeight + was + kept.by;
     // Within a pixel or two of it is at the end: the rows' heights are
     // fractions, and a screen may scroll by whole pixels only.

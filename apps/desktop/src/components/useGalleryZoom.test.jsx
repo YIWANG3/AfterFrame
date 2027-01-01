@@ -78,6 +78,20 @@ describe("photos that come in ahead", () => {
     }
   });
 
+  it("leave a grid at its top there, unless the search put the selected one further on than the screen", async () => {
+    const before = buildGalleryGridLayout(items, 850, 200);
+    await show({ layout: before, items, place, selected: "p3" });
+    const near = buildGalleryGridLayout(more, 850, 200);
+    await show({ layout: near, items: more, place: { id: 1, answer: 1 }, selected: "p3" });
+    expect(pane.scrollTop).toBe(0);
+    const was = onScreen(near, "p3");
+    const others = more.filter((item) => item.asset_id !== "p3");
+    const list = [...others.slice(0, 260), photo("p3"), ...others.slice(260)];
+    const far = buildGalleryGridLayout(list, 850, 200);
+    await show({ layout: far, items: list, place: { id: 1, answer: 2 }, selected: "p3" });
+    expect(Math.abs(onScreen(far, "p3") - was)).toBeLessThanOrEqual(1);
+  });
+
   it.each([
     ["stay below the top", 0, place, 0],
     ["move no other place", 3000, { id: 2, answer: 0 }, 3000],

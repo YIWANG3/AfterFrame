@@ -408,6 +408,39 @@ test.describe("the gallery under the editor and the collage", () => {
     await expect(w().getByTestId("search-strip")).toHaveCount(0);
   });
 
+  test("a search that puts the photo further on than the grid goes takes the grid there, and begins again without it", async () => {
+    test.setTimeout(120_000);
+    const all = (await order()).toReversed();
+    await answerWith(all);
+    await box().fill("dusk");
+    await expect.poll(async () => (await shown())[0]?.id, { timeout: 20_000 }).toBe(all[0]);
+    await box().evaluate((input) => input.blur());
+    const count = async () => Number(await scroller().getAttribute("data-count"));
+    await scroller().evaluate((grid) => { grid.scrollTop = 1000; });
+    await settled();
+    const card = await endOfRow();
+    expect(await count()).toBe(PAGE);
+    const others = all.filter((id) => id !== card.id);
+    let saved;
+    await staysPut(card, async () => {
+      await edit(card.id);
+      saved = await idOf(await saveAs());
+      await answerWith([saved, ...others.slice(0, 260), card.id, ...others.slice(260)]);
+      await w().evaluate(() => window.dispatchEvent(new Event("semantic:changed")));
+      await expect.poll(count, { timeout: 20_000 }).toBeGreaterThanOrEqual(2 * PAGE);
+      await escapeEditor(w());
+    }, { pushed: false });
+    expect((await shown()).map(({ id }) => id)).toEqual(expect.arrayContaining([card.id, others[259]]));
+
+    // In none of its answers any more: the first one, at the top, as ever.
+    await answerWith([saved, ...others]);
+    await w().evaluate(() => window.dispatchEvent(new Event("semantic:changed")));
+    await expect.poll(primary, { timeout: 20_000 }).toBe(saved);
+    await expect.poll(async () => (await shown())[0]?.id).toBe(saved);
+    await box().fill("");
+    await expect(w().getByTestId("search-strip")).toHaveCount(0);
+  });
+
   test("so does the place a photo is opened from in the lightbox", async () => {
     test.setTimeout(90_000);
     await goDeep();
@@ -416,10 +449,10 @@ test.describe("the gallery under the editor and the collage", () => {
       await dismissToasts(w());
       await cardOf(card.id).dblclick();
       await expect(w().locator("[data-layer='lightbox']")).toBeVisible();
-      await openEditorOn(w(), await w().evaluate((id) => window.mediaWorkspace.getAssetDetailById(id), card.id));
-      await saveAs();
       const title = w().locator("[data-layer='lightbox'] [data-lightbox-title]");
       const name = await title.textContent();
+      await openEditorOn(w(), await w().evaluate((id) => window.mediaWorkspace.getAssetDetailById(id), card.id));
+      await saveAs();
       await escapeEditor(w());
       await expect(title).toHaveText(name);
       await w().keyboard.press("Escape");

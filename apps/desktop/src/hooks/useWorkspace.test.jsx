@@ -757,6 +757,77 @@ describe("searching", () => {
     expect(workspace.gridPlace.id).not.toBe(place.id);
   });
 
+  describe("where the photo picked went further on than the grid goes", () => {
+    const ids = Array.from({ length: 500 }, (_, i) => `p${i}`);
+    let order;
+    let place;
+    // Searched, with the first page in the grid and p80 picked. Then p80 is the 261st.
+    beforeEach(async () => {
+      order = ids;
+      api.browseImages.mockImplementation(async (options) => {
+        browses.push(options);
+        return order.slice(options.offset, options.offset + options.limit).map((id) => ({ asset_id: id, stem: id }));
+      });
+      vi.spyOn(api, "locateImageAsset").mockImplementation(async ({ assetId }) => ({ index: order.includes(assetId) ? order.indexOf(assetId) : null }));
+      await type("sea");
+      await answer(0, { ids });
+      act(() => workspace.setSelectedAssetId("p80"));
+      place = workspace.gridPlace;
+      const others = ids.filter((id) => id !== "p80");
+      order = ["new", ...others.slice(0, 259), "p80", ...others.slice(259)];
+    });
+    const answerAgain = async () => {
+      act(() => { window.dispatchEvent(new Event("semantic:changed")); });
+      await settle();
+      await answer(1, { ids: order });
+    };
+
+    it("reads on to its page, and no further", async () => {
+      await answerAgain();
+      expect(api.locateImageAsset).toHaveBeenCalledWith(expect.objectContaining({ assetId: "p80", sort: "relevance", search: expect.objectContaining({ ids: order }) }));
+      expect(browses.slice(-2)).toMatchObject([{ offset: 0, limit: 180 }, { offset: 180, limit: 180 }]);
+      expect(cards()).toBe(360);
+      expect(workspace).toMatchObject({ selectedAssetId: "p80", gridPlace: { id: place.id }, browserHasMore: true, browserLoading: false });
+      await act(() => workspace.loadMoreBrowser());
+      expect(browses.at(-1)).toMatchObject({ offset: 360 });
+      expect(cards()).toBe(501);
+    });
+
+    it.each([
+      ["it is in none of them", () => { order = order.filter((id) => id !== "p80"); }],
+      ["it is too far on", () => { api.locateImageAsset.mockResolvedValue({ index: 180 + 12 * 180 }); }],
+      ["nobody can tell", () => { api.locateImageAsset.mockRejectedValue(new Error("busy")); }],
+    ])("begins at the first one where %s", async (_, change) => {
+      change();
+      await answerAgain();
+      expect(cards()).toBe(180);
+      expect(workspace).toMatchObject({ selectedAssetId: "new", browserLoading: false });
+      expect(workspace.gridPlace.id).not.toBe(place.id);
+    });
+
+    it("begins at the first one where it takes too long to tell", async () => {
+      api.locateImageAsset.mockImplementation(() => new Promise(() => {}));
+      await answerAgain();
+      expect(workspace).toMatchObject({ selectedAssetId: "p80", browserLoading: true });
+      await settle(2000);
+      expect(workspace).toMatchObject({ selectedAssetId: "new", browserLoading: false });
+    });
+
+    it("leaves it at that where another text is searched meanwhile", async () => {
+      const located = hold("locateImageAsset");
+      await answerAgain();
+      order = ["x", "y"];
+      await type("noon");
+      await answer(2, { ids: order });
+      expect(workspace).toMatchObject({ selectedAssetId: "x", browserLoading: false });
+      const read = browses.length;
+      await located.release();
+      expect(browses).toHaveLength(read);
+      expect(cards()).toBe(2);
+      expect(workspace.selectedAssetId).toBe("x");
+    });
+  });
+
   it("begins at the first photo where the same is answered without the one picked", async () => {
     await type("sea");
     await answer(0, { ids: ["b", "a"] });

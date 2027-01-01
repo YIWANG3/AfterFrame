@@ -23,6 +23,8 @@ import { listText, pickedAssetIds } from "../utils/pickList";
 import { closeQuestion } from "../components/confirm";
 
 const PAGE_SIZE = 180;
+const MAX_PAGES = 12; // as far as a photo is looked for, and read up to
+const READ_ON_MS = 2000; // as long as the grid waits for the page of the photo picked
 // How long the grid waits for a search before it shows the words' photos alone.
 const FIND_PATIENCE_MS = 1500;
 const NO_CHANGES = Object.fromEntries(["words", "pictures", "photos", "again", ...Object.keys(GOES_BY)].map((what) => [what, 0]));
@@ -811,6 +813,38 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     return browseViewRef.current(options);
   }
 
+  const asQuery = (s) => ({
+    status: s.status, collectionId: s.collectionId, includeDescendants: s.collectionId ? s.includeDescendants !== false : undefined,
+    ...searchScopeOf(s), sort: sortOf(s), filters: s.filters,
+  });
+
+  // The rows after the first `served` of `target`, to the end of the page the photo picked is on
+  // now: a search that answered again may have put it further on than the grid goes. Null where it
+  // isn't among them, or can't be told in time.
+  async function readOnToPicked(target, browse, { rows, served, isCurrent }) {
+    const assetId = selectedAssetIdRef.current;
+    const isPicked = (row) => row.asset_id === assetId;
+    if (!assetId || relatedSelectionRef.current || target.similarTo || rows.some(isPicked)) return null;
+    const find = async () => {
+      const { index } = await api.locateImageAsset({ assetId, ...asQuery(target) });
+      if (index == null || index < served || index >= served + MAX_PAGES * PAGE_SIZE || !isCurrent()) return null;
+      const limit = Math.ceil((index + 1) / PAGE_SIZE) * PAGE_SIZE - served;
+      const further = await readGalleryRows((read) => browse({ ...read, offset: served }), {
+        limit, pageSize: PAGE_SIZE, expanded: false, dense: false, previous: null, isCurrent,
+      });
+      return further?.rows.some(isPicked) ? { ...further, hasMore: further.served === limit } : null;
+    };
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(resolve, READ_ON_MS, null); });
+    try {
+      return await Promise.race([find(), late]);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   // `preserveView`: a refresh nobody asked for, which keeps the scroll and the photo picked, or
   // none where that one is gone. `inPlace`: a full one, which keeps them too but begins at the
   // first photo where the one picked is gone.
@@ -885,8 +919,16 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
         console.log("[browse] person filter result", requestId, isCurrent() && result ? result.served : "superseded");
       }
       if (!isCurrent() || !result) return;
-      const { served, complete } = result;
-      let payload = result.rows;
+      let { served, complete, rows: payload } = result;
+      let more = !expanded && served === (append ? PAGE_SIZE : pageLimit);
+      const further = inPlace && more ? await readOnToPicked(target, browse, { rows: payload, served, isCurrent }) : null;
+      if (!isCurrent()) return;
+      if (further) {
+        served += further.served;
+        complete = [...complete, ...further.complete];
+        payload = [...payload, ...further.rows];
+        more = further.hasMore;
+      }
       if (expanding && changes) {
         // A write can arrive before or during the first index read. Only
         // unchanged cards can safely replace the fresh rows.
@@ -907,7 +949,6 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       seedAnnotations(complete);
       seedTags(complete);
       setBrowserOffset(nextOffset + served);
-      const more = !expanded && served === (append ? PAGE_SIZE : pageLimit);
       if (!more) pageRequestRef.current = 0;
       setBrowserHasMore(more);
       if (append) {
@@ -1175,10 +1216,6 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
         startScope = await answered(startScope);
         if (!isCurrent()) { log("superseded after find"); return; }
       }
-      const asQuery = (s) => ({
-        status: s.status, collectionId: s.collectionId, includeDescendants: s.collectionId ? s.includeDescendants !== false : undefined,
-        ...searchScopeOf(s), sort: sortOf(s), filters: s.filters,
-      });
       // The whole library, in the current order ("added to folder" has no
       // meaning outside a folder).
       const allAssets = { ...DEFAULT_SCOPE, sort: sortOutsideFolder(startScope.sort) };
@@ -1287,7 +1324,6 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     setBrowserLoading(true);
     setBrowserLoadingMore(false);
     try {
-      const MAX_PAGES = 12; // bounded: scans at most MAX_PAGES * PAGE_SIZE assets
       let collected = [];
       let complete = collected; // those of them that came with everything in them
       const found = [];
