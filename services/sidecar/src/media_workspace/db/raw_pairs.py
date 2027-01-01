@@ -124,12 +124,12 @@ def set_mode(connection: sqlite3.Connection, mode: str, *, commit: bool = True) 
 # ── finding pairs ───────────────────────────────────────────────────────────
 
 def _side(row: sqlite3.Row) -> str | None:
-    """'raw', 'cover' or None for a photo that is neither. A JPG a RAW source
-    left typed 'raw' is none of the RAWs (source_twins)."""
+    """'raw', 'cover' or None for a photo that is neither. A picture a RAW
+    source left typed 'raw' is none of the RAWs (source_twins)."""
     fmt = formats.format_for(str(row["canonical_path"]))
     if fmt is not None and fmt.family in COVER_FAMILIES:
         return "cover"
-    return "raw" if row["asset_type"] == "raw" else None
+    return "raw" if row["asset_type"] == "raw" and (fmt is None or fmt.kind != "image") else None
 
 
 def _capture(value: object) -> datetime | None:
@@ -237,7 +237,8 @@ def values_differ(connection: sqlite3.Connection, asset_id: str, other_id: str) 
 def pair_all(connection: sqlite3.Connection) -> int:
     """Pair every photo in the library that has an unpaired other half (the
     upgrade to schema 15, and a catch-up). Only the RAW side is walked: a
-    pair always has one. Does not commit."""
+    pair always has one. A JPG that is recorded twice waits until that is put
+    right (source_twins), after the upgrades. Does not commit."""
     made = 0
     rows = connection.execute(
         """
@@ -248,7 +249,9 @@ def pair_all(connection: sqlite3.Connection) -> int:
         """
     ).fetchall()
     for row in rows:
-        made += pair_asset(connection, str(row[0]))
+        pair = find_pair(connection, str(row[0]))
+        if pair is not None and not _left_recorded_twice(connection, pair[0]):
+            made += pair_asset(connection, pair[0])
     return made
 
 

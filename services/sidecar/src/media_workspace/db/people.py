@@ -356,13 +356,13 @@ def _same_faces(faces: list[sqlite3.Row], others: list[sqlite3.Row]) -> list[tup
 def faces_disagree(connection: sqlite3.Connection, asset_id: str, other_id: str) -> bool:
     """Whether the user has said one thing about a face on a record, and
     another on the other record of the photo; or something, on `asset_id`,
-    about a face the other one doesn't have. A person's cover counts where
-    the other record has the face in someone else, and as more than a guess."""
+    about a face the other one doesn't have. A person's cover may have been
+    picked, so it counts as something said."""
     for model in set(_face_models(connection, asset_id)) & set(_face_models(connection, other_id)):
         faces = _faces(connection, asset_id, model)
         pairs = _same_faces(faces, _faces(connection, other_id, model))
         if any(
-            (face["decided"] and other["decided"] or face["is_cover"] and (other["decided"] or other["is_cover"]))
+            (face["decided"] or face["is_cover"]) and (other["decided"] or other["is_cover"])
             and (face["group_id"], face["membership_state"]) != (other["group_id"], other["membership_state"])
             for face, other in pairs
         ):
@@ -388,9 +388,6 @@ def take_over_faces(connection: sqlite3.Connection, from_id: str, to_id: str) ->
             continue
         for face, same in _same_faces(_faces(connection, from_id, model), _faces(connection, to_id, model)):
             if (face["decided"] or face["is_cover"]) and not same["decided"]:
-                connection.execute(
-                    "UPDATE person_groups SET cover_face_id = NULL WHERE cover_face_id = ? AND group_id != ?", (same["face_id"], face["group_id"]),
-                )
                 connection.execute("DELETE FROM person_group_faces WHERE face_id IN (?, ?)", (face["face_id"], same["face_id"]))
                 connection.execute(
                     "INSERT INTO person_group_faces (group_id, face_id, membership_state, source, reviewed_at) VALUES (?, ?, ?, ?, ?)",

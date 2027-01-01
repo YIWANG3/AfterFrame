@@ -19,7 +19,7 @@ from .files import asset_id_at, canonical_path_of, is_photo
 from .locations import upsert_asset_location_from_metadata
 from .raw_links import NOT_SOURCE_OF
 from .raw_pairs import HIDDEN_RAW_CLAUSE
-from .raw_sources import match_from
+from .raw_sources import candidates_of, match_from, part_candidate
 from .resource_sets import get_resource_set_for_asset, link_assets, repaint_jobs, repaint_origin
 from .visual import measure_again
 
@@ -106,6 +106,7 @@ def _upsert_asset_row(
         "SELECT 1 FROM assets WHERE asset_id = ? AND asset_type != ?", (file.asset_id, asset_type)
     ).fetchone() is not None:
         measure_again(connection, [file.asset_id])
+    known = asset_id_at(connection, file.path)
     connection.execute(
         """
         INSERT INTO assets (
@@ -146,6 +147,10 @@ def _upsert_asset_row(
             app_rating,
         ),
     )
+    if known not in (None, file.asset_id) and is_photo(connection, str(known)):
+        # Of a source's copy of another photo, a photo of its own.
+        same = connection.execute("SELECT COUNT(DISTINCT fingerprint) FROM assets WHERE asset_id IN (?, ?)", (known, file.asset_id)).fetchone()[0] == 1
+        part_candidate(connection, str(known), file.asset_id, file.path, same=same)
     set_record_of(connection, file.path, file.asset_id)
 
 
@@ -165,7 +170,7 @@ def name_after_path(connection: sqlite3.Connection, asset_id: str, path: str) ->
     )
 
 
-def _record_to_import(connection: sqlite3.Connection, path: str, file_size: int) -> str | None:
+def _record_to_import(connection: sqlite3.Connection, path: str, fingerprint: str) -> str | None:
     """The record an import of the file at `path` goes on with, whatever kind
     it has now. None when the import makes one.
 
@@ -173,20 +178,23 @@ def _record_to_import(connection: sqlite3.Connection, path: str, file_size: int)
     source made, which becomes the photo's; but the same bytes are one record
     to a source, wherever they are, and a photo of the library is one file:
     where it is another photo's, the import makes one. Not where that photo's
-    file is gone: then it is this one, under another name."""
+    file is gone, and this is it under another name."""
+    from ..metadata import quick_fingerprint
+
     shown = connection.execute("SELECT image_asset_id FROM image_lookup_registry WHERE image_path = ?", (path,)).fetchone()
     if shown is not None:
         return shown[0]
-    asset_id = asset_id_at(connection, path)
-    photos = [] if asset_id is None else [str(row[0]) for row in connection.execute(
-        "SELECT image_path FROM image_lookup_registry WHERE image_asset_id = ?", (asset_id,),
+    known = asset_id_at(connection, path)
+    photos = [] if known is None else [str(row[0]) for row in connection.execute(
+        "SELECT image_path FROM image_lookup_registry WHERE image_asset_id = ?", (known,),
     )]
     if not photos:
-        return asset_id
-    size = connection.execute("SELECT file_size FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()[0]
-    if len(photos) == 1 and size == file_size and probe(photos)[photos[0]][0] == "missing":
-        connection.execute("UPDATE image_lookup_registry SET image_path = ? WHERE image_path = ?", (path, photos[0]))
-        return asset_id
+        return known
+    if len(photos) == 1 and probe(photos)[photos[0]][0] == "missing":
+        was = connection.execute("SELECT fingerprint FROM assets WHERE asset_id = ?", (known,)).fetchone()[0]
+        if was in (fingerprint, quick_fingerprint(Path(path), mode="head-only")):  # an import's, or a source's
+            connection.execute("UPDATE image_lookup_registry SET image_path = ? WHERE image_path = ?", (path, photos[0]))
+            return known
     return None
 
 
@@ -243,7 +251,7 @@ def upsert_raw_asset(
     else:
         path = str(metadata.path)
         metadata.asset_id = (
-            _record_to_import(connection, path, metadata.file_size)
+            _record_to_import(connection, path, metadata.fingerprint)
             or _unused_id(connection, metadata.asset_id, metadata.fingerprint, path)
         )
     asset_metadata = {
@@ -388,7 +396,7 @@ def upsert_clip_asset(
 def upsert_image_asset(connection: sqlite3.Connection, export: ImageCandidate, commit: bool = True) -> str:
     path = str(export.path)
     asset_id = (
-        _record_to_import(connection, path, export.file_size)
+        _record_to_import(connection, path, export.fingerprint)
         or _unused_id(connection, export.asset_id, export.fingerprint, path)
     )
     asset_metadata = _file_metadata_fields(export)
@@ -624,6 +632,10 @@ def load_raw_cache_index(connection: sqlite3.Connection, root: Path | None = Non
         params = (f"{str(root.resolve())}%",)
     rows = connection.execute(query, params).fetchall()
     return {row["path"]: (int(row["file_size"]), str(row["modified_time"])) for row in rows}
+
+
+def is_candidate_at(connection: sqlite3.Connection, path: str) -> bool:
+    return connection.execute("SELECT 1 FROM raw_metadata_cache WHERE path = ?", (path,)).fetchone() is not None
 
 
 def load_raw_enrichment_candidates(
@@ -1124,13 +1136,9 @@ def reject_match(
         (raw_asset_id, image_asset_id),
     )
     rejected = rejected_raw_sources(connection, image_asset_id)
-    try:
-        candidates = json.loads(registry["candidate_json"] or "[]")
-    except ValueError:
-        candidates = []
     remaining = [
-        c for c in candidates
-        if isinstance(c, dict) and str(c.get("raw_asset_id")) not in rejected
+        c for c in candidates_of(connection, registry["candidate_json"])
+        if str(c.get("raw_asset_id")) not in rejected
         # Its source may have been removed since it was scored (raw_sources.py).
         and connection.execute(
             "SELECT 1 FROM raw_metadata_cache WHERE raw_asset_id = ?", (str(c.get("raw_asset_id")),),

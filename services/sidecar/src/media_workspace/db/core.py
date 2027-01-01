@@ -467,9 +467,9 @@ def set_record_of(connection: sqlite3.Connection, path: str, asset_id: str) -> N
     """The file at `path` is this record's from now on, also as a file RAWs
     are matched from. The row's id is made of the two. A record that was
     relinked kept the id of the file it had first: given that one back, its
-    row for the other makes room."""
+    row for the other makes room, with an id that is nobody else's."""
     file_id = _file_id(asset_id, path)
-    connection.execute("UPDATE asset_files SET file_id = path WHERE file_id = ? AND path != ?", (file_id, path))
+    connection.execute("UPDATE asset_files SET file_id = 'file_' || lower(hex(randomblob(16))) WHERE file_id = ? AND path != ?", (file_id, path))
     connection.execute(
         """
         INSERT INTO asset_files (file_id, asset_id, path, role)

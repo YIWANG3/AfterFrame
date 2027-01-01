@@ -328,8 +328,14 @@ def recall_candidates(connection, export: ImageCandidate) -> list[Row]:
 
 def _but_itself(export: ImageCandidate, rows: list[Row]) -> list[Row]:
     """A photo of the library can be in a RAW source's folder, and is among
-    the candidates then: for other photos, never for itself."""
-    return [row for row in rows if row["raw_asset_id"] != export.asset_id and row["path"] != str(export.path)]
+    the candidates then: for other photos, never for itself, and neither is a
+    copy of it."""
+    own = {_bytes_of(row) for row in rows if row["raw_asset_id"] == export.asset_id or row["path"] == str(export.path)}
+    return [row for row in rows if _bytes_of(row) not in own]
+
+
+def _bytes_of(row: Row) -> tuple[str, int]:
+    return str(row["fingerprint"]), int(row["file_size"])
 
 
 # ── Matching by camera body and shot (#416) ──
@@ -424,15 +430,19 @@ def rank_candidates(
     doesn't outrank it. When the metadata route's best score is more than
     one candidate's (a burst no number tells apart, two bodies without a
     serial, two copies of one RAW), it can't tell which, and says nothing
-    for any of them: the names decide, as before."""
+    for any of them: the names decide, as before. Copies of the same bytes
+    that are photos of their own are one candidate, and ruled out together."""
     name_rows = recall_candidates(connection, export)
     by_name = {str(row["raw_asset_id"]) for row in name_rows}
+    recalled = [*name_rows, *recall_by_capture(connection, export)]
+    # One the user ruled out (`rejected`) isn't a candidate at all: not even
+    # to tie with the one that is the shot.
+    seen = {_bytes_of(row): "" for row in recalled if str(row["raw_asset_id"]) in rejected}
     rows: dict[str, Row] = {}
-    for row in [*name_rows, *recall_by_capture(connection, export)]:
-        # One the user ruled out (`rejected`) isn't a candidate at all: not
-        # even to tie with the one that is the shot.
-        if str(row["raw_asset_id"]) not in rejected:
-            rows.setdefault(str(row["raw_asset_id"]), row)
+    for row in recalled:
+        raw_asset_id = str(row["raw_asset_id"])
+        if raw_asset_id not in rejected and seen.setdefault(_bytes_of(row), raw_asset_id) == raw_asset_id:
+            rows.setdefault(raw_asset_id, row)
     # Only what was taken with the photo needs its capture_ids: name recall
     # brings up to RECALL_LIMIT rows, most of them from other times.
     together = [raw_asset_id for raw_asset_id, row in rows.items() if taken_together(export, row)]

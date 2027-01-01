@@ -328,7 +328,11 @@ def claim_moved_original(
     if known == asset_id:
         return None
     if known is not None and is_photo(connection, known):
-        set_record_of(connection, new_str, asset_id)  # its old name: it is somewhere else
+        # A source had a copy of that photo here. It is somewhere else, and
+        # this is another picture: the source reads it when it is scanned.
+        for table in ("raw_metadata_cache", "asset_files"):
+            connection.execute(f"DELETE FROM {table} WHERE path = ?", (new_str,))
+        set_record_of(connection, new_str, asset_id)
     elif known is not None:
         give_back(connection, known, {new_str: asset_id})
     outcome = relink_asset(connection, asset_id, path, commit=False)

@@ -8,7 +8,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from .db import load_raw_cache_index, load_raw_enrichment_candidates, upsert_catalog_root, upsert_raw_asset
+from .db import is_candidate_at, load_raw_cache_index, load_raw_enrichment_candidates, upsert_catalog_root, upsert_raw_asset
 from .file_types import in_catalog_pictures, in_system_folder, is_source_file
 from .metadata import extract_raw_metadata, iso_mtime
 from .models import RawMetadata
@@ -176,7 +176,12 @@ def enrich_raw_assets(
             processed += 1
             report()
             return
-        upsert_raw_asset(connection, metadata, commit=False)
+        # Relinked, removed or imported under another record since it was
+        # listed: what was read is of a file that isn't a source's there now.
+        if not connection.in_transaction:
+            connection.execute("BEGIN IMMEDIATE")
+        if is_candidate_at(connection, str(metadata.path)):
+            upsert_raw_asset(connection, metadata, commit=False)
         enriched += 1
         processed += 1
         if should_commit(enriched, batch_size):

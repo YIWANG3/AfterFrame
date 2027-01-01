@@ -11,6 +11,7 @@ from .assets import (
     dedupe_preview_entries,
     get_duplicate_assets,
     get_registry,
+    is_candidate_at,
     list_assets_for_annotation,
     list_assets_for_preview,
     list_assets_missing_display_shape,

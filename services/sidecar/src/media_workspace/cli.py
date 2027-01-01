@@ -91,6 +91,7 @@ from .db import (
     verify_assets,
 )
 from .db.folders import list_folders, locate_folder
+from .db.raw_sources import candidates_of
 from .job_runner import (
     run_ai_repaint_job,
     run_annotation_job,
@@ -2502,7 +2503,7 @@ def _cmd_list_pending(args, connection, catalog, parser):
                 "image_path": row["image_path"],
                 "image_asset_id": row["image_asset_id"],
                 "score": row["score"],
-                "candidates": json.loads(row["candidate_json"]),
+                "candidates": candidates_of(connection, row["candidate_json"]),
             }
         )
     print(json.dumps(payload, indent=2))

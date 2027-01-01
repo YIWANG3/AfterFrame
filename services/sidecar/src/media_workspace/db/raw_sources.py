@@ -14,8 +14,10 @@ import sqlite3
 from pathlib import PurePath
 from typing import Any
 
+from .files import asset_id_at
 from .folders import folder_clause
 from .raw_links import MADE_FROM_RAW, NOT_SOURCE_OF, UNLINKED
+from .resource_sets import link_id
 
 # Photos whose RAW was found by matching. Needs the `registry` alias.
 _LINKED = f"registry.raw_asset_id IS NOT NULL AND NOT {MADE_FROM_RAW}"
@@ -53,7 +55,7 @@ def source_counts(connection: sqlite3.Connection, root: str, others: list[str]) 
     """How many RAWs `root` holds, how many photos are linked to them, and
     `unlinks`, how many of those to a RAW that stops being matched from when
     `root` goes: one that none of the `others` holds as well, the file itself
-    or a copy of it."""
+    or a copy of it, also one that is a photo of its own."""
     linked_from = (
         "SELECT COUNT(*) FROM image_lookup_registry AS registry "
         "JOIN raw_metadata_cache AS cache ON cache.raw_asset_id = registry.raw_asset_id "
@@ -62,11 +64,13 @@ def source_counts(connection: sqlite3.Connection, root: str, others: list[str]) 
     inside, params = _within("cache.path", root)
     elsewhere, other_params = _within_any("cache.path", others)
     copies, copy_params = _within_any("files.path", others)
+    same, same_params = _within_any("same.path", others)
     only = (
         f"{inside} AND NOT {elsewhere} AND NOT EXISTS "
-        f"(SELECT 1 FROM asset_files AS files WHERE files.asset_id = cache.raw_asset_id AND {copies})"
+        f"(SELECT 1 FROM asset_files AS files WHERE files.asset_id = cache.raw_asset_id AND {copies}) "
+        f"AND (cache.fingerprint, cache.file_size) NOT IN (SELECT same.fingerprint, same.file_size FROM raw_metadata_cache AS same WHERE {same})"
     )
-    only_params = [*params, *other_params, *copy_params]
+    only_params = [*params, *other_params, *copy_params, *same_params]
     return {
         "raws": int(connection.execute(f"SELECT COUNT(*) FROM raw_metadata_cache AS cache WHERE {inside}", params).fetchone()[0]),
         "photos": int(connection.execute(linked_from + inside, params).fetchone()[0]),
@@ -88,6 +92,66 @@ def copies_in(connection: sqlite3.Connection, root: str, others: list[str]) -> d
     )}
 
 
+def photos_in(connection: sqlite3.Connection, root: str, others: list[str]) -> dict[str, tuple[str, str]]:
+    """copies_in, for the copies that are photos of their own, or were read as
+    another record than the photo `root` has: their id and path."""
+    inside, params = _within("cache.path", root)
+    elsewhere, other_params = _within_any("cache.path", others)
+    same, same_params = _within_any("same.path", others)
+    return {str(row[0]): (str(row[1]), str(row[2])) for row in connection.execute(
+        "SELECT cache.raw_asset_id, same.raw_asset_id, same.path FROM raw_metadata_cache AS cache JOIN raw_metadata_cache AS same "
+        "ON same.fingerprint = cache.fingerprint AND same.file_size = cache.file_size AND same.raw_asset_id != cache.raw_asset_id "
+        f"WHERE {inside} AND NOT {elsewhere} AND {same}",
+        [*params, *other_params, *same_params],
+    )}
+
+
+def pass_matches_on(connection: sqlite3.Connection, raw_id: str, same_id: str) -> None:
+    """What is matched to this RAW, or was ruled out, is to another record of
+    the same bytes. Not that one itself."""
+    connection.execute(
+        f"UPDATE image_lookup_registry AS registry SET raw_asset_id = ? WHERE raw_asset_id = ? AND image_asset_id != ? AND {_LINKED}",
+        (same_id, raw_id, same_id),
+    )
+    for link in connection.execute(
+        "SELECT link_id, child_asset_id, relation_type FROM asset_links AS link WHERE parent_asset_id = ? AND (relation_type = ? OR relation_type = 'source_of' "
+        "AND EXISTS (SELECT 1 FROM image_lookup_registry WHERE image_asset_id = link.child_asset_id AND raw_asset_id = ?))",
+        (raw_id, NOT_SOURCE_OF, same_id),
+    ).fetchall():
+        connection.execute(
+            "UPDATE OR REPLACE asset_links SET link_id = ?, parent_asset_id = ? WHERE link_id = ?",
+            (link_id(same_id, str(link["child_asset_id"]), str(link["relation_type"])), same_id, link["link_id"]),
+        )
+
+
+_READ_OFF_THE_FILE = (
+    "capture_time, camera_model, lens_model, width, height, aspect_ratio, file_size, fingerprint, metadata_level, fingerprint_level, enrichment_status"
+)
+
+
+def part_candidate(connection: sqlite3.Connection, raw_id: str, photo_id: str, path: str, *, same: bool) -> None:
+    """A source read the file at `path` as a copy of the RAW `raw_id`; it is a
+    photo of its own. With the `same` bytes, both are matched from: where the
+    source has the other from this file alone, what is matched goes along."""
+    row = connection.execute("SELECT path FROM raw_metadata_cache WHERE raw_asset_id = ?", (raw_id,)).fetchone()
+    if row is None:
+        return
+    if row[0] == path:
+        if same:
+            pass_matches_on(connection, raw_id, photo_id)
+        else:
+            connection.execute("DELETE FROM raw_metadata_cache WHERE path = ?", (path,))
+    elif same:
+        connection.execute(
+            "INSERT OR IGNORE INTO raw_metadata_cache "
+            f"(raw_asset_id, path, stem, normalized_stem, stem_key, modified_time, {_READ_OFF_THE_FILE}) "
+            "SELECT photo.asset_id, ?, photo.stem, photo.normalized_stem, photo.stem_key, photo.modified_time, "
+            f"{', '.join('cache.' + name.strip() for name in _READ_OFF_THE_FILE.split(','))} "
+            "FROM raw_metadata_cache AS cache, assets AS photo WHERE cache.raw_asset_id = ? AND photo.asset_id = ?",
+            (path, raw_id, photo_id),
+        )
+
+
 def move_raw(
     connection: sqlite3.Connection, raw_id: str, path: str, *, stem: str, normalized_stem: str, stem_key: str,
 ) -> None:
@@ -106,14 +170,17 @@ def move_raw(
 def match_from(connection: sqlite3.Connection, root: str) -> None:
     """Have the RAWs in `root` matched from there, also those that were read
     at a copy since. A source folder imported as photos is on the import's
-    list as theirs: that it is a source too is known from these alone."""
+    list as theirs: that it is a source too is known from these alone. Not
+    those of another one that was: the import makes photos of their own of
+    the copies here (part_candidate)."""
     from ..metadata import normalize_stem, stem_key
 
     inside, params = _within("files.path", root)
     there, there_params = _within("cache.path", root)
     for raw_id, path in connection.execute(
         "SELECT cache.raw_asset_id, MIN(files.path) FROM raw_metadata_cache AS cache "
-        f"JOIN asset_files AS files ON files.asset_id = cache.raw_asset_id WHERE {inside} AND NOT {there} GROUP BY cache.raw_asset_id",
+        f"JOIN asset_files AS files ON files.asset_id = cache.raw_asset_id WHERE {inside} AND NOT {there} "
+        "AND cache.path NOT IN (SELECT image_path FROM image_lookup_registry) GROUP BY cache.raw_asset_id",
         [*params, *there_params],
     ).fetchall():
         stem = PurePath(path).stem
@@ -243,6 +310,26 @@ def delete_raw_records(connection: sqlite3.Connection, raw_ids: list[str]) -> li
 
 
 # ── a photo's candidates ────────────────────────────────────────────────────
+
+def candidates_of(connection: sqlite3.Connection, candidate_json: str | None) -> list[dict[str, Any]]:
+    """The RAWs a photo may come from, as they were scored. One that turned
+    out to be a photo of the library since, found again under its new name
+    (maintenance.claim_moved_original), goes by that photo's id."""
+    try:
+        entries = json.loads(candidate_json or "[]")
+    except ValueError:
+        return []
+    found = []
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        raw_id = str(entry.get("raw_asset_id"))
+        if connection.execute("SELECT 1 FROM assets WHERE asset_id = ?", (raw_id,)).fetchone() is None:
+            entry = {**entry, "raw_asset_id": asset_id_at(connection, str(entry.get("path")))}
+        if entry["raw_asset_id"] is not None:
+            found.append(entry)
+    return found
+
 
 def rows_with_candidates(connection: sqlite3.Connection) -> list[sqlite3.Row]:
     return connection.execute(

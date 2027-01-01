@@ -41,6 +41,8 @@ from .db.raw_sources import (
     list_gone_raws,
     make_image_root,
     move_raw,
+    pass_matches_on,
+    photos_in,
     photos_of_gone_raws,
     photos_without_raw,
     raws_outside,
@@ -107,6 +109,14 @@ def _copies_left(connection: sqlite3.Connection, root: str, roots: list[str]) ->
     return {raw_id: path for raw_id, path in found.items() if states[path][0] != "missing"}
 
 
+def _photos_left(connection: sqlite3.Connection, root: str, roots: list[str]) -> dict[str, str]:
+    """RAWs in `root` of which another source has a copy that is a photo of
+    the library on its own, or the other way round: that one's id."""
+    found = photos_in(connection, root, [other for other in roots if other != root])
+    states = probe_all([path for _, path in found.values()])
+    return {raw_id: same_id for raw_id, (same_id, path) in found.items() if states[path][0] != "missing"}
+
+
 def list_raw_sources(connection: sqlite3.Connection) -> list[dict[str, Any]]:
     """Each source: how many RAWs it holds, how many photos are linked to
     them, and `unlinks`, how many would lose their RAW if it were removed
@@ -135,6 +145,7 @@ def remove_raw_source(connection: sqlite3.Connection, catalog_root: Path, path: 
     if root is None:
         raise ValueError(f"not a RAW source: {path}")
     copies = _copies_left(connection, root, roots)
+    photos_left = _photos_left(connection, root, roots)
     with connection:
         connection.execute("BEGIN IMMEDIATE")
         if import_is_running(connection):
@@ -142,6 +153,9 @@ def remove_raw_source(connection: sqlite3.Connection, catalog_root: Path, path: 
         for raw_id, copy in copies.items():
             stem = Path(copy).stem
             move_raw(connection, raw_id, copy, stem=stem, normalized_stem=normalize_stem(stem), stem_key=stem_key(stem))
+        for raw_id, same_id in photos_left.items():
+            if raw_id not in copies:
+                pass_matches_on(connection, raw_id, same_id)
         raws = list_gone_raws(connection, root, [other for other in roots if other != root])
         photos = photos_of_gone_raws(connection)
         unlink_gone_raws(connection)

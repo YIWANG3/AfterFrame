@@ -40,7 +40,7 @@ from .locations import copy_manual_location, delete_asset_location
 from .people import faces_disagree, take_over_faces
 from .raw_links import NOT_SOURCE_OF, TWINS_SQL, UNLINKED
 from .raw_pairs import find_pair, is_merged, merged_raws, pair_asset, reconcile, values_differ
-from .raw_sources import delete_raw_records, rows_with_candidates, set_candidates
+from .raw_sources import delete_raw_records, part_candidate, rows_with_candidates, set_candidates
 from .resource_sets import get_resource_set_for_asset, link_id, split_shared_asset_ids
 from .visual import measure_again
 
@@ -175,11 +175,14 @@ def _plan(connection: sqlite3.Connection) -> _Plan:
     """What there is to do, found with plain reads."""
     twice = [row for row in connection.execute(TWINS_SQL).fetchall() if _is_picture(row["path"])]  # a RAW's record is the one typed 'raw'
     # What the library shows a file as is the file's record, whatever it says.
-    # One it doesn't show was taken out of it, and is a source's now.
+    # One it doesn't show was taken out of it, and is a source's now. And a
+    # photo it shows as another file is that one's: its record went to a copy.
     shown = dict(connection.execute("SELECT image_path, image_asset_id FROM image_lookup_registry")) if twice else {}
+    photos_shown = set(shown.values())
     found: dict[str, dict[str, str]] = {}
     for row in twice:
-        if shown.get(row["path"]) in (row["twin_id"], row["photo_id"]):
+        at = shown.get(row["path"])
+        if at == row["photo_id"] or (at == row["twin_id"] and row["photo_id"] not in photos_shown):
             found.setdefault(str(row["twin_id"]), {})[str(row["path"])] = str(row["photo_id"])
     raws = merged_raws(connection, [photo_id for photos in found.values() for photo_id in photos.values()])
     twins, unsure = {}, []
@@ -237,18 +240,19 @@ def _same_picture(connection: sqlite3.Connection, photo_id: str, twin_id: str) -
     """A photo taken out of the library can have left its first record behind,
     and another photo be at its path now. Written over since, the file still
     says when it was taken, and with what, and which shot of a burst it is.
-    Where neither of the two does, its size tells (the same bytes elsewhere
-    have their own time), but for formats in which any two pictures can be of
-    one size."""
+    Where it doesn't, its size tells (the same bytes elsewhere have their own
+    time), but for formats in which any two pictures can be of one size."""
     if not _read_at_different_times(connection, photo_id, twin_id):
         return True
     one, other = connection.execute(
-        "SELECT file_size, extension, json_extract(metadata_json, '$.capture_time') AS taken, "
+        "SELECT file_size, extension, json_extract(metadata_json, '$.capture_time') AS taken, json_extract(metadata_json, '$.camera_make') AS make, "
         "json_extract(metadata_json, '$.camera_model') AS camera, json_extract(metadata_json, '$.capture_ids') AS ids FROM assets WHERE asset_id IN (?, ?)", (photo_id, twin_id),
     ).fetchall()
     if (one["taken"], one["camera"]) != (other["taken"], other["camera"]) or two_shots(*(json.loads(row["ids"] or "{}") for row in (one, other))):
         return False
-    return one["taken"] is not None or (
+    if None not in (one["make"], other["make"]) and one["make"] != other["make"]:
+        return False
+    return None not in (one["taken"], one["camera"]) or (
         one["file_size"] == other["file_size"] and one["extension"] not in (".tif", ".tiff", ".bmp")
     )
 
@@ -302,6 +306,8 @@ def give_back(connection: sqlite3.Connection, twin_id: str, photos: dict[str, st
     photo of the library, or of one that only the source has. Does not
     commit."""
     measure_again(connection, [twin_id])
+    for path, photo_id in photos.items():
+        part_candidate(connection, twin_id, photo_id, path, same=True)
     for path, photo_id in photos.items():
         if _read_at_different_times(connection, photo_id, twin_id):
             mark_previews_stale(connection, photo_id)
@@ -513,6 +519,13 @@ def _make_photos(connection: sqlite3.Connection, asset_ids: list[str]) -> list[s
     files = []
     for asset_id in asset_ids:
         connection.execute("UPDATE assets SET asset_type = 'image', updated_at = CURRENT_TIMESTAMP WHERE asset_id = ?", (asset_id,))
+        # Last read by the source, for what matching needs, and written over
+        # before that as far as anybody knows: the next import reads it. As if
+        # its sidecar had changed (reverse_lookup.unchanged_asset_id).
+        connection.execute(
+            "UPDATE assets SET metadata_json = json_set(metadata_json, '$.sidecar_modified_time', 'to be read') "
+            "WHERE asset_id = ? AND json_valid(metadata_json) AND json_type(metadata_json, '$.fingerprint_level') IS NOT NULL", (asset_id,),
+        )
         # Paired as a RAW: with a JPG of its name, or as a PNG beside one.
         connection.execute("DELETE FROM raw_pairs WHERE raw_asset_id = ?", (asset_id,))
         own = connection.execute("SELECT image_path FROM image_lookup_registry WHERE image_asset_id = ?", (asset_id,)).fetchall()

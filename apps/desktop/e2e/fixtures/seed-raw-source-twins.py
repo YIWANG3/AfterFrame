@@ -5,6 +5,7 @@ stayed behind with its rating, tags and collections.
 
     seed-raw-source-twins.py <catalog folder> <jpg>...
 """
+import hashlib
 import json
 import shutil
 import sqlite3
@@ -20,10 +21,13 @@ for path in sys.argv[2:]:
     photo = db.execute(
         "SELECT assets.* FROM assets JOIN image_lookup_registry AS r ON r.image_asset_id = assets.asset_id WHERE r.image_path = ?", (path,)
     ).fetchone()
-    twin = f"raw_{photo['fingerprint'][:24]}"
+    # A source's reading of the file: its head and its size (metadata.quick_fingerprint).
+    data = Path(path).read_bytes()
+    fingerprint = hashlib.sha1(data[:65536] + b"head-only" + str(len(data)).encode()).hexdigest()
+    twin = f"raw_{fingerprint[:24]}"
     db.execute(
         f"INSERT INTO assets (asset_id, asset_type, {', '.join(COLUMNS)}) VALUES (?, 'raw', {', '.join('?' * len(COLUMNS))})",
-        (twin, *(photo[column] for column in COLUMNS)),
+        (twin, *(fingerprint if column == "fingerprint" else photo[column] for column in COLUMNS)),
     )
     db.execute("UPDATE asset_files SET asset_id = ? WHERE path = ?", (twin, path))
     db.execute("DELETE FROM raw_metadata_cache WHERE path = ?", (path,))
@@ -50,7 +54,7 @@ for path in sys.argv[2:]:
     )
     raw = db.execute("SELECT raw_asset_id FROM raw_pairs WHERE image_asset_id = ?", (photo["asset_id"],)).fetchone()
     if raw is not None:
-        db.execute("UPDATE raw_pairs SET image_asset_id = ? WHERE raw_asset_id = ?", (twin, raw[0]))
+        # The pair stayed the first record's.
         db.execute("UPDATE asset_visual SET dup_group = ? WHERE asset_id IN (?, ?)", (f"group_{twin}", twin, raw[0]))
         db.execute("UPDATE asset_visual SET phash = 12345 WHERE asset_id = ?", (raw[0],))
 db.commit()
