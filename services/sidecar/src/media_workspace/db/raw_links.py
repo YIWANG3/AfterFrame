@@ -12,6 +12,11 @@ NOT_SOURCE_OF = "not_source_of"
 # certain, and with no candidates. Unlinking leaves it alone. Needs the
 # `registry` alias.
 MADE_FROM_RAW = "(registry.match_status = 'manual_confirmed' AND registry.score = 1.0 AND registry.candidate_json = '[]')"
+# image_lookup_registry's columns of a photo that has no RAW (any more).
+UNLINKED = (
+    "raw_asset_id = NULL, match_status = 'unmatched', score = 0, feature_vector_json = '{}', "
+    "confirmed_at = NULL, updated_at = CURRENT_TIMESTAMP"
+)
 # For a gallery or detail row (needs `assets` too): whether its RAW was found
 # by matching, so it can be unlinked; and whether, without a RAW, one was
 # ruled out for it, so matching from scratch could find it again.

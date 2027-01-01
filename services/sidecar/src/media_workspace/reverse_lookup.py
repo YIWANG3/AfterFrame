@@ -82,15 +82,20 @@ UNREADABLE_LISTED = 20
 RECALL_LIMIT = 200
 
 
-def _previous_asset_signature(connection, path: Path) -> tuple[str, int, str] | None:
+def _previous_asset_signature(connection, path: Path) -> tuple[str | None, int, str] | None:
+    """The file's fingerprint, size and modified time when it was last read.
+    No fingerprint where only the scan of a RAW source has read it: that one
+    is of less of the file."""
     row = signature_at(connection, str(path.resolve()))
     if row is None:
         return None
-    return str(row["fingerprint"]), int(row["file_size"]), str(row["modified_time"])
+    return str(row["fingerprint"]) if row["in_library"] else None, int(row["file_size"]), str(row["modified_time"])
 
 
-def _content_changed(previous: tuple[str, int, str] | None, fingerprint: str, file_size: int, modified_time: str) -> bool:
-    return previous is not None and previous != (str(fingerprint), int(file_size), str(modified_time))
+def _content_changed(previous: tuple[str | None, int, str] | None, fingerprint: str, file_size: int, modified_time: str) -> bool:
+    if previous is None:
+        return False
+    return previous != (str(fingerprint) if previous[0] is not None else None, int(file_size), str(modified_time))
 
 
 class _UnsetType:

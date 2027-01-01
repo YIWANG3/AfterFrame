@@ -14,14 +14,10 @@ import sqlite3
 from typing import Any
 
 from .folders import folder_clause
-from .raw_links import MADE_FROM_RAW, NOT_SOURCE_OF
+from .raw_links import MADE_FROM_RAW, NOT_SOURCE_OF, UNLINKED
 
 # Photos whose RAW was found by matching. Needs the `registry` alias.
 _LINKED = f"registry.raw_asset_id IS NOT NULL AND NOT {MADE_FROM_RAW}"
-_UNLINKED = (
-    "raw_asset_id = NULL, match_status = 'unmatched', score = 0, feature_vector_json = '{}', "
-    "confirmed_at = NULL, updated_at = CURRENT_TIMESTAMP"
-)
 
 
 # ── the sources ─────────────────────────────────────────────────────────────
@@ -159,7 +155,7 @@ def photos_of_gone_raws(connection: sqlite3.Connection) -> list[tuple[str, str]]
 def unlink_gone_raws(connection: sqlite3.Connection) -> None:
     # In one statement: the caller holds the catalog's write lock.
     connection.execute(
-        f"UPDATE image_lookup_registry AS registry SET {_UNLINKED}, candidate_json = '[]' "
+        f"UPDATE image_lookup_registry AS registry SET {UNLINKED}, candidate_json = '[]' "
         f"WHERE {_LINKED} AND registry.raw_asset_id IN (SELECT asset_id FROM gone_raws)"
     )
     # Every link to them but a made-from one, which the registry still has.
@@ -281,7 +277,7 @@ def linked_photos(connection: sqlite3.Connection, asset_ids: list[str], folder_i
 
 def unlink_photo(connection: sqlite3.Connection, asset_id: str, candidate_json: str) -> None:
     connection.execute(
-        f"UPDATE image_lookup_registry SET {_UNLINKED}, candidate_json = ? WHERE image_asset_id = ?",
+        f"UPDATE image_lookup_registry SET {UNLINKED}, candidate_json = ? WHERE image_asset_id = ?",
         (candidate_json, asset_id),
     )
 

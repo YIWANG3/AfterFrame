@@ -64,6 +64,7 @@ from .db import (
     remove_photos,
     remove_raw_from_resource_sets,
     reorder_collections,
+    repair_again,
     repair_resource_sets,
     request_job_pause,
     request_job_resume,
@@ -1343,6 +1344,7 @@ def _cmd_repair_resource_sets(args, connection, catalog, parser):
 
 
 def _cmd_split_shared_assets(args, connection, catalog, parser):
+    repair_again(connection)
     count = split_shared_asset_ids(connection)
     raw_removed = remove_raw_from_resource_sets(connection)
     previews_deduped = dedupe_preview_entries(connection)

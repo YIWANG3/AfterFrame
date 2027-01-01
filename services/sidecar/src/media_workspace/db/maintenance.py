@@ -14,6 +14,7 @@ from .assets import name_after_path
 from .browse import count_summary_views
 from .edit_recipes import keep_recipes_of
 from .locations import delete_asset_location
+from .raw_links import UNLINKED
 from .raw_pairs import files_of, hidden_raw_ids
 from .resource_sets import get_resource_set_for_asset
 
@@ -850,9 +851,10 @@ def delete_image_asset_from_catalog(
         (asset_id,),
     )
     connection.execute("DELETE FROM collection_items WHERE asset_id = ?", (asset_id,))
+    connection.execute("DELETE FROM image_lookup_registry WHERE image_asset_id = ?", (asset_id,))
+    # A photo linked to this RAW stays in the library, without one.
     connection.execute(
-        "DELETE FROM image_lookup_registry WHERE image_asset_id = ? OR raw_asset_id = ?",
-        (asset_id, asset_id),
+        f"UPDATE image_lookup_registry SET {UNLINKED}, candidate_json = '[]' WHERE raw_asset_id = ?", (asset_id,),
     )
     keep_recipes_of(connection, asset_id)
     connection.execute(

@@ -242,6 +242,9 @@ def upsert_raw_asset(
     photos and leaves that registration alone, either way. A source's folder
     can hold JPGs as well, and photos of the library: those keep the record
     they have (_source_record)."""
+    if not connection.in_transaction:
+        # Whose record it is holds until it is written: a photo can be removed meanwhile.
+        connection.execute("BEGIN IMMEDIATE")
     of_photo = False
     if register_source:
         metadata.asset_id, of_photo = _source_record(connection, metadata)

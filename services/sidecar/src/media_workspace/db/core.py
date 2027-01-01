@@ -101,7 +101,7 @@ _LATEST_COLUMNS = [
 # what _apply_latest_schema runs, and the SQLite that ran it. A full init stores
 # it in the database header (PRAGMA user_version); a catalog carrying it needs
 # no init again.
-# One-time data fixes _apply_latest_schema makes; naming a new one here brings
+# One-time data fixes a full init makes; naming a new one here brings
 # every catalog through a full init once more, so it runs.
 _DATA_FIXES = ("asset-files-backfill", "hand-tag-stand-ins", "metadata-nul-padding", "raw-source-twins")
 
@@ -128,6 +128,9 @@ def _init_stamp(sqlite_version: str) -> int:
 
 
 INIT_STAMP = _init_stamp(sqlite3.sqlite_version)
+# The same, where there was no room for the copy source_twins.repair makes
+# first: its photos wait for the next time the catalog is opened (repair_again).
+_REPAIR_DUE = INIT_STAMP ^ 1
 
 
 def _is_current(connection: sqlite3.Connection) -> bool:
@@ -135,7 +138,7 @@ def _is_current(connection: sqlite3.Connection) -> bool:
     sidecar command runs init_db, and a full init takes the write lock: while
     an import held it for a preview batch, every other command (the sidebar's
     summary, browse, job polls) waited 5 s and failed "database is locked"."""
-    if connection.execute("PRAGMA user_version").fetchone()[0] != INIT_STAMP:
+    if connection.execute("PRAGMA user_version").fetchone()[0] not in (INIT_STAMP, _REPAIR_DUE):
         return False
     try:
         row = connection.execute(
@@ -182,8 +185,12 @@ def _backup_before_migration(connection: sqlite3.Connection) -> Path | None:
         return None
     source = Path(db_file)
     target = source.with_name(f"{source.name}.schema{int(version[0])}.bak")
-    if target.exists():
-        return target
+    if not target.exists():
+        _copy_database(source, target)
+    return target
+
+
+def _copy_database(source: Path, target: Path) -> None:
     partial = target.with_name(f"{target.name}.partial")
     _remove_database(partial)
     try:
@@ -196,6 +203,21 @@ def _backup_before_migration(connection: sqlite3.Connection) -> Path | None:
         os.replace(partial, target)
     finally:
         _remove_database(partial)
+
+
+REPAIR_BACKUP = "{}.before-raw-source-repair.bak"
+
+
+def backup_before_repair(connection: sqlite3.Connection) -> Path | None:
+    """Copy the catalog database next to itself before source_twins changes
+    it, as it was when this process came to it. The latest one is kept, until
+    a schema upgrade has made a copy of its own (_prune_schema_backups)."""
+    db_file = connection.execute("PRAGMA database_list").fetchone()[2]
+    if not db_file:
+        return None
+    source = Path(db_file)
+    target = source.with_name(REPAIR_BACKUP.format(source.name))
+    _copy_database(source, target)
     return target
 
 
@@ -211,6 +233,9 @@ def _remove_database(path: Path) -> None:
 # lacks everything done since and only takes room. Kept forever, they were
 # seven full copies, 365 MB, beside one library (review 2026-11-27).
 SCHEMA_BACKUPS_KEPT = 2
+# The schema the repair came with: a backup of this one or a later is newer
+# than the repair's own.
+REPAIRED_SCHEMA = 19
 
 
 def _prune_schema_backups(connection: sqlite3.Connection) -> list[Path]:
@@ -231,7 +256,11 @@ def _prune_schema_backups(connection: sqlite3.Connection) -> list[Path]:
             backups.append((int(match.group(1)), path))
     backups.sort(reverse=True)
     deleted: list[Path] = []
-    for _version, path in backups[SCHEMA_BACKUPS_KEPT:]:
+    gone = [path for _version, path in backups[SCHEMA_BACKUPS_KEPT:]]
+    repaired = source.with_name(REPAIR_BACKUP.format(source.name))
+    if backups and backups[0][0] >= REPAIRED_SCHEMA and repaired.exists():
+        gone.append(repaired)
+    for path in gone:
         try:
             for file in (path, path.with_name(f"{path.name}-wal"), path.with_name(f"{path.name}-shm")):
                 file.unlink(missing_ok=True)
@@ -248,7 +277,19 @@ def init_db(connection: sqlite3.Connection) -> None:
         _prune_schema_backups(connection)
         return
 
-    connection.execute("BEGIN IMMEDIATE")
+    from .source_twins import delete_files
+    from .source_twins import repair as repair_source_twins
+
+    # Another process of the app may be at it, with all there is to copy and
+    # upgrade: a large catalog takes longer than a lock is waited for.
+    connection.execute("PRAGMA busy_timeout=60000")
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+    finally:
+        connection.execute("PRAGMA busy_timeout=5000")
+    if _is_current(connection):
+        connection.rollback()
+        return
     try:
         _backup_before_migration(connection)
         tables = {
@@ -277,13 +318,14 @@ def init_db(connection: sqlite3.Connection) -> None:
             _reindex_computed_indexes(connection)
             migrate(connection, int(row["schema_version"]), SCHEMA_VERSION)
             _apply_latest_schema(connection)
+        unused = repair_source_twins(connection)
         refresh_place_fields(connection)
         # No colours yet means nothing from an older extraction to redo: say
         # so, or the first colours written by a preview pass would look stale
         # and the catch-up job would redo them all.
         if is_new or connection.execute("SELECT 1 FROM asset_colors LIMIT 1").fetchone() is None:
             mark_colors_current(connection)
-        connection.execute(f"PRAGMA user_version = {INIT_STAMP}")
+        connection.execute(f"PRAGMA user_version = {_REPAIR_DUE if unused is None else INIT_STAMP}")
 
         connection.commit()
     except Exception:
@@ -291,6 +333,14 @@ def init_db(connection: sqlite3.Connection) -> None:
         raise
     # Only once the upgrade has held: a failed one keeps every way back.
     _prune_schema_backups(connection)
+    delete_files(connection, unused or [])
+
+
+def repair_again(connection: sqlite3.Connection) -> None:
+    """Try what had no room for its copy once more."""
+    if connection.execute("PRAGMA user_version").fetchone()[0] == _REPAIR_DUE:
+        connection.execute("PRAGMA user_version = 0")
+        init_db(connection)
 
 
 def _reindex_computed_indexes(connection: sqlite3.Connection) -> list[str]:
@@ -345,9 +395,6 @@ def _apply_latest_schema(connection: sqlite3.Connection) -> None:
     for index_sql in _FACET_INDEXES:
         connection.execute(index_sql)
     search_index.install(connection)
-    from .source_twins import repair
-
-    repair(connection)
 
 
 def _drop_hand_tag_stand_ins(connection: sqlite3.Connection) -> None:

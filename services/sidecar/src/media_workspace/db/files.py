@@ -43,14 +43,14 @@ def canonical_path_of(connection: sqlite3.Connection, asset_id: str) -> str | No
 
 
 def signature_at(connection: sqlite3.Connection, path: str) -> sqlite3.Row | None:
-    """The fingerprint, size and modified time a photo of the library had when
-    its file was last read."""
+    """The fingerprint, size and modified time the file had when it was last
+    read, and whether that was as a photo of the library."""
     return connection.execute(
         """
-        SELECT assets.fingerprint, assets.file_size, assets.modified_time
+        SELECT assets.fingerprint, assets.file_size, assets.modified_time,
+               EXISTS (SELECT 1 FROM image_lookup_registry AS registry WHERE registry.image_path = asset_files.path) AS in_library
         FROM asset_files
         JOIN assets ON assets.asset_id = asset_files.asset_id
-        JOIN image_lookup_registry AS registry ON registry.image_path = asset_files.path
         WHERE asset_files.path = ?
         LIMIT 1
         """,

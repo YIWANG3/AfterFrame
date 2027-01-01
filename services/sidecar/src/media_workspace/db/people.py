@@ -318,52 +318,85 @@ def _carry_over_decisions(
             )
 
 
+def _face_models(connection: sqlite3.Connection, asset_id: str) -> list[tuple[str, str]]:
+    return [(str(row[0]), str(row[1])) for row in connection.execute(
+        "SELECT model_id, model_version FROM people_asset_index WHERE asset_id = ?", (asset_id,)
+    )]
+
+
+def _same_faces(
+    connection: sqlite3.Connection, asset_id: str, other_id: str, model: tuple[str, str],
+) -> list[tuple[sqlite3.Row, sqlite3.Row]]:
+    """The faces of two records of one photo, paired by where they are."""
+    faces, others = (
+        connection.execute(
+            """
+            SELECT f.face_id, f.bbox_json, f.subject, pgf.group_id, pgf.membership_state, pgf.source, pgf.reviewed_at, pg.state
+            FROM asset_faces AS f
+            LEFT JOIN person_group_faces AS pgf ON pgf.face_id = f.face_id
+            LEFT JOIN person_groups AS pg ON pg.group_id = pgf.group_id
+            WHERE f.asset_id = ? AND f.model_id = ? AND f.model_version = ?
+            """, (which, *model),
+        ).fetchall() for which in (asset_id, other_id)
+    )
+    pairs = []
+    for face in faces:
+        box = json.loads(face["bbox_json"])
+        overlap, other = max(
+            ((_box_iou(box, json.loads(row["bbox_json"])), row) for row in others if row["subject"] == face["subject"]),
+            key=lambda pair: pair[0], default=(0.0, None),
+        )
+        if other is not None and overlap >= _CARRY_OVER_IOU:
+            pairs.append((face, other))
+    return pairs
+
+
+def _by_hand(face: sqlite3.Row) -> bool:
+    return face["source"] not in (None, "automatic")
+
+
+def faces_disagree(connection: sqlite3.Connection, asset_id: str, other_id: str) -> bool:
+    """Whether the user put one face of a photo in two different places, on
+    two records of it, or corrected one the other record doesn't have."""
+    for model in set(_face_models(connection, asset_id)) & set(_face_models(connection, other_id)):
+        pairs = _same_faces(connection, asset_id, other_id, model)
+        if any(
+            _by_hand(face) and _by_hand(other)
+            and (face["group_id"], face["membership_state"]) != (other["group_id"], other["membership_state"])
+            for face, other in pairs
+        ):
+            return True
+        corrected = connection.execute(
+            """
+            SELECT f.face_id FROM asset_faces AS f JOIN person_group_faces AS pgf ON pgf.face_id = f.face_id
+            WHERE f.asset_id = ? AND f.model_id = ? AND f.model_version = ? AND pgf.source != 'automatic'
+            """, (asset_id, *model),
+        ).fetchall()
+        if {row["face_id"] for row in corrected} - {face["face_id"] for face, _ in pairs}:
+            return True
+    return False
+
+
 def take_over_faces(connection: sqlite3.Connection, from_id: str, to_id: str) -> None:
     """The faces of a record that goes, for the one of the same photo that
     stays (source_twins). Where that one was never looked at, they become its
     own. Where it was, it keeps its faces, and what was decided about the
     other's since holds for the face in the same place, over anything but a
     correction by hand of its own. Does not commit."""
-    for model in connection.execute(
-        "SELECT model_id, model_version FROM people_asset_index WHERE asset_id = ?", (from_id,)
-    ).fetchall():
-        key = (model["model_id"], model["model_version"])
-        if connection.execute(
-            "SELECT 1 FROM people_asset_index WHERE asset_id = ? AND model_id = ? AND model_version = ?", (to_id, *key)
-        ).fetchone() is None:
+    known = _face_models(connection, to_id)
+    for model in _face_models(connection, from_id):
+        if model not in known:
             for table in ("people_asset_index", "asset_faces"):
                 connection.execute(
-                    f"UPDATE {table} SET asset_id = ? WHERE asset_id = ? AND model_id = ? AND model_version = ?", (to_id, from_id, *key),
+                    f"UPDATE {table} SET asset_id = ? WHERE asset_id = ? AND model_id = ? AND model_version = ?", (to_id, from_id, *model),
                 )
             continue
-        own = connection.execute(
-            """
-            SELECT f.face_id, f.bbox_json, f.subject, pgf.source FROM asset_faces AS f
-            LEFT JOIN person_group_faces AS pgf ON pgf.face_id = f.face_id
-            WHERE f.asset_id = ? AND f.model_id = ? AND f.model_version = ?
-            """, (to_id, *key),
-        ).fetchall()
-        for face in connection.execute(
-            """
-            SELECT f.face_id, f.bbox_json, f.subject, pgf.group_id, pgf.membership_state, pgf.source, pgf.reviewed_at
-            FROM asset_faces AS f
-            JOIN person_group_faces AS pgf ON pgf.face_id = f.face_id
-            JOIN person_groups AS pg ON pg.group_id = pgf.group_id
-            WHERE f.asset_id = ? AND f.model_id = ? AND f.model_version = ?
-              AND (pg.state != 'candidate' OR pgf.membership_state = 'rejected')
-            """, (from_id, *key),
-        ).fetchall():
-            box = json.loads(face["bbox_json"])
-            overlap, same = max(
-                ((_box_iou(box, json.loads(row["bbox_json"])), row) for row in own if row["subject"] == face["subject"]),
-                key=lambda pair: pair[0], default=(0.0, None),
-            )
-            if same is None or overlap < _CARRY_OVER_IOU:
-                continue
+        for face, same in _same_faces(connection, from_id, to_id, model):
             connection.execute(
                 "UPDATE person_groups SET cover_face_id = ? WHERE cover_face_id = ?", (same["face_id"], face["face_id"]),
             )
-            if face["source"] == "automatic" and same["source"] not in (None, "automatic"):
+            decided = face["group_id"] is not None and (face["state"] != "candidate" or face["membership_state"] == "rejected")
+            if not decided or (_by_hand(same) and not _by_hand(face)):
                 continue
             connection.execute("DELETE FROM person_group_faces WHERE face_id IN (?, ?)", (face["face_id"], same["face_id"]))
             connection.execute(
