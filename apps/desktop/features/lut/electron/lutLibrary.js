@@ -132,7 +132,7 @@ async function describe(file, stat) {
   }
 }
 
-function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, logger = console, platform = process.platform }) {
+function createLutLibrary({ libraryDir, indexPath, readFolders, changeFolders, logger = console, platform = process.platform }) {
   let index = null;
   let byId = new Map(); // id → { path, source, key } from the last scan; key: what its mark, favourite and last use go by
 
@@ -165,19 +165,18 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
     }
   }
 
-  function folders() {
-    const list = readFolders?.() || [];
-    return Array.isArray(list) ? list.filter((p) => typeof p === "string" && p).slice(0, FOLDERS_MAX) : [];
-  }
+  const foldersIn = (list) => (Array.isArray(list) ? list.filter((p) => typeof p === "string" && p).slice(0, FOLDERS_MAX) : []);
+  const folders = () => foldersIn(readFolders?.());
 
-  // `ok` with `done`, or why the list is still as it was. The settings store has logged it by then.
-  async function saveFolders(next, done) {
+  // `change` gets the list as it is when this is saved: another change can be on its way till then.
+  // `ok`, or why the list is still as it was. The settings store has logged it by then.
+  async function saveFolders(change) {
     try {
-      await writeFolders(next);
+      await changeFolders((list) => change(foldersIn(list)));
     } catch {
       return { error: "not_saved" };
     }
-    return { ok: true, ...done };
+    return { ok: true };
   }
 
   async function scanRoot(root, source, label, seen) {
@@ -442,13 +441,18 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
     }
     // The library folder itself, or a folder inside it, is already listed.
     if (resolved === libraryDir || resolved.startsWith(libraryDir + path.sep)) return { error: "inside_library" };
-    const current = folders();
-    if (current.includes(resolved)) return { ok: true, folder: resolved };
-    if (current.length >= FOLDERS_MAX) return { error: "too_many_folders" };
-    return saveFolders([...current, resolved], { folder: resolved });
+    let there = false;
+    let full = false;
+    const saved = await saveFolders((list) => {
+      there = list.includes(resolved);
+      full = !there && list.length >= FOLDERS_MAX;
+      return there || full ? list : [...list, resolved];
+    });
+    if (full) return { error: "too_many_folders" };
+    return there || saved.ok ? { ok: true, folder: resolved } : saved;
   }
 
-  const removeFolder = (folder) => saveFolders(folders().filter((f) => f !== folder));
+  const removeFolder = (folder) => saveFolders((list) => list.filter((f) => f !== folder));
 
   async function setLogMark(id, mark) {
     loadIndex();

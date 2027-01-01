@@ -60,6 +60,17 @@ test("migration re-encrypts a plaintext token in place", async () => {
   assert.equal(store.getStoredProviderConfig("p").token, "legacy-plain");
 });
 
+test("migration leaves a key alone that was saved after it read the old one", async () => {
+  const h = settingsHarness({ aiProviders: { p: { token: "legacy-plain" } } });
+  const before = h.get();
+  const store = createTokenStore({ safeStorage: fakeSafeStorage(), ...h });
+  await store.setStoredProviderConfig("p", { token: "new-key" });
+  // The new one is still on its way to the file: who reads it gets what it said before.
+  const late = createTokenStore({ safeStorage: fakeSafeStorage(), ...h, readAppSettings: () => before });
+  await late.getStoredProviderConfigWithMigration("p");
+  assert.equal(store.getStoredProviderConfig("p").token, "new-key");
+});
+
 test("providerCredentials unpacks an openai_compatible JSON token into key + base URL", async () => {
   const h = settingsHarness();
   const store = createTokenStore({ safeStorage: fakeSafeStorage(), ...h });

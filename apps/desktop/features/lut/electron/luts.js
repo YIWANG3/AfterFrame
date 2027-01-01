@@ -15,7 +15,7 @@ function register({ app, ipcMain, dialog, shell, readAppSettings, updateAppSetti
     libraryDir: path.join(base, "luts"),
     indexPath: path.join(base, "luts-index.json"),
     readFolders: () => readAppSettings()?.lutFolders || [],
-    writeFolders: (lutFolders) => updateAppSettings((s) => ({ ...s, lutFolders })),
+    changeFolders: (change) => updateAppSettings((s) => ({ ...s, lutFolders: change(s.lutFolders) })),
   });
 
   // For the edits that are saved with one of its LUTs (electron/editRecipes.js).
