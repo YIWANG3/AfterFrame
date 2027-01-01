@@ -580,6 +580,7 @@ app.whenReady().then(async () => {
   // Copies of overwritten originals that a crash left, and recipes on their way.
   void heldOriginals.removeLeftovers();
   void recipeFiles.removeLeftovers();
+  void services.annotation.replaceRetiredModels().catch(() => {}); // the settings store logs a failed write
 
   const restored = !configuredCatalogPath && !!catalog.path() && catalog.path() !== scratchCatalogPath && !catalog.isSample();
   if (restored) {

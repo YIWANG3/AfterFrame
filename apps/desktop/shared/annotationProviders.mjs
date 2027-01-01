@@ -10,14 +10,45 @@ export const PROVIDER_TYPE_LABEL = {
 };
 
 export const DEFAULT_MODEL = {
-  anthropic: "claude-sonnet-4-5",
-  openai: "gpt-4o",
+  anthropic: "claude-sonnet-5-6",
+  openai: "gpt-6-luna",
   // The account's own list decides (its visual model is preferred).
   chatgpt: "",
-  google: "gemini-2.5-flash",
+  google: "gemini-3.5-flash-lite",
   ollama: "llava:latest",
   openai_compatible: "",
 };
+
+// Models their provider shuts down, and the one it names instead. gpt-4o and the
+// others of OpenAI's go on January 14, 2027, Claude Opus 4.5 on January 22. Claude
+// Sonnet 4.5 went on November 30, 2026.
+const RETIRED = [
+  {
+    type: "openai",
+    models: [
+      "gpt-4o", "gpt-4o-2024-08-06", "gpt-4o-2024-11-20", "gpt-4o-mini", "gpt-4o-mini-2024-07-18",
+      "gpt-4.1", "gpt-4.1-2025-04-14", "gpt-4.1-mini", "gpt-4.1-mini-2025-04-14",
+    ],
+    now: "gpt-6-luna",
+  },
+  { type: "anthropic", models: ["claude-sonnet-4-5", "claude-sonnet-4-5-20250929"], now: "claude-sonnet-5-6" },
+  { type: "anthropic", models: ["claude-opus-4-5", "claude-opus-4-5-20251101"], now: "claude-opus-5-6" },
+];
+
+// What a provider is asked for: its model, or the one in a retired one's place.
+// A service at an address of its own decides itself what it has.
+export function currentModel({ type, baseUrl, model }) {
+  if (type === "openai" && baseUrl) return model;
+  return RETIRED.find((retired) => retired.type === type && retired.models.includes(model))?.now ?? model;
+}
+
+function withCurrentModel(provider) {
+  const model = currentModel(provider);
+  return model === provider.model ? provider : { ...provider, model };
+}
+
+// What settings from before the provider list meant where they name no model.
+const LEGACY_MODEL = { ...DEFAULT_MODEL, anthropic: "claude-sonnet-4-5", openai: "gpt-4o", google: "gemini-2.5-flash" };
 
 export const DEFAULT_HOST_URL = {
   // Gemini's OpenAI-compatible endpoint (CORS-enabled) — the google type is
@@ -59,8 +90,16 @@ function defaultSettings() {
 }
 
 export function annotationSettings(stored) {
+  const settings = storedAnnotationSettings(stored);
+  return { ...settings, providers: settings.providers.map(withCurrentModel) };
+}
+
+// The same with the models as they were saved, retired ones too.
+export function storedAnnotationSettings(stored) {
   const next = { ...defaultSettings(), ...(stored || {}) };
-  next.providers = Array.isArray(stored?.providers) ? stored.providers : [];
+  // Of two with one id, in a file changed by hand, only the first is ever used.
+  next.providers = (Array.isArray(stored?.providers) ? stored.providers : [])
+    .filter((provider, index, all) => all.findIndex(({ id }) => id === provider.id) === index);
   next.languages = Array.isArray(stored?.languages) && stored.languages.length ? stored.languages : ["en", "zh"];
 
   // One-time migration from the old single-provider shape. The stored API
@@ -74,7 +113,7 @@ export function annotationSettings(stored) {
         name: PROVIDER_TYPE_LABEL[stored.provider] || stored.provider,
         type: stored.provider,
         baseUrl: stored.hostUrl || DEFAULT_HOST_URL[stored.provider] || "",
-        model: stored.model || DEFAULT_MODEL[stored.provider] || "",
+        model: stored.model || LEGACY_MODEL[stored.provider] || "",
       },
     ];
   }
@@ -90,6 +129,7 @@ export function annotationSettings(stored) {
 
 // Never mix the draft key into annotation settings. null keeps the stored
 // credential, an empty string explicitly removes it, a value replaces it.
+// A retired model is still in what this returns: the bridges replace it.
 export function applyAnnotationProvider(stored, change, hasKey) {
   const settings = annotationSettings(stored);
   const { providers } = settings;

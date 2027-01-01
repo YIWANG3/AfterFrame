@@ -207,15 +207,24 @@ export function aspectForText(text) {
   return units <= 6 ? "3:1" : "16:9";
 }
 
-// Recommended per-provider defaults for handwriting. gpt-image-2 tracks
+// Recommended per provider for handwriting, best first. GPT Image tracks
 // reference images most faithfully; Gemini flash is fastest for quick drafts.
-export const TEXT_IMAGE_DEFAULT_MODELS = {
-  nanobanana: "gemini-3.1-flash-image",
-  openai: "gpt-image-2",
-  openai_compatible: "gpt-image-2",
-  jimeng: "jimeng_seedream46_cvtob",
-  ark: "doubao-seedream-5-0-pro-260628",
+// A service that speaks OpenAI's API may only have the model before.
+const TEXT_IMAGE_MODELS = {
+  nanobanana: ["gemini-3.1-flash-image"],
+  openai: ["gpt-image-2.6-sunburst"],
+  openai_compatible: ["gpt-image-2.6-sunburst", "gpt-image-2"],
+  jimeng: ["jimeng_seedream46_cvtob"],
+  ark: ["doubao-seedream-5-0-pro-260628"],
 };
+
+// Those of them to offer, the default first: the best the provider lists, or all
+// where it lists none, as a list can be missing or from another address.
+export function recommendedModels(type, listed) {
+  const models = TEXT_IMAGE_MODELS[type] || [];
+  const has = models.find((id) => listed?.some((m) => m.id === id));
+  return has ? [has] : models;
+}
 
 // "mock" renders locally in the sidecar (no API key). It can't be created from
 // the provider UI — e2e specs inject it via the settings file.

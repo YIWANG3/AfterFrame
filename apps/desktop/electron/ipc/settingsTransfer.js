@@ -9,6 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { readJson, writeJsonAtomic } = require("../settingsStore");
 const transfer = require("../settingsTransfer");
+const { withoutRetiredModels } = require("../annotationImport");
 
 const BACKUPS_KEPT = 3;
 
@@ -161,7 +162,10 @@ function register({
       });
       let plan = null;
       await updateAppSettings((current) => {
-        plan = merge(current);
+        // First without the file's models: only what was in use here keeps its permission to annotate imports.
+        const local = withoutRetiredModels(current);
+        plan = merge(local);
+        plan.settings = withoutRetiredModels(plan.settings, local);
         return plan.settings;
       });
       if (plan.styles) await writeJsonAtomic(stylesPath(), plan.styles);
