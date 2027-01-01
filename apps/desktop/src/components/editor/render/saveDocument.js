@@ -78,12 +78,16 @@ async function registeredWithRecipe(bridge, savePath, originPath, register, prep
 
 // How many stickers are not on the file (drawLayers.layerDrawer), and how many logos (the
 // layout's: a template's may never have been in the plan), where there are any. Of an
-// overwrite the logos are not said, but as stickers where they were drawn as those.
+// overwrite the logos are not said, but as stickers where they were drawn as those: how many
+// there are is `logosLeftOut` then.
 function leftOut(pictures, { layout, logoError }, overwrite = null) {
-  const lost = overwrite ? [] : lostLogosOf(layout, logoError);
-  const stickers = (pictures?.missing?.().stickers ?? []).filter((id) => !lost.includes(id));
+  const lost = lostLogosOf(layout, logoError);
+  const stickers = (pictures?.missing?.().stickers ?? []).filter((id) => overwrite || !lost.includes(id));
   const logos = lost.filter((id) => !isOffBoard(layout, id));
-  return { ...(stickers.length ? { missing: stickers.length } : null), ...(logos.length ? { missingLogos: logos.length } : null) };
+  return {
+    ...(stickers.length ? { missing: stickers.length } : null),
+    ...(logos.length ? { [overwrite ? "logosLeftOut" : "missingLogos"]: logos.length } : null),
+  };
 }
 
 /**
@@ -154,7 +158,7 @@ function leftOut(pictures, { layout, logoError }, overwrite = null) {
  *   is smaller than the photo's own pixels make it (drawn on a canvas, which is not that
  *   large, or at the photo's own size of a smaller picture of it), else null. Where there is
  *   something to say of them: `missing`, how many stickers were left out; `missingLogos`, how
- *   many logos could not be read or drawn (not said of an overwrite); with a recipe asked
+ *   many logos could not be read or drawn (`logosLeftOut` of an overwrite, where it is not said); with a recipe asked
  *   for, `unregistered: true` where the file could not be put in the library that is open,
  *   else `recipe`, { stored: true } or { stored: false, reason } (NOT_STORED). Throws where
  *   it was not saved. Of the slices, saveSlices's
@@ -262,7 +266,7 @@ export async function saveDocument(doc, env, target) {
   if (sharp && await isAsLoaded(bridge, pixelPath, version)) {
     // Over the photo no canvas where that fails: the canvas has less of the photo (its colours
     // in sRGB, the metadata the catalog knows), and an overwrite has no other copy.
-    const made = { width: null, height: null, route: "sharp", encode, smaller: null };
+    const made = { width: null, height: null, route: "sharp", encode, smaller: null, ...(overwrite && leftOut(null, env, overwrite)) };
     const over = { transform: sharp.transform, quality: sharp.quality };
     if (overPhoto) return await overwritten(over, made);
     let written = false;

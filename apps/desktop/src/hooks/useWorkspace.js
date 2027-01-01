@@ -21,7 +21,7 @@ import { isEmptyValue,
 } from "./workspaceLogic";
 import { listText, pickedAssetIds } from "../utils/pickList";
 import { closeQuestion } from "../components/confirm";
-import { leaveEdits } from "../components/editor/openEdits";
+import { leaveEdits, withoutEditor } from "../components/editor/openEdits";
 
 const PAGE_SIZE = 180;
 const MAX_PAGES = 12; // as far as a photo is looked for, and read up to
@@ -1726,7 +1726,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     switchesRef.current += 1;
     let importJobId;
     try {
-      importJobId = (switched || await api.switchCatalog(nextCatalogPath ?? null))?.importJobId;
+      importJobId = (switched || await withoutEditor(() => api.switchCatalog(nextCatalogPath ?? null)))?.importJobId;
     } catch (error) {
       // The library stays, unless it was only busy opening another one.
       if (switchesRef.current === 1) setDetailRetries((count) => count + 1);

@@ -186,8 +186,13 @@ describe("a frame's logos that could not be read", () => {
   });
 
   it("are not said of an overwrite, which goes on as it did", async () => {
-    for (const entry of [bare, text]) expect(await saveDocument(entry.doc, without(entry), OVER)).not.toHaveProperty("missingLogos");
-    expect(api.overwriteOriginal).toHaveBeenCalledTimes(2);
+    for (const entry of [bare, text]) {
+      const saved = await saveDocument(entry.doc, without(entry), OVER);
+      expect(saved).not.toHaveProperty("missingLogos");
+      expect(saved).toMatchObject({ logosLeftOut: 2 }); // for who asks whether all of it is in the file
+      expect(await saveDocument(entry.doc, without(entry, 0), OVER)).not.toHaveProperty("logosLeftOut");
+    }
+    expect(api.overwriteOriginal).toHaveBeenCalledTimes(4);
   });
 
   it("are those that had failed when the file was made, also after the save was asked for", async () => {

@@ -78,7 +78,9 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   let index = -1;
   let baseline = null; // { doc }
   let untouched = null; // { doc }: the baseline, or of an edit opened again the photo before it
-  let inFile = null; // { doc }: what the file the editor was opened on holds since it was written over
+  // { doc }: what the file the editor was opened on holds since it was written over; doc null
+  // where that is no edit of it in full
+  let inFile = null;
   let inCopy = null; // { doc, paths }: what was saved in another file last, or cut up in several
   let pending = null; // the signature of a run of edits that is no step yet
   let problems = []; // [{ code, path }]
@@ -132,7 +134,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   let told = { by: [], isUnsaved: false };
   function isInNoFile() {
     const { doc } = live;
-    if ([inFile ?? baseline, inCopy].some((at) => at && isSamePicture(doc, at.doc))) return false;
+    if ([inFile ?? baseline, inCopy].some((at) => at?.doc && isSamePicture(doc, at.doc))) return false;
     return isOnOriginal(doc) || !isSamePicture(doc, onPictureOf(untouched.doc, doc));
   }
 
@@ -424,7 +426,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       live = of(live, opening ? photo.slices : undefined);
       baseline = baseline && of(baseline);
       untouched = untouched && of(untouched);
-      inFile = inFile && of(inFile);
+      inFile = inFile?.doc ? of(inFile) : inFile;
       inCopy = inCopy && of(inCopy);
       steps = steps.map((at) => of(at));
     },
@@ -622,7 +624,8 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
      *  asked once for each copy and group. Returns the ids of what to select: none where nothing
      *  was copied. */
     paste({ idOf, groupIdOf }) {
-      if (!clip) return [];
+      // Until the photo's own edit is there, it would be pasted on none, and be gone with that.
+      if (!clip || !baseline) return [];
       let top;
       command((doc) => {
         const made = pasted(doc, clip, { ctx: history.contextOf(doc), idOf, groupIdOf });
@@ -652,7 +655,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       const mapped = (at, before) => (at && isOnOriginal(at.doc) ? { ...at, doc: carriedTo(at, before) } : at);
       baseline = mapped(baseline, null);
       untouched = mapped(untouched, null);
-      inFile = mapped(inFile, null);
+      inFile = inFile?.doc ? mapped(inFile, null) : inFile;
       inCopy = mapped(inCopy, null);
       // Each with the one before it at hand: what they share, they go on sharing.
       let before = null;

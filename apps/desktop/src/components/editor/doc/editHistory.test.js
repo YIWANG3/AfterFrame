@@ -2695,6 +2695,17 @@ describe("an edit that is in no file", () => {
     expect(h.isUnsaved).toBe(true);
   });
 
+  it("is in none where the file was written over with less than all of it, as it was opened neither", () => {
+    h.record(cropped);
+    h.noteSaved(null, { over: true });
+    h.setPhoto({ s1: { w: 3024, h: 2012 }, source: { assetId: 1, path: "/a.jpg" } });
+    expect(h.isUnsaved).toBe(true);
+    h.undo();
+    expect(h.isUnsaved).toBe(true);
+    h.noteSaved(h.live.doc, { over: true });
+    expect(h.isUnsaved).toBe(false);
+  });
+
   it("is not told by the slices", () => {
     h.command((doc) => setSliceCount(doc, 3, h.layoutOf(doc)));
     expect(h.isUnsaved).toBe(false);
@@ -2725,6 +2736,9 @@ describe("what was copied on another photo", () => {
     open({ w: 4000, h: 3000 }, "/b.jpg");
     h.takeCopied(given);
     expect(h.hasCopied).toBe(true);
+    h.end(); // and its own edit is not there yet
+    expect([h.paste(pasting), childrenOf(h.live)]).toEqual([[], []]);
+    open({ w: 4000, h: 3000 }, "/b.jpg");
     h.paste(pasting);
     expect(childrenOf(h.live).map(({ text: written }) => written)).toEqual(["a"]);
     first.takeCopied(h.giveCopied());

@@ -88,17 +88,20 @@ export function useEditorOpening() {
     setItem,
     /** What is still being looked up opens no more, and what is open stays. */
     drop,
-    /** Another of the edits that are kept is opened, by its name (openingOf). `onMissing`,
-     *  `onChanged`: as open's. */
-    async show(name, { onMissing, onChanged } = {}) {
+    /** Another of the edits that are kept is opened, the first of these, by their names (openingOf),
+     *  that can go on. `onMissing`, `onChanged`: as open's, of the first where none can. */
+    async show(names, { onMissing, onChanged } = {}) {
       drop();
       const nth = asked.current;
       await editsSettled();
-      const was = round.current.get(name);
-      const why = was && await whyNot(was);
-      if (!was || asked.current !== nth) return;
-      if (why) (why === "missing" ? onMissing : onChanged)?.(was.item);
-      else edit(was);
+      let first = null;
+      for (const was of names.map((name) => round.current.get(name)).filter(Boolean)) {
+        const why = await whyNot(was);
+        if (asked.current !== nth) return;
+        if (!why) return void edit(was);
+        first ??= { item: was.item, tell: why === "missing" ? onMissing : onChanged };
+      }
+      first?.tell?.(first.item);
     },
     /**
      * @param {object} photo
@@ -135,17 +138,12 @@ export function useEditorOpening() {
       const kept = isMissing || (isOpen && !from) ? undefined : keptOf(item, from);
       const recipe = isMissing || kept || from === "file" ? false : hasRecipe(item, shownDetail);
       const how = recipe === false ? null : await lookUp(item, { from, isKnown: recipe === true });
-      // The edit is not put on another picture than it was made on, nor dropped: it stays kept.
-      const why = kept ? await whyNot(kept) : null;
       if (!isStill()) return NOT_OPENED("superseded");
-      if (isMissing || why === "missing" || how?.opens === null) {
+      const missing = () => {
         onMissing?.(item);
         return NOT_OPENED("fileMissing");
-      }
-      if (why) {
-        onChanged?.(item);
-        return NOT_OPENED("changedSince");
-      }
+      };
+      if (isMissing || how?.opens === null) return missing();
       const next = kept ?? { item, source: how?.source, recipe: how?.recipe };
       const now = latest.current;
       const isAnother = !now || nameOf(now) !== nameOf(next);
@@ -159,6 +157,15 @@ export function useEditorOpening() {
       if (isAnother && now) {
         await editsSettled();
         if (!isStill()) return NOT_OPENED("superseded");
+      }
+      // An edit is not put on another picture than it was made on, nor dropped: it stays kept.
+      // Asked last, as the file can be another by the time the one that is open can be left.
+      const why = kept ? await whyNot(kept) : null;
+      if (!isStill()) return NOT_OPENED("superseded");
+      if (why === "missing") return missing();
+      if (why) {
+        onChanged?.(item);
+        return NOT_OPENED("changedSince");
       }
       onOpen?.(isAnother);
       edit(next);

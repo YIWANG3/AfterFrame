@@ -927,7 +927,8 @@ test("Escape lets go of what is in a group for the group, then of that, and clos
   expect(await call("getEditorOpen")).toBe(true);
   await planned();
   await expectSoundDocument(window());
-  await press("Escape");
+  await press("Escape"); // what is in no file is asked about first
+  await window().locator("[data-layer='confirm']").getByRole("button", { name: "Don’t Save" }).click();
   await expect.poll(() => call("getEditorOpen")).toBe(false);
 });
 

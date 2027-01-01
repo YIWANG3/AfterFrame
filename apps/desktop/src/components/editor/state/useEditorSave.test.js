@@ -1526,7 +1526,7 @@ describe("the split tool's", () => {
     await raw.result.writeSlices(raw.result.takeEdit(), SLICES);
     const [asSaved, sliced] = [saveOf(0), saveOf(1)];
     expect(sliced).toEqual({ ...asSaved, savePath: null });
-    expect(saveDocument.mock.calls[1][2].slices).toBe(SLICES);
+    expect(saveDocument.mock.calls[1][2].slices.savePaths).toBe(SLICES.savePaths);
     const host = mount({ layers: [layer("one")] });
     await host.result.handleSaveAs();
     await host.result.writeSlices(host.result.takeEdit(), SLICES);
@@ -1570,7 +1570,9 @@ describe("the split tool's", () => {
 });
 
 describe("what the history is told", () => {
-  const saveNoter = (noted) => () => (doc, options) => noted.push([doc.layers.map(({ text }) => text), options?.over ?? false]);
+  const saveNoter = (noted, copies = []) => () => ({
+    noteSaved: (doc, options) => noted.push([doc && doc.layers.map(({ text }) => text), options?.over ?? false]), copies: () => copies,
+  });
 
   it("is the edit that was written, whatever there is by then, and into which file", async () => {
     const noted = [];
@@ -1588,13 +1590,16 @@ describe("what the history is told", () => {
     expect(noted).toEqual([[["one"], false], [["two"], true]]);
   });
 
-  it.each([["missing"], ["missingLogos"]])("is nothing of a file without a picture of it: %s", async (what) => {
+  // And what it had of that file before is not there any more.
+  it.each([["missing", "missing"], ["missingLogos", "logosLeftOut"]])("is not the edit of a file without a picture of it: %s, %s", async (ofCopy, over) => {
     const noted = [];
-    const host = mount({ layers: [layer("one")], pictures: { saveNoter: saveNoter(noted) } });
-    saveDocument.mockResolvedValueOnce({ assetId: "a", [what]: 1 }).mockResolvedValueOnce({ assetId: "a", [what]: 1 });
+    const copies = ["/photos/copy.jpg", "/photos/other.jpg"].map((path) => ({ path, forget: vi.fn() }));
+    const host = mount({ layers: [layer("one")], pictures: { saveNoter: saveNoter(noted, copies) } });
+    saveDocument.mockResolvedValueOnce({ assetId: "a", [ofCopy]: 1 }).mockResolvedValueOnce({ assetId: "a", [over]: 1 });
     await host.result.executeSaveRef.current("/photos/copy.jpg");
+    expect([noted, copies.map(({ forget }) => forget.mock.calls.length > 0)]).toEqual([[], [true, false]]);
     await host.result.handleOverwrite();
-    expect([noted, saveDocument.mock.calls.length]).toEqual([[], 2]);
+    expect([noted, saveDocument.mock.calls.length]).toEqual([[[null, true]], 2]);
   });
 
   it("is nothing of a save that failed, which is counted", async () => {
@@ -1640,8 +1645,21 @@ describe("a file another photo's edit was saved in last", () => {
     expect(forgotten()).toEqual([0, 0, 0]);
     await host.result.handleSaveAs();
     expect(forgotten()).toEqual([1, 1, 0]);
-    await host.result.writeSlices(host.result.takeEdit(), { savePaths: ["/out/1.jpg", "/out/else.jpg"] });
+    const savePaths = ["/out/1.jpg", "/out/else.jpg"];
+    await host.result.writeSlices(host.result.takeEdit(), { savePaths });
     expect(copies[2].forget).toHaveBeenCalledTimes(1);
+  });
+
+  it("has it no more either where the slices fail after that one", async () => {
+    const copies = ["/out/1.jpg", "/out/2.jpg"].map((path) => ({ path, forget: vi.fn() }));
+    const host = mount({ layers: [layer("one")], pictures: { copiesElsewhere: () => copies } });
+    const onProgress = vi.fn();
+    saveDocument.mockImplementationOnce(async (_doc, _env, { slices }) => {
+      slices.onProgress(1);
+      throw new Error("disk full");
+    });
+    await expect(host.result.writeSlices(host.result.takeEdit(), { savePaths: ["/out/1.jpg", "/out/2.jpg"], onProgress })).rejects.toThrow("disk full");
+    expect([copies.map(({ forget }) => forget.mock.calls.length), onProgress.mock.calls]).toEqual([[1, 0], [[1]]]);
   });
 });
 

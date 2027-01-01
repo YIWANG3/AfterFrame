@@ -64,6 +64,9 @@ import { saveFilters } from "../../../../shared/formats.mjs";
 // JPEG, PNG and WebP: what the format registry says an edited photo is saved as.
 const SAVE_FILTERS = saveFilters();
 
+// Where nobody keeps what is saved of the edit (useEditDocument's saveNoter).
+const NOTES_NOTHING = () => ({ noteSaved() {}, copies: () => [] });
+
 // The photo's previews are made again under their old names. A detail of it
 // (asset-detail) has other names for them than the grid's item.
 const previewsOf = (record) => [
@@ -110,7 +113,7 @@ const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize(
 export function useEditorSave({
   output, outputPath, outputVersion, copyOf = outputPath, source, originPath, original, shownEdit, buildSave, savedEdit, canSave,
   onSaveComplete, pushToast, t, joinFolder, settle = null, exportNative = true, preset = null, again = null, keptBack = () => null,
-  shownSid, pathOf, using, knownSources, sourceFiles, usedElsewhere = () => [], copiesElsewhere = () => [], contextOf, saveNoter = () => () => {}, take,
+  shownSid, pathOf, using, knownSources, sourceFiles, usedElsewhere = () => [], copiesElsewhere = () => [], contextOf, saveNoter = NOTES_NOTHING, take,
 }) {
   const [choosing, setChoosing] = useState(false);
   const [saving, setSaving] = useState(null); // "saveAs" | "overwrite" | "version"
@@ -223,10 +226,10 @@ export function useEditorSave({
 
   /** The edit as it is now (buildSave's), what is known of the photo's pictures and all their
    *  `files`: all a save goes by that writes it later, when another photo can be open. Its
-   *  noteSaved is the history's (editHistory.js), by wrote(). */
+   *  `notes` are the history's (useEditDocument's saveNoter), by wrote(). */
   function takeEdit() {
     const edit = buildSaveRef.current();
-    return { ...edit, sources: sourcesOf(edit), files: sourceFiles(), noteSaved: saveNoter() };
+    return { ...edit, sources: sourcesOf(edit), files: sourceFiles(), notes: saveNoter() };
   }
 
   /** Keeps the picture `edit` (takeEdit's) is drawn from until `work` is over, also where the
@@ -249,11 +252,17 @@ export function useEditorSave({
   }
 
   // `edit` is in the files `paths`, as `saved` (saveDocument's) says: not where a picture of it was
-  // left out, which is no less to lose for it. What another photo's edit had saved there is not
-  // there any more.
+  // left out, which is no less to lose for it.
   async function wrote(edit, paths, saved, { over = false } = {}) {
-    if (!saved?.missing && !saved?.missingLogos) edit.noteSaved(edit.doc, { over, paths });
-    for (const copy of copiesElsewhereRef.current()) {
+    await replaced(edit, paths);
+    const isWhole = !saved?.missing && !saved?.missingLogos && !saved?.logosLeftOut;
+    if (isWhole || over) edit.notes.noteSaved(isWhole ? edit.doc : null, { over, paths });
+  }
+
+  // Something else is in the files `paths` by now: what had been saved there is not any more, of
+  // the edit itself, of the one that is open or of any other.
+  async function replaced(edit, paths) {
+    for (const copy of [...edit.notes.copies(), ...saveNoter().copies(), ...copiesElsewhereRef.current()]) {
       for (const path of paths) if (await isFile(path, copy.path).catch(() => false)) copy.forget();
     }
   }
@@ -542,7 +551,15 @@ export function useEditorSave({
     /** The slices of `edit` (takeEdit's) written as Save As reads the photo
      *  (saveDocument's target.slices): its result. */
     writeSlices: async (edit, slices, options) => {
-      const made = await usingPicture(edit, writeDocument(edit, null, { slices, options }));
+      let count = 0;
+      const onProgress = (done) => {
+        count = done;
+        slices.onProgress?.(done);
+      };
+      const made = await usingPicture(edit, writeDocument(edit, null, { slices: { ...slices, onProgress }, options })).catch(async (error) => {
+        if (count) await replaced(edit, slices.savePaths.slice(0, count)); // those before it were written
+        throw error;
+      });
       await wrote(edit, made.files.map(({ path }) => path), made);
       return made;
     },

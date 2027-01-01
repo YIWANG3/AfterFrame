@@ -37,3 +37,19 @@ export const isEditKept = (opening) => editor?.keeps(opening) ?? false;
 /** Why that one can't go on, "missing" or "changed": its photo's file, `path`, is not there or is
  *  another by now. Null where it can. */
 export const whyNotKept = async (opening, path) => (await editor?.whyNot(opening, path)) ?? null;
+
+let onTheirWay = 0;
+
+/** Runs `work`, by which another library takes the place of this one (after leaveEdits): until it
+ *  is over no photo opens in the editor, as what was edited of it would be gone with this one. */
+export async function withoutEditor(work) {
+  onTheirWay += 1;
+  try {
+    return await work();
+  } finally {
+    onTheirWay -= 1;
+  }
+}
+
+/** Whether that is going on. */
+export const isLibraryOnItsWay = () => onTheirWay > 0;

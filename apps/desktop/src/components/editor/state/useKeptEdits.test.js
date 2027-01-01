@@ -13,8 +13,8 @@ const SIZES = { first: { w: 3, h: 2 }, last: { w: 3, h: 2 } };
 
 // The history there is (useEditDocument's session): `steps` of it, whether a file has it, which
 // picture of the photo it is on, the files of those made of it, and where its last copy is.
-const historyOf = (name, { steps = 2, isUnsaved = true, sid = "s1", files = [], copyPaths = [] } = {}) => ({
-  live: { doc: { name, sid } }, steps: Array(steps).fill({}), isUnsaved, name, copyPaths, forgetCopy: vi.fn(),
+const historyOf = (name, { steps = 2, isUnsaved = true, sid = "s1", from = sid, files = [], copyPaths = [] } = {}) => ({
+  live: { doc: { name, sid } }, steps: Array.from({ length: steps }, (_, i) => ({ doc: { sid: i ? sid : from } })), isUnsaved, name, copyPaths, forgetCopy: vi.fn(),
   knownSources: () => ({ s1: { version: "v1" }, s2: { version: "v2" } }), sourceFiles: () => files,
 });
 
@@ -126,6 +126,19 @@ describe.each([["", false], [" in StrictMode", true]])("useKeptEdits%s", (_, str
     expect(await whyNot()).toEqual(["missing", "missing", null, null]);
     api.fileVersion.mockRejectedValue(new Error("busy"));
     expect(await whyNot()).toEqual([null, null, null, null]);
+  });
+
+  it("does not go on on a picture made of a photo that is another by now, where an undo goes back to that", async () => {
+    const host = mount(strict);
+    open(host, "a", historyOf("a", { sid: "s2", from: "s1" }));
+    open(host, "b", historyOf("b", { sid: "s2" })); // none of it was made on the photo itself
+    open(host, "c");
+    const whyNot = () => Promise.all(["a", "b"].map((name) => host.result.whyNot(name, `/p/${name}.jpg`)));
+    expect(await whyNot()).toEqual([null, null]);
+    api.fileVersion.mockImplementation(async (path) => (path.includes("repaint") ? "v2" : "v3"));
+    expect(await whyNot()).toEqual(["changed", null]);
+    api.fileVersion.mockImplementation(async (path) => (path.includes("repaint") ? "v2" : null)); // its drive is away
+    expect(await whyNot()).toEqual([null, null]);
   });
 
   it("tells which are in no file, the one that is open at the end", () => {

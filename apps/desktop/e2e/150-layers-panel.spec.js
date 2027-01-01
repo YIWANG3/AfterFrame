@@ -1188,7 +1188,14 @@ test("Escape lets go of what is selected first, and closes the editor only then"
   await expect.poll(selected).toEqual([]);
   expect(await call("getEditorOpen")).toBe(true);
   await expectSoundDocument(window());
+  // The square is in no file: that is asked about, and Escape there stays.
   await press("Escape");
+  await expect(question()).toBeVisible();
+  await press("Escape");
+  await expect(question()).toHaveCount(0);
+  expect(await call("getEditorOpen")).toBe(true);
+  await press("Escape");
+  await question().getByRole("button", { name: "Don’t Save" }).click();
   await expect.poll(() => call("getEditorOpen")).toBe(false);
 });
 

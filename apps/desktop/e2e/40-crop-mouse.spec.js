@@ -478,6 +478,7 @@ test("a slider drag cut off by closing leaves nothing behind; a wheel zoom befor
   await expectSoundDocument(ctx.window);
   await ctx.window.keyboard.press("Escape");
   await ctx.window.mouse.up();
+  await ctx.window.locator("[data-layer='confirm']").getByRole("button", { name: "Don’t Save" }).click();
   await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
 
   await ctx.window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);

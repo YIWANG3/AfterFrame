@@ -30,7 +30,8 @@ const TURN_LIMIT_MS = 1000;
  *     has a system dialog open
  *   isIdle(): nothing is being dragged; settle(): what is on its way becomes a step;
  *   inTurn(task): useTurns's, whose end is waited for
- *   saveAs(): Promise, once that is over; onShow(owner): another of the kept edits is opened
+ *   saveAs(): Promise, once that is over; onShow(owners): another of the kept edits is opened, the
+ *     first of these that can be
  */
 export function useLeaving(options) {
   const latest = useRef(null);
@@ -114,10 +115,13 @@ async function ask(now) {
     cancelLabel,
   });
   if (answer === "discard") return true;
-  if (answer === "show") now().onShow(left[0].owner);
+  if (answer === "show") now().onShow(left.filter(({ isOpen }) => !isOpen).map(({ owner }) => owner));
   if (answer !== "save") return false;
+  const failed = failuresOf(now());
   await now().saveAs();
-  return !now().unsaved().length;
+  // An export can have been begun beside it.
+  if (isWriting(now()) && !(await written())) return false;
+  return failuresOf(now()) === failed && !now().unsaved().length;
 
   // Whether it came to its end before the user thought better of it.
   async function written() {

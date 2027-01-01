@@ -234,12 +234,17 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     knownSources: asks.knownSources,
     sourceFiles: asks.sourceFiles,
     /** Gives what a save says of the edit there is now once a file has it, which can be with
-     *  another photo open: (doc, { over }) as editHistory.noteSaved. */
+     *  another photo open: { noteSaved(doc, { over, paths }) }, editHistory's, and copies(), the files
+     *  of its last copy, { path, forget() }. */
     saveNoter() {
       const of = session.edits;
-      return (doc, options) => {
-        of.noteSaved(doc, options);
+      const telling = (tell) => (...args) => {
+        tell(...args);
         readAgain();
+      };
+      return {
+        noteSaved: telling((doc, options) => of.noteSaved(doc, options)),
+        copies: () => of.copyPaths.map((path) => ({ path, forget: telling(() => of.forgetCopy()) })),
       };
     },
     /** What the file is made of (saveArgs.savedEdit's), of the edit as it is by now, or with

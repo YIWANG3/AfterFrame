@@ -7,7 +7,7 @@ vi.mock("../../../api", () => ({ default: api }));
 const edits = vi.hoisted(() => ({ kept: new Set(), why: null, asked: [], settled: null }));
 vi.mock("../openEdits", () => ({
   isEditKept: (name) => edits.kept.has(name), editsSettled: async () => edits.settled,
-  whyNotKept: async (...of) => { edits.asked.push(of); return edits.why; },
+  whyNotKept: async (...of) => { edits.asked.push(of); return typeof edits.why === "function" ? edits.why(...of) : edits.why; },
 }));
 
 import fixture from "../../../../shared/fixtures/edit-document.json";
@@ -299,10 +299,35 @@ describe("a photo whose edit is kept since the editor was opened", () => {
     await open(POST, { from: "original" });
     const was = host.result.editing;
     await open(PLAIN, { from: "file" });
-    await host.result.show("post|s");
+    await host.result.show(["post|s"]);
     expect(host.result.editing).toBe(was);
-    await host.result.show("nothing of that name");
+    await host.result.show(["nothing of that name"]);
     expect(host.result.editing).toBe(was);
+  });
+
+  it("is led to past one that can't go on, of which nothing is said then", async () => {
+    await open(POST, { from: "original" });
+    await open(S, { from: "file" });
+    edits.kept.add("post|s").add("s");
+    await open(PLAIN, { from: "file" });
+    edits.why = (name) => (name === "post|s" ? "changed" : null);
+    const say = vi.fn();
+    await host.result.show(["post|s", "s"], { onMissing: say, onChanged: say });
+    expect([host.result.editing.item, say.mock.calls]).toEqual([S, []]);
+  });
+
+  it("is looked at once the one that is open can be left, as its photo can be another by then", async () => {
+    await open(POST, { from: "original" });
+    await open(PLAIN, { from: "file" });
+    edits.kept.add("post|s");
+    let settle;
+    edits.settled = new Promise((resolve) => { settle = resolve; });
+    const opening = open(POST);
+    await new Promise((resolve) => { setTimeout(resolve); });
+    edits.why = "changed";
+    settle();
+    expect(await opening).toMatchObject({ opened: false, reason: "changedSince" });
+    expect(host.result.editing.item).toBe(PLAIN);
   });
 
   it.each([["missing", "fileMissing"], ["changed", "changedSince"]])("does not go on where its photo is %s by now, which is said, and stays kept", async (why, reason) => {
@@ -313,11 +338,11 @@ describe("a photo whose edit is kept since the editor was opened", () => {
     told = [];
     expect(await open(POST)).toEqual({ opened: false, editing: null, reason, via: null });
     const say = vi.fn();
-    await host.result.show("post|s", { onMissing: () => say("missing"), onChanged: () => say("changed") });
+    await host.result.show(["post|s"], { onMissing: () => say("missing"), onChanged: () => say("changed") });
     expect([told, say.mock.calls, host.result.editing.item]).toEqual([[why], [[why]], PLAIN]);
     expect(edits.asked).toEqual([["post|s", "/photos/s.jpg"], ["post|s", "/photos/s.jpg"]]); // the file it is drawn from
     edits.why = null; // put back
-    await host.result.show("post|s");
+    await host.result.show(["post|s"]);
     expect(host.result.editing.recipe).toBe(ANSWER);
   });
 });

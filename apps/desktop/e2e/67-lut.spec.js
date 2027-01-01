@@ -71,6 +71,7 @@ const railButtons = (window) => window.locator("[data-photo-rail] button").evalu
 const panel = () => ctx.window.evaluate(() => window.__afterframeTest.getState().panel);
 // Escape, by levels: from the LUTs' page to the panel of what was selected before it (`under`,
 // if anything was), to nothing selected, and out.
+// What the header says is Edited is asked about first, and nothing else is.
 async function escapeOut(under = null) {
   await expect.poll(panel).toBe("lut");
   for (const next of under ? [under, null] : [null]) {
@@ -78,7 +79,9 @@ async function escapeOut(under = null) {
     await expect.poll(panel).toBe(next);
   }
   expect(await ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen())).toBe(true);
+  const isEdited = await ctx.window.getByText("Edited", { exact: true }).count() > 0;
   await ctx.window.keyboard.press("Escape");
+  if (isEdited) await ctx.window.locator("[data-layer='confirm']").getByRole("button", { name: "Don’t Save" }).click();
   await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
 }
 const blankInView = async () => (await thumbsInView()).filter((c) => c.aspect === null).map((c) => c.name);

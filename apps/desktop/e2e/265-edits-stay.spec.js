@@ -258,19 +258,30 @@ test("one on a new version of the photo is on that", async () => {
   expect((await rendered()).photo.geometry.aspect).toBe("1:1");
 });
 
-test("one whose photo is another file by now does not go on, and is kept", async () => {
+test("one whose photo is another file by now does not go on, and is kept; the way to the others is past it", async () => {
   const file = inDir("rope.jpg");
   const was = fs.readFileSync(file);
   const { mtimeMs } = fs.statSync(file);
   await openEditorOn(ctx.window, await row("rope.jpg"), "crop");
   await cropped();
   const left = await editNow();
+  await goTo("boat.jpg");
+  await call("addTextLayer", "a boat");
+  await rendered();
   await goTo("pier.jpg");
 
   fs.writeFileSync(file, fs.readFileSync(inDir("gull.jpg")));
   expect(await showInEditor("rope.jpg")).toMatchObject({ opened: null, reason: expect.stringContaining("its file changed since") });
   await expect(toastWith("rope.jpg changed since you edited it here.")).toHaveCount(1);
   await isOn("pier.jpg");
+  await dismissToasts(ctx.window);
+  await closeButton().click();
+  await expect(question()).toContainText("2 photos aren’t saved");
+  await answer("show");
+  await isOn("boat.jpg");
+  expect((await rendered()).leaves.map(({ text }) => text)).toEqual(["a boat"]);
+  await expect(toastWith("rope.jpg changed since you edited it here.")).toHaveCount(0);
+  await saved("boat-with-text.jpg");
   await closeButton().click();
   await expect(question()).toContainText("“rope.jpg” isn’t saved");
   await cancel();
@@ -458,10 +469,24 @@ test("closing waits for what is being written, and stays where that fails", asyn
   expect((await rendered()).photo.geometry.aspect).toBe("1:1");
 });
 
+const menu = (action) => ctx.app.evaluate(({ BrowserWindow }, name) => {
+  BrowserWindow.getAllWindows()[0].webContents.send("workspace:menu-action", name);
+}, action);
+
+// What was edited there would be gone with the library.
+test("no photo opens while another library is on its way", async () => {
+  const { asset_id: pier } = await row("pier.jpg");
+  await holdWrites("workspace:switch-catalog", { fails: true });
+  await menu("catalog:scratch");
+  await expect.poll(writesAsked).toBe(1);
+  expect(await callToolOk(ctx.mcpPort, "show_in_app", { asset_ids: [pier], view: "editor" })).toMatchObject({ opened: null });
+  await expect(editor()).toHaveCount(0);
+  await letWrite();
+  await expect.poll(async () => (await showInEditor("pier.jpg")).opened, { timeout: 15_000 }).toBe("editor");
+  await isOn("pier.jpg");
+});
+
 test("another library, the window and the app all ask first", async () => {
-  const menu = (action) => ctx.app.evaluate(({ BrowserWindow }, name) => {
-    BrowserWindow.getAllWindows()[0].webContents.send("workspace:menu-action", name);
-  }, action);
   const library = () => ctx.window.evaluate(() => window.mediaWorkspace.getInfo().then((info) => info.catalogPath ?? info.catalog_path));
   const at = await library();
   await openEditorOn(ctx.window, await row("pier.jpg"), "crop");

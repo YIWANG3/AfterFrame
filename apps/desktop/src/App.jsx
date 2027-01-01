@@ -46,7 +46,7 @@ import useSlideshow from "./hooks/useSlideshow";
 import usePhotoLocation from "./hooks/usePhotoLocation";
 import useTagShortcuts from "./hooks/useTagShortcuts";
 import EditorOverlay from "./components/EditorOverlay";
-import { areEditsAtStake, leaveEdits } from "./components/editor/openEdits";
+import { areEditsAtStake, isLibraryOnItsWay, leaveEdits, withoutEditor } from "./components/editor/openEdits";
 import { OPENING_TOASTS, toastOf } from "./components/editor/openRecipe";
 import { useEditorOpening } from "./components/editor/state/useEditorOpening";
 import QuickJump from "./components/QuickJump";
@@ -1066,7 +1066,7 @@ export default function App() {
     if (sampleBusy || !(await leaveEdits())) return;
     setSampleBusy(true);
     try {
-      const res = await action();
+      const res = await withoutEditor(action);
       if (res?.path) await workspace.switchCatalog(res.path, { switched: res });
     } catch (err) {
       pushToast({ title: t("sample.failed"), message: String(err?.message || err), tone: "error", ttl: 6000 });
@@ -1602,7 +1602,7 @@ export default function App() {
   function watchPlace() {
     const place = placeRef.current;
     const hasOpened = watchLayers();
-    return () => !hasOpened() && place.every((part, i) => part === placeRef.current[i]);
+    return () => !isLibraryOnItsWay() && !hasOpened() && place.every((part, i) => part === placeRef.current[i]);
   }
 
   // What is said of a photo that does not open.
@@ -2705,7 +2705,7 @@ export default function App() {
         onRepaintStarted={({ jobId }) => workspace.pokeJobs({ jobId, jobType: "ai_repaint" })}
         repaintingAssetId={workspace.jobs.find((job) => job.jobType === "ai_repaint")?.origin?.assetId ?? null}
         onClose={() => setEditorItem(null)}
-        onShowKept={(name) => editorOpening.show(name, notOpened)}
+        onShowKept={(names) => editorOpening.show(names, notOpened)}
         pushToast={pushToast}
         onSaveComplete={async (savePath, notice) => {
           // preserveView keeps the user's selection and scroll depth; without it

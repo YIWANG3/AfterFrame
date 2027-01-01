@@ -7,7 +7,7 @@ import Modal from "../ui/Modal";
 import { TextInput } from "../ui/fields";
 import { fileName } from "../utils/format";
 import { closeQuestion } from "./confirm";
-import { leaveEdits } from "./editor/openEdits";
+import { leaveEdits, withoutEditor } from "./editor/openEdits";
 
 export function showCatalogHistory() {
   window.dispatchEvent(new Event("afterframe:catalog-history"));
@@ -33,7 +33,8 @@ export default function CatalogHistory({ current, onSwitch, onShow }) {
     // Main has switched before it answers: a question that is open is about the library left.
     if (switches) closeQuestion();
     try {
-      const result = await api.catalogHistory({ action, path });
+      const asked = () => api.catalogHistory({ action, path });
+      const result = await (switches ? withoutEditor(asked) : asked());
       if (result?.missing) setMissing(path);
       else if (result?.path) {
         await onSwitch(result.path, { switched: result });

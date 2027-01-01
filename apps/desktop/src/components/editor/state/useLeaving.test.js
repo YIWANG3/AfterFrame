@@ -14,7 +14,7 @@ vi.mock("../../confirm", () => ({
 }));
 
 import { effectHost } from "../../../testing/effectHost";
-import { areEditsAtStake, editsSettled, isEditKept, leaveEdits, whyNotKept } from "../openEdits";
+import { areEditsAtStake, editsSettled, isEditKept, isLibraryOnItsWay, leaveEdits, whyNotKept, withoutEditor } from "../openEdits";
 import { useLeaving } from "./useLeaving";
 
 const settled = () => new Promise((resolve) => { setTimeout(resolve); });
@@ -86,6 +86,25 @@ describe("what is asked", () => {
     expect(await answer).toBe(may);
   });
 
+  it.each([["is written", true], ["fails", false]])("waits for an export that was begun beside that save: it %s", async (how, may) => {
+    left = [edit("a", true)];
+    options.saveAs = vi.fn(async () => {
+      left = [];
+      busy = true;
+    });
+    mount();
+    const over = vi.fn();
+    const answer = leaveEdits();
+    void answer.then(over);
+    await settled();
+    await pick("save");
+    await new Promise((resolve) => { setTimeout(resolve, 60); });
+    expect(over).not.toHaveBeenCalled();
+    if (!may) failed = 1;
+    busy = false;
+    expect(await answer).toBe(may);
+  });
+
   it("leads to another one, and the editor stays", async () => {
     left = [edit("a"), edit("b", true)];
     mount();
@@ -93,7 +112,7 @@ describe("what is asked", () => {
     await settled();
     expect(env.asked).toEqual([["many 2", "show", "discard"]]);
     await pick("show");
-    expect([await answer, options.onShow.mock.calls]).toEqual([false, [["a"]]]);
+    expect([await answer, options.onShow.mock.calls]).toEqual([false, [[["a"]]]]);
     left = [edit("a")];
     void leaveEdits();
     await settled();
@@ -268,4 +287,16 @@ describe("the window", () => {
     expect(listeners.size).toBe(0);
     vi.unstubAllGlobals();
   });
+});
+
+it("no photo is to be opened while another library is on its way, however that ends", async () => {
+  const ends = [];
+  const opening = (how) => withoutEditor(() => new Promise((...both) => { ends.push(both[how]); }));
+  const [first, second] = [opening(0), opening(1)];
+  expect(isLibraryOnItsWay()).toBe(true);
+  ends[0]("opened");
+  expect([await first, isLibraryOnItsWay()]).toEqual(["opened", true]);
+  ends[1](new Error("busy"));
+  await expect(second).rejects.toThrow("busy");
+  expect(isLibraryOnItsWay()).toBe(false);
 });

@@ -450,8 +450,8 @@ test.describe("Edited", () => {
     });
     await expect(window.locator(".editor-header-title")).toContainText("held.dng");
     await expect(edited()).toHaveCount(0);
-    // The edit there is, is the photo before's still.
-    expect((await state()).leaves.length).toBe(1);
+    // Nothing is there of the photo before's: that was put away with it.
+    expect((await state()).leaves.length).toBe(0);
     expect(await hook("getEditReady")).toBe(false);
   });
 });

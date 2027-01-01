@@ -100,9 +100,10 @@ test("a photo opened, cropped, done and saved asks for nothing but itself, and o
   const [photo] = await ctx.window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1 }));
 
   // The photo's EXIF, its file, and whether its depth was worked out before, for which the
-  // file is described: a build without scene depth asks for neither.
+  // file is described: a build without scene depth asks for neither. And the window is to ask
+  // before it closes, for as long as the editor is open.
   await openEditorOn(ctx.window, photo);
-  await expectAsked("opened", ["getAssetDetailById", "fileVersion", ...(lacks("depth") ? [] : ["renditionInfo", "computeDepth"])]);
+  await expectAsked("opened", ["getAssetDetailById", "fileVersion", "holdClosing", ...(lacks("depth") ? [] : ["renditionInfo", "computeDepth"])]);
 
   const panel = ctx.window.locator('[data-editor-panel="crop"]');
   await panel.getByRole("button", { name: "1:1", exact: true }).click();
@@ -1251,7 +1252,15 @@ test("Escape goes out of one thing at a time: a mode, a page from its search, wo
   await press("Escape");
   expect(await state()).toMatchObject(NOTHING);
   expect(await editorIsOpen()).toBe(true);
+  // The text is in no file: that is asked about, a thing of its own to Escape.
+  const question = ctx.window.locator("[data-layer='confirm']");
   await press("Escape");
+  await expect(question).toBeVisible();
+  await press("Escape");
+  await expect(question).toHaveCount(0);
+  expect(await editorIsOpen()).toBe(true);
+  await press("Escape");
+  await question.getByRole("button", { name: "Don’t Save" }).click();
   await expect.poll(editorIsOpen).toBe(false);
 });
 
