@@ -134,21 +134,23 @@ function register({ ipcMain, readAppSettings, updateAppSettings, catalog, appShe
       return null;
     }
     // All that is asked of the user before one is opened, while this one still is: the editor is
-    // left after it. The folder to open, or null where it was called off.
+    // left after it. What "open" is given as `chosen`, or null where it was called off.
     if (action === "choose") {
+      const generation = catalog.generation();
       let folder = target;
       if (about?.isLost) {
         const selection = await dialogs.showOpenDialogFor(event, catalogDialogOptions({ action: "open", defaultDir: require("node:os").homedir(), t: t() }));
         if (selection.canceled || !selection.filePaths[0]) return null;
         folder = selection.filePaths[0];
       }
-      return (await accept(event, folder, "open")) ? folder : null;
+      return (await accept(event, folder, "open")) ? { folder, generation } : null;
     }
-    // The one of the list at `path`, which is at `chosen` now.
+    // The one of the list at `path`, in the folder that was chosen, unless another was opened since.
     if (action === "open") {
       const row = list().find((item) => item.path === target);
       if (!row) return { missing: true };
-      try { return { path: chosen, ...await switchTo(chosen, row) }; }
+      if (chosen.generation !== catalog.generation()) return null;
+      try { return { path: chosen.folder, ...await switchTo(chosen.folder, row) }; }
       catch { return { missing: true }; }
     }
     const before = list().map((row) => row.path);

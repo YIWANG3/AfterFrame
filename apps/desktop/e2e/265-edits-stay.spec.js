@@ -65,9 +65,14 @@ async function editNow() {
 }
 async function pickFile(name) {
   await ctx.app.evaluate(({ dialog }, filePath) => {
-    dialog.showSaveDialog = async () => (filePath ? { canceled: false, filePath } : { canceled: true, filePath: "" });
+    globalThis.filesAsked = 0;
+    dialog.showSaveDialog = async () => {
+      globalThis.filesAsked += 1;
+      return filePath ? { canceled: false, filePath } : { canceled: true, filePath: "" };
+    };
   }, name && inDir(name));
 }
+const filesAsked = () => ctx.app.evaluate(() => globalThis.filesAsked);
 async function saved(name) {
   await call("saveAs", inDir(name));
   await expect.poll(() => fs.existsSync(inDir(name)), { timeout: 30_000 }).toBe(true);
@@ -369,10 +374,14 @@ test("closing asks about what is in no file, and about nothing else", async () =
   await pickFile(null);
   await closeButton().click();
   await answer("save");
+  await expect.poll(filesAsked).toBe(1);
   await expect(question()).toHaveCount(0);
   await expect(editor()).toHaveCount(1);
   await pickFile("pier-square.jpg");
-  await closeButton().click();
+  await expect(async () => { // pressed before the first is over it is a part of that
+    await closeButton().click();
+    await expect(question()).toHaveCount(1, { timeout: 1000 });
+  }).toPass();
   await answer("save");
   await expect(editor()).toHaveCount(0, { timeout: 30_000 });
   expect(await look("pier-square.jpg")).toMatchObject({ width: H, height: H });
@@ -545,7 +554,8 @@ test("another library, the window and the app all ask first", async () => {
   // to come.
   expect((await importAndWait(ctx.mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
   await holdWrites("workspace:summary");
-  await menu(`catalog:recent:${at}`);
+  await ctx.app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, at);
+  await menu("catalog:open");
   await expect.poll(writesAsked, { timeout: 15_000 }).toBeGreaterThan(0);
   await expect.poll(async () => (await showInEditor("pier.jpg")).opened, { timeout: 15_000 }).toBe("editor");
   await isOn("pier.jpg");
@@ -554,6 +564,8 @@ test("another library, the window and the app all ask first", async () => {
   await ctx.window.waitForTimeout(1000); // nothing is to be seen of it behind the editor
   await expect(editor()).toHaveCount(1);
   expect((await rendered()).photo.geometry.aspect).toBe("1:1");
+  await quits(); // the list of them is still open, over what the other tests press
+  await gone(() => answer("discard"));
 });
 
 // As at the end of a session: a Mac tells each app to quit, Windows asks each window whether it
@@ -588,10 +600,11 @@ test("the system that shuts down asks too, and is not held where there is nothin
   };
   await mayEnd();
   await cropped();
-  const id = await call("addTextLayer", "a pier");
+  const { id } = await call("addTextLayer", "a pier");
   await saved("pier-before-the-end.jpg");
   await mayEnd();
   // Words that are being typed are no step yet.
+  await call("openTool", "inspect"); // on the stage nothing of a layer can be pressed in Crop
   await ctx.window.locator(`[data-editor-layer-wrapper="${id}"] > div`).first().dblclick();
   await expect(ctx.window.locator("[data-text-editor]")).toBeFocused();
   const { historyIndex } = await rendered();
@@ -632,6 +645,31 @@ test("a file that is written once another library is open is not put in that one
   await expect(toastWith("pier-late.jpg")).toHaveCount(1, { timeout: 15_000 });
   expect(await row("pier-late.jpg")).toBe(undefined);
   await gone(quits); // the other tests are of the first one
+});
+
+test("an edit that was undone while the photo is written over is asked about where that is not waited for", async () => {
+  await openEditorOn(ctx.window, await row("gull.jpg"), "crop");
+  await cropped();
+  await holdWrites("workspace:overwrite-original");
+  await overwriteButton().click();
+  await question().getByRole("button", { name: "Overwrite", exact: true }).click();
+  await expect.poll(writesAsked).toBe(1);
+  await call("undo");
+  await rendered();
+  await expect(edited()).toHaveCount(0); // as the photo is, so far
+  await closeButton().click();
+  await expect(question()).toContainText("Saving 1 photo…");
+  await question().getByRole("button", { name: "Don’t Wait" }).click();
+  await expect(question()).toContainText("“gull.jpg” isn’t saved");
+  await cancel();
+  await letWrite();
+  await expect.poll(async () => (await look("gull.jpg")).width, { timeout: 30_000 }).toBe(H);
+  await expect(edited()).toHaveCount(1);
+  await call("redo");
+  await rendered();
+  await expect(edited()).toHaveCount(0); // that is what was written
+  await closeButton().click();
+  await expect(editor()).toHaveCount(0);
 });
 
 // A drive that is gone: the write is never over.

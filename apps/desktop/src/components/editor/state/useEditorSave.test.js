@@ -1603,6 +1603,25 @@ describe("what the history is told", () => {
     expect([noted, saveDocument.mock.calls.length]).toEqual([[[null, true]], 2]);
   });
 
+  // Undone meanwhile, the photo would be as it was opened: what that file will not be.
+  it.each(["being kept a copy of", "written over", "looked at once it was written"])("is no longer the photo as it was, where that is not waited for while it is %s", async (when) => {
+    const noted = [];
+    const copies = [{ path: "/photos/other.jpg", forget: vi.fn() }];
+    const host = mount({ layers: [layer("one")], pictures: { saveNoter: saveNoter(noted, copies) } });
+    let end;
+    const held = when === "being kept a copy of" ? api.holdOriginal : when === "written over" ? saveDocument : api.isSameFile;
+    const as = { [when]: { assetId: "a" }, "being kept a copy of": { id: "1", path: "/held/1/a.jpg" }, "looked at once it was written": false }[when];
+    held.mockReturnValueOnce(new Promise((resolve) => { end = () => resolve(as); }));
+    const saving = host.result.handleOverwrite();
+    await vi.waitFor(() => expect(held).toHaveBeenCalledTimes(1));
+    expect(noted).toEqual([]);
+    host.result.letGoOfWrites();
+    expect(noted).toEqual([[null, true]]);
+    end();
+    await saving;
+    expect(noted).toEqual([[null, true], [["one"], true]]); // and that it is there, where it came to its end
+  });
+
   it("is nothing of a save that failed, which is counted", async () => {
     const noted = [];
     const host = mount({ layers: [layer("one")], pictures: { saveNoter: saveNoter(noted) } });
