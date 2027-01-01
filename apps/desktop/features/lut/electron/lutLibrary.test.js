@@ -113,23 +113,6 @@ test("on Windows no folder or file is called something that ends in a dot or a s
   }
 });
 
-test("a file that could not be read is read again by the next scan, though nothing of it changed", async () => {
-  const { library, write, cleanup } = setup();
-  const { open } = fs.promises;
-  try {
-    const file = write("in/Pack/Held.cube", cube(3));
-    await library.importPaths([file]);
-    const errorOf = async () => (await library.list()).luts.map(({ error }) => error);
-    fs.promises.open = async () => { throw Object.assign(new Error("resource busy or locked"), { code: "EBUSY" }); };
-    assert.deepEqual(await errorOf(), ["unreadable"]);
-    fs.promises.open = open;
-    assert.deepEqual(await errorOf(), [null]);
-  } finally {
-    fs.promises.open = open;
-    cleanup();
-  }
-});
-
 test("a file with the same name but other content is kept beside, renamed", async () => {
   const { library, write, cleanup } = setup();
   try {

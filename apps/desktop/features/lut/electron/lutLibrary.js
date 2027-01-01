@@ -201,8 +201,7 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
       bytes += stat.size;
       seen.add(file);
       const cached = index.files[file];
-      // One that could not be read is tried again: on Windows another program can hold it for a while.
-      let info = cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs && cached.error !== "unreadable" ? cached : null;
+      let info = cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs ? cached : null;
       if (!info) {
         info = { size: stat.size, mtimeMs: stat.mtimeMs, ...(await describe(file, stat)) };
         index.files[file] = info;

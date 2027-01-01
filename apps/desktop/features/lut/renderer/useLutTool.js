@@ -142,8 +142,7 @@ export function useLutTool({
   // of the list would be drawn again with each render of the editor.
   const latestRef = useRef(null);
   latestRef.current = { stay, base, editRef, pictureId: picture?.id ?? null, photoTakesOne, apply, record, browse, endBrowse, prepareSource };
-  // Asked as one is put on: an import that took a while ends when the list may have been left,
-  // and an edit that is opened again may not be there yet.
+  // Asked as one is put on: an import can end with the list left.
   const takesOne = useCallback(() => {
     const { pictureId, editRef: { current: { doc } }, photoTakesOne: takes } = latestRef.current;
     return !!pictureId || takes(doc);

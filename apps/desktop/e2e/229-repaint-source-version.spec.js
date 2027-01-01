@@ -1317,6 +1317,39 @@ test("a RAW and its repaint: back on the picture of it there was, and under a LU
     await versionRow("s1").getByTestId("version-use").click({ force: true }); // greyed: nothing comes of it
     await closeVersions();
     expect([await sidNow(), await stepsNow()]).toEqual(["s2", [3, 4]]);
+
+    // Saved and opened again, the repaint slow to be read: until the edit is there, what there is
+    // is the RAW with nothing on it.
+    const file = path.join(folder, "fells-graded.jpg");
+    await call("saveAs", file);
+    await expect.poll(async () => (await detailOf(file))?.asset_id ?? null).toBeTruthy();
+    await closeEditor(ctx.window);
+    await dismissToasts(ctx.window);
+    const [lutButton, cropButton] = ["tool-lut", "tool-crop"].map((id) => ctx.window.getByTestId(id));
+    await ctx.window.evaluate(() => {
+      const { decode } = HTMLImageElement.prototype;
+      const held = new Promise((resolve) => {
+        window.__letGo = () => {
+          HTMLImageElement.prototype.decode = decode;
+          resolve();
+        };
+      });
+      HTMLImageElement.prototype.decode = async function decodeLater(...args) {
+        if (decodeURIComponent(this.src).includes("fells_ai-repaint")) await held;
+        return decode.apply(this, args);
+      };
+    });
+    const opening = call("openEditor", await detailOf(file), { from: "original" });
+    await expect(cropButton).toBeVisible({ timeout: 15_000 });
+    await expect(cropButton).not.toHaveAttribute("aria-disabled");
+    await expect(lutButton).toHaveAttribute("aria-disabled", "true");
+    await ctx.window.evaluate(() => window.__letGo());
+    expect(await opening).toMatchObject({ opened: true, editing: "original" });
+    await waitForEditor(ctx.window, { preview: true });
+    await expect(lutButton).not.toHaveAttribute("aria-disabled");
+    await expect.poll(async () => [await sidNow(), photoNode(await call("getDocument")).adjustments[0]?.lut.name, await stepsNow()]).toEqual(["s2", "Swap", [0, 1]]);
+    await isSeen(swapped(BLUE));
+
     await openTool(ctx.window, "lut");
     await ctx.window.getByRole("button", { name: "Remove the LUT" }).click();
     await openVersions();
@@ -1332,7 +1365,7 @@ test("a RAW and its repaint: back on the picture of it there was, and under a LU
     await call("undo");
     await expect.poll(sidNow).toBe("s1");
     await expect.poll(async () => (await call("getState")).panel).not.toBe("lut");
-    await expect(ctx.window.getByTestId("tool-lut")).toHaveAttribute("aria-disabled", "true");
+    await expect(lutButton).toHaveAttribute("aria-disabled", "true");
     await closeEditor(ctx.window);
     return;
   }

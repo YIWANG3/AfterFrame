@@ -465,9 +465,11 @@ export default function EditorOverlay({
   }, [mode, cropSubject?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A RAW that takes no LUT: the page is not for it, only for a picture put on it, and closes as
-  // an undo leads back to the RAW from one that was made of it.
+  // an undo leads back to the RAW from one that was made of it. By the document there is: a saved
+  // edit on such a one is not in it yet while that is read.
   const takesNoLut = !lutOnRaw && isRaw; // the photo itself
-  const isLutUnfit = takesNoLut && onOriginal && !pictureOfSelection(edit.doc, selectedIds);
+  const photoTakesLut = (doc) => !(takesNoLut && isOnOriginal(doc));
+  const isLutUnfit = !photoTakesLut(edit.doc) && !pictureOfSelection(edit.doc, selectedIds);
   useEffect(() => {
     if (page === "lut" && isLutUnfit) card.back();
   }, [page, isLutUnfit]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -632,7 +634,7 @@ export default function EditorOverlay({
     picture: page === "lut" && chosenPicture ? {
       id: chosenPicture.id, lut: lutOfPicture(chosenPicture), geometry: geometryOfPicture(chosenPicture), source: chosenOriginal,
     } : null,
-    photoTakesOne: (doc) => !(takesNoLut && isOnOriginal(doc)),
+    photoTakesOne: photoTakesLut,
     // No thumbnails of the camera's JPEG only to throw them away.
     base: lutSource.base, baseReady: !lutSource.rendering,
     geometry: heldGeometry, roi, roiBusy, viewTransform: artboardView,
