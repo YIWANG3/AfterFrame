@@ -77,7 +77,7 @@ test("a stored recipe comes back as its document, its photo's file left for the 
   assert.equal(given.photoId, "a1");
   // What it says of the photo's file, and whether its LUT is one that was stored (this one
   // has no hash of its file), is for who looks the photo up (editAgain.js).
-  assert.deepEqual([given.photo, given.lut], [{ rendition: "original", fingerprint: framed.sources.s1.fingerprint ?? null }, { isStored: false }]);
+  assert.deepEqual([given.photo, given.lut], [{ rendition: "original", fingerprint: framed.sources.s1.fingerprint ?? null }, { at: "doc.artboards[0].children[0].adjustments[0]", isStored: false }]);
   assert.equal(given.needsDepth, true);
   assert.equal(given.note, null);
   assert.equal(photoIn(given.doc).adjustments[0].lut.hash, "a".repeat(40));
@@ -220,7 +220,7 @@ test("the LUT is found by its id, else by what is in it; without one nothing is 
   const off = withHash(null, "gone");
   photoIn(off).adjustments[0].enabled = false;
   assert.equal((await read(off)).lut, null);
-  assert.deepEqual((await read(withHash("a".repeat(40)))).lut, { isStored: true });
+  assert.deepEqual((await read(withHash("a".repeat(40)))).lut, { at: "artboards[0].children[0].adjustments[0]", isStored: true });
 });
 
 test("a picture added to the photo has a LUT of its own, looked up as the photo's is", async (t) => {
@@ -237,7 +237,7 @@ test("a picture added to the photo has a LUT of its own, looked up as the photo'
   assert.deepEqual(node(doc, "beside").adjustments[0].lut, { id: "look", name: "look", hash: "b".repeat(40) });
   assert.equal(photoIn(doc).adjustments[0].lut.hash, "a".repeat(40));
   // Whether the photo is to be the neutral render of a RAW goes by its own LUT alone.
-  assert.deepEqual([lut, note], [{ isStored: false }, null]);
+  assert.deepEqual([lut, note], [{ at: "artboards[0].children[0].adjustments[0]", isStored: false }, null]);
   const only = both(graded({ id: "look", name: "Look" }));
   photoIn(only).adjustments = [];
   assert.equal((await read(only)).lut, null);

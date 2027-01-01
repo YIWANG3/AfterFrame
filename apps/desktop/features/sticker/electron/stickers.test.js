@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
+const { refuseReads } = require("../../../shared/fixtures/refuseReads.cjs");
 const { register, sweepStaleScratch } = require("./stickers");
 
 // Every folder these tests make goes when the file is done (review
@@ -259,4 +260,62 @@ test("scratch folders a day old are swept; fresh ones and other folders stay", a
   assert.deepEqual(await sweepStaleScratch(temp), [stale]);
   assert.deepEqual(fs.readdirSync(temp).sort(), ["af-other-bbbbbb", "afterframe-sticker-cccccccccccc"]);
   assert.deepEqual(await sweepStaleScratch(path.join(temp, "missing")), []);
+});
+
+// The library as another version of the app may have written it: written again, it would be other bytes.
+async function withThree() {
+  const made = registered();
+  const ids = [];
+  for (const edge of [40, 50, 60]) ids.unshift((await made.call("workspace:sticker-save", { bytes: await png(edge, edge), name: `${edge}` })).id);
+  const file = path.join(made.userData, "stickers", "library.json");
+  const saved = JSON.stringify(JSON.parse(fs.readFileSync(file, "utf-8")));
+  fs.writeFileSync(file, saved);
+  const names = async () => (await made.call("workspace:sticker-list")).map((s) => s.name);
+  return { ...made, ids, file, saved, names, onDisk: () => fs.promises.readFile(file, "utf-8") };
+}
+
+test("a library that can't be read for a moment is changed all the same", async (t) => {
+  const { call, ids, file, names } = await withThree();
+  const held = refuseReads(t, file, { refused: (n) => n === 1 });
+  assert.equal((await call("workspace:sticker-toggle-star", ids[0])).starred, true);
+  assert.equal(held.reads, 2);
+  assert.deepEqual(await names(), ["60", "50", "40"]);
+});
+
+test("a library that can't be read is left as it is, and the next change is made to all of it", async (t) => {
+  const { call, userData, ids, file, saved, names, onDisk } = await withThree();
+  const held = refuseReads(t, file);
+  const busy = { code: "EBUSY" };
+  await assert.rejects(call("workspace:sticker-toggle-star", ids[0]), busy);
+  await assert.rejects(call("workspace:sticker-delete", ids[0]), busy);
+  await assert.rejects(call("workspace:sticker-save", { bytes: await png(70, 70), name: "70" }), busy);
+  await assert.rejects(names(), busy, "not an empty library");
+  assert.equal(await onDisk(), saved);
+  assert.ok(fs.existsSync(path.join(userData, "stickers", `${ids[0]}.png`)), "one that is still listed keeps its picture");
+
+  held.release();
+  await call("workspace:sticker-save", { bytes: await png(70, 70), name: "70" });
+  assert.equal((await call("workspace:sticker-toggle-star", ids[2])).starred, true);
+  assert.deepEqual(await names(), ["70", "60", "50", "40"]);
+});
+
+test("a change that could not be written does not stop the ones after it", async (t) => {
+  const { call, ids, saved, names, onDisk } = await withThree();
+  const full = t.mock.method(fs.promises, "open", async () => { throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" }); });
+  await assert.rejects(call("workspace:sticker-toggle-star", ids[0]), { code: "ENOSPC" });
+  assert.equal(await onDisk(), saved);
+  full.mock.restore();
+  assert.equal((await call("workspace:sticker-toggle-star", ids[0])).starred, true);
+  assert.deepEqual(await names(), ["60", "50", "40"]);
+});
+
+test("the library is listed, with the thumbnail made again, also where that can't be noted down", async (t) => {
+  const { call, userData, ids, file, saved, onDisk } = await withThree();
+  fs.unlinkSync(path.join(userData, "stickers", `${ids[0]}_thumb.png`));
+  const warned = t.mock.method(console, "warn", () => {});
+  refuseReads(t, file, { refused: (n) => n > 1 });
+  const [first] = await call("workspace:sticker-list");
+  assert.ok(fs.existsSync(first.thumbPath));
+  assert.equal(warned.mock.callCount(), 1);
+  assert.equal(await onDisk(), saved);
 });

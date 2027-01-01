@@ -225,6 +225,15 @@ def helper_for(source: Path) -> Path | None:
     return helper_path
 
 
+def draft_to_cover(image: Image.Image, size: int) -> None:
+    """Have a JPEG decoded at the smallest of 1/2, 1/4 and 1/8 whose long edge,
+    rounded down, still covers `size`; any other format is left alone. Pillow
+    picks a scale that covers both edges asked for, and of a size × size square
+    that is up to the short one: a 4032 × 3024 photo was decoded whole for its
+    2000 × 1500 preview."""
+    image.draft("RGB", (size, 1) if image.width >= image.height else (1, size))
+
+
 def pillow_preview_size(width: int, height: int, size: int) -> tuple[int, int]:
     """The size Image.thumbnail((size, size)) gives a width × height image:
     Pillow's rounding (Image.thumbnail's preserve_aspect_ratio, Pillow 10
@@ -255,11 +264,11 @@ def render(helper_path: Path, source: Path, target: Path, size: int) -> None:
         register_heif()
     # What Pillow would make of it, from the header alone (a tenth of a
     # millisecond): the tag it carries over, and the size it decodes at (a
-    # JPEG at a reduced scale, draft) and so the size it ends up with.
+    # JPEG at a reduced scale) and so the size it ends up with.
     try:
         with Image.open(source) as image:
             orientation = int(image.getexif().get(_ORIENTATION_TAG) or 1)
-            image.draft("RGB", (size, size))
+            draft_to_cover(image, size)
             width, height = pillow_preview_size(image.width, image.height, size)
     except Exception as error:
         raise ImageIOPreviewError(f"Pillow can't read {source.name}'s header: {error}") from error

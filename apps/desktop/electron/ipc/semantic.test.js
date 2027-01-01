@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
+const model = require("../pictureModel");
 const { register } = require("./semantic");
 
 function setup(commands, tasks = {}, stopSearch = undefined) {
@@ -175,4 +176,48 @@ test("the model is removed only once the search has let go of its files", async 
   // There is no such folder: what matters is that it was reached after the stop.
   await assert.rejects(call("semantic-action", { action: "remove", catalogPath: "A" }), /ENOENT/);
   assert.deepEqual(steps, ["stopped"]);
+});
+
+test("asked to analyze once the model is there, a catalog is, whoever downloads it and whenever", async (t) => {
+  const handlers = {};
+  const state = { currentCatalogPath: "A", catalogHasDb: () => true };
+  const settings = {};
+  let installed = false, sweeps = 0, starts = 0, finish;
+  t.mock.method(model, "install", () => new Promise((resolve, reject) => { finish = { resolve, reject }; }));
+  const { catchUp } = register({
+    ipcMain: { handle: (key, fn) => { handlers[key] = fn; } },
+    getUserDataPath: () => "fake", catalog: { state: () => state },
+    commands: { semanticStatus: async () => ({ available: true, installed, present: installed, sources: [null], indexed: 0, total: 2 }) },
+    tasks: { semanticInUse: () => false, latestJobStatus: async () => ({}), startSemanticTask: async () => ({ jobId: ++starts }) },
+    readCatalogSettings: (path) => settings[path],
+    updateCatalogSettings: async (fn, path) => { settings[path] = { ...settings[path], ...fn(settings[path] || {}) }; },
+    services: { pipeline: { requestSweep: () => { sweeps++; } } },
+  });
+  const action = (name) => handlers["workspace:semantic-action"](null, { catalogPath: state.currentCatalogPath, action: name });
+  const begun = () => new Promise((done) => setImmediate(done));
+
+  // While a download from Settings runs already, and it breaks off.
+  const broken = action("download");
+  await begun();
+  await action("auto-later");
+  const joined = action("download");
+  finish.reject(new Error("offline"));
+  await assert.rejects(broken, /offline/);
+  await assert.rejects(joined, /offline/);
+  await catchUp();
+  assert.equal(starts, 0);
+
+  // Gone on with in Settings, and over while another catalog is open.
+  const resumed = action("download");
+  await begun();
+  state.currentCatalogPath = "B";
+  sweeps = 0;
+  installed = true;
+  finish.resolve();
+  await resumed;
+  assert.equal(sweeps, 0);
+  assert.equal(settings.B, undefined);
+  state.currentCatalogPath = "A";
+  await catchUp();
+  assert.equal(starts, 1);
 });

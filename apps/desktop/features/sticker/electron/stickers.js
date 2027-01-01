@@ -11,7 +11,7 @@ const crypto = require("crypto");
 const { isAnyArrayBuffer } = require("util").types;
 const { spawn } = require("child_process");
 const { spawnSafely } = require("../../../electron/spawnSafely");
-const { writeJsonAtomic } = require("../../../electron/settingsStore");
+const { changeList, readJsonInUse } = require("../../../electron/settingsStore");
 const sharp = require("../../../electron/sharp");
 
 const THUMB_MAX_EDGE = 512;
@@ -99,36 +99,15 @@ function register({ app, ipcMain, nativeBin, platform = process.platform, media:
     }
     return { filename: thumbFilenameFor(sha), path: outPath };
   }
-  function readLibrary() {
-    try {
-      return JSON.parse(fs.readFileSync(manifestPath(), "utf-8"));
-    } catch {
-      return { stickers: [] };
-    }
-  }
-  // Serialize manifest writes so concurrent saves can't trash the JSON.
-  let writeQueue = Promise.resolve();
-  // Atomic (temp file + rename): sticker-list reads outside the queue, and a
-  // read that landed mid-write got a truncated file, which readLibrary turns
-  // into an empty library.
-  async function writeLibrary(data) {
-    await writeJsonAtomic(manifestPath(), data);
-  }
-  function updateLibrary(mutate) {
-    writeQueue = writeQueue.then(async () => {
-      const lib = readLibrary();
-      const next = mutate(lib) || lib;
-      await writeLibrary(next);
-      return next;
-    });
-    return writeQueue;
-  }
+  const updateLibrary = (mutate) => changeList(manifestPath(), (lib) => mutate(lib ?? {}));
 
   // Lazy backfill: any entry missing a thumb (or whose thumb file vanished)
   // gets one generated and the manifest is rewritten once at the end.
+  // A library that can't be read is an error, not an empty one: who shows it
+  // keeps what it has, and a template isn't saved without its stickers.
   ipcMain.handle("workspace:sticker-list", async () => {
-    const lib = readLibrary();
-    const stickers = Array.isArray(lib.stickers) ? lib.stickers : [];
+    const lib = await readJsonInUse(manifestPath());
+    const stickers = Array.isArray(lib?.stickers) ? lib.stickers : [];
     let dirty = false;
     for (const s of stickers) {
       const has = s.thumbPath && fs.existsSync(s.thumbPath);
@@ -144,7 +123,11 @@ function register({ app, ipcMain, nativeBin, platform = process.platform, media:
       }
     }
     if (dirty) {
-      await updateLibrary(() => ({ ...lib, stickers }));
+      try {
+        await updateLibrary(() => ({ ...lib, stickers }));
+      } catch (err) {
+        console.warn("[stickers] thumbs not noted down, made again next time:", err?.message || err);
+      }
     }
     return stickers;
   });

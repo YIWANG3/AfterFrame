@@ -29,10 +29,12 @@ const BUTTONS = [
  *   lacking: the tools this version lacks, by key, as their manifests say they are then
  *     (features/index.js): "hidden", no button, or "locked", greyed; lockedHint: what those
  *     take, in words (DesktopOnly's LOCKED_HINT_KEY)
+ *   unfit: the tools that are not for the picture there is, by key, each with why, in words:
+ *     greyed too
  *   isRepainting: whether a repaint of this photo is being made
  *   onOpen(key), onClose(button): the latter of the one that is on, given its button
  */
-export default function PhotoRail({ at, canOpen, lacking = {}, lockedHint, isRepainting = false, onOpen, onClose }) {
+export default function PhotoRail({ at, canOpen, lacking = {}, lockedHint, unfit = {}, isRepainting = false, onOpen, onClose }) {
   const { t } = useTranslation("editor");
   return (
     <div
@@ -45,9 +47,9 @@ export default function PhotoRail({ at, canOpen, lacking = {}, lockedHint, isRep
     >
       {BUTTONS.filter(({ key }) => lacking[key] !== "hidden").map(({ key, icon, name }) => {
         const label = t(`rail.${key}`);
-        const lacks = !!lacking[key];
+        const whyNot = lacking[key] ? lockedHint : unfit[key];
         const isOn = at === key;
-        const isOff = lacks || !canOpen;
+        const isOff = !!whyNot || !canOpen;
         const isBusy = key === "repaint" && isRepainting;
         const Icon = isBusy ? LoaderCircle : icon;
         const full = name ? t(name) : null;
@@ -59,7 +61,7 @@ export default function PhotoRail({ at, canOpen, lacking = {}, lockedHint, isRep
             aria-pressed={isOn}
             aria-disabled={isOff || undefined}
             aria-busy={isBusy || undefined}
-            title={lacks ? `${full ?? label} · ${lockedHint}` : isBusy ? t("image.repainting") : full ?? undefined}
+            title={whyNot ? `${full ?? label} · ${whyNot}` : isBusy ? t("image.repainting") : full ?? undefined}
             onClick={(event) => {
               if (isOff) return;
               if (isOn) onClose(event.currentTarget);

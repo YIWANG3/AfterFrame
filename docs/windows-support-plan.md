@@ -1,6 +1,7 @@
 # Windows 支持：现状评估与方案
 
 > **状态（2026-10-31）**：Windows 版从 0.5.10（2026-10-07）起随每个版本发布，安装包由 CI 构建并上传到 GitHub Release（未签名）。阶段 3 的视频（FFmpeg）和"打开方式"已补上（#193、#194）。深度、抠图 2026-10-13 决定暂缓，人物没开始，LUT 工具也还只在 Mac 上，相似照片在 Windows 上只比感知哈希。e2e 进了 CI 的 Windows job（#235，只提示不拦合并）。还没做的：签名、家用 Win11 真机验收、上面这几个功能。详见第 12 节。
+> **状态（2026-12-31）**：LUT 在 Windows 上放开了，RAW 原图除外（`docs/lut-plan.md` 决定 6）；深度感知文字也补上了（第 12.3 节）。
 > 起因（2026-10-02）：社媒上要 Windows 版的反馈很多。
 > 依据：对 `439f397`（0.5.5）做了三路代码审计（Electron 主进程、Python sidecar、前端/打包/CI），关键结论都抽查核实过，性能数据是在本机实测的；第 10 节是在 Windows 真机上跑出来的结果。
 > 文中行号以 `439f397` 为准，0.5.6（#113、#114）改过的文件里行号有偏移。路径如果不以 `services/`、`tests/`、`docs/`、`scripts/` 开头，就是相对 `apps/desktop/` 而言。
@@ -28,10 +29,10 @@
 | RAW | ✅，JPEG XL 压缩的 DNG 例外 | LibRaw（#149）：内嵌预览、真实尺寸、按需全尺寸。JPEG XL 的 DNG 只能编辑内嵌预览，编辑器会提示（#193），见 12.3 |
 | 照片元数据 | ✅ | ExifTool（#150），Windows 上用官方的 `exiftool.exe` |
 | 相似照片、近似重复 | ✅，只比感知哈希 | Mac 还比 Vision 的 feature print（#230）；Windows 的 DINOv2 向量没做（`docs/local-models-plan.md`） |
-| 深度感知文字 | ❌ 置灰，提示"目前仅 macOS 版支持"（#119） | CoreML（`native/compute-depth.swift`） |
-| 贴纸主体抠图 | ❌ 同上（贴纸库本身能用） | Vision（`native/extract-sticker.swift`） |
+| 深度感知文字 | ✅ | 同一个模型的 ONNX 版，在 sidecar 里用 ONNX Runtime 跑（`depth_model.py`）；Mac 用 CoreML（`native/compute-depth.swift`）。不能换自己的模型 |
+| 贴纸主体抠图 | ❌ 置灰，提示"目前仅 macOS 版支持"（#119；贴纸库本身能用） | Vision（`native/extract-sticker.swift`） |
 | 人物识别 | ❌ 同上 | Vision + CoreML 版 ArcFace（`native/people-worker.swift`） |
-| LUT 工具 | ❌ 隐藏（#190） | RAW 的底图用的是 Apple 的 RAW 渲染，Windows 上的 LibRaw 渲染发灰（`docs/lut-plan.md`） |
+| LUT 工具 | ✅，RAW 原图除外（2026-12-31） | RAW 的底图用的是 Apple 的 RAW 渲染，Windows 上的 LibRaw 渲染发灰（`docs/lut-plan.md`） |
 | 视频 | ✅ | FFmpeg（#194）：封面、时长、拍摄时间、悬停帧条；HEVC 先转 1080p H.264 代理再播放 |
 | 用外部编辑器打开 | ✅ | 从开始菜单的快捷方式找编辑器（#193） |
 
@@ -176,7 +177,7 @@ Windows 下的管道默认使用系统的 ANSI 代码页：中文系统是 GBK�
 
 深度、抠图、人物、视频这 4 个功能，在 Windows 首版里通过能力开关隐藏，并标注"仅 macOS"，不要让用户点了才报错。要把它们补回来，需要第 5.5 节的 Windows 引擎。
 
-2026-10-31：视频已经补回（#194）。深度、抠图、人物仍然置灰，后来加的 LUT 工具（#190）在 Windows 上直接隐藏。
+2026-10-31：视频已经补回（#194）。深度、抠图、人物仍然置灰，后来加的 LUT 工具（#190）在 Windows 上直接隐藏。2026-12-31：LUT 放开，只有 RAW 原图不能套。
 
 ## 5. 架构方案：哪些共享，哪些分平台
 
@@ -302,6 +303,8 @@ services/sidecar/src/media_workspace/
 视频（ffmpeg）约 1 周 → 深度约 1 周 → 抠图约 1–1.5 周 → 人脸约 2 周。顺序可以按候补名单里用户最想要的功能来调整。
 
 2026-10-31：视频已完成（#194），同时补了"打开方式"（#193）。深度和抠图做过一轮调研（12.3），2026-10-13 决定暂缓。人物没开始。
+
+2026-12-31：深度已完成（12.3）。
 
 **前置条件**：Windows 开发机已经就绪（第 9 节）。还需要代码签名证书和 GitHub Actions 的 Windows runner；公测前还要在一台家用 Windows 11 上做一次验收（见第 9 节"系统版本"）。
 
@@ -517,9 +520,10 @@ Python 的 34 个：
 | 签名 | 2026-10-03 决定暂不买证书。SmartScreen 会弹"已保护你的电脑"，发布说明里教用户点"更多信息 → 仍要运行" |
 | 家用 Win11 真机验收 | 开发机是 Windows Server 2025 的云主机。SmartScreen、安装体验和真实速度都要在家用电脑上看 |
 | 官网 | `site/` 从 #213（10-14）起写了支持 Windows 10+，指南里有 Windows 的安装说明，下载按钮指向 GitHub Release。SmartScreen 怎么点过去，还只写在 README 和发布说明里 |
-| 深度、抠图 | 2026-10-13 调研后暂缓。方案是：<br>• sidecar 新增子命令，输出和 Swift 程序一样（深度：8 位灰度图，越近越白；抠图：每个主体一张带透明边的 PNG，加一个清单）；<br>• ONNX Runtime 只用 CPU（约 15MB）。DirectML 已进入维护模式，不再加新功能；Windows ML 能从 Python 调用，但它装的显卡、NPU 加速要 Win11 24H2 及以上；<br>• 深度模型用 Depth Anything V2 Small（Apache-2.0，和 Mac 同一个模型）；<br>• 抠图模型用 BiRefNet_lite（MIT），按连通区域拆成多个主体；<br>• 避开 RMBG-1.4/2.0、ZIM 这类非商用许可的模型。<br>没定的是模型怎么给用户（打进安装包多出约 140–330MB，还是首次使用时下载），以及 CPU 上抠图的速度（M1 Max 的 CPU 上约 4 秒一张） |
+| ~~深度~~ | 2026-12-31 补上。Depth Anything V2 Small 的半精度 ONNX 版（50MB，Apache-2.0）打进安装包，sidecar 的 `compute-depth` 命令用 ONNX Runtime 在 CPU 上跑，输出和 Mac 的 `compute-depth` 一样：<br>• 六核台式机（i5-10500）上读图加推理约 0.8 秒，24MP 和 45MP 的照片也一样；每次另起一个进程，还要加载模型，在 app 里从发起到出图约 1.5 秒（打包后的程序在 GitHub 的 Windows 机器上是 1.8 秒）；内存多占约 260MB，用完就还；<br>• 99 张照片和 Mac 的深度图相比，平均差 0.36%；把图层依次放在 5 种深度上，遮挡差出一半以上的像素平均占 0.02%（在 Mac 的 CPU 上用 `depth_model.py` 算的；同一个模型在 Windows 和 Mac 的 CPU 上算出来只差 0.01%）；<br>• 编辑里不存深度图，换一台电脑打开时重新算，所以 Mac 和 Windows 存的编辑可以互相打开；<br>• 8 位的版本（27MB）快不到两成，深度图差一倍多，没用；发布的那份 int8 文件 ONNX Runtime 1.23.2 也加载不了 |
+| 抠图 | 2026-10-13 调研后暂缓。方案是：<br>• sidecar 新增子命令，输出和 Swift 程序一样（每个主体一张带透明边的 PNG，加一个清单）；<br>• ONNX Runtime 只用 CPU（约 15MB）。DirectML 已进入维护模式，不再加新功能；Windows ML 能从 Python 调用，但它装的显卡、NPU 加速要 Win11 24H2 及以上；<br>• 模型用 BiRefNet_lite（MIT），按连通区域拆成多个主体；<br>• 避开 RMBG-1.4/2.0、ZIM 这类非商用许可的模型。<br>没定的是模型怎么给用户（打进安装包，还是首次使用时下载），以及 CPU 上的速度（M1 Max 的 CPU 上约 4 秒一张） |
 | 人物 | 没开始。和深度、抠图共用 ONNX Runtime；先要确认人脸模型权重的许可证（5.5） |
-| LUT 工具 | Windows 上隐藏（#190）。LUT 的计算是前端代码，不依赖平台，JPG、HEIC 可以直接放开。难在 RAW 的底图：Mac 用 Apple 的渲染，Windows 只能用内嵌 JPEG 或 LibRaw，LibRaw 的渲染发灰，富士、哈苏、松下、大疆的效果会打折扣（`docs/lut-plan.md`） |
+| LUT 套 RAW | 2026-12-31 放开了 LUT，RAW 原图还不行。难在 RAW 的底图：Mac 用 Apple 的渲染，Windows 只能用内嵌 JPEG 或 LibRaw，LibRaw 的渲染发灰，富士、哈苏、松下、大疆的效果会打折扣（`docs/lut-plan.md`） |
 | 相似照片 | Windows 上只比感知哈希（#230），Mac 还比 Vision 的 feature print。Windows 的向量计划用 DINOv2-small（ONNX，约 45MB），和深度、抠图共用 ONNX Runtime（`docs/local-models-plan.md`） |
 | JPEG XL 压缩的 DNG | rawpy 自带的 LibRaw 0.22.1 没有编进 libjxl，编辑和导出只能用内嵌预览的尺寸（测试样例只有 256×144）。编辑器现在会说明这一点（#193），但还是解不了。DNG Converter 的有损压缩、部分 Lightroom 和 iPhone 的 DNG 会用到这种压缩。Mac 上有 Image I/O 兜底 |
 | HEVC 播放要等 | Windows 默认没有 HEVC 解码器，每段视频第一次打开时要先转码（结果有缓存）。开发机上一段 2 秒的 4K 片段要 23–35 秒，家用电脑上应该快得多，要等真机验收。装了微软的 HEVC 视频扩展的电脑上，Chromium 应该能直接解码原片，播放器发现有画面就不会转码，但这一点没实测过 |

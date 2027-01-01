@@ -205,7 +205,12 @@ function StyleRow({ style, active, onSelect, onEdit, onDelete }) {
   );
 }
 
-function EditStyleModal({ title, draft, onChange, onSave, onClose }) {
+function StyleNotSaved() {
+  const { t } = useTranslation("repaint");
+  return <div role="alert" className="mt-2 text-[11px] leading-4 text-error">{t("styleNotSaved")}</div>;
+}
+
+function EditStyleModal({ title, draft, saving, notSaved, onChange, onSave, onClose }) {
   const { t } = useTranslation("repaint");
   return (
     <Modal onClose={onClose} z="overlayTop" size="w-full max-w-[360px]">
@@ -222,6 +227,7 @@ function EditStyleModal({ title, draft, onChange, onSave, onClose }) {
             value={draft.name}
             onChange={(name) => onChange({ ...draft, name })}
             placeholder={t("styleName")}
+            readOnly={saving}
             className="mt-3 w-full"
             autoFocus
           />
@@ -229,12 +235,14 @@ function EditStyleModal({ title, draft, onChange, onSave, onClose }) {
             value={draft.prompt}
             onChange={(prompt) => onChange({ ...draft, prompt })}
             placeholder={t("prompt")}
+            readOnly={saving}
             className="mt-2 min-h-[96px]"
           />
+          {notSaved ? <StyleNotSaved /> : null}
         </div>
         <div className="flex items-center gap-2 border-t border-border/60 px-4 py-3">
-          <Button variant="primary" onClick={onSave}>{t("saveStyle")}</Button>
-          <Button variant="secondary" onClick={onClose}>{t("cancel")}</Button>
+          <Button variant="primary" aria-disabled={saving || undefined} onClick={onSave}>{t("saveStyle")}</Button>
+          <Button variant="secondary" aria-disabled={saving || undefined} onClick={onClose}>{t("cancel")}</Button>
         </div>
       </div>
     </Modal>
@@ -279,6 +287,8 @@ export default function AiRepaintPanel({
   const [providerModalState, setProviderModalState] = useState(null); // null | { mode: "new" } | { mode: "edit", instanceId: string }
   const [editingStyleId, setEditingStyleId] = useState(null);
   const [styleDraft, setStyleDraft] = useState({ name: "", prompt: "" });
+  const [styleNotSaved, setStyleNotSaved] = useState(false); // the last change to them
+  const [savingDraft, setSavingDraft] = useState(false);
   // The run's settings, the style and the style list's look are remembered
   // (utils/prefs.js); the prompt typed here is this photo's.
   const [temperature, setTemperature] = usePref("repaint.temperature", 1, numberIn(0, 1));
@@ -295,13 +305,22 @@ export default function AiRepaintPanel({
   const [repaints, setRepaints] = useState([]);
   const [timesListed, listAgain] = useReducer((times) => times + 1, 0);
   const job = useRepaintJob({ originAssetId, repaintingAssetId, followed, onStarted, onResult, onEnd: listAgain });
+  // Where the one chosen is not among them (deleted, or the user's can't be read now), the first.
   const selectedStyle = useMemo(
-    () => styles?.find((entry) => entry.id === selectedStyleId) || null,
+    () => styles?.find((entry) => entry.id === selectedStyleId) ?? styles?.[0] ?? null,
     [styles, selectedStyleId],
   );
 
   const loadStyles = useEffectEvent(async () => {
-    const savedStyles = await api.getAiStyles();
+    let savedStyles;
+    try {
+      savedStyles = await api.getAiStyles();
+    } catch {
+      // The user's are there, but can't be read now: the built-in ones to choose from, not saved
+      // over them. The one chosen before stays chosen for when it is there again.
+      setStyles(INITIAL_STYLES);
+      return;
+    }
     if (Array.isArray(savedStyles) && savedStyles.length) {
       setStyles(savedStyles);
       setSelectedStyleId((current) => (
@@ -310,7 +329,7 @@ export default function AiRepaintPanel({
     } else {
       setStyles(INITIAL_STYLES);
       setSelectedStyleId(INITIAL_STYLES[0]?.id ?? null);
-      persistStyles(INITIAL_STYLES);
+      void api.updateAiStyles({ kind: "start" }, INITIAL_STYLES);
     }
   });
 
@@ -339,57 +358,39 @@ export default function AiRepaintPanel({
   }, [outputBasePath, timesListed]);
   const rows = useMemo(() => versionRows(versions, repaints, unreadable), [versions, repaints, unreadable]);
 
-  function persistStyles(nextStyles) {
-    void api.saveAiStyles(nextStyles);
+  // Whether the change was made.
+  async function changeStyles(change) {
+    try {
+      setStyles(await api.updateAiStyles(change, INITIAL_STYLES));
+      setStyleNotSaved(false);
+      return true;
+    } catch (error) {
+      console.error("[repaint] styles not saved", error);
+      setStyleNotSaved(true);
+      return false;
+    }
   }
 
-  function resetDraft() {
-    setEditingStyleId(null);
-    setStyleDraft({ name: "", prompt: "" });
+  function openDraft(styleId, { name = "", prompt = "" } = {}) {
+    setEditingStyleId(styleId);
+    setStyleDraft({ name, prompt });
+    setStyleNotSaved(false);
   }
+  const resetDraft = () => openDraft(null);
 
-  function openCreateStyle() {
-    setEditingStyleId("new");
-    setStyleDraft({ name: "", prompt: "" });
-  }
-
-  function openEditStyle(style) {
-    setEditingStyleId(style.id);
-    setStyleDraft({ name: style.name, prompt: style.prompt });
-  }
-
-  function saveStyleDraft() {
+  // The dialog stays as it is until that is saved, or can't be.
+  async function saveStyleDraft() {
     const name = styleDraft.name.trim();
     const prompt = styleDraft.prompt.trim();
-    if (!name || !prompt) return;
+    if (!name || !prompt || savingDraft) return;
 
-    if (editingStyleId && editingStyleId !== "new") {
-      setStyles((current) => {
-        const next = current.map((entry) => (entry.id === editingStyleId ? { ...entry, name, prompt } : entry));
-        persistStyles(next);
-        return next;
-      });
-      setSelectedStyleId(editingStyleId);
-    } else {
-      const nextId = `style-${Date.now()}`;
-      setStyles((current) => {
-        const next = [...current, { id: nextId, name, prompt }];
-        persistStyles(next);
-        return next;
-      });
-      setSelectedStyleId(nextId);
-    }
+    const id = editingStyleId === "new" ? `style-${Date.now()}` : editingStyleId;
+    setSavingDraft(true);
+    const saved = await changeStyles({ kind: "save", style: { id, name, prompt } });
+    setSavingDraft(false);
+    if (!saved) return;
+    setSelectedStyleId(id);
     resetDraft();
-  }
-
-  function deleteStyle(styleId) {
-    setStyles((current) => {
-      const next = current.filter((entry) => entry.id !== styleId);
-      persistStyles(next);
-      setSelectedStyleId((selected) => (selected === styleId ? next[0]?.id ?? null : selected));
-      return next;
-    });
-    if (editingStyleId === styleId) resetDraft();
   }
 
   async function handleSaveProvider(inst, tokenValue) {
@@ -451,7 +452,8 @@ export default function AiRepaintPanel({
   // A repaint of this photo, whoever started it: one more is not begun.
   const generating = job.starting || job.whose === "here" || job.whose === "photo";
   // A RAW is open for a while before there is a picture of it to send.
-  const cantGenerate = generating || checkingKey || !inputPath;
+  const needsStyle = !isUpscaleModel && !customPrompt.trim() && !hasReferences;
+  const cantGenerate = generating || checkingKey || !inputPath || (needsStyle && !selectedStyle);
   const runningElsewhere = job.whose === "photo" ? t("photoRepainting") : job.whose === "other" ? t("otherRepainting") : null;
 
   if (!prefs) return null;
@@ -642,7 +644,7 @@ export default function AiRepaintPanel({
               <Button
                 variant="icon"
                 size="xs"
-                onClick={openCreateStyle}
+                onClick={() => openDraft("new")}
                 title={t("newStyle")}
               >
                 <Plus className="h-3 w-3" />
@@ -663,10 +665,7 @@ export default function AiRepaintPanel({
                   variant="ghost"
                   size="xs"
                   className="mt-1.5 gap-1"
-                  onClick={() => {
-                    setEditingStyleId("new");
-                    setStyleDraft({ name: "", prompt: customPrompt.trim() });
-                  }}
+                  onClick={() => openDraft("new", { prompt: customPrompt.trim() })}
                   title={t("saveAsStyle")}
                 >
                   <Plus className="h-3 w-3" />
@@ -686,22 +685,23 @@ export default function AiRepaintPanel({
               <StyleRow
                 key={style.id}
                 style={style}
-                active={selectedStyleId === style.id}
+                active={selectedStyle?.id === style.id}
                 onSelect={() => chooseStyle(style.id)}
-                onEdit={() => openEditStyle(style)}
-                onDelete={() => deleteStyle(style.id)}
+                onEdit={() => openDraft(style.id, style)}
+                onDelete={() => changeStyles({ kind: "delete", id: style.id })}
               />
             ) : (
               <StyleCard
                 key={style.id}
                 style={style}
-                active={selectedStyleId === style.id}
+                active={selectedStyle?.id === style.id}
                 onSelect={() => chooseStyle(style.id)}
-                onEdit={() => openEditStyle(style)}
-                onDelete={() => deleteStyle(style.id)}
+                onEdit={() => openDraft(style.id, style)}
+                onDelete={() => changeStyles({ kind: "delete", id: style.id })}
               />
             ))}
           </div>
+          {styleNotSaved && !editingStyleId ? <StyleNotSaved /> : null}
         </CollapsibleSection>
 
       </div>
@@ -748,9 +748,11 @@ export default function AiRepaintPanel({
         <EditStyleModal
           title={editingStyleId === "new" ? t("newStyle") : t("editStyle")}
           draft={styleDraft}
+          saving={savingDraft}
+          notSaved={styleNotSaved}
           onChange={setStyleDraft}
           onSave={saveStyleDraft}
-          onClose={resetDraft}
+          onClose={() => { if (!savingDraft) resetDraft(); }}
         />
       ) : null}
 

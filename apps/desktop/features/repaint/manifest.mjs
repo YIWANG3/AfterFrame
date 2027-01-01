@@ -29,7 +29,7 @@ export default {
       ["pickRepaintRefs", "workspace:pick-repaint-refs", 0],
       ["listRepaintHistory", "workspace:list-repaint-history", 1],
       ["getAiStyles", "workspace:get-ai-styles", 0],
-      ["saveAiStyles", "workspace:save-ai-styles", 1],
+      ["updateAiStyles", "workspace:update-ai-styles", 2],
     ],
     // The MCP tools this feature adds (electron/mcp/tools/index.js appends
     // the group): repaint_asset.

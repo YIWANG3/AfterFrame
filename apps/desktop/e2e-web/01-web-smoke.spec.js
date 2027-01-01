@@ -22,7 +22,7 @@ async function dropFiles(page, urls, { names } = {}) {
       dt.items.add(new File([blob], name, { type }));
     }
     const empty = Array.from(document.querySelectorAll("div")).find((d) => d.textContent === "No assets in this view");
-    const target = empty?.parentElement || document.querySelector("img")?.closest("button")?.parentElement || document.querySelector('img[alt="AfterFrame"]')?.closest("section");
+    const target = empty?.parentElement || document.querySelector("img")?.closest("button")?.parentElement || document.querySelector('[data-testid="welcome"]')?.closest("section");
     if (!target) throw new Error("no gallery drop target");
     for (const type of ["dragenter", "dragover", "drop"]) {
       target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));

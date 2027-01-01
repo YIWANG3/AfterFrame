@@ -1,8 +1,8 @@
 name: E2E setup
 description: >-
   What the Electron E2E suite needs on a machine, after the checkout: Python
-  and the sidecar, Node and the app's packages, ExifTool, Electron, the native
-  tools and the depth model (Mac) or FFmpeg and sqlite3 (Windows), and the
+  and the sidecar, Node and the app's packages, ExifTool, Electron, the depth
+  model, the native tools (Mac) or FFmpeg and sqlite3 (Windows), and the
   built renderer.
 
 # quality.yml (every pull request) and e2e-on-request.yml (`npm run
@@ -133,6 +133,16 @@ runs:
       if: runner.os == 'macOS'
       shell: bash
       run: npm run fetch:models --prefix apps/desktop -- depth
+    - name: Cache the depth model for Windows
+      if: runner.os == 'Windows'
+      uses: actions/cache@v4
+      with:
+        path: apps/desktop/native/.cache/DepthAnythingV2SmallF16-2df6223f.onnx
+        key: depth-model-onnx-2df6223f
+    - name: Fetch the depth model for Windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: node apps/desktop/scripts/fetch-models.mjs depth-onnx
     - name: Build renderer
       shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
       run: npm run build --prefix apps/desktop

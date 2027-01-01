@@ -6,6 +6,7 @@
 
 const path = require("node:path");
 const fs = require("node:fs");
+const { splitsImport } = require("../../../electron/importDialog");
 const { createLutLibrary } = require("./lutLibrary");
 
 function register({ app, ipcMain, dialog, shell, readAppSettings, updateAppSettings, getMainWindow, services }) {
@@ -14,7 +15,7 @@ function register({ app, ipcMain, dialog, shell, readAppSettings, updateAppSetti
     libraryDir: path.join(base, "luts"),
     indexPath: path.join(base, "luts-index.json"),
     readFolders: () => readAppSettings()?.lutFolders || [],
-    writeFolders: (lutFolders) => updateAppSettings((s) => ({ ...s, lutFolders })),
+    changeFolders: (change) => updateAppSettings((s) => ({ ...s, lutFolders: change(s.lutFolders) })),
   });
 
   // For the edits that are saved with one of its LUTs (electron/editRecipes.js).
@@ -27,12 +28,12 @@ function register({ app, ipcMain, dialog, shell, readAppSettings, updateAppSetti
   ipcMain.handle("app:read-lut", (_event, id) => library.read(String(id || "")));
 
   // `options`: paths to import (drag and drop, the e2e specs), or nothing for
-  // the open dialog (files and folders both).
+  // the open dialog: files, and folders where one dialog can pick both.
   ipcMain.handle("app:import-luts", async (_event, options) => {
     let paths = Array.isArray(options) ? options.map(String) : null;
     if (!paths) {
       const result = await dialog.showOpenDialog(parent(), {
-        properties: ["openFile", "openDirectory", "multiSelections"],
+        properties: ["openFile", ...(splitsImport(process.platform) ? [] : ["openDirectory"]), "multiSelections"],
         filters: [{ name: "LUT (.cube)", extensions: ["cube"] }],
       });
       if (result.canceled) return { canceled: true };

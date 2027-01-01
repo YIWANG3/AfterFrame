@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, closeEditor, expectSoundDocument, importAndWait, openEditorOn, openTool, waitForEditor } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, expectSoundDocument, importAndWait, lacks, openEditorOn, openTool, waitForEditor } = require("./helpers/app");
 const { writeSyntheticDng } = require("./helpers/images");
 
 const ENSURE = "workspace:ensure-hd-previews";
@@ -104,7 +104,7 @@ test("the edit of a RAW stays when its HD preview comes late", async () => {
 });
 
 test("an edit saved of a RAW's neutral render is that picture again when it is opened", async () => {
-  test.skip(process.platform !== "darwin", "the LUTs are macOS-only for now");
+  test.skip(lacks("lutRaw"), "a RAW takes no LUT here, which is what its neutral render is for");
   test.setTimeout(180_000);
   const { window, userDataDir } = ctx;
   const pack = path.join(userDataDir, "Raw pack");

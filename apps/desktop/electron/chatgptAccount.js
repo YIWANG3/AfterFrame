@@ -132,21 +132,28 @@ function createChatgptAccount({
   }
 
   // ── OpenAI endpoints ──────────────────────────────────────────────────
+  // None of them redirects, and what these requests carry is for the address
+  // they name. So a redirect is not followed: its 3xx comes back as the
+  // answer, which is not ok, and fails like any other status.
+  const request = (url, init) => fetchImpl(url, { ...init, redirect: "manual" });
+
   let discovery = null;
   async function openidConfig() {
     if (discovery) return discovery;
-    const res = await fetchImpl(`${authBase}/.well-known/openid-configuration`);
+    const res = await request(`${authBase}/.well-known/openid-configuration`);
     if (!res.ok) throw new ChatgptError("chatgpt_sign_in_failed", `openid-configuration HTTP ${res.status}`);
     discovery = await res.json();
     return discovery;
   }
 
   async function tokenRequest(fields) {
-    const res = await fetchImpl(`${authBase}/api/accounts/oauth/token`, {
+    const res = await request(`${authBase}/api/accounts/oauth/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
       body: new URLSearchParams(fields).toString(),
     });
+    // What comes with a redirect says nothing about the session: not read.
+    if (res.status >= 300 && res.status < 400) return { ok: false, status: res.status, body: null };
     const text = await res.text();
     let body = null;
     try { body = JSON.parse(text); } catch { /* not JSON */ }
@@ -162,7 +169,7 @@ function createChatgptAccount({
     const claims = decodeSegment(p);
     if (header.alg !== "RS256") throw new ChatgptError("chatgpt_sign_in_failed", `ID token alg ${header.alg}`);
     const config = await openidConfig();
-    const jwksRes = await fetchImpl(config.jwks_uri);
+    const jwksRes = await request(config.jwks_uri);
     if (!jwksRes.ok) throw new ChatgptError("chatgpt_sign_in_failed", `jwks HTTP ${jwksRes.status}`);
     const keys = (await jwksRes.json())?.keys || [];
     const jwk = keys.find((k) => k.kid === header.kid) || (keys.length === 1 ? keys[0] : null);
@@ -362,7 +369,7 @@ function createChatgptAccount({
   // marked preferred: the first that describes itself as visual, else the first.
   async function listModels() {
     const token = await accessToken();
-    const res = await fetchImpl(`${apiBase}/models`, { headers: { authorization: `Bearer ${token}` } });
+    const res = await request(`${apiBase}/models`, { headers: { authorization: `Bearer ${token}` } });
     if (res.status === 401) throw new ChatgptError("chatgpt_signed_out", "models HTTP 401");
     if (!res.ok) throw new ChatgptError("chatgpt_models_failed", `models HTTP ${res.status}`);
     const body = await res.json();
@@ -443,7 +450,7 @@ function createChatgptAccount({
     if (set?.refreshToken && clientId) {
       try {
         const config = await openidConfig();
-        const res = await fetchImpl(config.revocation_endpoint, {
+        const res = await request(config.revocation_endpoint, {
           method: "POST",
           headers: { "content-type": "application/x-www-form-urlencoded" },
           body: new URLSearchParams({ token: set.refreshToken, token_type_hint: "refresh_token", client_id: clientId }).toString(),

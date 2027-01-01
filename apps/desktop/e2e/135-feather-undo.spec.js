@@ -173,7 +173,7 @@ test.afterEach(async () => {
 });
 
 test.describe("the softness", () => {
-  test.skip(process.platform !== "darwin" || lacks("depth"), "the panel has no depth section here (electron/capabilities.js)");
+  test.skip(lacks("depth"), "this build makes no scene depth (electron/capabilities.js)");
 
   // The depth's section is in the panel of what can go behind something: the sticker's.
   async function toDepth() {

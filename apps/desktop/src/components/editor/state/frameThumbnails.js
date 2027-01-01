@@ -4,7 +4,7 @@
 // (planDocument's thumbnail, the canvas executor) in memory: nothing of them is read back
 // from the GPU, and between two of them whatever is waiting gets to run. With the photo's
 // depth field, what is behind the subject is behind it on them too (R4's 乙 15); without
-// one (no depth engine: Windows, the macOS 12 builds) it is in front, as on the stage.
+// one (no depth engine: the macOS 12 builds) it is in front, as on the stage.
 //
 // No React: useFrameTool says when.
 

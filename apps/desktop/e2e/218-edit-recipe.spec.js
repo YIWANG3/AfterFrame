@@ -905,7 +905,7 @@ test("what was saved with the depth cleared is in front of the photo when it is 
 });
 
 test("what was saved behind the subject has the depth made for it as it is opened again", async () => {
-  test.skip(process.platform !== "darwin" || lacks("depth"), "Depth inference needs macOS (Core ML) and a build with compute-depth");
+  test.skip(lacks("depth"), "this build has no scene depth");
   test.setTimeout(240_000);
   await openPhoto("reef.jpg");
   await waitForEditor(ctx.window, { preview: true });
@@ -958,8 +958,46 @@ test("what was saved behind the subject has the depth made for it as it is opene
   await closeEditor(ctx.window);
 });
 
+// A Mac's model and Windows's are two files of one model, and each computer has a file of its
+// own times: neither of the keys a depth is kept under there is one it has here.
+test("an edit with depth from another kind of computer is opened, changed and saved again", async () => {
+  test.skip(lacks("depth"), "this build has no scene depth");
+  test.setTimeout(240_000);
+  await openPhoto("reef.jpg");
+  await waitForEditor(ctx.window, { preview: true });
+  await putHalfWay();
+  await openDepth();
+  await depthMake().click();
+  await expect(depthMake()).toHaveText("Regenerate", { timeout: 90_000 });
+  await saveAs("reef-elsewhere.jpg");
+  const { id, recipe } = await rowOf(inDir("reef-elsewhere.jpg"));
+  const { maskKeys } = recipe.render;
+  const [[source, here]] = Object.entries(maskKeys);
+  expect(here.modelKey).toMatch(process.platform === "darwin" ? /mlpackage/ : /onnx/);
+  await closeEditor(ctx.window);
+  const there = {
+    renditionKey: crypto.createHash("sha1").update("another computer").digest("hex"),
+    modelKey: here.modelKey.replace(/mlpackage|onnx/, (kind) => (kind === "onnx" ? "mlpackage" : "onnx")),
+  };
+  sqlite(path.join(ctx.catalogDir, "catalog.sqlite3"), `UPDATE asset_links SET recipe_json = json_set(recipe_json, '$.render.maskKeys', json('${JSON.stringify({ [source]: there })}')) WHERE parent_asset_id = '${id}';`);
+  expect((await rowOf(inDir("reef-elsewhere.jpg"))).recipe.render.maskKeys).toEqual({ [source]: there });
+  fs.rmSync(path.join(ctx.userDataDir, "depth-cache"), { recursive: true, force: true });
+
+  await press("reef-elsewhere.jpg");
+  await saveAs("reef-here.jpg"); // waits for its depth
+  expect(bytesOf("reef-here.jpg").equals(bytesOf("reef-elsewhere.jpg"))).toBe(true);
+  expect((await rowOf(inDir("reef-here.jpg"))).recipe.render.maskKeys).toEqual(maskKeys);
+  await insertText(ctx.window, "AND HERE");
+  await overwrite();
+  const changed = await rowOf(inDir("reef-elsewhere.jpg"));
+  expect(changed.recipe.render.maskKeys).toEqual(maskKeys);
+  expect(JSON.stringify(changed.recipe.doc)).toContain("AND HERE");
+  expect(bytesOf("reef-elsewhere.jpg").equals(bytesOf("reef-here.jpg"))).toBe(false);
+  await closeEditor(ctx.window);
+});
+
 test("a LUT is on the photo again, and while it is missing nothing is saved with it", async () => {
-  test.skip(process.platform !== "darwin", "the LUTs are macOS-only for now");
+  test.skip(lacks("lut"), "this build has no LUTs");
   test.setTimeout(120_000);
   const pack = path.join(ctx.userDataDir, "Recipe pack");
   fs.mkdirSync(pack);

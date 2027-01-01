@@ -29,6 +29,7 @@ function fakeOpenAI() {
     codes: new Map(),
     issued: 0,
     limitAfter: Infinity, // Responses requests answered before the plan "runs out"
+    modelsMovedTo: null, // where the model list redirects to, when it does
   };
   let base = "";
 
@@ -82,6 +83,9 @@ function fakeOpenAI() {
       } else if (route === "POST /revoke") {
         s.revoked.push(form());
         res.writeHead(200);
+        res.end();
+      } else if (route === "GET /v1/models" && s.modelsMovedTo) {
+        res.writeHead(302, { location: s.modelsMovedTo });
         res.end();
       } else if (route === "GET /v1/models") {
         json({
@@ -281,6 +285,34 @@ test.describe("annotating on the ChatGPT plan", () => {
     await expect(ctx.window.getByText("AI annotation saved.")).toBeVisible({ timeout: 15_000 });
     expect(openai.state.responses).toHaveLength(before + 1);
     expect(openai.state.responses.at(-1).body.model).toBe("gpt-eye");
+  });
+
+  test("a redirected model list fails without asking the other server, and the account stays signed in", async () => {
+    await ensurePlanProvider();
+    // Followed, this answer would read as signed out.
+    const asked = [];
+    const other = http.createServer((req, res) => { asked.push(req.url); res.writeHead(401).end(); });
+    await new Promise((resolve) => { other.listen(0, "127.0.0.1", resolve); });
+    openai.state.modelsMovedTo = `http://127.0.0.1:${other.address().port}/models`;
+    try {
+      await openProviders();
+      await ctx.window.getByRole("button", { name: "Edit" }).first().click();
+      const editor = ctx.window.locator('[data-layer="overlayTop"]').filter({ hasText: "Edit Provider" }).last();
+      const failed = editor.getByText("Couldn’t load the models your ChatGPT plan offers.");
+      await expect(failed).toBeVisible({ timeout: 10_000 });
+      await expect(editor.getByTestId("chatgpt-account")).toHaveText("Signed in as plan@example.com");
+      expect(asked).toEqual([]);
+
+      openai.state.modelsMovedTo = null;
+      await editor.getByRole("button", { name: "Fetch model list" }).click();
+      await expect(editor.getByRole("combobox").last()).toHaveValue("gpt-eye", { timeout: 10_000 });
+      await expect(failed).toHaveCount(0);
+      await editor.getByRole("button", { name: "Cancel" }).click();
+      await ctx.window.keyboard.press("Escape");
+    } finally {
+      openai.state.modelsMovedTo = null;
+      other.close();
+    }
   });
 
   test("signing out revokes the session and annotation asks to sign in again", async () => {

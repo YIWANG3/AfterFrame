@@ -10,7 +10,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const {
-  launchApp, closeApp, waitForMcp, callToolOk, importAndWait, waitForEditor, openEditorOn, closeEditor, showFacet, openTool, pickTool,
+  launchApp, closeApp, waitForMcp, callToolOk, importAndWait, waitForEditor, openEditorOn, closeEditor, showFacet, openTool, pickTool, lacks,
 } = require("./helpers/app");
 const { writeExif, readExif } = require("./helpers/images");
 
@@ -342,7 +342,7 @@ test("what is saved next to an overwrite is of the photo as it was, too", async 
 });
 
 test("a LUT is an edit, and so is another strength of it", async () => {
-  test.skip(process.platform !== "darwin", "LUTs are macOS-only for now");
+  test.skip(lacks("lut"), "this build has no LUTs");
   test.setTimeout(90_000);
   const pack = path.join(ctx.userDataDir, "Overwrite Pack");
   fs.mkdirSync(pack);

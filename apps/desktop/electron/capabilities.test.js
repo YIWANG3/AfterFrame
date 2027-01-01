@@ -15,7 +15,7 @@ test("a macOS 14 build declares nothing, so every feature stays available as bef
 test("a macOS 12 build locks the features whose helpers it leaves out", () => {
   const caps = desktopCapabilities("darwin", { osRelease: "23.6.0", hasHelper: (name) => MACOS12_HELPERS.has(name) });
   assert.deepEqual(caps, { depth: false, stickerExtract: false, people: false });
-  for (const flag of ["video", "lut", "colors", "annotation", "aiRepaint", "fileSystem", "integrations"]) {
+  for (const flag of ["video", "lut", "lutRaw", "colors", "annotation", "aiRepaint", "fileSystem", "integrations"]) {
     assert.equal(caps[flag], undefined, `${flag} works on the macOS 12 builds`);
   }
 });
@@ -29,9 +29,9 @@ test("JPEG XL needs macOS 14 under the app, not a build made for it", () => {
   assert.deepEqual(desktopCapabilities("darwin", { osRelease: "21.6.0", hasHelper: (name) => MACOS12_HELPERS.has(name) }), { depth: false, stickerExtract: false, people: false, jxl: false });
 });
 
-test("Windows locks only the features with no engine there", () => {
-  assert.deepEqual(desktopCapabilities("win32"), { depth: false, stickerExtract: false, people: false, lut: false, jxl: false });
-  for (const flag of ["video", "colors", "annotation", "aiRepaint", "fileSystem", "integrations"]) {
+test("Windows locks only the features with no engine there, a LUT on a RAW among them but not the LUTs", () => {
+  assert.deepEqual(desktopCapabilities("win32"), { stickerExtract: false, people: false, jxl: false, lutRaw: false });
+  for (const flag of ["depth", "lut", "video", "colors", "annotation", "aiRepaint", "fileSystem", "integrations"]) {
     assert.equal(desktopCapabilities("win32")[flag], undefined, `${flag} works on Windows`);
   }
 });

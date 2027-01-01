@@ -144,14 +144,16 @@ function lastingLogo({ asset: _asset, tintable: _tintable, ...logoRef }) {
  * @param {(text: string, font: object) => number} args.measure  rendered text width in px
  * @param {Array}  args.stickers the sticker library (api.stickerList): the pictures that are
  *   no logo and that a template can have
- * @returns {{ template: object, skipped: number, ungraded: number }} skipped: the pictures that
- *   cannot travel in a template, being none of the library's (a handwriting sticker, a picture from
- *   a file); ungraded: those that are in it without their LUT
+ * @returns {{ template: object, skipped: number, fromFiles: number, ungraded: number }} skipped: the
+ *   pictures that cannot travel in a template, being none of the library's (a handwriting sticker, a
+ *   picture from a file); fromFiles: those of them that are files, as the library's are; ungraded:
+ *   those that are in it without their LUT
  */
 export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = null, photo = null, mockup = null, measure, stickers = [] }) {
   const g = geom;
   const saved = [];
   let skipped = 0;
+  let fromFiles = 0;
   let ungraded = 0;
   for (const layer of layers || []) {
     // Where a layer came from is of this photo, not of the template it makes
@@ -168,6 +170,7 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
       const stickerPath = lastingPath(path, stickers);
       if (!layer.logoRef && stickerPath === null) {
         skipped += 1;
+        if (path && !path.startsWith("data:")) fromFiles += 1;
         continue;
       }
       if (isGraded) ungraded += 1;
@@ -215,6 +218,7 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
       layers: saved,
     },
     skipped,
+    fromFiles,
     ungraded,
   };
 }

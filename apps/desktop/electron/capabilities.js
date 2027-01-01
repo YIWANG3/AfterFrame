@@ -2,24 +2,28 @@
 // same mechanism the web build uses; shared/capabilities.mjs lists them).
 // Undeclared means available, so the macOS 14 builds declare nothing.
 //
-// Off macOS: scene depth (Core ML) and people recognition (Vision + Core ML)
-// have no engine yet (docs/windows-support-plan.md 5.5), so their entry
-// points stay visible but locked with a "macOS for now" hint instead of
-// failing on click. Video is not locked: it imports, and H.264 plays in
-// Chromium; only posters and the HEVC proxy need the macOS helper.
+// Off macOS: people recognition (Vision + Core ML) has no engine yet
+// (docs/windows-support-plan.md 5.5), so its entry points stay visible but
+// locked with a "macOS for now" hint instead of failing on click. Video is
+// not locked: it imports, and H.264 plays in Chromium; only posters and the
+// HEVC proxy need the macOS helper. Nor is scene depth on Windows, where the
+// sidecar runs its model (./ipc/depth.js).
+//
+// A LUT goes on a RAW on Apple's rendering of it (docs/lut-plan.md, RAW). There is LibRaw's
+// alone off macOS, which is flat beside the camera's own picture, so a RAW takes none there
+// (`lutRaw`). Everything else does, a repaint or a new version of that RAW too.
 //
 // JPEG XL is decoded by macOS itself, from macOS 14 on, whichever build runs
 // there (services/sidecar/src/media_workspace/jxl_image.py).
 //
-// On a Mac the same two need macOS 14 (Core ML models), so the macOS 12
+// On a Mac people and depth need macOS 14 (Core ML models), so the macOS 12
 // builds (mac-builds.cjs) leave their helpers out: a feature whose helper
 // isn't in native/bin is locked.
 //
 // A feature that has moved into a feature module says the same in its
 // manifest (`platforms`, `helper`; features/<id>/manifest.mjs), and
-// electron/features.js turns that into flags: the LUT page is macOS-only for
-// now, sticker extraction is macOS-only and needs its helper, see their
-// manifests. The table below is for the features that have not moved yet;
+// electron/features.js turns that into flags: sticker extraction is macOS-only
+// and needs its helper, see its manifest. The table below is for the features that have not moved yet;
 // the two must not overlap (capabilities.test.js).
 const fs = require("node:fs");
 const os = require("node:os");
@@ -36,7 +40,7 @@ function handWrittenCapabilities(platform, hasHelper, osRelease) {
     if (Number.parseInt(osRelease, 10) < MACOS_14) missing.push("jxl");
     return Object.fromEntries(missing.map((flag) => [flag, false]));
   }
-  return { depth: false, people: false, jxl: false };
+  return { ...(platform !== "win32" && { depth: false }), people: false, jxl: false, lutRaw: false };
 }
 
 function desktopCapabilities(platform, { hasHelper = () => true, osRelease = os.release() } = {}) {

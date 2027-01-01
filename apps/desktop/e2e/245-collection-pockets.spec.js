@@ -61,6 +61,9 @@ test("a drag brings up the four used last; Undo takes out only what the drop put
   await expect(pockets().locator("[data-pocket]")).toHaveCount(5);
   for (const name of ["Forest", "City", "Birds", "Autumn"]) await expect(pocket(name)).toContainText(name);
   await expect(pocket("all")).toContainText("6 collections");
+  // The two it stands for besides hold no photo: it shows one the row has.
+  await expect(pocket("all")).toContainText("+2");
+  await expect(pocket("all").locator("img")).toHaveCount(1);
 
   await send("dragover", pocket("City"));
   await expect(pocket("City")).toHaveAttribute("data-over", "true");
@@ -160,6 +163,51 @@ test("a card shows a collection the way the collections page does, with its name
   );
   for (const box of [labelBox, coverBox]) expect(Math.min(box.width, box.height)).toBeGreaterThan(0);
   expect(labelBox.top).toBeGreaterThanOrEqual(coverBox.bottom);
+
+  await send("dragleave", w().locator("body"));
+  await expect(pockets()).toHaveCount(0);
+  await w().evaluate(() => { window.__mediaWorkspaceDraggingAssetIds = null; window.__mediaWorkspaceDraggingAssetId = null; });
+});
+
+test("All shows a photo from each of the next collections, and how many more there are on the last", async () => {
+  // Used last, latest first: North to Kiosk, which are the row, then Jungle to
+  // Garden. The row's photo is Garden's: taken from the row, it would come first.
+  const next = ["Jungle", "Island", "Harbor", "Garden"];
+  const added = [...next.map((name, i) => [name, assets[i]]).reverse(), ...["Kiosk", "Lake", "Market", "North"].map((name) => [name, assets[3]])];
+  for (const [name, asset] of added) {
+    ids[name] = (await callTool("manage_collections", { action: "create", name })).collection_id;
+    await callTool("manage_collections", { action: "add_items", collection_id: ids[name], asset_ids: [asset.asset_id] });
+  }
+  for (const [name] of added) {
+    await expect(w().getByTestId("sidebar-folder-scroll").locator(`[data-collection-id="${ids[name]}"]`)).toContainText("1", { timeout: 15_000 });
+  }
+  await pickUp([assets[0]]);
+  await overGrid();
+  await expect(pocket("North")).toBeVisible();
+  for (const name of next) await expect(pocket(name)).toHaveCount(0);
+
+  const photos = pocket("all").locator("img");
+  await expect(photos).toHaveCount(4);
+  const covers = await Promise.all(next.map((name) => inPanel(name).locator("img").getAttribute("src")));
+  expect(new Set(covers).size).toBe(4);
+  expect(await photos.evaluateAll((images) => images.map((img) => img.getAttribute("src")))).toEqual(covers);
+  const total = Object.keys(ids).length;
+  const last = photos.last().locator("..");
+  await expect(last).toHaveText(`+${total - 4}`);
+  await expect(pocket("all")).toContainText(`${total} collections`);
+
+  // In a card squeezed by a narrow window the number is whole, or not there at
+  // all and the photo not dimmed for it.
+  const number = (width) => last.locator(".cover-more").evaluate((el, maxWidth) => {
+    el.closest("[data-pocket]").style.maxWidth = maxWidth;
+    const range = document.createRange();
+    range.selectNodeContents(el.firstElementChild);
+    const [text, dimmed, photo] = [range, el.firstElementChild, el].map((it) => it.getBoundingClientRect());
+    if (dimmed.top >= photo.bottom) return "left out";
+    return text.left >= photo.left && text.right <= photo.right ? "whole" : "cut off";
+  }, width);
+  expect(await number("none")).toBe("whole");
+  expect(await number("34px")).toBe("left out");
 
   await send("dragleave", w().locator("body"));
   await expect(pockets()).toHaveCount(0);

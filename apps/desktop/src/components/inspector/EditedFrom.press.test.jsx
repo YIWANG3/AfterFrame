@@ -5,7 +5,7 @@ import { elementsOf, hookHost } from "../../testing/hookHost";
 import EditedFrom from "./EditedFrom";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../testing/hookHost")).hooks }));
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key, values) => (values?.name ? `${values.name}` : key) }) }));
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 
 const press = (id, props) => {
   const { tree } = hookHost(EditedFrom, { source: { asset_id: "original", name: "IMG_1.CR3" }, ...props });

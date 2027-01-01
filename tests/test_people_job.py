@@ -149,16 +149,23 @@ class PeopleIndexJobTest(unittest.TestCase):
             self.assertEqual(get_job(connection, job["job_id"])["status"], "paused")
             self.assertEqual(get_job(connection, job["job_id"])["resume_cursor"], {"offset": 1, "total": 2})
 
+            # The app was updated meanwhile, to one with the same model in another
+            # package. The task names the one it runs on now, path and hash both.
+            self.assertEqual(get_job(connection, job["job_id"])["payload"]["manifest_hash"], "manifest-hash")
+            new_model = root / "ArcFaceR100-converted-anew.mlpackage"
+            new_model.write_bytes(b"model-placeholder")
             request_job_resume(connection, job["job_id"])
             resumed = run_people_index_job(
                 connection,
                 job["job_id"],
                 model_id="arcface-r100",
                 model_version="test-v1",
-                model_path=model,
-                manifest_hash="manifest-hash",
+                model_path=new_model,
+                manifest_hash="new-manifest-hash",
                 worker_path=worker,
             )
+            payload = get_job(connection, job["job_id"])["payload"]
+            self.assertEqual((payload["model_path"], payload["manifest_hash"]), (str(new_model.resolve()), "new-manifest-hash"))
             self.assertEqual(resumed["processed"], 2)
             self.assertEqual(resumed["groups"], 1)
             self.assertEqual(get_job(connection, job["job_id"])["status"], "succeeded")

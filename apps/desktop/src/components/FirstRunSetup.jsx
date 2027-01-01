@@ -1,17 +1,16 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, Loader2, Monitor, Moon, Sun } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import api from "../api";
 import { chooseLanguage, SUPPORTED_LOCALES } from "../i18n";
 import { Button, Toggle } from "../ui";
 import { useLayer } from "../ui/layers";
-import SampleCarousel from "./SampleCarousel";
-import AppLogo from "./AppLogo";
+import ChalkArt from "./ChalkArt";
 
 const appearances = [
-  ["dark", Moon, "general.themeDark"],
-  ["light", Sun, "general.themeLight"],
-  ["system", Monitor, "general.themeSystem"],
+  ["dark", "general.themeDark"],
+  ["light", "general.themeLight"],
+  ["system", "general.themeSystem"],
 ];
 
 function ChoiceRow({ label, children }) {
@@ -35,7 +34,7 @@ function Choice({ name, value, selected, onChange, onReselect, children }) {
         onChange={() => onChange(value)}
         onClick={selected ? onReselect : undefined}
       />
-      <span className="flex items-center gap-1.5 whitespace-nowrap border-b border-transparent py-1.5 font-medium text-muted transition-colors peer-hover:text-text peer-checked:border-current peer-checked:text-text peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2">
+      <span className="first-run-choice whitespace-nowrap py-1.5 text-muted transition-colors peer-hover:text-text peer-checked:text-text peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2">
         {children}
       </span>
     </label>
@@ -44,7 +43,7 @@ function Choice({ name, value, selected, onChange, onReselect, children }) {
 
 // One screen, no required fields. Changes take effect as in Settings, and
 // only a catalog action (or Skip) leaves this screen.
-export default function FirstRunSetup({ samplePhotosDir, theme, setTheme, settingsOpen, onCreate, onOpen, onSample, onSkip }) {
+export default function FirstRunSetup({ theme, setTheme, settingsOpen, onCreate, onOpen, onSample, onSkip }) {
   const { t, i18n } = useTranslation("app");
   const { t: settings } = useTranslation("settings");
   const [generateHd, setGenerateHd] = useState(null);
@@ -82,18 +81,29 @@ export default function FirstRunSetup({ samplePhotosDir, theme, setTheme, settin
   });
 
   return (
-    <main className="first-run flex h-full p-2" aria-labelledby="setup-title">
-      <SampleCarousel directory={samplePhotosDir} suspended={settingsOpen || !!pending} />
-      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto px-7">
-        <div className="mx-auto my-auto w-full max-w-[420px] py-8">
-          <div className="flex items-center justify-between">
-            <AppLogo className="-ml-1 h-16 w-16" />
-            <Button variant="ghost" disabled={!!pending} onClick={onSkip}>{t("setup.skip")}</Button>
-          </div>
-          <h1 id="setup-title" className="mt-4 text-[26px] font-semibold tracking-tight">{t("welcome.title")}</h1>
-          <p className="mt-1.5 text-[13px] leading-5 text-muted">{t("setup.hint")}</p>
+    <main className="first-run chalk" aria-labelledby="setup-title">
+      <div className="first-run-art" aria-hidden="true">
+        <ChalkArt name="river" className="first-run-river" />
+        <ChalkArt name="boat" className="first-run-boat" />
+        <ChalkArt name="moon" className="first-run-moon" />
+      </div>
+      <div className="first-run-column">
+        <div className="first-run-words">
+          <div className="app-wordmark text-[22px] leading-8">AfterFrame</div>
+          <h1 id="setup-title" className="chalk-title first-run-title">{t("setup.title")}</h1>
+          <p className="mt-2.5 text-[14px] leading-[21px] text-muted">{t("setup.subtitle")}</p>
 
-          <fieldset className="mt-8 space-y-4" disabled={!!pending && pending !== "save"}>
+          <div className="first-run-actions catalog-actions welcome-actions flex flex-wrap gap-2">
+            <Button variant="primary" className="catalog-action" disabled={!!pending} onClick={() => run("sample", onSample)}>
+              {pending === "sample" && <Loader2 className="h-4 w-4 animate-spin" />}
+              {t(pending === "sample" ? "welcome.sampleLoading" : "welcome.sample")}
+            </Button>
+            <Button className="catalog-action" disabled={!!pending} onClick={() => run("create", onCreate)}>{t("welcome.create")}</Button>
+            <Button className="catalog-action" disabled={!!pending} onClick={() => run("open", onOpen)}>{t("welcome.open")}</Button>
+          </div>
+          {error && <p role="alert" className="mt-3 text-xs text-error">{t(error)}</p>}
+
+          <fieldset className="first-run-choices" disabled={!!pending && pending !== "save"}>
             <ChoiceRow label={t("setup.language")}>
               {SUPPORTED_LOCALES.map((locale) => (
                 <Choice key={locale} name="language" value={locale} selected={i18n.language === locale}
@@ -103,44 +113,25 @@ export default function FirstRunSetup({ samplePhotosDir, theme, setTheme, settin
               ))}
             </ChoiceRow>
             <ChoiceRow label={settings("general.theme")}>
-              {appearances.map(([value, Icon, key]) => (
+              {appearances.map(([value, key]) => (
                 <Choice key={value} name="appearance" value={value} selected={theme === value} onChange={setTheme}>
-                  <Icon className="h-4 w-4 shrink-0" />
                   {settings(key)}
                 </Choice>
               ))}
             </ChoiceRow>
           </fieldset>
-          <div className="mt-6 flex items-center justify-between gap-5">
+          <div className="mt-2 flex items-center justify-between gap-5">
             <div>
               <div className="text-[13px] font-medium">{t("setup.hd")}</div>
-              <p className="mt-1 text-balance text-xs leading-relaxed text-muted">{t("setup.hdHint")}</p>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted">{t("setup.hdHint")}</p>
             </div>
             <div className="shrink-0">
               <Toggle label={t("setup.hd")} on={generateHd} disabled={generateHd === null || !!pending} onChange={changeHd} />
             </div>
           </div>
-
-          <div className="mt-8 border-t border-[var(--fill-2)] pt-5">
-            <button type="button" className="group flex min-h-10 items-center gap-2 text-[15px] font-semibold"
-              disabled={!!pending} onClick={() => run("sample", onSample)}>
-              {t(pending === "sample" ? "welcome.sampleLoading" : "welcome.sample")}
-              {pending === "sample"
-                ? <Loader2 className="h-4 w-4 animate-spin" />
-                : <ArrowRight className="h-4 w-4 motion-safe:transition-transform motion-safe:group-hover:translate-x-1" />}
-            </button>
-            <p className="text-[13px] leading-5 text-muted">{t("setup.sampleHint")}</p>
-            <div className="mt-4 flex items-center gap-4 text-[13px] text-muted">
-              <button type="button" disabled={!!pending} className="min-h-10 hover:text-text hover:underline underline-offset-4"
-                onClick={() => run("create", onCreate)}>{t("welcome.create")}</button>
-              <span className="h-3 w-px bg-[var(--fill-3)]" />
-              <button type="button" disabled={!!pending} className="min-h-10 hover:text-text hover:underline underline-offset-4"
-                onClick={() => run("open", onOpen)}>{t("welcome.open")}</button>
-            </div>
-          </div>
-          {error && <p role="alert" className="mt-3 text-xs text-error">{t(error)}</p>}
         </div>
       </div>
+      <Button variant="ghost" className="first-run-skip" disabled={!!pending} onClick={onSkip}>{t("setup.skip")}</Button>
     </main>
   );
 }

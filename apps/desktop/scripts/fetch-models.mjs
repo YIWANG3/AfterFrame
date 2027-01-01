@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Put the Core ML models listed in scripts/bundled-models.mjs into native/,
-// where electron-builder picks them up.
+// Put the models listed in scripts/bundled-models.mjs into native/, where
+// electron-builder picks them up.
 //
 // For each model: download its pinned archive once into native/.cache/ (from
 // AfterFrame's `models` release, else from its fallbacks), check the
@@ -8,7 +8,7 @@
 // run its self-test if the native helper is built. A model already in place
 // with the right hash is left alone.
 //
-//   node scripts/fetch-models.mjs                 # bundled models; fail if one can't be fetched (release builds)
+//   node scripts/fetch-models.mjs                 # what this platform's app bundles; fail if one can't be fetched (release builds)
 //   node scripts/fetch-models.mjs --optional      # warn and carry on (dev)
 //   node scripts/fetch-models.mjs depth           # only the models named (the PR E2E job needs depth only)
 //   node scripts/fetch-models.mjs --verify <dir>  # check the models in a packaged app's Resources/native (release.sh)
@@ -19,7 +19,7 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { download, ensureArchive, installFromStaging } from "./lib/download.mjs";
-import { MODELS, archiveName } from "./bundled-models.mjs";
+import { MODELS, archiveName, bundledFor } from "./bundled-models.mjs";
 
 const require = createRequire(import.meta.url);
 const { pathDigest } = require("../electron/peopleModel.js");
@@ -54,6 +54,13 @@ async function fetchArchive(model, { cacheDir, fetch }) {
 }
 
 function unpack(archive, model, { cacheDir, target }) {
+  if (!archive.endsWith(".tar.gz")) {
+    return installFromStaging({ cacheDir, target, build: async (staging) => {
+      const file = path.join(staging, model.target);
+      fs.copyFileSync(archive, file);
+      return file;
+    } });
+  }
   const listing = execFileSync("tar", ["-tzf", archive], { encoding: "utf8" }).split(/\r?\n/).filter(Boolean);
   const prefix = `${model.target}/`;
   if (!listing.every((entry) => (entry === model.target || entry.startsWith(prefix)) && !entry.split("/").includes(".."))) {
@@ -114,7 +121,7 @@ function parseArgs(argv) {
   if (options.verify === "") throw new Error("--verify needs a directory");
   const unknown = options.ids.filter((id) => !MODELS.some((model) => model.id === id));
   if (unknown.length) throw new Error(`no model called ${unknown.join(", ")}; one of: ${MODELS.map((model) => model.id).join(", ")}`);
-  options.models = options.ids.length ? MODELS.filter((model) => options.ids.includes(model.id)) : MODELS.filter((model) => !model.onDemand);
+  options.models = options.ids.length ? MODELS.filter((model) => options.ids.includes(model.id)) : bundledFor(process.platform);
   return options;
 }
 
@@ -123,7 +130,7 @@ async function main() {
   if (verify) {
     if (!ids.length) {
       for (const model of MODELS) {
-        if (model.onDemand && fs.existsSync(path.join(verify, model.target))) throw new Error("Unexpected optional model: " + model.target);
+        if (!models.includes(model) && fs.existsSync(path.join(verify, model.target))) throw new Error("Unexpected model: " + model.target);
       }
     }
     const missing = [];

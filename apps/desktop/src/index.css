@@ -24,6 +24,13 @@
 @font-face { font-family: "AfterFrame Brand"; font-weight: 400; font-style: normal; font-display: block;
   src: url("./assets/fonts/afterframe-wordmark.woff") format("woff"); }
 .app-wordmark { font-family: "AfterFrame Brand", Georgia, serif; }
+/* The onboarding's titles: Newsreader and 思源宋体 (OFL), cut down: basic Latin,
+   and the Chinese characters of the titles. scripts/onboarding-fonts.py makes both, and writes the ranges. */
+@font-face { font-family: "AfterFrame Title"; font-weight: 400; font-style: normal; font-display: block;
+  src: url("./assets/fonts/onboarding/title-latin.woff") format("woff"); unicode-range: U+20-7E, U+2019, U+201C-201D, U+2026; }
+@font-face { font-family: "AfterFrame Title"; font-weight: 400; font-style: normal; font-display: block;
+  src: url("./assets/fonts/onboarding/title-zh.woff") format("woff"); unicode-range: U+3002, U+4E00, U+4E9B, U+4ECE, U+4F60, U+4F7F, U+5206, U+5408, U+559C, U+56FE, U+5927, U+59CB, U+5E93, U+5F00, U+5F20, U+6210, U+6253, U+6362, U+641C, U+653E, U+661F, U+6709, U+6790, U+6B22, U+6CA1, U+7167, U+7247, U+7528, U+7684, U+770B, U+7ED9, U+7F16, U+8BD5, U+8F91, U+8FCE, U+8FD8-8FD9, U+8FDB, U+96C6, U+FF1F; }
+.chalk-title { font-family: "AfterFrame Title", "Songti SC", "Noto Serif SC", serif; font-weight: 400; }
 /* The logo in the light theme (AppLogo.jsx). */
 :root[data-theme="light"] .app-logo { content: url("./assets/logo-light.webp"); }
 
@@ -388,7 +395,7 @@ button.ai-generating-btn[aria-disabled] { background-color: transparent; opacity
 :where(svg.lucide) > :where(*) { vector-effect: non-scaling-stroke; }
 :where(svg.lucide[fill="none"]:not([class*="fill-"])) > :where(
   rect, circle, ellipse, polygon, path[d$="z" i],
-  .lucide-eye > path, .lucide-moon > path, .lucide-settings > path, .lucide-triangle-alert > path:first-of-type,
+  .lucide-eye > path, .lucide-settings > path, .lucide-triangle-alert > path:first-of-type,
   .lucide-wand-sparkles > path:first-of-type,
   .lucide-trash > path[d^="M19 6"], .lucide-trash-2 > path[d^="M19 6"],
   .lucide-flip-horizontal-2 > path:nth-of-type(-n + 2), .lucide-flip-vertical-2 > path:nth-of-type(-n + 2),
@@ -1119,14 +1126,69 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
 /* ───────── 12 · 灯箱控件:Clear(媒体之上) ───────── */
 .bg-black\/42, .bg-black\/60.p-1 { background: rgba(20,20,23,.35); backdrop-filter: blur(14px) saturate(1.4); }
 
-/* The setup screen replaces the draggable sidebar and toolbar on first launch. */
+/* ───────── 12b · 引导:粉笔 VI(官网的彩虹 + 黑白粉笔线)───────── */
+/* The accent is the chalk itself, off-white, where the theme is dark. */
+:root:not([data-theme="light"]) .chalk { --accent-color: 245 238 216; --accent-ink: 18 18 20; }
+.chalk-art { user-select: none; -webkit-user-drag: none; }
+:root:not([data-theme="light"]) .chalk-art[data-chalk="light"],
+:root[data-theme="light"] .chalk-art[data-chalk="dark"] { display: none; }
+
+/* The first screen: drawn at 1280 by 800, and everything in the picture grows
+   and shrinks with it by one unit. The river goes on to the window's edge, and
+   the words keep to the sky above it. */
+.first-run {
+  container: first-run / size;
+  --u: min(calc(100cqw / 1280), calc(100cqh / 800));
+  position: relative; height: 100%; overflow: hidden;
+  background: rgb(var(--app-bg));
+}
+:root[data-theme="light"] .first-run { background: rgb(251 251 251); }
+.first-run-art { position: absolute; inset: 0; isolation: isolate; pointer-events: none; }
+.first-run-art > img { position: absolute; max-width: none; }
+/* The two meet over 12 units: one fades out as the other fades in, added up, so no line shows. */
+.first-run-boat {
+  left: 0; bottom: calc(-14 * var(--u)); width: calc(714.6 * var(--u)); mix-blend-mode: plus-lighter;
+  mask: linear-gradient(to left, transparent, #000 calc(12.9 * var(--u)));
+}
+.first-run-river {
+  left: calc(701.7 * var(--u)); bottom: calc(-14 * var(--u)); width: calc(100% - 701.7 * var(--u)); height: calc(267.6 * var(--u)); object-fit: fill;
+  mask: linear-gradient(to right, transparent, #000 calc(12.9 * var(--u)));
+}
+.first-run-moon { left: calc(86 * var(--u)); bottom: calc(542 * var(--u)); width: calc(138 * var(--u)); }
+.first-run-column {
+  /* The padding has room for the end of the chalk line under the last choice. */
+  position: absolute; left: 57%; right: 10px; top: 0; bottom: calc(246 * var(--u)); padding-right: 6px;
+  display: flex; overflow: hidden auto;
+}
+.first-run-title { margin-top: 8px; font-size: clamp(30px, 44 * var(--u), 52px); line-height: 1.25; }
+.first-run-actions { margin-top: clamp(16px, 28 * var(--u), 32px); }
+.first-run-choices { margin-top: clamp(10px, 30 * var(--u), 40px); }
+.first-run-words { margin: auto 0; width: 100%; max-width: 440px; padding: 44px 0 12px; }
+/* A low window, or a large interface scale: a smaller picture, a higher sky. */
+@container first-run (max-height: 660px) {
+  .first-run-art, .first-run-column { --u: min(calc(80cqw / 1280), calc(80cqh / 800)); }
+  .first-run-words { padding: 20px 0 0; }
+  .first-run-actions { margin-top: 12px; }
+  .first-run-choices { margin-top: 4px; }
+  /* The window's own title bar has the name there. */
+  html.platform-win32 .first-run-words > .app-wordmark { display: none; }
+}
+/* The chosen one is underlined with the chalk. */
+.first-run-choice { position: relative; pointer-events: none; }
+.first-run-choice::after {
+  content: ""; position: absolute; left: -5px; right: -5px; bottom: 0; height: 7px;
+  background: currentColor; opacity: 0;
+  mask: url("./assets/onboarding/underline.webp") center / 100% 100% no-repeat;
+}
+input:checked + .first-run-choice::after { opacity: 1; }
+.first-run .first-run-skip { position: absolute; right: 24px; top: calc(14 * var(--pt)); z-index: 2; font-size: 13px; }
+@container first-run (max-height: 660px) { .first-run .first-run-skip { top: calc(6 * var(--pt)); } }
+/* It replaces the draggable sidebar and toolbar on first launch. */
 html.electron:not(.fs):not(.platform-win32) .first-run::before {
   content: ""; position: absolute; inset: 0 0 auto; height: calc(40 * var(--pt));
   -webkit-app-region: drag; z-index: 1;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .setup-photos > img + img { animation: app-edge-in 700ms ease-in-out; }
-}
+html.electron .first-run-skip { -webkit-app-region: no-drag; }
 
 /* Catalog actions: the welcome page and sample prompt share one button family. */
 .catalog-actions .catalog-action {
@@ -1141,31 +1203,63 @@ html.electron:not(.fs):not(.platform-win32) .first-run::before {
   position: fixed;
   pointer-events: none;
   border-radius: 20px;
-  box-shadow: 0 0 0 150vmax rgb(8 9 14 / .52);
+  box-shadow: 0 0 0 150vmax rgb(8 9 14 / .58);
 }
-.sample-tour-spotlight[data-target="rating"] {
-  border-radius: 999px;
-  outline: 1.5px solid rgb(255 255 255 / .65);
-}
+.sample-tour-spotlight:not([data-target="photo"]) { border-radius: 14px; }
+.sample-tour-spotlight[data-target="rating"] { border-radius: 999px; }
 @supports (corner-shape: squircle) {
   .sample-tour-spotlight[data-target="photo"] { corner-shape: squircle; }
 }
+/* The chalk ring. Its ends, or a frame's corners, keep their size and the rest
+   stretches, so one drawing goes round a target of any size. */
+.sample-tour-ring { position: absolute; border: 0 solid transparent; }
+.sample-tour-ring[data-ring="view"] { border-image: url("./assets/onboarding/ring-view.webp") 120 / 60px stretch; }
+.sample-tour-ring[data-ring="edit"] { border-image: url("./assets/onboarding/ring-edit.webp") 120 / 60px stretch; }
+.sample-tour-ring[data-ring="rate"] { border-image: url("./assets/onboarding/ring-rate.webp") 0 160 fill / 0 80px stretch; }
+.sample-tour-ring[data-ring="search"] { border-image: url("./assets/onboarding/ring-search.webp") 0 220 fill / 0 110px stretch; }
+.sample-tour-ring[data-ring="collect"] { border-image: url("./assets/onboarding/ring-collect.webp") 0 220 fill / 0 110px stretch; }
+.sample-tour-ring[data-ring="own"] { border-image: url("./assets/onboarding/ring-own.webp") 0 220 fill / 0 110px stretch; }
+@property --drawn { syntax: "<angle>"; inherits: false; initial-value: 360deg; }
+@keyframes ring-drawn { from { --drawn: 0deg; } }
 @media (prefers-reduced-motion: no-preference) {
   .sample-tour-spotlight { transition: opacity 160ms ease-out; }
   @starting-style { .sample-tour-spotlight { opacity: 0; } }
+  .sample-tour-ring {
+    mask: conic-gradient(from -60deg, #000 var(--drawn), transparent 0);
+    animation: ring-drawn 360ms ease-out;
+  }
 }
 .noise-overlay:has([data-layer]) .sample-tour-spotlight { display: none; }
+/* While photos are dragged, the collections come up where the tips are. */
+.noise-overlay:has(.pockets[data-up="true"], .pocket-panel[data-up="true"]) :is(.sample-tour-spotlight, .sample-tour-dock, .analysis-offer-dock) { visibility: hidden; }
 body:has([data-tour-spotlight="edit"]) [data-gallery-action="edit"] {
   color: rgb(var(--text-color));
   background: var(--fill-3);
 }
+.sample-tour { display: flex; align-items: center; gap: 20px; padding: 16px 18px 16px 20px; }
+.sample-tour-art { flex: none; width: 140px; margin: -8px 0 -8px -6px; }
+.sample-tour-art > img { width: 140px; height: 122px; object-fit: contain; }
+.sample-tour-go { display: flex; flex: none; align-items: center; gap: 4px; }
+.analysis-offer { display: flex; gap: 20px; max-height: calc(100vh - 32px - var(--win-titlebar-h, 0px)); padding: 20px 24px 18px 16px; overflow-y: auto; }
+.analysis-offer-art { flex: none; align-self: center; width: 220px; }
+.analysis-offer-dock { container: analysis-offer / inline-size; }
+/* A narrow window leaves the gallery a strip: over the whole window instead. */
+@media (max-width: 1100px) { .analysis-offer-dock { position: fixed; } }
+@container analysis-offer (max-width: 600px) {
+  .analysis-offer { padding-left: 24px; }
+  .analysis-offer-art { display: none; }
+}
 @container sample-banner (max-width: 760px) {
   .sample-catalog-controls { flex-direction: column; align-items: stretch; gap: 8px; width: 100%; }
 }
-@container sample-banner (max-width: 440px) {
-  .sample-tour { flex-direction: column; align-items: stretch; gap: 6px; }
-  .sample-tour > :last-child { justify-content: flex-end; }
+/* A narrow gallery: the buttons go under the words, then the drawing gets smaller. */
+@container sample-banner (max-width: 640px) {
+  .sample-tour { flex-wrap: wrap; gap: 8px 16px; padding: 14px 16px; }
+  .sample-tour-art { width: 112px; margin: 0 0 0 -4px; }
+  .sample-tour-art > img { width: 112px; height: 98px; }
+  .sample-tour-go { flex-wrap: wrap; width: 100%; justify-content: flex-end; }
 }
+@container sample-banner (max-width: 360px) { .sample-tour-art { display: none; } }
 
 /* Discover shares the gallery toolbar's top inset and floating material. */
 .discover-navigation {
@@ -1248,6 +1342,10 @@ html.electron .discover-drag-region { pointer-events: auto; -webkit-app-region: 
 /* 窗口窄,卡片被压窄:名字多给一两行,平常放得下的名字这时也放得下 */
 @container (max-width: 116px) { .pocket > .line-clamp-2 { -webkit-line-clamp: 3; } }
 @container (max-width: 88px) { .pocket > .line-clamp-2 { -webkit-line-clamp: 4; } }
+/* 封面上的「+8」:卡片窄就小一点;再窄放不下就连压暗一起不画,不切掉半个数。开头不占宽度的一项让放不下的数换到第二行,第二行裁掉 */
+.cover-more { display: flex; flex-wrap: wrap; width: 100%; height: 100%; overflow: hidden; font-size: clamp(10px, 14cqi, 15px); font-weight: 500; font-variant-numeric: tabular-nums; }
+.cover-more::before { content: ""; height: 100%; }
+.cover-more > span { flex: 1 0 auto; height: 100%; display: grid; place-items: center; }
 .pocket-count { color: rgb(var(--muted-text)); }
 .pocket-cover { height: 102px; background-color: rgb(var(--chrome-bg)); }
 .pocket-cover:not([data-cover-count]) { background-color: var(--fill-2); color: rgb(var(--muted-text)); }

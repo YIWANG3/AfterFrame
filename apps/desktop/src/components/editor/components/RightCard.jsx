@@ -23,7 +23,7 @@ const lackingPages = () => Object.fromEntries(editorToolFeatures.filter(({ cap }
  * @param {object} props
  *   panel: panelShown's (useRightCard), what is open, or null; page: useRightCard's
  *   cardRef: the card's element
- *   canOpen, lockedHint, isRepainting, onOpen(key): PhotoRail's
+ *   canOpen, lockedHint, unfit, isRepainting, onOpen(key): PhotoRail's
  *   onClose(button): the panel that is open closed
  *   actions: what the row of its name has beside that, or null
  *   repaint: the AI Repaint page, once it was opened: kept, hidden, with its prompt and the
@@ -31,7 +31,7 @@ const lackingPages = () => Object.fromEntries(editorToolFeatures.filter(({ cap }
  *   children: the panel that is open, but for that, or nothing
  *   t: the editor's
  */
-export default function RightCard({ panel, page, cardRef, canOpen, lockedHint, isRepainting, onOpen, onClose, actions, repaint, children, t }) {
+export default function RightCard({ panel, page, cardRef, canOpen, lockedHint, unfit, isRepainting, onOpen, onClose, actions, repaint, children, t }) {
   // The row over a page, and over Crop and Split. Outside what the page loads by itself.
   const header = TITLES[panel] && (
     // The repaint's foot is its own, with what makes one.
@@ -50,6 +50,7 @@ export default function RightCard({ panel, page, cardRef, canOpen, lockedHint, i
         canOpen={canOpen}
         lacking={lackingPages()}
         lockedHint={lockedHint}
+        unfit={unfit}
         isRepainting={isRepainting}
         onOpen={onOpen}
         onClose={onClose}

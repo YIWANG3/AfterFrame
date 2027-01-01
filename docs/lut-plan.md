@@ -14,6 +14,13 @@
 >
 > **状态（2026-12-31）**：应用自带一组 LUT，第一次打开列表就能用（§1 第 7 项），原来那一屏「还没有 LUT」没有了。用户自己的照旧导入、添加，排在自带的前面。
 >
+> **状态（2026-12-31，Windows）**：Windows 上也有 LUT 了，只有 RAW 原图不行（决定 6）。
+> - 开关有两个：`lut`（清单的 `platforms` 加了 `win32`）和 `lutRaw`（`electron/capabilities.js`，Windows 上是 false）。RAW 的重绘、新版本、加上去的图都是普通图片，可以套。
+> - 打开的是 RAW 原图时，右边工具条的「LUT」变灰，提示「Windows 上 RAW 暂时不能套」。套着 LUT 时不能从重绘或新版本换回 RAW 原图，版本列表里写着「先去掉 LUT」；撤销回到 RAW 时，开着的 LUT 列表会关上。
+> - 在 Mac 上存的「RAW + LUT」，在 Windows 上打开的是成品文件本身，不能接着改（`shared/editDocument.mjs` 的 `isBarredFromRaw`，按来源的 `rendition` 判断）。底图是 `raw-neutral`、但照片上没有 LUT 的编辑也一样（例如在 Mac 上只给加上去的图套了 LUT）：Windows 做不出这份底图，换成相机自带的预览，形状可能不同，裁剪就偏了。Agent 用 `edit_asset` 给 RAW 套 LUT 会报错。
+> - 为什么不用 LibRaw 的渲染顶上：它发灰，套出来和 Mac 上不是一回事。
+> - 调色的算法和 Mac 上是同一份，输出逐字节相同。
+>
 > 在作者的真实素材上实测（M1 Max）：
 > - RAW：索尼 A7M4、富士 GFX50S II、尼康 Z8 高效率 RAW、哈苏 907X 1 亿像素都以 Apple 渲染为底。预览套用约 0.1 秒，全尺寸保存 1.0–3.1 秒。
 > - LUT 库：引用 1209 个 LUT 的文件夹，首次扫描 4.5 秒、重扫 0.3 秒；导入 404 个 LUT 的包用 14 秒，主进程最长只卡 10 ms。
@@ -53,7 +60,7 @@
 3. 给 Log 素材用的 LUT 打标签提示，不隐藏、不拦截。
 4. 内置 LUT：P1 没带；2026-12-31 起带一小套自己做的（§1 第 7 项）。
 5. LUT 拷贝进应用会占存储：设置里必须告诉用户 LUT 存在哪个目录、占多大，用户能自己清理。
-6. **只做 Mac。** P1 在 Windows 上隐藏 LUT 工具（能力开关，同抠图贴纸），以后放开只改一处。（10-06）
+6. Windows 上放开，RAW 除外。（12-31）P1 只做了 Mac，在 Windows 上隐藏。（10-06）
 7. Mac 上 RAW 套 LUT 一律用 Apple 中性渲染作底图，不用相机内嵌 JPEG。（10-06）照片画的是它的重绘或者新版本时，LUT 调的是那张图，不换渲染（2026-12-23，#744）。
 8. 「RAW 按 Log 素材处理」放 P2。（10-06）
 9. Log 模式只用自动曝光，不做曝光微调滑杆。（10-06）
@@ -262,7 +269,7 @@
   - 断言文件名带 `SLog3` 的 LUT 显示 Log 标签。
   - 断言设置页显示 LUT 个数和大小。
   - 用 `e2e/fixtures/raw/` 里的 DNG 打开 LUT 工具，断言底图标签是「Apple RAW 渲染」，保存后的尺寸等于 RAW 的完整尺寸。
-  - 非 Mac 平台整条跳过（工具被隐藏），写法同现有的平台相关 spec（如 `14-video`）；另加一条断言：Windows 上右边的工具条里没有 LUT（`162-artboard-inspector` 里）。
+  - 给 RAW 套 LUT 的几条只在 Mac 上跑（`lacks("lutRaw")`），「文件夹的改动存不下来」那条也是（它靠目录权限让写入失败，Windows 上不起作用），其余 Windows 上也跑；RAW 在 Windows 上被拦住的样子是 `67-lut` 的最后一条，和 `229-repaint-source-version` 里「a RAW and its repaint」的一段。
   - 这条 e2e 纯 CPU，不依赖 GPU，可以进 CI 子集。
 
 ## RAW
@@ -450,7 +457,7 @@ S-Log3 那一列的时间，大半是原型里粗糙的自动曝光试算（在 
 
 ## 分期
 
-**P1**（只做 Mac；Windows 隐藏）：
+**P1**（当时只做 Mac，Windows 上隐藏；2026-12-31 起 Windows 也有，RAW 除外）：
 - 只支持 .cube 3D LUT。
 - RAW 用 Apple 渲染作底图，复用现有的完整渲染路径。
 - 默认库文件夹 + 导入（拷贝、去重）+ 引用文件夹。

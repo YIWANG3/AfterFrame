@@ -554,6 +554,14 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       return callJsonOneShot(["render-raw-full", "--source", String(source), "--target", String(target)], 180_000);
     },
 
+    // The photo's scene depth, written to `target`, where there is no Core ML (./ipc/depth.js).
+    // Its own process: the model's memory goes back with it.
+    computeDepth({ source, target, model, orientation }) {
+      return callJsonOneShot([
+        "compute-depth", "--source", String(source), "--target", String(target), "--model", String(model), "--orientation", String(orientation),
+      ], 180_000);
+    },
+
     // The 512px thumbnails of these files where they are missing (no --force:
     // a ready one is skipped). For thumbnails the gallery has nothing to show
     // without, so in a background process of its own: on a hard drive this is

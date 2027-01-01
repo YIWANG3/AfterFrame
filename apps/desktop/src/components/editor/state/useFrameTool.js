@@ -24,17 +24,9 @@ import { lutsOfPictures } from "../doc/pictureEdits";
 import { thumbnailKey } from "../doc/thumbnailDoc";
 import { userTemplateFromArtboard } from "../doc/userTemplate";
 import { stableHash } from "../../../../shared/editGeometry.mjs";
-import { picturesToKeep } from "../../../../shared/editRecipe.mjs";
 import { frameLoaders } from "./frameLoaders";
 import { drawThumbnails } from "./frameThumbnails";
 import { cameraLabel, ensureFrameFontsLoaded } from "./useFrameResources";
-
-// The sticker library, for a document with pictures from files that are no logo: of those a
-// template has only the library's.
-async function stickersFor(doc) {
-  const hasPictures = picturesToKeep(doc).some(({ ref }) => ["asset", "library", "file"].includes(ref.kind));
-  return hasPictures && api.has("stickerList") ? api.stickerList() : [];
-}
 
 // `plain` is the content as it is seen (usePlainLayer): what a thumbnail frames.
 // `resources` is useFrameResources's. `doc`: the edit's document, whose all a thumbnail
@@ -237,8 +229,12 @@ export function useFrameTool({
   async function saveTemplate(name, { doc, layout, measure }) {
     if (!transformedPreview) return null;
     const id = `${USER_TEMPLATE_PREFIX}${crypto.randomUUID()}`;
-    const stickers = await stickersFor(doc);
-    const { template, ...left } = userTemplateFromArtboard(doc, layout, { id, name, measure, exif: labelledExif(exif, logos), stickers });
+    const make = (stickers) => userTemplateFromArtboard(doc, layout, { id, name, measure, exif: labelledExif(exif, logos), stickers });
+    let made = make([]);
+    // Of its pictures from files it can have the library's. Without one it is saved also where the
+    // library can't be read: what is hidden, or attached to the photo, is in no template.
+    if (made.fromFiles && api.has("stickerList")) made = make(await api.stickerList());
+    const { template, fromFiles: _fromFiles, ...left } = made;
     await changeTemplates((list) => [template, ...list]);
     return { template, ...left };
   }

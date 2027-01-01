@@ -25,9 +25,9 @@ function compiled(dir, name, ageMs) {
   return target;
 }
 
-test("the names are those of the models the app ships", async () => {
+test("the names are those of the Core ML models the app ships", async () => {
   const { MODELS } = await import("../scripts/bundled-models.mjs");
-  assert.deepEqual([...MODEL_NAMES].sort(), MODELS.map((model) => path.basename(model.target, ".mlpackage")).sort());
+  assert.deepEqual([...MODEL_NAMES].sort(), MODELS.filter((model) => model.platform === "darwin").map((model) => path.basename(model.target, ".mlpackage")).sort());
 });
 
 test("old copies of the bundled models go; everything else stays", async (t) => {

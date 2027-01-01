@@ -12,6 +12,7 @@ const sharp = require("sharp");
 const { launchApp, closeApp, collectCoverage, openEditorOn, closeEditor, mcpCall, galleryCards, openTool, insertText, panelOf } = require("./helpers/app");
 const { atPhoto, leafOf, putLayers } = require("./helpers/document");
 const { readRaw, difference } = require("./helpers/pixels");
+const { lockFile } = require("./helpers/lockFile");
 
 let app, window, userDataDir, mcpPort;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-user-frame-"));
@@ -78,6 +79,24 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   if (app) await closeApp(app, userDataDir);
   fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("the author can be typed while my logos can't be read yet", async () => {
+  const unlock = await lockFile(app, path.join(userDataDir, "afterframe", "personal-logos.json"));
+  try {
+    await window.keyboard.press("ControlOrMeta+,");
+    await window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Watermark" }).click();
+    const field = window.locator("[data-watermark-author]");
+    await field.pressSequentially("Alice");
+    // Asked for after the page asked, and answered after it was.
+    expect(await window.evaluate(() => window.mediaWorkspace.listPersonalLogos())).toEqual({ logos: [] });
+    await field.pressSequentially(" Chen");
+    await expect(field).toHaveValue("Alice Chen");
+    await field.fill("");
+  } finally {
+    await unlock();
+  }
+  await window.keyboard.press("Escape");
 });
 
 test("the author set in Settings is what the frame's Info › Author writes", async () => {

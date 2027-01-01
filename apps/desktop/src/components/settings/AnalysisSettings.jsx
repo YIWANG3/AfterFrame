@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Copy, Layers, ScanText } from "lucide-react";
 import api from "../../api";
 import useAnalysisStatus from "../../hooks/useAnalysisStatus";
-import { useDepthModel } from "../editor/state/useDepthModel";
+import { canPickDepthModel, useDepthModel } from "../editor/state/useDepthModel";
 import AnalysisRow, { FileLine, RowButton, RowSwitch, Status } from "./AnalysisRow";
 import { RunRow, useAnalysisRun } from "./AnalysisRun";
 import ColorSettings from "./ColorSettings";
@@ -24,7 +24,7 @@ function DepthModel() {
       files={depthModel && (
         <FileLine note={custom ? t("file.mine") + " · " + depthModel.name : usable && t("file.own")}>
           {custom && <RowButton small onClick={() => act(resetDepthModel)}>{t("file.back")}</RowButton>}
-          <RowButton small onClick={() => act(pickDepthModel)}>{t("file.change")}</RowButton>
+          {canPickDepthModel() && <RowButton small onClick={() => act(pickDepthModel)}>{t("file.change")}</RowButton>}
         </FileLine>
       )}>
       {error && <ErrorNote message={error} />}

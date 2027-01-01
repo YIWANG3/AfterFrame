@@ -129,6 +129,18 @@ export function coverLayout(previewCount) {
   return Math.max(0, Math.min(4, previewCount || 0));
 }
 
+// The cover of a card that stands for several folders: a photo from each, in
+// the order given, and none of them twice.
+export function coversAcross(folders) {
+  const paths = new Set();
+  for (const folder of folders) {
+    const path = folder.cover_preview_paths?.find((candidate) => !paths.has(candidate));
+    if (path) paths.add(path);
+    if (paths.size === 4) break;
+  }
+  return [...paths];
+}
+
 // The capture span as months: "Mar – Jun 2025", "Nov 2024 – Aug 2025", one
 // month as "Jun 2025"; CJK joined by hand like formatDayRange, the year said
 // once when both ends share it ("2025年3月–6月").

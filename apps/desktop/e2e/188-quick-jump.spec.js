@@ -329,7 +329,7 @@ test.describe("As the app starts, before the catalog has been read", () => {
     const ctx = await launchApp({ testName: "jump-no-catalog", noCatalog: true });
     try {
       const w = ctx.window;
-      const welcome = w.getByText("Welcome to AfterFrame");
+      const welcome = w.getByText("Start with one photo.");
       await expect(welcome).toBeVisible();
       await startReading(ctx);
       await expect(w.getByTestId("sidebar-tags")).toBeVisible();

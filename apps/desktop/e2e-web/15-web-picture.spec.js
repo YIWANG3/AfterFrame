@@ -13,7 +13,7 @@ test("a picture from the visitor's own files goes on the artboard, comes back af
     const blob = await (await fetch(`data:image/jpeg;base64,${base64}`)).blob();
     const transfer = new DataTransfer();
     transfer.items.add(new File([blob], "grey.jpg", { type: "image/jpeg" }));
-    const target = document.querySelector('img[alt="AfterFrame"]').closest("section");
+    const target = document.querySelector('[data-testid="welcome"]').closest("section");
     for (const type of ["dragenter", "dragover", "drop"]) {
       target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer }));
     }

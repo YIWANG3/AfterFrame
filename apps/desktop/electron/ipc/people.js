@@ -21,6 +21,7 @@ const { createCompiledModelCache } = require("./compiledModelCache");
 const {
   BUNDLED_ARCFACE_R100,
   BUNDLED_MODEL_KEY,
+  EARLIER_BUNDLED_MODEL_KEYS,
   bundledModelPath,
   bundledRecord,
   canLoadBundledModel,
@@ -40,6 +41,8 @@ const petDownload = require("../petDownload");
 
 const MODEL_EXTENSIONS = new Set([".mlpackage", ".mlmodelc"]);
 const MAX_MANIFEST_BYTES = 128 * 1024;
+// Every key the bundled model has had: a new package of it has a new one.
+const BUNDLED_KEYS = [BUNDLED_MODEL_KEY, ...EARLIER_BUNDLED_MODEL_KEYS];
 
 function isModelDirectory(modelPath) {
   return MODEL_EXTENSIONS.has(path.extname(modelPath).toLowerCase());
@@ -247,14 +250,19 @@ function register({
   }
 
   // The bundled model is listed first and never persisted; chosen models come
-  // from settings. A stored record with the bundled key (0.5.5's download of
-  // the same model) is replaced by the bundled one.
+  // from settings. A stored record of the same model (0.5.5's download, under
+  // the key the bundled one had then) is replaced by the bundled one, and a
+  // choice of it falls through to the bundled one in activeKey().
   function records() {
     const configured = getSettings().models;
     const stored = configured && typeof configured === "object" && !Array.isArray(configured) ? configured : {};
     if (!hasBundledModel()) return stored;
-    const { [BUNDLED_MODEL_KEY]: _download, ...chosen } = stored;
-    return { [BUNDLED_MODEL_KEY]: bundledRecord(bundledPath), ...chosen };
+    return { [BUNDLED_MODEL_KEY]: bundledRecord(bundledPath), ...withoutBundled(stored) };
+  }
+
+  // Stored records without the bundled model's, whichever package they name.
+  function withoutBundled(stored) {
+    return Object.fromEntries(Object.entries(stored).filter(([key]) => !BUNDLED_KEYS.includes(key)));
   }
 
   // The chosen model while it's still on disk, otherwise the bundled one.
@@ -344,15 +352,17 @@ function register({
   // copy present that download is never loaded again, so free its 125 MB.
   async function removeDownloadedCopy() {
     if (!hasBundledModel()) return;
-    const download = getSettings().models?.[BUNDLED_MODEL_KEY];
-    if (!download) return;
-    if (download.modelPath && inside(modelStore, download.modelPath)) {
-      await fs.promises.rm(path.dirname(download.modelPath), { recursive: true, force: true });
+    const stored = getSettings().models || {};
+    const downloads = BUNDLED_KEYS.map((key) => stored[key]).filter(Boolean);
+    if (!downloads.length) return;
+    for (const { modelPath } of downloads) {
+      if (modelPath && inside(modelStore, modelPath)) {
+        await fs.promises.rm(path.dirname(modelPath), { recursive: true, force: true });
+      }
     }
     await updateAppSettings((settings) => {
       const peopleRecognition = { ...(settings.peopleRecognition || {}) };
-      const { [BUNDLED_MODEL_KEY]: _download, ...models } = peopleRecognition.models || {};
-      return { ...settings, peopleRecognition: { ...peopleRecognition, models } };
+      return { ...settings, peopleRecognition: { ...peopleRecognition, models: withoutBundled(peopleRecognition.models || {}) } };
     });
   }
 
@@ -408,12 +418,12 @@ function register({
     const payload = job?.payload || {};
     const modelId = String(payload.model_id || "");
     const modelVersion = String(payload.model_version || "");
-    const manifestHash = String(payload.manifest_hash || "");
-    // A task on the bundled model (or on 0.5.5's download of it) uses wherever
-    // the bundled copy is now: the app may have moved since the task started.
-    const modelPath = isBundledModel({ modelId, modelVersion, manifestHash }) && hasBundledModel()
-      ? bundledPath
-      : String(payload.model_path || "");
+    // A task on the bundled model (or on 0.5.5's download of it) uses the
+    // bundled copy there is now: since the task started the app may have
+    // moved, or been updated to one with another package of the same model.
+    const bundled = isBundledModel({ modelId, modelVersion, manifestHash: String(payload.manifest_hash || "") }) && hasBundledModel();
+    const modelPath = bundled ? bundledPath : String(payload.model_path || "");
+    const manifestHash = bundled ? BUNDLED_ARCFACE_R100.manifest_hash : String(payload.manifest_hash || "");
     if (!modelPath || !modelId || !modelVersion || !manifestHash) {
       throw new Error("This people task is missing its model configuration and cannot be resumed.");
     }

@@ -6,7 +6,7 @@ import i18next from "i18next";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import en from "../../../i18n/locales/en/editor.json";
 import zh from "../../../i18n/locales/zh-CN/editor.json";
-import { canCompare, versionNameOf } from "./versionNames";
+import { canCompare, versionNameOf, whyNotUsed } from "./versionNames";
 
 const LANGUAGES = ["en", "zh-CN"];
 const i18n = i18next.createInstance();
@@ -48,5 +48,11 @@ describe("a version of the photo", () => {
     // An edit on another version is opened without the original.
     for (const state of ["missing", "offline"]) expect(can(row("ready"), row(state, false)), state).toBe(false);
     expect(can(row("ready"), row("preparing"))).toBe(true);
+  });
+
+  it("says why the RAW can't be gone back to under a LUT, and nothing more of any other state", () => {
+    const why = (state) => LANGUAGES.map((lng) => whyNotUsed({ state }, i18n.getFixedT(lng, "editor")));
+    for (const text of why("lut")) expect(text).toMatch(/LUT.*RAW|RAW.*LUT/);
+    for (const state of ["ready", "missing", "changed"]) expect(why(state)).toEqual([undefined, undefined]);
   });
 });

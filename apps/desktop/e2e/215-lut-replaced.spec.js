@@ -5,7 +5,7 @@
 // last (its bands are graded by a worker each, which used to keep the first table it read).
 //
 // A photo of one red, and tables that make a plain colour of it each, so a row tells which
-// one it was graded by. macOS only, as the LUTs are.
+// one it was graded by.
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -13,7 +13,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, lacks } = require("./helpers/app");
 const { readRaw, pixelAt } = require("./helpers/pixels");
 const { registerPhoto } = require("./helpers/slices");
 
@@ -148,8 +148,8 @@ async function expectEverywhere(lut, name) {
   for (const [i, rows] of (await panelRows()).entries()) expect(rows, `panel ${i + 1}`).toBe(`${name}×500`);
 }
 
-test.describe("a LUT's file replaced in place (macOS)", () => {
-  test.skip(process.platform !== "darwin", "the LUTs are macOS-only for now");
+test.describe("a LUT's file replaced in place", () => {
+  test.skip(lacks("lut"), "this build has no LUTs");
 
   test.beforeAll(async () => {
     tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "af-lut-replaced-")));

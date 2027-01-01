@@ -28,7 +28,7 @@ let visits = 0;
 // stay, so the store's entry also says that it was on screen in it, as which version.
 const lookupKey = (visit, sid, renditionKey) => `depth-lookup|${visit}|${sid}|${renditionKey}`;
 
-/** Is there a depth engine here (not on the web, nor on Windows for now)? */
+/** Is there a depth engine here (not on the web, nor in the macOS 12 builds)? */
 export function depthAvailable() {
   return api.has("computeDepth") && api.can("depth");
 }

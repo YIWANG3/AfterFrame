@@ -826,7 +826,7 @@ test("a text pinned at its right is edited from there: it grows to the left and 
 // ── 7. Reset ─────────────────────────────────────────────────────────────────
 
 test("what is on the photo, deleted, leaves the frame and the depth; the frame panel's Reset takes the frame and leaves the user's own", async () => {
-  const hasDepth = process.platform === "darwin" && !lacks("depth");
+  const hasDepth = !lacks("depth");
   await open(photos.next);
   await step(() => call("applyFramePreset", "bar-id"));
   await step(() => frameText().click());

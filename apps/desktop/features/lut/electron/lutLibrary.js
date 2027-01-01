@@ -24,7 +24,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { promisify } = require("node:util");
 const { brotliDecompress } = require("node:zlib");
-const { writeJsonAtomic } = require("../../../electron/settingsStore");
+const { readJsonInUse, writeJsonAtomic } = require("../../../electron/settingsStore");
 const { readCubeHeader } = require("../../../shared/cubeLut.mjs");
 const { guessLogInput } = require("../../../shared/lutLogGuess.mjs");
 const { BUILT_IN_LUTS, BUILT_IN_SIZE } = require("../builtIn/list.mjs");
@@ -132,30 +132,39 @@ async function describe(file, stat) {
   }
 }
 
-function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, logger = console }) {
-  let index = null;
+function createLutLibrary({ libraryDir, indexPath, readFolders, changeFolders, logger = console, platform = process.platform }) {
+  let index = { files: {}, logMarks: {}, favorites: {}, recent: [] };
+  let indexRead = false; // while the file can't be read, `index` is without the user's marks, and isn't written over it
+  let reading = null;
   let byId = new Map(); // id → { path, source, key } from the last scan; key: what its mark, favourite and last use go by
 
-  function loadIndex() {
-    if (index) return index;
+  // Once it is read, `index` has it. One that isn't there or is no JSON starts empty; one that
+  // is there and can't be read is asked for again the next time. Who asks meanwhile waits for the
+  // same read, and so changes are made in the order they were asked for.
+  const loadIndex = async () => {
+    if (!indexRead) await (reading ??= readIndex().finally(() => { reading = null; }));
+  };
+
+  async function readIndex() {
+    let raw;
     try {
-      const raw = JSON.parse(fs.readFileSync(indexPath, "utf8"));
-      if (raw?.version === INDEX_VERSION) {
-        index = {
-          files: raw.files || {},
-          logMarks: raw.logMarks || {},
-          favorites: raw.favorites || {},
-          recent: Array.isArray(raw.recent) ? raw.recent : [],
-        };
-      }
-    } catch {
-      // Missing or unreadable: it is a cache, rebuild it.
+      raw = await readJsonInUse(indexPath);
+    } catch (error) {
+      logger.warn?.("[luts] could not read the index:", error?.message || error);
+      return;
     }
-    index = index || { files: {}, logMarks: {}, favorites: {}, recent: [] };
-    return index;
+    const saved = raw?.version === INDEX_VERSION ? raw : {};
+    index = {
+      files: { ...saved.files, ...index.files },
+      logMarks: saved.logMarks || {},
+      favorites: saved.favorites || {},
+      recent: Array.isArray(saved.recent) ? saved.recent : [],
+    };
+    indexRead = true;
   }
 
   async function saveIndex() {
+    if (!indexRead) return;
     try {
       await writeJsonAtomic(indexPath, {
         version: INDEX_VERSION, files: index.files, logMarks: index.logMarks, favorites: index.favorites, recent: index.recent,
@@ -165,19 +174,18 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
     }
   }
 
-  function folders() {
-    const list = readFolders?.() || [];
-    return Array.isArray(list) ? list.filter((p) => typeof p === "string" && p).slice(0, FOLDERS_MAX) : [];
-  }
+  const foldersIn = (list) => (Array.isArray(list) ? list.filter((p) => typeof p === "string" && p).slice(0, FOLDERS_MAX) : []);
+  const folders = () => foldersIn(readFolders?.());
 
-  // `ok` with `done`, or why the list is still as it was. The settings store has logged it by then.
-  async function saveFolders(next, done) {
+  // `change` gets the list as it is when this is saved: another change can be on its way till then.
+  // `ok`, or why the list is still as it was. The settings store has logged it by then.
+  async function saveFolders(change) {
     try {
-      await writeFolders(next);
+      await changeFolders((list) => change(foldersIn(list)));
     } catch {
       return { error: "not_saved" };
     }
-    return { ok: true, ...done };
+    return { ok: true };
   }
 
   async function scanRoot(root, source, label, seen) {
@@ -247,7 +255,7 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
   }));
 
   async function list() {
-    loadIndex();
+    await loadIndex();
     const seen = new Set();
     const lib = await scanRoot(libraryDir, "library", "", seen);
     const extra = [];
@@ -334,7 +342,8 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
         let hash = cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs ? cached.hash : null;
         if (!hash) {
           hash = sha1(await fs.promises.readFile(file));
-          index.files[file] = { ...(cached || { size: stat.size, mtimeMs: stat.mtimeMs, ...(await describe(file, stat)) }), size: stat.size, mtimeMs: stat.mtimeMs, hash };
+          const info = cached || await describe(file, stat);
+          index.files[file] = { ...info, size: stat.size, mtimeMs: stat.mtimeMs, hash }; // `index` by now
         }
         hashes.set(hash, file);
       } catch {
@@ -348,7 +357,7 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
   // Not of the folders the user added: they are read where they are, a drive's included. It
   // is read again to be sure: the index knows a file by its size and date alone.
   async function idOfHash(hash) {
-    loadIndex();
+    await loadIndex();
     const file = (await libraryHashes()).get(hash);
     await saveIndex();
     if (!file) return null;
@@ -362,7 +371,12 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
     return candidate;
   }
 
-  const safeSegment = (s) => s.replace(/[/\\:*?"<>|]/g, "_").replace(/^\.+/, "").trim().slice(0, 80) || "LUT";
+  // On Windows with no dot or space at the end either, which the name can have or the cut leave:
+  // its own programs can't open or delete a folder called that.
+  function safeSegment(name) {
+    const cut = name.replace(/[/\\:*?"<>|]/g, "_").replace(/^\.+/, "").trim().slice(0, 80);
+    return (platform === "win32" ? cut.replace(/[. ]+$/, "") : cut) || "LUT";
+  }
 
   /**
    * Copies .cube files (and the .cube files inside folders) into the library.
@@ -371,7 +385,7 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
    * @returns {{ imported: string[], duplicates: string[], failed: {name, error}[] }} ids
    */
   async function importPaths(paths) {
-    loadIndex();
+    await loadIndex();
     const jobs = []; // { file, group: string[] }
     for (const p of paths || []) {
       let stat;
@@ -437,19 +451,25 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
     }
     // The library folder itself, or a folder inside it, is already listed.
     if (resolved === libraryDir || resolved.startsWith(libraryDir + path.sep)) return { error: "inside_library" };
-    const current = folders();
-    if (current.includes(resolved)) return { ok: true, folder: resolved };
-    if (current.length >= FOLDERS_MAX) return { error: "too_many_folders" };
-    return saveFolders([...current, resolved], { folder: resolved });
+    let there = false;
+    let full = false;
+    const saved = await saveFolders((list) => {
+      there = list.includes(resolved);
+      full = !there && list.length >= FOLDERS_MAX;
+      return there || full ? list : [...list, resolved];
+    });
+    if (full) return { error: "too_many_folders" };
+    return there || saved.ok ? { ok: true, folder: resolved } : saved;
   }
 
-  const removeFolder = (folder) => saveFolders(folders().filter((f) => f !== folder));
+  const removeFolder = (folder) => saveFolders((list) => list.filter((f) => f !== folder));
 
   async function setLogMark(id, mark) {
-    loadIndex();
+    await loadIndex();
     const where = await locate(id);
     if (!where) return { error: "missing" };
     if (where.source === BUILT_IN) return { error: "not_in_library" };
+    if (!indexRead) return { error: "not_saved" };
     if (mark === "log" || mark === "normal") index.logMarks[where.key] = mark;
     else delete index.logMarks[where.key];
     await saveIndex();
@@ -459,9 +479,10 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
   // Favourites and the recently used, kept like the Log mark: by name and
   // size, so they follow a file the user moves.
   async function setFavorite(id, on) {
-    loadIndex();
+    await loadIndex();
     const where = await locate(id);
     if (!where) return { error: "missing" };
+    if (!indexRead) return { error: "not_saved" };
     if (on) index.favorites[where.key] = true;
     else delete index.favorites[where.key];
     await saveIndex();
@@ -471,9 +492,10 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
   // A LUT the user settled on: first among the recent ones. Answers the ids
   // of the recent LUTs, most recent first, for the panel to reorder in place.
   async function noteUsed(id) {
-    loadIndex();
+    await loadIndex();
     const where = await locate(id);
     if (!where) return { error: "missing" };
+    if (!indexRead) return { error: "not_saved" };
     const { key } = where;
     index.recent = [key, ...index.recent.filter((k) => k !== key)].slice(0, RECENT_MAX);
     await saveIndex();
