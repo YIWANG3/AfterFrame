@@ -47,6 +47,7 @@ function register({
 
   ipcMain.handle("workspace:local-ocr-start", (_event, options) => {
     const catalog = requireCatalogPath(getCatalogState);
+    if (options?.catalogPath && options.catalogPath !== catalog) throw new Error("Catalog changed");
     return startLocalOcrTask(options, () => {
       if (requireCatalogPath(getCatalogState) !== catalog) throw new Error("Catalog changed");
     });

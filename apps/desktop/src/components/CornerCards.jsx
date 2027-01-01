@@ -20,9 +20,14 @@ const ON_CARD = {
   maxWidth: PANEL_WIDTH - 2 * INSET,
 };
 
+// A toast's and a job's card, with the gap to the window's edge.
+const STACK_WIDTH = 340 + IN_CORNER.right;
+const TOOLBAR = 44;
+
 // Where the stack stands and how high it is. Kept here and not as variables of the page's
 // root, a change of which has every element there is styled again: with each Done.
-let stack = { place: IN_CORNER, height: 0 };
+// `lift`: what it stands above in the gallery's corner (useCornerAbove).
+let stack = { place: IN_CORNER, height: 0, lift: 0 };
 const listeners = new Set();
 function subscribe(listener) {
   listeners.add(listener);
@@ -36,6 +41,8 @@ const useStack = (key) => useSyncExternalStore(subscribe, () => stack[key], () =
 
 export default function CornerCards({ children }) {
   const place = useStack("place");
+  const lift = useStack("lift");
+  const height = useStack("height");
   const ref = useRef(null);
   useLayoutEffect(() => {
     const observer = new ResizeObserver(() => setStack({ height: ref.current.offsetHeight }));
@@ -47,7 +54,8 @@ export default function CornerCards({ children }) {
       ref={ref}
       data-testid="corner-cards"
       className="fixed flex flex-col items-end gap-2"
-      style={{ ...place, zIndex: Z.toast }}
+      // With no room left above the card, over the top of it, not out of the window.
+      style={{ ...place, ...(place === IN_CORNER && lift ? { bottom: Math.min(lift, window.innerHeight - height - TOOLBAR) } : null), zIndex: Z.toast }}
     >
       {children}
     </div>
@@ -69,4 +77,26 @@ export function useEditorCorner({ isOpen, mode }) {
     setStack({ place });
     return () => setStack({ place: IN_CORNER });
   }, [isOpen, place]);
+}
+
+/** A card at the gallery's foot, with its buttons at the right: where it reaches under the
+ *  stack, that stands above it. */
+export function useCornerAbove(ref, shown) {
+  useLayoutEffect(() => {
+    const card = shown && ref.current;
+    if (!card) return undefined;
+    const place = () => {
+      const { top, right, width } = card.getBoundingClientRect();
+      setStack({ lift: width && right > window.innerWidth - STACK_WIDTH ? Math.round(window.innerHeight - top) + 8 : 0 });
+    };
+    // The pane's width changes with a sidebar beside it, the card's own may not.
+    const observer = new ResizeObserver(place);
+    observer.observe(card);
+    observer.observe(card.parentElement);
+    place();
+    return () => {
+      observer.disconnect();
+      setStack({ lift: 0 });
+    };
+  }, [ref, shown]);
 }

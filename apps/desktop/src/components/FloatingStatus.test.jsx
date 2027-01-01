@@ -52,7 +52,7 @@ describe("shared bottom floating surfaces", () => {
 
   it("gives mouse instructions when a tour shortcut has been unbound", () => {
     for (const step of ["rate", "edit"]) {
-      const html = renderToStaticMarkup(<SampleCatalogBanner galleryReady step={step} />);
+      const html = renderToStaticMarkup(<SampleCatalogBanner touring step={step} />);
       expect(html).toContain(`tour.${step}.hint`);
     }
   });
