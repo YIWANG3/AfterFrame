@@ -251,7 +251,7 @@ export default {
 
 **做完后的记录（2026-11-02，`feat/feature-module-repaint`）**，和上面不一样的地方：
 
-- **`ipc/ai.js` 的拆法**：供应商凭据（get / set / delete token）、偏好（aiPreferences）、模型列表（list-ai-models）**留在宿主**，不只是 text-image：文字工具的手写弹窗（`HandwritingModal`）直接读 `getAiPreferences` 和 `getAiProviderToken`，重绘模块不在时它也得能用。搬进 `features/repaint/electron/repaint.js` 的是重绘自己的：`ai-repaint-status / start`、`list-repaint-history`、`get / save-ai-styles`、`pick-repaint-refs`。清单的 `ipc` 是这 6 行；`ipc/ai.js` 文件名不改（历史），头注释改成"AI providers + text image"。
+- **`ipc/ai.js` 的拆法**：供应商凭据（get / set / delete token）、偏好（aiPreferences）、模型列表（list-ai-models）**留在宿主**，不只是 text-image：文字工具的手写弹窗（`HandwritingModal`）直接读 `getAiPreferences` 和 `getAiProviderToken`，重绘模块不在时它也得能用。搬进 `features/repaint/electron/repaint.js` 的是重绘自己的：`ai-repaint-status / start`、`list-repaint-history`、`get / update-ai-styles`、`pick-repaint-refs`。清单的 `ipc` 是这 6 行；`ipc/ai.js` 文件名不改（历史），头注释改成"AI providers + text image"。
 - **`pick-repaint-refs` 跟着搬了**：`dialogs.js` 里"记住上次文件夹"的 `pickerStart / rememberPicker` 收进 `createDialogs`（多收 `readAppSettings / updateAppSettings`），通过 `host.dialogs` 给所有模块用；`dialogs.js` 的 register 不再收这两个设置函数。相应单测拆开：手写图的留在 `dialogs.test.js`，重绘图的到 `features/repaint/electron/repaint.test.js`（5 条，含"注册的 channel 和清单一致"）。
 - **`dedupeModels`** 被核心的 `HandwritingModal` 和重绘的 `RepaintSettings` 共用，搬到 `src/utils/aiModels.js`；`providers.jsx`（`PROVIDER_TYPES`、`ProviderModal`、`getProviderType`）整体进 `features/repaint/renderer/`，文字工具不读它。
 - **MCP**：`repaint_asset` 原样进 `features/repaint/electron/mcpTools.js`；`electron/features.js` 加 `loadMcpToolGroups()`（清单 `contributes.mcpTools` 相对路径），`mcp/tools/index.js` 的 `GROUPS` 末尾展开它；`toolSchemas.test.js` 从清单读 feature 的工具文件一起扫。工具数仍是 37，`08-mcp-http` 的名单不变。
