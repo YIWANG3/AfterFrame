@@ -35,7 +35,7 @@ export function CoverMosaic({ paths, className = "", icon: Icon = Album, more = 
   if (!n) {
     return (
       <div className={cx("flex items-center justify-center bg-[var(--fill-2)] text-muted2", className)}>
-        {more ? <span className="cover-more">{more}</span> : <Icon className="h-6 w-6 stroke-[1.5]" />}
+        {more ? <div className="cover-more"><span>{more}</span></div> : <Icon className="h-6 w-6 stroke-[1.5]" />}
       </div>
     );
   }
@@ -59,7 +59,7 @@ export function CoverMosaic({ paths, className = "", icon: Icon = Album, more = 
         return (
           <div key={key} className="relative min-h-0 min-w-0">
             {photo}
-            <div className="absolute inset-0 flex items-center bg-black/55 text-white"><span className="cover-more">{more}</span></div>
+            <div className="cover-more absolute inset-0"><span className="bg-black/55 text-white">{more}</span></div>
           </div>
         );
       })}

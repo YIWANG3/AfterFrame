@@ -196,14 +196,15 @@ test("All shows a photo from each of the next collections, and how many more the
   await expect(last).toHaveText(`+${total - 4}`);
   await expect(pocket("all")).toContainText(`${total} collections`);
 
-  // In a card squeezed by a narrow window the number is whole or not there at all.
+  // In a card squeezed by a narrow window the number is whole, or not there at
+  // all and the photo not dimmed for it.
   const number = (width) => last.locator(".cover-more").evaluate((el, maxWidth) => {
     el.closest("[data-pocket]").style.maxWidth = maxWidth;
     const range = document.createRange();
-    range.selectNodeContents(el);
-    const [text, box] = [range, el].map((it) => it.getBoundingClientRect());
-    if (text.top >= box.bottom) return "left out";
-    return text.left >= box.left && text.right <= box.right && text.bottom <= box.bottom ? "whole" : "cut off";
+    range.selectNodeContents(el.firstElementChild);
+    const [text, dimmed, photo] = [range, el.firstElementChild, el].map((it) => it.getBoundingClientRect());
+    if (dimmed.top >= photo.bottom) return "left out";
+    return text.left >= photo.left && text.right <= photo.right ? "whole" : "cut off";
   }, width);
   expect(await number("none")).toBe("whole");
   expect(await number("34px")).toBe("left out");
