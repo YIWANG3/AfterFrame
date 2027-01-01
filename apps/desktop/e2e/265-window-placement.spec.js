@@ -20,6 +20,10 @@ const evaluate = (fn, arg) => ctx.app.evaluate(fn, arg);
 const bounds = () => evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds());
 const setBounds = (to) => evaluate(({ BrowserWindow }, next) => BrowserWindow.getAllWindows()[0].setBounds(next), to);
 const record = () => path.join(ctx.userDataDir, "afterframe", "window.json");
+function writeRecord(text) {
+  fs.mkdirSync(path.dirname(record()), { recursive: true });
+  fs.writeFileSync(record(), text);
+}
 const close = async () => {
   await collectCoverage(ctx.app);
   await ctx.app.close();
@@ -97,14 +101,14 @@ test("maximized on Windows, it opens maximized, and goes back to its size", asyn
 
 test("larger than the screen there is now, it fills it", async () => {
   await close();
-  fs.writeFileSync(record(), JSON.stringify({ x: screen.x + 40, y: screen.y + 40, width: screen.width + 900, height: screen.height + 500 }));
+  writeRecord(JSON.stringify({ x: screen.x + 40, y: screen.y + 40, width: screen.width + 900, height: screen.height + 500 }));
   await open();
   expectAt(await bounds(), screen);
 });
 
 test("on a screen that is gone, it is on the one there is, as large as it was", async () => {
   await close();
-  fs.writeFileSync(record(), JSON.stringify({ x: screen.x + 50_000, y: screen.y, width: left.width, height: left.height }));
+  writeRecord(JSON.stringify({ x: screen.x + 50_000, y: screen.y, width: left.width, height: left.height }));
   await open();
   const now = await bounds();
   expectAt({ ...now, x: 0, y: 0 }, { ...left, x: 0, y: 0 });
@@ -116,7 +120,7 @@ test("on a screen that is gone, it is on the one there is, as large as it was", 
 
 test("a file that says nothing useful is no record", async () => {
   await close();
-  fs.writeFileSync(record(), "{\"x\": 12, \"width\": ");
+  writeRecord("{\"x\": 12, \"width\": ");
   await open();
   expect((await bounds()).width).toBe(Math.min(1440, screen.width));
 });

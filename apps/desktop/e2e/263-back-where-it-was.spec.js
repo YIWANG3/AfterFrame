@@ -35,6 +35,23 @@ async function restart(options = {}) {
   await ctx.app.close();
   ctx = await launchApp({ reuseUserDataDir: ctx.userDataDir, keepCatalog: true, ...options });
 }
+// Takes photos out of a library no app has open.
+function forget(catalog, ids) {
+  const list = ids.map((id) => `'${id}'`).join(",");
+  sqlite(path.join(catalog, "catalog.sqlite3"), `
+    DELETE FROM preview_entries WHERE asset_id IN (${list});
+    DELETE FROM image_lookup_registry WHERE image_asset_id IN (${list});
+    DELETE FROM assets WHERE asset_id IN (${list});`);
+}
+const idOf = (stem) => w().evaluate((name) => window.mediaWorkspace.browseImages({ status: "all", limit: 1000 })
+  .then((rows) => rows.find((row) => row.stem === name).asset_id), stem);
+// From the details of a photo, which are the last photo's for a moment.
+async function openFolderOf(stem, name) {
+  await w().locator(`[data-gallery-item='true'][data-asset-id='${await idOf(stem)}']`).click();
+  await expect(w().getByTestId("inspector-folder")).toHaveText(name);
+  await w().getByTestId("inspector-folder").click();
+  await expect(title()).toHaveText(name);
+}
 // The photos the grid has: a small window draws fewer cards.
 const holds = (count) => expect(w().getByTestId("gallery-scroll")).toHaveAttribute("data-count", String(count), { timeout: 15_000 });
 // All Assets, with every photo of it.
@@ -192,11 +209,7 @@ test.describe("in a library of photos", () => {
     await entry(/^All Assets/).click();
     await atAllAssets(total);
     await cards().first().waitFor();
-    const kyoto = await w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1000 })
-      .then((rows) => rows.find((row) => row.stem === "kyoto-1").asset_id));
-    await w().locator(`[data-gallery-item='true'][data-asset-id='${kyoto}']`).click();
-    await w().getByTestId("inspector-folder").click();
-    await expect(title()).toHaveText("Kyoto");
+    await openFolderOf("kyoto-1", "Kyoto");
     await expect(folderRow(dirs.kyoto)).toBeVisible();
   });
 
@@ -208,11 +221,7 @@ test.describe("in a library of photos", () => {
     const catalog = ctx.catalogDir;
     await collectCoverage(ctx.app);
     await ctx.app.close();
-    const list = ids.map((id) => `'${id}'`).join(",");
-    sqlite(path.join(catalog, "catalog.sqlite3"), `
-      DELETE FROM preview_entries WHERE asset_id IN (${list});
-      DELETE FROM image_lookup_registry WHERE image_asset_id IN (${list});
-      DELETE FROM assets WHERE asset_id IN (${list});`);
+    forget(catalog, ids);
     ctx = await launchApp({ reuseUserDataDir: ctx.userDataDir, keepCatalog: true });
     total -= 3;
     await atAllAssets(total);
@@ -223,12 +232,14 @@ test.describe("in a library of photos", () => {
     await entry(/^All Assets/).click();
     await revealDiskFolder(w(), dirs.lima);
     await expect(folderRow(dirs.south)).toHaveCount(0);
+    const extra = await idOf("japan-2");
     await collectCoverage(ctx.app);
     await ctx.app.close();
-    // Another library of the same folders, and one to change to in the menu.
+    // Another library of the same folders, a photo less, to change to in the menu.
     const first = ctx.catalogDir;
     const second = path.join(root, "Second.afcatalog");
     fs.cpSync(first, second, { recursive: true });
+    forget(second, [extra]);
     const settings = path.join(ctx.userDataDir, "afterframe", "settings.json");
     const kept = fs.existsSync(settings) ? JSON.parse(fs.readFileSync(settings, "utf8")) : {};
     fs.mkdirSync(path.dirname(settings), { recursive: true });
@@ -251,16 +262,11 @@ test.describe("in a library of photos", () => {
     }, to);
     await change(second);
     await expect(w().getByRole("button", { name: /^Second \d+ assets/ })).toBeVisible({ timeout: 15_000 });
-    await atAllAssets(total);
+    await atAllAssets(total - 1);
     // Closed in the tree of the first library; opened as a place in the second.
     await toggle(dirs.year);
     await expect(folderRow(dirs.lima)).toHaveCount(0);
-    await cards().first().waitFor();
-    const south = await w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1000 })
-      .then((rows) => rows.find((row) => row.stem === "south-1").asset_id));
-    await w().locator(`[data-gallery-item='true'][data-asset-id='${south}']`).click();
-    await w().getByTestId("inspector-folder").click();
-    await expect(title()).toHaveText("South");
+    await openFolderOf("south-1", "South");
     await expect(folderRow(dirs.lima)).toHaveCount(0);
     await ctx.app.evaluate(() => globalThis.letTreesCome());
     await expect(folderRow(dirs.south)).toBeVisible({ timeout: 15_000 });
@@ -286,6 +292,7 @@ test.describe("in a library of photos", () => {
   });
 
   test("a start with a photo to open is on All Assets, where it comes in", async () => {
+    test.skip(Boolean(process.env.AFTERFRAME_E2E_EXECUTABLE), "a packaged app runs nothing before its own code");
     await expect(title()).toHaveText("Trips");
     const photo = path.join(ctx.userDataDir, "opened.jpg");
     await writeUniqueJpeg(photo);
