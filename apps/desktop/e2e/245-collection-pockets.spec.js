@@ -192,8 +192,21 @@ test("All shows a photo from each of the next collections, and how many more the
   expect(new Set(covers).size).toBe(4);
   expect(await photos.evaluateAll((images) => images.map((img) => img.getAttribute("src")))).toEqual(covers);
   const total = Object.keys(ids).length;
-  await expect(photos.last().locator("..")).toHaveText(`+${total - 4}`);
+  const last = photos.last().locator("..");
+  await expect(last).toHaveText(`+${total - 4}`);
   await expect(pocket("all")).toContainText(`${total} collections`);
+
+  // In a card squeezed by a narrow window the number is whole or not there at all.
+  const number = (width) => last.locator(".cover-more").evaluate((el, maxWidth) => {
+    el.closest("[data-pocket]").style.maxWidth = maxWidth;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const [text, box] = [range, el].map((it) => it.getBoundingClientRect());
+    if (text.top >= box.bottom) return "left out";
+    return text.left >= box.left && text.right <= box.right && text.bottom <= box.bottom ? "whole" : "cut off";
+  }, width);
+  expect(await number("none")).toBe("whole");
+  expect(await number("34px")).toBe("left out");
 
   await send("dragleave", w().locator("body"));
   await expect(pockets()).toHaveCount(0);
