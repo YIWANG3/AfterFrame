@@ -21,7 +21,7 @@ const FEATURES = {
   colors: "dominant colours and the colour filter (made by the sidecar's preview pass)",
   depth: "Scene Depth: text behind the subject (Core ML on a Mac, ONNX Runtime on Windows)",
   fileSystem: "Show in Finder, copy path, refresh and delete from disk",
-  jxl: "JPEG XL photos (macOS 14 and later decode them)",
+  jxl: "JPEG XL photos (decoded by macOS 14 and later, and by the FFmpeg the app brings on Windows)",
   integrations: "Settings ▸ Integrations: the MCP server for AI agents",
   libraryManagement: "Settings ▸ Library: the catalog, watched folders, previews, analysis, cache and storage",
   lut: "the editor's LUTs and the LUT library",

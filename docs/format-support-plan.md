@@ -90,7 +90,7 @@ Eagle 的做法（什么都收）和我们（白名单 + 静默）是两个极�
 | **.psd** | 修图回流；Eagle 支持 | Pillow 读合成图层（flattened composite） | Chromium 不解，同 TIFF 走 HD | Pillow 能读 | P1。`.psb` Pillow 不读，不做 |
 | **.gif / .bmp** | 很少，但 Eagle 有、我们的监听正则也有，不加等于留着一个已知矛盾 | Pillow 已注册 | Chromium 原生 | Pillow 能读 | P1，顺手。GIF 只取第一帧 |
 | **.jfif / .jpe / .insp** | JPEG 的别名；`.insp` 是 Insta360 全景照片 | 就是 JPEG | 原生 | 是 | P1，顺手。注册表里是 JPEG 这一行的别名，不是新格式 |
-| **.jxl** | 设计素材居多，也有人把照片转成它存（#780）。相机里实际的是 **JXL 压缩的 DNG**（iPhone 15 Pro 以后的 ProRAW），那是 RAW 这一行的事，Intel Mac 的 rawpy 0.25.1 读不了 | macOS 14 起的 Image I/O（`jxl_image.py` 把它接进 Pillow）。Pillow 的插件 `pillow-jxl-plugin` 是 GPL-3.0，不能随 MIT 的应用分发 | Apple 芯片画在 GPU 上，其余走转码（Chromium 默认关着 JXL） | 不能存成 JXL；导出成 JPEG / PNG / WebP 可以 | **已做**，只在 macOS 14 或更新的系统上。Windows 和 macOS 12 / 13 没有解码器，导入时算作不支持的文件并告诉用户；要支持得另带一个 BSD 许可的 libjxl（例如 `imagecodecs`），单独评估体积 |
+| **.jxl** | 设计素材居多，也有人把照片转成它存（#780）。相机里实际的是 **JXL 压缩的 DNG**（iPhone 15 Pro 以后的 ProRAW），那是 RAW 这一行的事，Intel Mac 的 rawpy 0.25.1 读不了 | macOS 14 起的 Image I/O；Windows 上是自带的 FFmpeg，里面编进了 libjxl（`jxl_image.py` 把两者接进 Pillow）。Pillow 的插件 `pillow-jxl-plugin` 是 GPL-3.0，不能随 MIT 的应用分发 | Apple 芯片画在 GPU 上，其余走转码（Chromium 默认关着 JXL） | 不能存成 JXL；导出成 JPEG / PNG / WebP 可以 | **已做**，macOS 14 或更新的系统和 Windows。macOS 12 / 13 没有解码器，导入时算作不支持的文件并告诉用户；要支持得另带一个 BSD 许可的 libjxl（例如 `imagecodecs`），单独评估体积。HDR 的 JXL 在 Windows 上转成普通亮度显示（Mac 保留 HDR 的配置文件；颜色写成内嵌配置文件、没有写名字的认不出是 HDR，不转）；动画取第一帧 |
 | .tga / .dds / .jp2 | 游戏贴图、JPEG 2000 | Pillow 已注册 | 不解 | 能 | 不做，等有人要 |
 | .exr / .hdr | HDR 合成中间格式 | Pillow 不读 EXR（需 OpenEXR） | 不解 | 否 | 不做 |
 | .svg / .ico / .icns / .base64 / .eps | 不是照片 | — | — | — | 不做。SVG 作为 logo 已经单独处理（`personalLogos.js`） |
@@ -249,7 +249,7 @@ export const EXPORT_FORMATS = { jpeg: ".jpg", png: ".png", webp: ".webp" };
 | **P1a 加格式** | 图像：heif、hif、psd、gif、bmp、jfif、jpe、insp；视频：mts、m2ts、3gp。每个都要：Pillow / ffprobe 冒烟（Mac + Windows 盒子）、Dock 类型、`showsOriginal` 行为、e2e 夹具（37-heic-import 扩成 HEIF 家族；PSD 和 MTS 各一个小夹具，MTS 用 ffmpeg 合成，和 70-native-video 的 ProRes 同法） | 1.5 天 | 一个 PR 一类格式，不叠 PR |
 | **P1b 交代不支持** | `skipped_unsupported / skipped_companion` 计数、toast + JobDock 详情、渲染层不再把单文件注册成根、Settings → Library 的"支持的格式"面板（从注册表生成，按当前平台标注） | 1.5 天 | e2e：丢一个 `.docx` 进去有 toast；只丢伴生文件没有 toast |
 | **P1c 原图统一** | 4.5 节：`transcode_for_browser` 驱动的 JPEG 95 渲染（TIFF 加入），缓存从临时目录搬到 userData 并限额，删 HEIC 特判 | 2 天 | 37-heic-import、35-raw-import、e2e/11 的 tif 重试不变；79 多出 TIFF 的 Lightbox 用例 |
-| **P2** | facet 按家族（4.6 节，不加列）+ MCP `asset_type` enum 修正：#246；`.xmp` 边车评分（4.7 节）：单独 PR；JXL：macOS 14 起已做（3.1 节），Windows 未做；`.mxf`：单独评估、单独 PR | 2 到 3 天，可拆 | 47 / 48 / 53 的格式选项从 "JPG" 变成 jpeg（显示 JPEG）；51 的老规则 "jpg" 仍显示 JPG |
+| **P2** | facet 按家族（4.6 节，不加列）+ MCP `asset_type` enum 修正：#246；`.xmp` 边车评分（4.7 节）：单独 PR；JXL：macOS 14 起和 Windows 已做（3.1 节）；`.mxf`：单独评估、单独 PR | 2 到 3 天，可拆 | 47 / 48 / 53 的格式选项从 "JPG" 变成 jpeg（显示 JPEG）；51 的老规则 "jpg" 仍显示 JPG |
 | **文档** | README 的格式段落改为指向 Settings 面板一句话；`docs/README.md` 的状态行 | 0.5 天 | 已做 |
 
 P0 是其余所有期的前提；P1a / P1b / P1c 互不依赖，可以并行；P2 依赖 P0。总计约一周到一周半。
