@@ -206,8 +206,8 @@ function register({
       if (!sameShape({ w: srcW, h: srcH }, s1)) {
         throw new Error(`compute-depth read a ${srcW}x${srcH} photo where the editor shows ${s1.w}x${s1.h}.`);
       }
-      // The tool loads the model before it reads the photo: one replaced
-      // meanwhile (Overwrite) can have the same shape, and another depth.
+      // A photo replaced meanwhile (Overwrite) can have the same shape, and
+      // another depth.
       const now = await services.renditionInfo({ path: sourcePath });
       if (now?.renditionKey !== rendition.renditionKey) throw new Error("The photo changed while its depth was worked out.");
       const png = fs.readFileSync(partial);
