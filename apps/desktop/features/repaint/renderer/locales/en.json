@@ -14,7 +14,7 @@
     "noKey": "no key",
     "key": "invalid key ({{status}})",
     "refused": "error from the provider ({{status}})",
-    "elsewhere": "the provider passes requests on to {{address}}, and the key wasn't sent there",
+    "elsewhere": "the provider passes requests on to {{address}}, and nothing was sent there",
     "offline": "the provider can't be reached",
     "noList": "the answer isn't a list of models",
     "none": "the provider listed no image models",

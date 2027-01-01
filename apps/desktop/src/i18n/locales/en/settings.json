@@ -251,7 +251,7 @@
     "testing": "Testing…",
     "reachable": "Reachable",
     "testFailed": "Test failed",
-    "sentElsewhere": "The server passes requests on to {{address}}. The key wasn’t sent there. If that is the service’s address now, enter it instead.",
+    "sentElsewhere": "The server passes requests on to {{address}}. Nothing was sent there. If that is the service’s address now, enter it instead.",
     "emptyResponse": "Sidecar returned an empty response.",
     "restartHandlers": "Restart the app to pick up the new IPC handlers.",
     "model": "Model",

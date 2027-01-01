@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import importlib.util
 import io
 import json
 import tempfile
@@ -133,10 +134,12 @@ class ProviderCase(unittest.TestCase):
 
     def assert_kept(self, error: BaseException, address: str) -> None:
         """It says where the request was to go, and nothing else of the link or the key."""
-        self.assertIn(f"The server passes requests on to {address}. The API key was not sent there.", str(error))
-        written = "".join(traceback.format_exception(error))
+        self.assertIn(f"The server passes requests on to {address}. Nothing was sent there.", str(error))
+        self.assert_without_secrets("".join(traceback.format_exception(error)))
+
+    def assert_without_secrets(self, said: str) -> None:
         for secret in (KEY, SIGNATURE, "/landed"):
-            self.assertNotIn(secret, written)
+            self.assertNotIn(secret, said)
 
 
 class ElsewhereTest(ProviderCase):
@@ -175,13 +178,43 @@ class ElsewhereTest(ProviderCase):
         self.assertEqual(other.asked, [])
         self.assert_kept(raised.exception, f"http://localhost:{other.port}")
 
-    def test_a_link_that_is_no_web_address_is_not_repeated_either(self) -> None:
-        for link, address in ((f"app://back/landed?{SIGNATURE}", "app://back"), (f"ftp://files/landed?{SIGNATURE}", "ftp://files")):
+    @unittest.skipUnless(importlib.util.find_spec("volcengine"), "Jimeng's SDK is an extra that is not installed here")
+    def test_nor_does_the_key_of_jimeng_whose_sdk_sends_its_own(self) -> None:
+        other = self.server(lambda *_: _json({}))
+        service = self.service(lambda *_: _passed_on(f"http://localhost:{other.port}/landed", next(statuses)))
+        jimeng = ai_repaint._jimeng_client(KEY, "made-up-secret")
+        jimeng.service_info.host = f"127.0.0.1:{service.port}"
+        statuses = iter((302, 307))
+        for _ in range(2):
+            with contextlib.suppress(Exception):
+                jimeng.cv_sync2async_submit_task({"req_key": "m"})
+        self.assertTrue(all(KEY in key for *_, key in service.asked))  # it is part of a signature
+        self.assertEqual([key for *_, key in other.asked], ["", ""])
+
+    def test_a_link_that_leads_nowhere_is_the_servers_error_and_not_repeated(self) -> None:
+        other = self.server(lambda *_: _json({"data": []}))
+        link = ""
+        service = self.service(lambda *_: (302, {"location": link}, f'<a href="{link}">Found</a>'.encode()))
+        for link in (
+            f"app://back/landed?{SIGNATURE}",
+            f"http://127.0.0.1:{SIGNATURE}/landed",  # no port
+            f"http://[{SIGNATURE}]/landed",  # no host
+            # Two hosts, and who reads it decides which: a proxy can take the first.
+            f"http://127.0.0.1:{other.port}\\@127.0.0.1:{service.port}/landed?{SIGNATURE}",
+            f"http://127.0.0.1:{other.port}@127.0.0.1:{service.port}/landed?{SIGNATURE}",
+        ):
+            for name, request in self.requests().items():
+                with self.subTest(link, request=name):
+                    service.asked.clear()
+                    with self.assertRaises(Exception) as raised:
+                        request()
+                    self.assertEqual([path for _, path, _ in service.asked if "landed" in path], [])
+                    self.assertIn("302", str(raised.exception))
+                    self.assert_without_secrets("".join(traceback.format_exception(raised.exception)))
             with self.subTest(link):
-                self.service(lambda *_, link=link: _passed_on(link))
-                with self.assertRaises(Exception) as raised:
-                    ai_repaint.fetch_openai_model_ids(KEY, self.base)
-                self.assert_kept(raised.exception, address)
+                tested = annotation.test_connection(provider="openai_compatible", api_key=KEY, base_url=self.base)
+                self.assertEqual(tested, {"ok": False, "error": "HTTP 302: Found"})
+        self.assertEqual(other.asked, [])
 
     def test_the_settings_are_told_where_to(self) -> None:
         other = self.server(lambda *_: _json({}))
@@ -192,8 +225,7 @@ class ElsewhereTest(ProviderCase):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 self.assertEqual(cli.main([command, "--provider", provider, "--api-key", KEY, "--base-url", self.base]), 0)
-            for secret in (KEY, SIGNATURE, "/landed"):
-                self.assertNotIn(secret, out.getvalue())
+            self.assert_without_secrets(out.getvalue())
             return json.loads(out.getvalue())
 
         for provider in ("nanobanana", "openai_compatible", "ark"):

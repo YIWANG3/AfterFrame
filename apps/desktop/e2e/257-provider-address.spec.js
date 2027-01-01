@@ -42,8 +42,8 @@ test("a provider that passes requests on is not followed to another address, and
     const refresh = settings.getByTitle("Refresh model list (also verifies credentials)");
     await refresh.click();
     await expect(settings.getByRole("status")).toHaveText(
-      `The model list couldn't be updated and stays as it was. Reason: the provider passes requests on to ${other.origin}, and the key wasn't sent there`);
-    await testInfo.attach("repaint-list", { body: await w.screenshot(), contentType: "image/png" });
+      `The model list couldn't be updated and stays as it was. Reason: the provider passes requests on to ${other.origin}, and nothing was sent there`);
+    await testInfo.attach("repaint-list", { body: await w.screenshot({ path: testInfo.outputPath("repaint-list.png") }), contentType: "image/png" });
 
     // AI Annotation: a provider that is being set up.
     await settings.getByRole("navigation").getByRole("button", { name: "AI Annotation" }).click();
@@ -52,12 +52,12 @@ test("a provider that passes requests on is not followed to another address, and
     await editor.getByLabel("Type").selectOption("openai_compatible");
     await editor.getByLabel("Host URL").fill(`${service.origin}/v1`);
     await editor.getByLabel("API key").fill("e2e");
-    const why = `The server passes requests on to ${other.origin}. The key wasn’t sent there. If that is the service’s address now, enter it instead.`;
+    const why = `The server passes requests on to ${other.origin}. Nothing was sent there. If that is the service’s address now, enter it instead.`;
     await editor.getByRole("button", { name: "Test connection" }).click();
     await expect(editor.getByText(why)).toHaveCount(1);
     await editor.getByTitle("Fetch model list from endpoint").click();
     await expect(editor.getByText(why)).toHaveCount(2);
-    await testInfo.attach("annotation-draft", { body: await w.screenshot(), contentType: "image/png" });
+    await testInfo.attach("annotation-draft", { body: await w.screenshot({ path: testInfo.outputPath("annotation-draft.png") }), contentType: "image/png" });
 
     // On the server itself a redirect is followed.
     leadsTo = null;
@@ -84,10 +84,10 @@ test("a provider that passes requests on is not followed to another address, and
     const { status, error } = await repaintEnd(w);
     expect({ status, error }).toEqual({
       status: "failed",
-      error: `OpenAI request failed: The server passes requests on to ${other.origin}. The API key was not sent there. If that is the service's address now, enter it in Settings.`,
+      error: `OpenAI request failed: The server passes requests on to ${other.origin}. Nothing was sent there. If that is the service's address now, enter it in Settings.`,
     });
     await expect(w.getByText(other.origin)).toBeVisible();
-    await testInfo.attach("repaint-failed", { body: await w.screenshot(), contentType: "image/png" });
+    await testInfo.attach("repaint-failed", { body: await w.screenshot({ path: testInfo.outputPath("repaint-failed.png") }), contentType: "image/png" });
     expect(other.asked).toEqual([]);
   } finally {
     service.close();
