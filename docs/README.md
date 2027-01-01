@@ -25,6 +25,15 @@
 
 | 文档 | 状态 |
 |---|---|
+| [photo-workflow-rfc.md](photo-workflow-rfc.md) | [#746](https://github.com/YIWANG3/AfterFrame/issues/746) 摄影工作流讨论稿。易用性优先，修图留在外部软件。[交互演示](prototypes/photo-workflow.html)涵盖跨库选版和返修范围 |
+| [photo-workflow-roadmap.md](photo-workflow-roadmap.md) | [#746](https://github.com/YIWANG3/AfterFrame/issues/746) 各份设计稿的步骤排成一张先后顺序表（2026-12-30，建议，未排期）：收回成片 → 就地保存和批量套用 → 来源 → 插件和发布预览；哪些不排、开工前要先定什么 |
+| [card-ingest.md](card-ingest.md) | [#746](https://github.com/YIWANG3/AfterFrame/issues/746) 存储卡长期保留旧片时，如何识别新片、沿用年份目录、校验拷贝并交给 Lightroom |
+| [multiple-photo-sources.md](multiple-photo-sources.md) | [#756](https://github.com/YIWANG3/AfterFrame/issues/756) 一次搜遍文件夹、Lightroom Classic 和 Capture One，保留所选版本，处理离线与预览缺失 |
+| [photo-source-survey.md](photo-source-survey.md) | [#756](https://github.com/YIWANG3/AfterFrame/issues/756) 的调研附件（2026-12-30）：每种图库怎么读、要什么权限、工作量；两个真实 Lightroom 目录的解析结果；离线照片不建条目是最大缺口 |
+| [photo-sources-offline-and-ui.md](photo-sources-offline-and-ui.md) | [#756](https://github.com/YIWANG3/AfterFrame/issues/756) 的设计稿（2026-12-30，待评审）：硬盘没接的照片怎么建条目和补全；来源怎么进侧栏、怎么添加、怎么自动更新；六件要拍板的事 |
+| [finished-photos-return.md](finished-photos-return.md) | [#746](https://github.com/YIWANG3/AfterFrame/issues/746) 修图交接的设计稿（2026-12-30，待评审）：Lightroom 导出的成片自动认回原片、同一张原片的多个调色版本放在一起；含一个真实图库的实测（6,849 张成片配上 0 张）和原因 |
+| [paste-edits-and-plugins.md](paste-edits-and-plugins.md) | [#746](https://github.com/YIWANG3/AfterFrame/issues/746) 作品制作的设计稿（2026-12-30，待评审）：拷贝编辑、粘贴编辑的批量套用（裁剪比例、边框水印），图包从它来；结果照苹果相册就地显示、能复原；插件基础的现状核对、Sooty 和 Refto 的做法；内置模块可开关，第一个带界面的插件是小红书和抖音的发布预览 |
+| [web-sync-and-accounts.md](web-sync-and-accounts.md) | [#746](https://github.com/YIWANG3/AfterFrame/issues/746) 多端的考虑稿（2026-12-30，暂不实施）：另一端是网页不是原生应用，只看图和基础编辑；两台电脑同步整理信息；账号、端到端加密、收费和国内访问各有哪些选择 |
 | [catalog-history-sync.md](catalog-history-sync.md) | 历史图库切换，Lightroom Classic 和 Capture One 导入与单向同步 |
 | [tags-redesign.md](tags-redesign.md) | 标签分组 / 同义归并 / 标签页：设计与实现备注（2026-11-09，schema 14，feat/tag-groups） |
 | [soft-proof-design.md](soft-proof-design.md) | 软打样（灯箱的校样）：第一版已实现（2026-12-30，`feat/soft-proof`）：纸张预设、ICC 配置文件、色域警告；第二版的纸张尺寸、白边和底色未开工，预设数值未校准 |

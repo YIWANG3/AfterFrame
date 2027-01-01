@@ -3,6 +3,7 @@
 Static design explorations and throwaway prototypes kept for reference. None of
 this is part of the shipping app or its build — it's history.
 
+- [Photo workflow](photo-workflow.html) lets reviewers filter six versions of one photo, trace revised deliverables and record feedback locally. Open the file from a repository checkout to load the sample photos. See the [workflow proposal](../photo-workflow-rfc.md).
 - `batch-collage-ui.html`, `split-ui.html`, `people-arcface-ui.html` — the UI mocks linked from `batch-collage-plan.md`, `split-carousel-plan.md` and `people-recognition-design.md`
 - `frame-watermark-ui.html`, `brand-layouts.html`, `hasselblad-layouts.html` — frame / EXIF watermark layout explorations (`assets/hb-sample.jpg` is their sample photo)
 - `collage-templates-preview.html` — collage template preview
