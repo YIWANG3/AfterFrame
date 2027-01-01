@@ -1570,10 +1570,14 @@ describe("the selected photo's details", () => {
     asked.mockRejectedValue(new Error("sidecar timed out"));
     await select("photo-8");
     let fail;
-    api.switchCatalog = vi.fn(() => new Promise((resolve, reject) => { fail = reject; }));
+    api.switchCatalog = vi.fn()
+      .mockImplementationOnce(() => new Promise((resolve, reject) => { fail = reject; }))
+      .mockRejectedValue(new Error("busy opening another"));
     let switching;
     act(() => { switching = workspace.switchCatalog("/other.afcatalog").catch(() => "failed"); });
     await settle(60_000);
+    expect(await act(() => workspace.switchCatalog("/third.afcatalog").catch(() => "busy"))).toBe("busy");
+    await settle();
     expect(readOf("photo-8")).toBe(1);
     fail(new Error("can't be opened"));
     expect(await act(() => switching)).toBe("failed");

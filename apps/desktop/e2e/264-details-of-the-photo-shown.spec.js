@@ -90,16 +90,16 @@ const seen = (channel) => ctx.app.evaluate((_electron, name) => globalThis.__see
 async function hindered(how, channel = DETAIL) {
   await ctx.app.evaluate(({ ipcMain }, { name, fails }) => {
     const own = (globalThis.__own ??= {})[name] ??= ipcMain._invokeHandlers.get(name);
-    const free = new Promise((resolve) => { globalThis.__free = resolve; });
+    const held = (globalThis.__held ??= {})[name] = Promise.withResolvers();
+    held.promise.then(() => { held.isFree = true; });
     ipcMain.removeHandler(name);
     ipcMain.handle(name, async (...args) => {
-      if (fails && !globalThis.__isFree) throw new Error("sidecar timed out");
-      await free;
+      if (fails && !held.isFree) throw new Error("sidecar timed out");
+      await held.promise;
       return own(...args);
     });
-    globalThis.__isFree = false;
   }, { name: channel, fails: how === "fail" });
-  return () => ctx.app.evaluate(() => { globalThis.__isFree = true; globalThis.__free(); });
+  return () => ctx.app.evaluate((_electron, name) => globalThis.__held[name].resolve(), channel);
 }
 
 // A job in the middle of writing: the library's one writer until the function this returns is called.
@@ -133,6 +133,16 @@ async function watched() {
   const pairs = await w().evaluate(() => window.__pairs);
   expect(pairs.filter(({ photo, beside }) => photo !== beside)).toEqual([]);
   return pairs.map(({ photo }) => photo);
+}
+
+const edit = async (text) => {
+  await pane().getByTestId("inspector-description").locator("button").first().press("Enter"); // a job's card may lie over it
+  await pane().getByTestId("description-input").fill(text);
+};
+async function write(text) {
+  await edit(text);
+  await key("Enter");
+  await expect(pane().getByTestId("inspector-description")).toContainText(text);
 }
 
 async function look(stem) {
@@ -193,12 +203,6 @@ test("descriptions written one after another are all saved, also while the first
   await look("shown-06");
   const done = await writing();
   try {
-    const write = async (text) => {
-      await pane().getByTestId("inspector-description").locator("button").first().press("Enter"); // a job's card may lie over it
-      await pane().getByTestId("description-input").fill(text);
-      await key("Enter");
-      await expect(pane().getByTestId("inspector-description")).toContainText(text);
-    };
     await write("The fifth");
     await write("The sixth"); // no, this one
     await key("ArrowRight");
@@ -209,6 +213,21 @@ test("descriptions written one after another are all saved, also while the first
     await done();
   }
   await expect.poll(() => ["shown-06", "shown-07", "shown-08"].map(descriptionOf)).toEqual(["The sixth", "The seventh", "none"]);
+});
+
+test("a description taken back before it is saved is taken back, whatever is read of the photo meanwhile", async () => {
+  await look("shown-07");
+  const freeDetails = await hindered("hold");
+  const save = await hindered("hold", "workspace:set-asset-description");
+  await key("ArrowRight");
+  await write("A draft");
+  await edit("");
+  await freeDetails();
+  await isWhole(pane()); // read before the draft was saved
+  await key("Enter");
+  await expect(pane().getByTestId("description-input")).toHaveCount(0);
+  await save();
+  await expect.poll(() => descriptionOf("shown-08")).toBe("");
 });
 
 test("details that can't be read are read again, and until then the photo has what the grid knows of it", async () => {
@@ -281,7 +300,7 @@ test("until the original picked in the details is on screen, what is done is don
   expect(await watched()).toEqual(["shown-16.jpg", "shown-15.jpg"]);
   await key("Escape");
   await w().locator("[data-toolbar-search]").fill("");
-  await expect(card("shown-00")).toBeVisible();
+  await expect(card("shown-14")).toBeVisible();
 });
 
 test("the grid's details go on to the photo picked too", async () => {

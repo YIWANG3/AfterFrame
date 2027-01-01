@@ -17,6 +17,9 @@ export default function DescriptionSection({ assetId, isKnown, description, sour
   const areaRef = useRef(null);
   // Enter and Escape end the editing, even if the box then reports a blur.
   const isOverRef = useRef(false);
+  // What the editing began with. By its end an earlier reading may have put back what was there
+  // before a description that is still being saved.
+  const beganWithRef = useRef("");
 
   useRefocusOnWindowReturn(areaRef, editing);
 
@@ -32,7 +35,8 @@ export default function DescriptionSection({ assetId, isKnown, description, sour
 
   function begin() {
     isOverRef.current = false;
-    setDraft(description || "");
+    beganWithRef.current = description || "";
+    setDraft(beganWithRef.current);
     setEditing(true);
   }
 
@@ -42,7 +46,7 @@ export default function DescriptionSection({ assetId, isKnown, description, sour
     const next = draft.trim();
     setEditing(false);
     // Unchanged (an AI caption saved as is stays the AI's).
-    if (next === (description || "").trim()) return;
+    if (next === beganWithRef.current.trim()) return;
     void onSave?.(next);
   }
 

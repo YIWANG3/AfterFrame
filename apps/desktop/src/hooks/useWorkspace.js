@@ -131,6 +131,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   const selectedAssetIdRef = useRef(null);
   const relatedNavigationRef = useRef(0);
   const detailRequestRef = useRef(0);
+  const switchesRef = useRef(0); // to another library, that are on their way
   const [detailRetries, setDetailRetries] = useState(0);
   const [revealAssetRequest, setRevealAssetRequest] = useState(null);
   // Inspector relationships may point outside the active search/filter page.
@@ -1656,12 +1657,16 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     closeQuestion();
     // Nor are the details being read, or to be read again, of the next one.
     detailRequestRef.current += 1;
+    switchesRef.current += 1;
     let importJobId;
     try {
       importJobId = (switched || await api.switchCatalog(nextCatalogPath ?? null))?.importJobId;
     } catch (error) {
-      setDetailRetries((count) => count + 1);
+      // The library stays, unless it was only busy opening another one.
+      if (switchesRef.current === 1) setDetailRetries((count) => count + 1);
       throw error;
+    } finally {
+      switchesRef.current -= 1;
     }
     closeQuestion();
     const opening = ++latestOpeningRef.current;
