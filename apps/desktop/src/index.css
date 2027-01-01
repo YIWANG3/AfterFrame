@@ -1248,6 +1248,10 @@ html.electron .discover-drag-region { pointer-events: auto; -webkit-app-region: 
 /* 窗口窄,卡片被压窄:名字多给一两行,平常放得下的名字这时也放得下 */
 @container (max-width: 116px) { .pocket > .line-clamp-2 { -webkit-line-clamp: 3; } }
 @container (max-width: 88px) { .pocket > .line-clamp-2 { -webkit-line-clamp: 4; } }
+/* 封面上的「+8」:卡片窄就小一点;再窄放不下就连压暗一起不画,不切掉半个数。开头不占宽度的一项让放不下的数换到第二行,第二行裁掉 */
+.cover-more { display: flex; flex-wrap: wrap; width: 100%; height: 100%; overflow: hidden; font-size: clamp(10px, 14cqi, 15px); font-weight: 500; font-variant-numeric: tabular-nums; }
+.cover-more::before { content: ""; height: 100%; }
+.cover-more > span { flex: 1 0 auto; height: 100%; display: grid; place-items: center; }
 .pocket-count { color: rgb(var(--muted-text)); }
 .pocket-cover { height: 102px; background-color: rgb(var(--chrome-bg)); }
 .pocket-cover:not([data-cover-count]) { background-color: var(--fill-2); color: rgb(var(--muted-text)); }
