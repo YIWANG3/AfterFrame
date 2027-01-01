@@ -926,7 +926,7 @@ export default function EditorOverlay({
       if (editorRootRef.current?.contains(document.activeElement) && shouldIgnoreKey({ target: document.activeElement })) document.activeElement.blur();
       commitWhatIsLive();
     },
-    inTurn: frameTurns.take, saveAs: handleSaveAs, onShow: onShowKept,
+    inTurn: frameTurns.take, saveAs: handleSaveAs, isSaving: !!saving, onShow: onShowKept,
   });
   // The pictures the photo can be drawn from, and the ways to another.
   const photoSources = usePhotoSources({

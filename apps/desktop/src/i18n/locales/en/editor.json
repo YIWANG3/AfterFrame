@@ -40,7 +40,8 @@
       "many_other": "{{count}} photos aren’t saved",
       "lost": "If you don’t save, these edits are lost.",
       "show": "Go to Photo",
-      "discard": "Don’t Save"
+      "discard": "Don’t Save",
+      "dontWait": "Don’t Wait"
     },
     "pickedOriginal": "That’s the original. Choose another name.",
     "pickedVersion": "This photo uses that file. Choose another name.",

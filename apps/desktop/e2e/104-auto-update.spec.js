@@ -15,7 +15,7 @@ const http = require("node:http");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { launchApp, closeApp } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn } = require("./helpers/app");
 
 const CURRENT = require("../package.json").version;
 const NEXT = "99.0.0";
@@ -191,6 +191,25 @@ test("Download fetches the version and checks it; Restart to Update hands it to 
   expect(crypto.createHash("sha512").update(fs.readFileSync(cached)).digest("base64")).toBe(SHA512);
   await expect.poll(() => ctx.app.evaluate(() => globalThis.__squirrel.bytes)).toBe(ZIP.length);
 
-  await updateRow().getByRole("button", { name: "Restart to Update", exact: true }).click();
-  await expect.poll(() => ctx.app.evaluate(() => globalThis.__squirrel.installs)).toBe(1);
+  // An edit that is in no file is asked about first, and the update waits for that.
+  const restart = () => updateRow().getByRole("button", { name: "Restart to Update", exact: true }).click();
+  const installs = () => ctx.app.evaluate(() => globalThis.__squirrel.installs);
+  const question = w.locator("[data-layer='confirm']");
+  await w.keyboard.press("Escape");
+  await expect(settingsNav()).toHaveCount(0);
+  const [photo] = await w.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1 }));
+  await openEditorOn(w, photo);
+  await w.evaluate(() => window.__afterframeTest.addTextLayer("not saved"));
+  await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("workspace:menu-action", "app:open-settings"));
+  await settingsNav().getByRole("button", { name: "About" }).click();
+  await restart();
+  await expect(question).toContainText("isn’t saved");
+  await question.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(question).toHaveCount(0);
+  expect(await installs()).toBe(0);
+  expect(await w.evaluate(() => window.__afterframeTest.getState().leaves.map(({ text }) => text))).toEqual(["not saved"]);
+  await restart();
+  await question.getByRole("button", { name: "Don’t Save" }).click();
+  await expect.poll(installs).toBe(1);
+  await closeEditor(w);
 });

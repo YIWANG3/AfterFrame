@@ -38,7 +38,8 @@
       "many_other": "{{count}} 张还没存",
       "lost": "不存的话，这些改动就没了。",
       "show": "去那一张",
-      "discard": "不存"
+      "discard": "不存",
+      "dontWait": "不等了"
     },
     "pickedOriginal": "这是原图，请换个名字。",
     "pickedVersion": "这张照片正在用那个文件，请换个名字。",

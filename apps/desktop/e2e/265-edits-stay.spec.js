@@ -1,9 +1,11 @@
 // The edits of the photos that are open in the editor one after another
 // (docs/continuous-editing-design.md): one that is left is as it was when it is back, with
 // every step to undo, and is saved as if it had never been left. What is in no file is asked
-// about once as the editor goes, whichever way: closed, the window closed, the app quit, another
-// library opened. An agent's show_in_app is the way to another photo here.
+// about once as the editor goes, whichever way: closed, the window closed, the app quit by the
+// user or by the system that shuts down, another library opened. (An update: 104.) An agent's
+// show_in_app is the way to another photo here.
 
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -116,7 +118,13 @@ test.beforeAll(async () => {
     await sharp(pixels, { raw: { width: W, height: H, channels: 1 } }).jpeg({ quality: 95 }).toFile(inDir(name));
   }
   await writeSyntheticDng(inDir("neutral.dng"), { width: 2048, height: 1152, previewWidth: 2048, previewHeight: 1152 });
-  ctx = await launchApp({ testName: "edits-stay", catalogFixture: "empty" });
+});
+// Also after a test that quit the app.
+test.beforeEach(async () => {
+  if (ctx?.app) return;
+  test.setTimeout(150_000);
+  if (ctx) await closeApp(null, ctx.userDataDir);
+  ctx = await launchApp({ testName: "edits-stay", catalogFixture: "empty", prepareCatalog: (folder) => fs.cpSync(folder, path.join(path.dirname(folder), "Other.afcatalog"), { recursive: true }) });
   expect((await importAndWait(ctx.mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
 });
 test.afterEach(async () => {
@@ -486,13 +494,35 @@ test("no photo opens while another library is on its way", async () => {
   await isOn("pier.jpg");
 });
 
+const quits = () => ctx.app.evaluate(({ app }) => { app.quit(); });
+// `leave` ends the app.
+async function gone(leave) {
+  const closed = ctx.app.waitForEvent("close");
+  await leave();
+  await closed;
+  ctx.app = null;
+}
+
+test("an agent that shows other photos leaves the edit that is open as it is", async () => {
+  await openEditorOn(ctx.window, await row("pier.jpg"), "crop");
+  await cropped();
+  const left = await editNow();
+  const ids = await Promise.all(["boat.jpg", "gull.jpg"].map(async (name) => (await row(name)).asset_id));
+  await callToolOk(ctx.mcpPort, "show_in_app", { asset_ids: ids });
+  await expect(question()).toHaveCount(0);
+  await isOn("pier.jpg");
+  expect(await editNow()).toEqual(left);
+});
+
 test("another library, the window and the app all ask first", async () => {
   const library = () => ctx.window.evaluate(() => window.mediaWorkspace.getInfo().then((info) => info.catalogPath ?? info.catalog_path));
   const at = await library();
+  const other = path.join(path.dirname(at), "Other.afcatalog");
   await openEditorOn(ctx.window, await row("pier.jpg"), "crop");
   await cropped();
   for (const leave of [
     () => menu("catalog:scratch"),
+    () => menu(`catalog:recent:${other}`), // which has the list of them open over the editor
     () => ctx.app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].close(); }),
     () => ctx.app.evaluate(({ app }) => { app.quit(); }),
   ]) {
@@ -504,10 +534,72 @@ test("another library, the window and the app all ask first", async () => {
   expect(await library()).toBe(at);
   expect((await rendered()).photo.geometry.aspect).toBe("1:1");
 
-  // The app goes on a yes.
-  const gone = ctx.app.waitForEvent("close");
-  await ctx.app.evaluate(({ app }) => { app.quit(); });
+  // The library goes on a yes, and the editor with it.
+  await ctx.app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, other);
+  await menu("catalog:open");
   await answer("discard");
-  await gone;
-  ctx.app = null;
+  await expect.poll(library, { timeout: 15_000 }).toBe(other);
+  await expect(editor()).toHaveCount(0);
+  await gone(quits); // the other tests are of the first one
+});
+
+// As at the end of a session: a Mac tells each app to quit, Windows asks each window whether it
+// may be ended, and has the answer here (null on a Mac).
+async function systemEnds() {
+  if (process.platform === "darwin") {
+    const script = `ObjC.import("AppKit"); $.NSRunningApplication.runningApplicationWithProcessIdentifier(${ctx.app.process().pid}).terminate`;
+    execFileSync("osascript", ["-l", "JavaScript", "-e", script], { timeout: 30_000 });
+    return null;
+  }
+  const handle = await ctx.app.evaluate(({ BrowserWindow }) => String(BrowserWindow.getAllWindows()[0].getNativeWindowHandle().readBigUInt64LE()));
+  const script = [
+    `$from = '[DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);'`,
+    "Add-Type -MemberDefinition $from -Name Ask -Namespace User32",
+    "$may = [IntPtr]::Zero",
+    // WM_QUERYENDSESSION, for a log-off
+    `[void][User32.Ask]::SendMessageTimeout([IntPtr]${handle}, 0x11, [IntPtr]::Zero, [IntPtr]2147483648, 0, 20000, [ref]$may)`,
+    "$may.ToInt64()",
+  ].join("\n");
+  return execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", timeout: 60_000 }).trim() === "1";
+}
+
+test("the system that shuts down asks too, and is not held where there is nothing to lose", async () => {
+  test.skip(process.platform === "linux", "nothing tells of it there");
+  const isWindows = process.platform === "win32";
+  await openEditorOn(ctx.window, await row("pier.jpg"), "crop");
+  if (isWindows) expect(await systemEnds()).toBe(true);
+  await cropped();
+  for (const choice of [null, "discard"]) {
+    expect(await systemEnds()).toBe(isWindows ? false : null);
+    await expect(question()).toContainText("“pier.jpg” isn’t saved");
+    if (choice) await gone(() => answer(choice));
+    else await cancel();
+  }
+});
+
+test("with the editor open and nothing to lose in it the app quits unasked", async () => {
+  await openEditorOn(ctx.window, await row("pier.jpg"), "crop");
+  await cropped();
+  await saved("pier-before-quit.jpg");
+  await gone(process.platform === "darwin" ? systemEnds : quits);
+});
+
+// A drive that is gone: the write is never over.
+test("the app can be quit while a save does not end", async () => {
+  await openEditorOn(ctx.window, await row("pier.jpg"), "crop");
+  await cropped();
+  await holdWrites("workspace:process-and-save");
+  await pickFile("never.jpg");
+  await quits();
+  await answer("save");
+  await expect.poll(writesAsked).toBe(1);
+  await expect(question()).toContainText("Saving 1 photo…");
+  await question().getByRole("button", { name: "Don’t Wait" }).click();
+  await expect(question()).toContainText("“pier.jpg” isn’t saved");
+  await cancel();
+  await expect(editor()).toHaveCount(1);
+  // And another time.
+  await quits();
+  await question().getByRole("button", { name: "Don’t Wait" }).click();
+  await gone(() => answer("discard"));
 });

@@ -3,10 +3,16 @@
 // what it is writing, asks the user about what is in no file (src/components/editor/state/
 // useLeaving.js), and answers. Then what was asked for goes on, or it was called off.
 //
+// A Mac that is shut down, or logged out of, quits the app as the user does, and waits for it.
+// Windows asks whether the session may end, which is to be answered at once: so the page says
+// beforehand whether it has something to lose now. It can be ended all the same, from the
+// screen Windows shows then.
+//
 // A page that is gone, or has stopped answering, holds nothing: the app can always be quit.
 
 function createClosing({ app, ipcMain, BrowserWindow }) {
   const held = new Set(); // the ids of the pages that are to be asked
+  const atStake = new Set(); // and of those with something to lose, as they said last
   const stuck = new Set(); // and of those that do not answer
   const asked = new Map(); // id → [what to do once it may close, or may not: (ok) => void]
   const passes = new Set(); // the ids of those that said yes, until they close
@@ -14,6 +20,7 @@ function createClosing({ app, ipcMain, BrowserWindow }) {
 
   function forget(id) {
     held.delete(id);
+    atStake.delete(id);
     stuck.delete(id);
     passes.delete(id);
     const waiting = asked.get(id) ?? [];
@@ -66,6 +73,12 @@ function createClosing({ app, ipcMain, BrowserWindow }) {
         else if (!window.isDestroyed()) window.close();
       });
     });
+    window.on("query-session-end", (event) => {
+      // No close comes after this one: the app is just ended. Nor can one that is critical be held.
+      if (!atStake.has(id) || !isHeld(window) || event.reasons?.includes("critical")) return;
+      event.preventDefault();
+      ask(window, (ok) => { if (ok) app.quit(); });
+    });
     webContents.on("unresponsive", () => stuck.add(id));
     webContents.on("responsive", () => stuck.delete(id));
     // Loaded again, or gone.
@@ -87,10 +100,12 @@ function createClosing({ app, ipcMain, BrowserWindow }) {
   const stays = () => passes.clear();
 
   app.on("before-quit", () => { isQuitting = true; });
-  ipcMain.handle("app:hold-closing", (event, holds) => {
+  ipcMain.handle("app:hold-closing", (event, holds, isAtStake) => {
     const { id } = event.sender;
-    if (holds) held.add(id);
-    else letGo(id);
+    if (!holds) return void letGo(id);
+    held.add(id);
+    if (isAtStake) atStake.add(id);
+    else atStake.delete(id);
   });
   ipcMain.handle("app:answer-closing", answer);
 

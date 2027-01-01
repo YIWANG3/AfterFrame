@@ -38,13 +38,19 @@ function setup() {
     closing.watch(window);
     return window;
   }
-  const call = (channel, window, value) => handlers.get(channel)({ sender: window.webContents }, value);
-  const hold = (window, holds = true) => call("app:hold-closing", window, holds);
+  const call = (channel, window, ...values) => handlers.get(channel)({ sender: window.webContents }, ...values);
+  const hold = (window, holds = true, isAtStake = false) => call("app:hold-closing", window, holds, isAtStake);
+  // Windows asks whether the session may end: true, and the app is ended unasked.
+  const mayEnd = (window, reasons = ["shutdown"]) => {
+    let may = true;
+    window.emit("query-session-end", { reasons, preventDefault() { may = false; } });
+    return may;
+  };
   const answer = async (window, ok) => {
     call("app:answer-closing", window, ok);
     await turn();
   };
-  return { app, closing, open, hold, answer };
+  return { app, closing, open, hold, answer, mayEnd };
 }
 
 test("a page with nothing to lose is not asked", () => {
@@ -167,4 +173,36 @@ test("an answer nobody waited for lets nothing close later", async () => {
   hold(window);
   await answer(window, true);
   assert.equal(window.close(), false);
+});
+
+test("Windows is not ended under a page with something to lose, which is asked; a yes quits", async () => {
+  const { app, open, hold, answer, mayEnd } = setup();
+  const window = open();
+  const asked = () => window.webContents.sent.length;
+  assert.equal(mayEnd(window), true);
+  hold(window); // open, and nothing in it that is in no file
+  assert.equal(mayEnd(window), true);
+  hold(window, true, true);
+  assert.deepEqual([mayEnd(window), mayEnd(window, ["logoff"]), asked()], [false, false, 1]);
+  await answer(window, false);
+  assert.deepEqual([window.isClosed, mayEnd(window), asked()], [false, false, 2]);
+  await answer(window, true);
+  assert.deepEqual([app.hasQuit, asked()], [true, 2]);
+});
+
+test("nor is it held where it can't be, nor by a page that does not answer, or has nothing to lose any more", () => {
+  const { open, hold, mayEnd } = setup();
+  const window = open();
+  hold(window, true, true);
+  assert.equal(mayEnd(window, ["shutdown", "critical"]), true);
+  window.webContents.emit("unresponsive");
+  assert.equal(mayEnd(window), true);
+  window.webContents.emit("responsive");
+  hold(window, true, false); // saved
+  assert.equal(mayEnd(window), true);
+  hold(window, true, true);
+  hold(window, false);
+  hold(window);
+  assert.equal(mayEnd(window), true);
+  assert.deepEqual(window.webContents.sent, []);
 });

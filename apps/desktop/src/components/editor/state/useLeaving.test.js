@@ -15,6 +15,7 @@ vi.mock("../../confirm", () => ({
 
 import { effectHost } from "../../../testing/effectHost";
 import { areEditsAtStake, editsSettled, isEditKept, isLibraryOnItsWay, leaveEdits, whyNotKept, withoutEditor } from "../openEdits";
+import { until } from "./until";
 import { useLeaving } from "./useLeaving";
 
 const settled = () => new Promise((resolve) => { setTimeout(resolve); });
@@ -105,6 +106,36 @@ describe("what is asked", () => {
     expect(await answer).toBe(may);
   });
 
+  it("does not wait for a save that never ends where the user does not", async () => {
+    busy = true;
+    left = [edit("a", true)];
+    mount();
+    const answer = leaveEdits();
+    await until(() => env.asked.length === 1);
+    expect(env.asked[0]).toEqual(["saving 1", "go"]);
+    await pick("go");
+    expect(env.asked[1]).toEqual(["one a.jpg", "save", "discard"]);
+    await pick("discard");
+    expect(await answer).toBe(true);
+  });
+
+  it("nor for the one it began itself, which is waited for once its file is picked", async () => {
+    left = [edit("a", true)];
+    options.saveAs = vi.fn(() => new Promise(() => { busy = true; }));
+    const host = mount();
+    const answer = leaveEdits();
+    await settled();
+    await pick("save");
+    await new Promise((resolve) => { setTimeout(resolve, 400); });
+    expect(env.asked.length).toBe(1); // the system's dialog is open
+    host.render({ isSaving: true });
+    await until(() => env.asked.length === 2);
+    expect(env.asked[1]).toEqual(["saving 1", "go"]);
+    await pick("go");
+    await pick("discard");
+    expect(await answer).toBe(true);
+  });
+
   it("leads to another one, and the editor stays", async () => {
     left = [edit("a"), edit("b", true)];
     mount();
@@ -174,7 +205,7 @@ describe("what is being written", () => {
     left = [edit("a", true)];
     mount();
     const answer = leaveEdits();
-    await vi.waitFor(() => expect(env.asked).toEqual([["saving 1"]]));
+    await vi.waitFor(() => expect(env.asked).toEqual([["saving 1", "go"]]));
     busy = false;
     left = [edit("b", true)];
     await vi.waitFor(() => expect(env.asked.at(-1)).toEqual(["one b.jpg", "save", "discard"]));
@@ -262,7 +293,17 @@ describe("another photo", () => {
 describe("the window", () => {
   it("is held while the editor is open, and has the answer", async () => {
     const host = mount();
-    expect(api.holdClosing.mock.calls).toEqual([[true]]);
+    expect(api.holdClosing.mock.calls).toEqual([[true, false]]);
+    left = [edit("a", true)];
+    host.render();
+    host.render();
+    expect(api.holdClosing.mock.calls.slice(1)).toEqual([[true, true]]);
+    busy = true;
+    left = [];
+    host.render();
+    busy = false;
+    host.render();
+    expect(api.holdClosing.mock.calls.slice(2)).toEqual([[true, false]]);
     left = [edit("a", true)];
     env.onClosing();
     await settled();
@@ -270,6 +311,32 @@ describe("the window", () => {
     expect(api.answerClosing.mock.calls).toEqual([[true]]);
     host.render({ open: false });
     expect([api.holdClosing.mock.calls.at(-1), env.onClosing]).toEqual([[false], null]);
+    left = [];
+    host.render({ open: true });
+    expect(api.holdClosing.mock.calls.at(-1)).toEqual([true, false]);
+  });
+
+  it("is told again what there is to lose where React runs the effects twice", () => {
+    left = [edit("a", true)];
+    effectHost(useLeaving, options, { strict: true });
+    expect(api.holdClosing.mock.calls.at(-1)).toEqual([true, true]);
+  });
+
+  it("has an answer also where the question fails, and is asked anew after that", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    left = [edit("a", true)];
+    options.saveAs = vi.fn(async () => { throw new Error("no dialog"); });
+    mount();
+    env.onClosing();
+    await settled();
+    await pick("save");
+    await settled();
+    expect([api.answerClosing.mock.calls, log.mock.calls.length]).toEqual([[[false]], 1]);
+    env.onClosing();
+    await settled();
+    await pick("discard");
+    expect(api.answerClosing.mock.calls.at(-1)).toEqual([true]);
+    log.mockRestore();
   });
 
   it("is the browser's own question on the web", () => {
