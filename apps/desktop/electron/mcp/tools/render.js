@@ -7,6 +7,7 @@ const path = require("node:path");
 const { TRANSCODE_RE, exportExtension } = require("../../../shared/formats.mjs");
 const { DEFAULT_QUALITY, qualityOf, recipeError } = require("../../../shared/saveQuality.mjs");
 const { createEditAgain, encodeOf } = require("../editAgain");
+const { refused } = require("../recipeWords");
 const { nameSuffix, recipeErrorOf, thumbnailUrl } = require("./shared");
 
 // Past what a canvas draws the renderer saves the result as large as one draws, the same
@@ -123,6 +124,9 @@ module.exports = (ctx) => {
     const given = await readGivenRecipe(args.recipe);
     const { format, quality } = encodeOf(args, given.encode);
     const { document, detail, picture, metadataPath, isRebased, isNeutral, note, madeOn } = await photoOfRecipe(assetId, given);
+    if (given.lut && (picture ?? detail).asset_type === "raw" && deps.capabilities().lutRaw === false) {
+      throw refused(given.lut.at, "on Windows a LUT does not go on a RAW yet. Take it out, or edit a picture made of the RAW (an AI repaint, a saved version). Nothing was saved.");
+    }
     const photoId = isRebased ? String(detail.asset_id) : assetId;
     const made = await renderEdit(photoId, {
       document,

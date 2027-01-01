@@ -2,7 +2,7 @@
 // right: import into the library (copied, duplicates skipped), the Log
 // badge, the graded preview, strength, hold-to-compare, a full-size save graded
 // after the crop, and on a RAW the swap to Apple's rendering that keeps the edits.
-// macOS only in P1; elsewhere there must be no button for it.
+// On Windows a RAW takes none yet: what that looks like is at the end.
 //
 // The LUTs are made here: swapping red and blue is affine, so tetrahedral
 // interpolation reproduces it exactly and a pixel can be checked by hand.
@@ -12,9 +12,10 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, closeEditor, expectSoundDocument, importAndWait, mcpCall, openEditorOn, waitForEditor, galleryCards, openTool, pickTool } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, expectSoundDocument, importAndWait, lacks, mcpCall, openEditorOn, waitForEditor, galleryCards, openTool, pickTool } = require("./helpers/app");
 const { writeSyntheticDng } = require("./helpers/images");
 const { registerPhoto } = require("./helpers/slices");
+const { addSwapLut } = require("./helpers/swapLut");
 const { BUILT_IN_LUTS } = require("../features/lut/builtIn/list.mjs");
 const { groups: GROUP_NAMES } = require("../features/lut/renderer/locales/en.json").builtIn;
 
@@ -81,8 +82,8 @@ async function escapeOut(under = null) {
 }
 const blankInView = async () => (await thumbsInView()).filter((c) => c.aspect === null).map((c) => c.name);
 
-test.describe("LUTs (macOS)", () => {
-  test.skip(process.platform !== "darwin", "LUTs are macOS-only for now");
+test.describe("LUTs", () => {
+  test.skip(lacks("lut"), "this build has no LUTs");
   test.describe.configure({ mode: "serial" });
 
   test.beforeAll(async () => {
@@ -305,6 +306,7 @@ test.describe("LUTs (macOS)", () => {
   });
 
   test("on a RAW, a LUT grades Apple's rendering of it, keeping the edits made before", async () => {
+    test.skip(lacks("lutRaw"), "a RAW takes no LUT here");
     test.setTimeout(150_000);
     const dir = path.join(work, "raw");
     fs.mkdirSync(dir);
@@ -502,6 +504,7 @@ test.describe("LUTs (macOS)", () => {
   });
 
   test("a change to the folders that can't be saved says so, in the panel and in Settings", async () => {
+    test.skip(process.platform === "win32", "a folder's mode does not keep files from being written in it there");
     const reason = "Couldn’t save that change. Please try again.";
     const slides = path.join(work, "Slides");
     fs.mkdirSync(slides);
@@ -701,12 +704,13 @@ test.describe("LUTs (macOS)", () => {
     const info = ctx.window.getByTestId("lut-info");
     await expect(info).toContainText("17³");
     await expect(info).toContainText("In the LUT library");
-    await expect(info).toHaveAttribute("title", /Test Pack\/STANDARD\/Swap RB\.cube$/);
+    await expect(info).toHaveAttribute("title", /Test Pack[/\\]STANDARD[/\\]Swap RB\.cube$/);
     await ctx.window.getByTestId("lut-clear").click();
     await escapeOut();
   });
 
   test("a crop of the camera's JPEG is over the same of Apple's rendering, of another shape: no step, undo and Reset with it", async () => {
+    test.skip(lacks("lutRaw"), "a RAW takes no LUT here");
     test.setTimeout(150_000);
     await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
     // 16:9 out of the camera, 3:2 on the sensor: as wide, so the editor opens on the
@@ -894,18 +898,71 @@ test.describe("LUTs (macOS)", () => {
   });
 });
 
-test.describe("LUTs (other platforms)", () => {
-  test.skip(process.platform === "darwin", "covered above");
+test.describe("a RAW where it takes no LUT (Windows)", () => {
+  test.skip(lacks("lut") || !lacks("lutRaw"), "a RAW takes a LUT here: covered above");
 
-  test("the rail has no button for the LUTs off macOS", async () => {
-    const app = await launchApp({ testName: "lut-hidden" });
-    try {
-      await openEditorOnFirstAsset(app.window);
-      // Not there by the very reading that finds the others.
-      await expect.poll(() => railButtons(app.window)).toContain("tool-crop");
-      expect(await railButtons(app.window)).not.toContain("tool-lut");
-    } finally {
-      await closeApp(app.app, app.userDataDir);
-    }
+  const GREY = "LUT · Not for RAW photos on Windows yet";
+
+  test.beforeAll(async () => {
+    ctx = await launchApp({ testName: "lut-no-raw", catalogFixture: "empty" });
+    work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-lut-")));
+  });
+  test.afterAll(async () => {
+    await closeApp(ctx?.app, ctx?.userDataDir);
+    if (work) fs.rmSync(work, { recursive: true, force: true });
+  });
+
+  test("the button is greyed and says why, for the RAW alone: a picture put on it takes one; an agent is refused", async () => {
+    test.setTimeout(120_000);
+    const call = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
+    const lutButton = ctx.window.getByTestId("tool-lut");
+    const dir = path.join(work, "raw");
+    fs.mkdirSync(dir);
+    await writeSyntheticDng(path.join(dir, "plain.dng"), { previewWidth: 2048, previewHeight: 1152 });
+    const added = path.join(work, "added.png");
+    await sharp({ create: { width: 600, height: 400, channels: 3, background: [200, 80, 40] } }).png().toFile(added);
+    expect(await importAndWait(ctx.mcpPort, { image_dirs: [dir] })).toMatchObject({ status: "succeeded" });
+    const [raw] = await ctx.window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 50 }));
+    const lut = await addSwapLut(ctx.window, work);
+
+    await openEditorOn(ctx.window, raw, "none");
+    await waitForEditor(ctx.window, { preview: true, previewTimeout: 90_000 });
+    await expect(lutButton).toHaveAttribute("aria-disabled", "true");
+    await expect(lutButton).toHaveAttribute("title", GREY);
+    await lutButton.click({ force: true }); // a click waits for a button that is not greyed
+    await openTool(ctx.window, "photo");
+    await lutButton.click({ force: true });
+    expect(await panel()).toBe("photo");
+    expect(await lutState()).toMatchObject({ lut: null, base: null });
+    const plain = await call("getDocument");
+
+    // One put on it is a picture like any other: its LUT is of its own pixels.
+    await ctx.app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, added);
+    await ctx.window.getByTestId("insert-image").click();
+    await expect.poll(panel, { timeout: 15_000 }).toBe("layer");
+    await expect(lutButton).not.toHaveAttribute("aria-disabled");
+    await lutButton.click();
+    await expect.poll(panel).toBe("lut");
+    await cell("Swap").click();
+    const { selectedIds: [id] } = await call("getState");
+    const photoOf = async () => (await call("getDocument")).artboards[0].children.find((node) => node.id === "photo");
+    const gradedOf = async () => {
+      const photo = await photoOf();
+      const nodes = (await call("getDocument")).artboards[0].children.flatMap((node) => [node, ...(node.children ?? [])]);
+      return [photo.adjustments.length, nodes.find((node) => node.id === id).adjustments?.[0]?.lut.name];
+    };
+    await expect.poll(gradedOf).toEqual([0, "Swap"]);
+    expect((await lutState()).sourcePath).not.toMatch(/raw-edit-cache/);
+    // With the RAW selected again the page is gone, and the button greyed.
+    await openTool(ctx.window, "photo");
+    await expect(lutButton).toHaveAttribute("title", GREY);
+    await expectSoundDocument(ctx.window);
+    await closeEditor(ctx.window);
+
+    plain.artboards[0].children[0].adjustments = lut;
+    const answer = await mcpCall(ctx.mcpPort, "tools/call", { name: "edit_asset", arguments: { asset_id: raw.asset_id, recipe: plain } });
+    expect(answer.isError).toBe(true);
+    expect(answer.content[0].text).toContain("on Windows a LUT does not go on a RAW yet");
+    expect(await ctx.window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 50 }))).toHaveLength(1);
   });
 });

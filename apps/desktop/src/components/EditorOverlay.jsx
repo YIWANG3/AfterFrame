@@ -274,6 +274,7 @@ export default function EditorOverlay({
   if (framesFor !== framesKept) setFramesKept(framesFor);
   const { copySelection, pasteClipboard } = useTextTool({ copyNodes, paste, selectedIds, setSelectedIds });
   const lutAvailable = api.can("lut");
+  const lutOnRaw = api.can("lutRaw"); // whether a RAW itself can have one
   const layersPanel = useLayersPanel(owner);
   // Changes of the frame wait for different things (logos, fonts, a LUT's grade): they
   // are made in the order they were asked for, so a later choice is what stays. One
@@ -302,7 +303,7 @@ export default function EditorOverlay({
   const originalPicture = useOriginalPicture({
     open, stay: original.stay, opening: openingKey, source, catalogKey, onOriginal,
     neutral: !!recipe && isOnOriginal(recipe.doc) && recipe.doc.sources[ORIGINAL].rendition === "raw-neutral",
-    lut: { active: page === "lut", available: lutAvailable },
+    lut: { active: page === "lut", available: lutAvailable && lutOnRaw },
     pictures: photoPictures,
     dress,
     onPreviewOnly: (notice) => pushToast?.({
@@ -462,6 +463,13 @@ export default function EditorOverlay({
     wasCroppingRef.current = mode === "crop" ? cropSubject?.id ?? null : null;
     if (mode === "crop" && was && !cropSubject) card.back();
   }, [mode, cropSubject?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A RAW that takes no LUT: the page is not for it, only for a picture put on it, and closes as
+  // an undo leads back to the RAW from one that was made of it.
+  const isLutUnfit = !lutOnRaw && isRaw && onOriginal && !pictureOfSelection(edit.doc, selectedIds);
+  useEffect(() => {
+    if (page === "lut" && isLutUnfit) card.back();
+  }, [page, isLutUnfit]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The margins as the document is laid out: the user's, out from the camera's body when
   // the photo plays back on one, widened to the canvas ratio. The file is saved with the
@@ -881,6 +889,7 @@ export default function EditorOverlay({
     edits: { editRef, historyRef, historyIndexRef, changeSource, newSid, knowSource, knownSources },
     setOriginalSize: (size) => setEditedPhoto(editedPhoto(size)),
     lookFor, tools: lookTools,
+    keepsOff: (doc) => !lutOnRaw && isRaw && !!lutOf(photoOf(doc).adjustments),
     wantsRender: () => page === "lut" || lutOf(photoOf(editRef.current.doc).adjustments)?.strength > 0 || recipe?.doc.sources[ORIGINAL].rendition === "raw-neutral",
     isLaidOut: (of) => !layoutEnvRef.current || !!layoutEnvRef.current.renditions?.[of],
     isIdle: isNothingInHand,
@@ -1374,6 +1383,7 @@ export default function EditorOverlay({
           cardRef={panelRef}
           canOpen={editBegun}
           lockedHint={lockedHint}
+          unfit={isLutUnfit ? { lut: t("rail.noLutOnRaw") } : undefined}
           isRepainting={!!repaintingAssetId && repaintingAssetId === source?.asset_id}
           onOpen={openFromRail}
           onClose={closePanel}

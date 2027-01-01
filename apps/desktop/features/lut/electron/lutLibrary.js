@@ -362,7 +362,9 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
     return candidate;
   }
 
-  const safeSegment = (s) => s.replace(/[/\\:*?"<>|]/g, "_").replace(/^\.+/, "").trim().slice(0, 80) || "LUT";
+  // No dot or space at the end, where the cut can leave one: Windows' own programs can't open
+  // or delete a folder called that.
+  const safeSegment = (s) => s.replace(/[/\\:*?"<>|]/g, "_").replace(/^\.+/, "").trim().slice(0, 80).replace(/[. ]+$/, "") || "LUT";
 
   /**
    * Copies .cube files (and the .cube files inside folders) into the library.

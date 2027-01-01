@@ -88,6 +88,17 @@ describe("the rail", () => {
     expect(shown.buttons.filter((button) => button["aria-disabled"])).toEqual([shown.by(key)]);
   });
 
+  it("keeps one that is not for this picture, greyed, and says why in place of what the version lacks", () => {
+    const shown = rail({ unfit: { lut: "Not for RAW" }, lacking: { cutout: "locked" } });
+    expect(shown.keys).toEqual(KEYS);
+    expect(shown.by("lut")).toMatchObject({ title: "rail.lut · Not for RAW", "aria-disabled": true });
+    expect(shown.by("cutout").title).toBe(`image.cutOut · ${HINT}`);
+    shown.press("lut");
+    expect(shown.calls).toEqual([]);
+    expect(rail({ unfit: { lut: "Not for RAW" }, lacking: { lut: "hidden" } }).keys).not.toContain("lut");
+    for (const strings of [en, zh]) expect(strings.rail.noLutOnRaw).toBeTruthy();
+  });
+
   it("gives the whole name of a tool whose word is a short one, and nothing of the others", () => {
     const { buttons, keys } = rail();
     expect(Object.fromEntries(keys.map((key, i) => [key, buttons[i].title]))).toEqual({

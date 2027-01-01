@@ -32,7 +32,7 @@ const ORANGE = [200, 80, 40];
 const BLUE = [60, 160, 220];
 const RED = [245, 91, 91]; // #f55b5b, one of the picker's
 const WHITE = [255, 255, 255];
-// The LUTs are macOS-only for now: without them the picture is cropped and rounded all the same.
+// In a build without LUTs the picture is cropped and rounded all the same.
 const HAS_LUTS = !lacks("lut");
 const graded = ([r, g, b]) => (HAS_LUTS ? [b, g, r] : [r, g, b]);
 

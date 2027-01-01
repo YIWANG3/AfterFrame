@@ -111,6 +111,10 @@ const ROWS = {
     answer: {}, capabilities: { lut: false },
     opens: { ...AS_FILE, reason: "unsupported", says: [editor("openedFile.unsupported")] }, row: cannot("unreadable"),
   },
+  "it has a LUT on a RAW, where a RAW takes none": {
+    answer: { recipe: recipeOf({ change: (doc) => { doc.sources.s1.rendition = "raw-neutral"; } }) }, capabilities: { lutRaw: false },
+    opens: { ...AS_FILE, reason: "unsupported", says: [editor("openedFile.unsupported")] }, row: cannot("unreadable"),
+  },
   "it cannot be read": {
     answer: { recipe: null, readOnly: { reason: "unreadable", at: "kind", code: "bad-value" } },
     opens: { ...AS_FILE, reason: "unreadable", says: [editor("openedFile.unreadable")] }, row: cannot("unreadable"),

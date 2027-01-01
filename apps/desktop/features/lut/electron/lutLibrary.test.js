@@ -90,6 +90,20 @@ test("importing a folder keeps the pack's name and the folder each file sat in; 
   }
 });
 
+test("a long folder name cut short does not end in a dot or a space, which Windows can't open", async () => {
+  const { dir, library, write, cleanup } = setup();
+  try {
+    for (const [i, end] of [". of the pack", "  of the pack"].entries()) {
+      const pack = `${String(i).repeat(79)}${end}`;
+      write(`${pack}/One.cube`, cube(3, (r, g, b) => [r, g, b * (0.8 + i * 0.1)]));
+      assert.equal((await library.importPaths([path.join(dir, pack)])).imported.length, 1);
+    }
+    assert.deepEqual((await library.list()).luts.map(({ group }) => group), ["0".repeat(79), "1".repeat(79)]);
+  } finally {
+    cleanup();
+  }
+});
+
 test("a file with the same name but other content is kept beside, renamed", async () => {
   const { library, write, cleanup } = setup();
   try {

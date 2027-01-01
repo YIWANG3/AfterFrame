@@ -40,14 +40,15 @@ export const DEFAULT_GEOMETRY = /* @__PURE__ */ deepFreeze({
 // parameters this app knows, and whether it draws it. The ones it does not are
 // registered so that adding one later changes nothing about the format; until
 // then a document with one is read-only and none is ever written.
-// `capability`: the flag (capabilities.mjs) a platform without it declares false.
+// `capability`: the flag (capabilities.mjs) a platform without it declares false;
+// `onRaw`: the same for it on a RAW itself.
 export const ADJUSTMENT_KINDS = /* @__PURE__ */ deepFreeze({
   "white-balance": { slot: 2, v: 1, implemented: false },
   exposure: { slot: 2, v: 1, implemented: false },
   tone: { slot: 3, v: 1, implemented: false },
   curve: { slot: 3, v: 1, implemented: false },
   hsl: { slot: 4, v: 1, implemented: false },
-  lut: { slot: 5, v: 1, implemented: true, capability: "lut" },
+  lut: { slot: 5, v: 1, implemented: true, capability: "lut", onRaw: "lutRaw" },
   vignette: { slot: 6, v: 1, implemented: false },
   grain: { slot: 6, v: 1, implemented: false },
   sharpen: { slot: 6, v: 1, implemented: false },
@@ -396,6 +397,17 @@ function fillNode(raw, attached, depth) {
 // Whether a build of these flags lacks what a kind needs.
 const lacksIn = (capabilities) => (kind) => !!kind.capability && capabilities?.[kind.capability] === false;
 
+// Whether a build of these flags can't draw an adjustment on a RAW, though it can on another
+// picture. One that is turned off is not drawn.
+const isBarredFromRaw = ({ kind, enabled }, capabilities) => enabled !== false && capabilities?.[own(ADJUSTMENT_KINDS, kind)?.onRaw] === false;
+
+// Whether a photo is drawn from a picture of a RAW: by its source's `rendition`, which a saved
+// edit has (editRecipe.mjs RENDITIONS).
+function isOfRaw({ source }, sources) {
+  const rendition = source?.kind === "source" ? own(sources, source.sid)?.rendition : null;
+  return typeof rendition === "string" && rendition.startsWith("raw-");
+}
+
 // What this app cannot draw or edit, as { reason, at }: kinds it does not know
 // or has not made, newer versions of ones it has, and (given `capabilities`)
 // what this build of it lacks.
@@ -439,7 +451,7 @@ function* unsupportedIn(doc, capabilities = null) {
       if (hasUnknownToken(override?.bind)) yield { reason: "unknown-token", at: `${path}.overrides["${key}"].bind` };
       if (override?.source != null && !SOURCE_KINDS.includes(override.source.kind)) yield { reason: "unknown-source", at: `${path}.overrides["${key}"].source` };
     }
-    if (node.type === "image") yield* unsupportedInImage(node, path, capabilities);
+    if (node.type === "image") yield* unsupportedInImage(node, path, capabilities, isPlain(doc.sources) ? doc.sources : {});
     // Only a mask something refers to has to be worked out.
     if (photo) yield* missingMask(node.occlusion, photo.masks, `${path}.occlusion`, lacks);
   }
@@ -449,7 +461,7 @@ function* unsupportedIn(doc, capabilities = null) {
 // is a file, or pixels.)
 const isMadePicture = (layer, version) => layer.source?.kind === "source" && version?.source?.kind === "source";
 
-function* unsupportedInImage(layer, path, capabilities) {
+function* unsupportedInImage(layer, path, capabilities, sources) {
   const lacks = lacksIn(capabilities);
   if (!SOURCE_KINDS.includes(layer.source?.kind)) yield { reason: "unknown-source", at: `${path}.source` };
   for (const [i, version] of list(layer.sourceVersions).entries()) {
@@ -463,7 +475,8 @@ function* unsupportedInImage(layer, path, capabilities) {
   if (layer.geometry?.warp != null) yield { reason: "warp", at: `${path}.geometry.warp` };
   for (const [i, adjustment] of list(layer.adjustments).entries()) {
     const at = `${path}.adjustments[${i}]`;
-    const reason = adjustmentProblem(adjustment, capabilities);
+    const reason = adjustmentProblem(adjustment, capabilities)
+      ?? (isOfRaw(layer, sources) && isBarredFromRaw(adjustment, capabilities) ? "no-executor" : null);
     if (reason) yield { reason, at };
     yield* missingMask(adjustment?.mask, layer.masks, `${at}.mask`, lacks);
   }

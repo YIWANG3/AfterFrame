@@ -1307,6 +1307,34 @@ test("a RAW and its repaint: back on the picture of it there was, and under a LU
   looks.gradedRepaint = await restNow();
   expect(await pictureNow()).toMatch(/fells_ai-repaint/);
 
+  // A RAW that takes no LUT is gone back to once that is off. Its page closes as an undo leads
+  // back to the RAW.
+  if (lacks("lutRaw")) {
+    await openVersions();
+    await expect(versionRow("s1")).toHaveAttribute("data-version-state", "lut");
+    await expect(versionRow("s1").getByTestId("version-use")).toContainText("Remove the LUT first");
+    await expect(versionRow("s1").getByTestId("version-use")).toHaveAttribute("title", /On Windows a LUT can’t go on a RAW yet/);
+    await versionRow("s1").getByTestId("version-use").click({ force: true }); // greyed: nothing comes of it
+    await closeVersions();
+    expect([await sidNow(), await stepsNow()]).toEqual(["s2", [3, 4]]);
+    await openTool(ctx.window, "lut");
+    await ctx.window.getByRole("button", { name: "Remove the LUT" }).click();
+    await openVersions();
+    await useVersion("s1");
+    await expect.poll(sidNow, { timeout: 60_000 }).toBe("s1");
+    await closeVersions();
+    await isSeen(camera);
+    await call("undo"); // on the repaint, without the LUT
+    await expect.poll(sidNow).toBe("s2");
+    await openTool(ctx.window, "lut");
+    await call("redo");
+    await expect.poll(sidNow).toBe("s1");
+    await expect.poll(async () => (await call("getState")).panel).not.toBe("lut");
+    await expect(ctx.window.getByTestId("tool-lut")).toHaveAttribute("aria-disabled", "true");
+    await closeEditor(ctx.window);
+    return;
+  }
+
   // Gone back to under the LUT, it is there in one step, on its render and graded, and nothing
   // is seen of the camera's picture on the way.
   await openVersions();
@@ -1335,7 +1363,7 @@ test("a RAW and its repaint: back on the picture of it there was, and under a LU
 // The camera's picture is 16:9, and so is its repaint; the RAW's own render, which a LUT asks
 // for, is 3:2. Whole they are each other's whole, until a ratio is chosen on one of them.
 test("a ratio chosen on the repaint of a RAW is kept on its render of another shape, and the text stays where it is in it", async () => {
-  test.skip(lacks("lut"), "without a LUT there is the camera's picture alone");
+  test.skip(lacks("lutRaw"), "without a LUT on it there is the camera's picture alone");
   test.setTimeout(120_000);
   const folder = path.join(dir, "raw-wide");
   fs.mkdirSync(folder);
