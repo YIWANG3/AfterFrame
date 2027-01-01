@@ -113,6 +113,24 @@ test("the status facet keeps the empty folders, Clear brings the rest back", asy
   await expect(bar).toHaveCount(0);
 });
 
+test("the photo count's slider keeps the albums with that many", async () => {
+  await w().getByTestId("folders-filters-toggle").click();
+  const bar = w().getByTestId("folders-filter-bar");
+  await bar.getByRole("button", { name: "Photos", exact: true }).click();
+  const slider = w().locator("[data-popover-panel] input[type=range]").first();
+  const { x, y, width, height } = await slider.boundingBox();
+  await w().mouse.move(x + 8, y + height / 2);
+  await w().mouse.down();
+  await w().mouse.move(x + width - 8, y + height / 2, { steps: 12 });
+  await expect(slider).toHaveValue("2");
+  await w().mouse.up();
+  await expect.poll(names).toEqual(["Trip Tokyo"]);
+  await w().keyboard.press("Escape");
+  await bar.getByRole("button", { name: /^Clear/ }).click();
+  await expect(cards()).toHaveCount(3);
+  await w().getByTestId("folders-filters-toggle").click();
+});
+
 test("the list view is a table with the same rows, sortable by its headers", async () => {
   await w().getByTestId("folders-view-list").click();
   const table = w().getByTestId("folders-list");

@@ -29,6 +29,8 @@ const withIso = (least) => Array.from({ length: PHOTOS }, (_, i) => 100 * (i + 1
 // How often the gallery and the options' counts were asked for.
 const asked = () => ctx.app.evaluate(() => globalThis.__asked);
 const askedAnew = () => ctx.app.evaluate(() => { globalThis.__asked = { browse: 0, facets: 0 }; });
+// The filters the gallery was last asked with.
+const lastAsked = () => ctx.app.evaluate(() => globalThis.__lastFilters);
 const settled = () => expect(bar()).toHaveAttribute("data-facets-ready", "true");
 
 // From here on a slider that stops waits for ever (PAUSE_MS, UNANSWERED_PAUSE_MS
@@ -48,7 +50,8 @@ const pauseForEver = () => w().evaluate(() => {
   };
   window.__pauses = { waiting, end() { Object.assign(window, { setTimeout: start, clearTimeout: stop, __pauses: undefined }); } };
 });
-// The sliders that have stopped and not been written yet.
+// The sliders that have stopped and not been written yet; `settled` first, or
+// one may be waiting for the gallery's answer.
 const waiting = () => w().evaluate(() => window.__pauses.waiting.size);
 
 // Presses the thumb and takes it to `to` of the track (0 to 1) without a stop.
@@ -92,6 +95,7 @@ test.beforeAll(async () => {
       ipcMain.removeHandler(channel);
       ipcMain.handle(channel, (...args) => {
         globalThis.__asked[name] += 1;
+        if (name === "browse") globalThis.__lastFilters = args[1].filters;
         return own(...args);
       });
     }
@@ -153,7 +157,9 @@ test("so does ISO, whose photos show where the drag stops, the button still down
   // Once; more only where a busy machine stalls in the middle of the drag.
   expect((await asked()).browse).toBeLessThanOrEqual(4);
 
-  // And on from there.
+  // And on from there, let go of before it has stopped.
+  await settled();
+  await pauseForEver();
   const box = await slider.boundingBox();
   await w().mouse.move(box.x + 8 + (box.width - 16) * 0.3, box.y + box.height / 2, { steps: 12 });
   const back = Number(await slider.inputValue());
@@ -187,21 +193,25 @@ test("a number typed, dragged or stepped with the keys counts too, also when the
   const slider = await openColour();
   await pauseForEver();
   await number().click();
-  await number().fill("33");
+  await number().fill("39");
   await bar().click({ position: { x: 2, y: 2 } }); // outside the panel
   await expect(panel()).toHaveCount(0);
-  await expect(chip("color")).toContainText("≥33%");
-  await expect(galleryCards(w())).toHaveCount(withShare(33));
+  await expect(chip("color")).toContainText("≥39%");
+  await expect(galleryCards(w())).toHaveCount(withShare(39));
 
   await chip("color").getByRole("button").click();
   await slider.focus();
   await w().keyboard.press("ArrowRight");
   await w().keyboard.press("ArrowRight");
-  await expect(number()).toHaveValue("35");
-  await w().keyboard.press("ArrowRight");
+  await expect(number()).toHaveValue("41");
+  await expect(galleryCards(w())).toHaveCount(withShare(41));
+  // Held down, and the panel closed meanwhile.
+  for (let i = 0; i < 5; i += 1) await w().keyboard.down("ArrowRight");
+  await expect(number()).toHaveValue("46");
   await w().keyboard.press("Escape");
-  await expect(chip("color")).toContainText("≥36%");
-  await expect(galleryCards(w())).toHaveCount(withShare(36));
+  await w().keyboard.up("ArrowRight");
+  await expect(chip("color")).toContainText("≥46%");
+  await expect(galleryCards(w())).toHaveCount(withShare(46));
   await settled();
   expect(await waiting()).toBe(0);
 
@@ -212,8 +222,45 @@ test("a number typed, dragged or stepped with the keys counts too, also when the
   await w().mouse.down();
   await w().mouse.move(x + width / 2 + 10, y + height / 2, { steps: 10 });
   await w().mouse.up();
-  await expect(number()).toHaveValue("46");
-  await expect(galleryCards(w())).toHaveCount(withShare(46));
+  await expect(number()).toHaveValue("56");
+  await expect(galleryCards(w())).toHaveCount(withShare(56));
+});
+
+test("a slider in a condition group is the group's when it is let go of", async () => {
+  await bar().getByRole("button", { name: "Add filter", exact: true }).click();
+  await w().locator("[data-filter-groups-entry]").click();
+  const dialog = w().locator("[data-filter-groups-dialog]");
+  const group = dialog.locator('[data-filter-group-index="0"]');
+  await group.getByRole("button", { name: "Add condition" }).click();
+  await w().locator('[data-facet-slot="iso"]').click();
+  await w().keyboard.press("Escape");
+  await group.locator('[data-facet-chip="iso"]').getByRole("button").click();
+  await pauseForEver();
+  const slider = panel().locator("input[type=range]").first();
+  await dragTo(slider, 0.6);
+  const reached = Number(await slider.inputValue());
+  expect(reached).toBeGreaterThanOrEqual(700);
+  await w().mouse.up();
+  await expect.poll(waiting).toBe(0);
+  await w().keyboard.press("Escape");
+  await dialog.locator("[data-filter-groups-apply]").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(galleryCards(w())).toHaveCount(withIso(reached));
+});
+
+test("a slider still held when an agent opens another page has its last value", async () => {
+  await chip("iso").getByRole("button").click();
+  await pauseForEver();
+  const slider = panel().locator("input[type=range]").first();
+  await dragTo(slider, 0.6);
+  const reached = Number(await slider.inputValue());
+  expect(reached).toBeGreaterThanOrEqual(700);
+  await callToolOk(ctx.mcpPort, "show_in_app", { view: "people" });
+  await expect(bar()).toHaveCount(0);
+  await expect.poll(lastAsked).toEqual({ iso_min: reached });
+  await w().mouse.up();
+  await w().getByRole("button", { name: /^All Assets/ }).click();
+  await expect(bar()).toBeVisible();
 });
 
 // An agent shows the user a photo that the range leaves out: the view is cleared for it.
@@ -226,8 +273,11 @@ for (const [when, isFiltered] of [["whose photos show", true], ["that is still o
     const slider = panel().locator("input[type=range]").first();
     if (!isFiltered) await pauseForEver();
     await dragTo(slider, 0.6);
-    await expect(galleryCards(w())).toHaveCount(isFiltered ? withIso(Number(await slider.inputValue())) : all);
+    const reached = Number(await slider.inputValue());
+    expect(reached).toBeGreaterThanOrEqual(700);
+    await expect(galleryCards(w())).toHaveCount(isFiltered ? withIso(reached) : all);
     if (isFiltered) await pauseForEver();
+    else expect(await waiting()).toBe(1);
     await callToolOk(ctx.mcpPort, "show_in_app", { asset_ids: [asset.asset_id] });
     await expect(slider).toHaveValue("100");
     await w().mouse.up();

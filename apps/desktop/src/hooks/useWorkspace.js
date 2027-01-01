@@ -1648,8 +1648,12 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     findAsList(listText(names), { filters });
   }
 
-  function applyFilters(nextFilters) {
-    updateScope({ filters: nextFilters && typeof nextFilters === "object" ? nextFilters : {} });
+  // `next`: the filters, or what makes them of the latest ones, drawn or not.
+  function applyFilters(next) {
+    setScopeState((current) => {
+      const filters = typeof next === "function" ? next(current.filters) : next;
+      return { ...current, filters: filters && typeof filters === "object" ? filters : {} };
+    });
   }
 
   // The filter bar's Clear: every condition and the search text, in one scope

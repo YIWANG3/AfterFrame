@@ -8,17 +8,21 @@ const KEYS = ["color", "color_share_min"];
 const red = { color: "#e53935" };
 
 describe("a slider of the filter bar", () => {
-  let root, draft, view, written, agents;
+  let root, draft, view, latest, written, agents;
   const Panel = (props) => {
     draft = useFilterDraft({ ...props, keys: KEYS });
     return null;
   };
-  // The gallery as App has it: whoever changes its filters, the panel is drawn with the new ones.
+  // The gallery as App has it: whoever changes its filters, the panel is drawn with the new
+  // ones, some time after they are the `latest`.
   function show(patch) {
     view = { ...view, ...patch };
+    latest = view.filters;
     act(() => root.render(createElement(StrictMode, null, createElement(Panel, view))));
   }
-  const onChange = (filters) => {
+  const onChange = (change) => {
+    const filters = typeof change === "function" ? change(latest) : change;
+    if (filters === latest) return;
     written.push(filters);
     show({ filters });
   };
@@ -139,6 +143,21 @@ describe("a slider of the filter bar", () => {
     expect(written).toEqual([{ ...red, rating_min: 3, color_share_min: 0.5 }]);
   });
 
+  it("is written into the filters as they are by then, drawn or not", () => {
+    moveTo(0.5);
+    latest = { ...red, geo: "the map moved" };
+    wait(PAUSE_MS);
+    expect(written).toEqual([{ ...red, geo: "the map moved", color_share_min: 0.5 }]);
+    moveTo(0.6);
+    latest = { ...latest, rating_min: 3 };
+    settle();
+    expect(written[1]).toEqual({ ...red, geo: "the map moved", rating_min: 3, color_share_min: 0.6 });
+    moveTo(0.7);
+    latest = {}; // the same condition
+    settle();
+    expect(written).toHaveLength(2);
+  });
+
   it("does not follow to another view, even to one with the same filters", () => {
     moveTo(0.5);
     show({ place: "a collection" });
@@ -183,12 +202,15 @@ describe("a slider of the filter bar", () => {
     expect(written).toEqual([{ ...red, color_share_min: 0.5 }]);
   });
 
-  it("is gone with its panel", () => {
+  it("is written when its bar goes, as when an agent opens another page", () => {
+    view.onChange = (change) => written.push(change(latest));
+    show({});
     moveTo(0.5);
     act(() => root.render(null));
+    expect(written).toEqual([{ ...red, color_share_min: 0.5 }]);
     expect(agents.size).toBe(0);
     wait(10_000);
-    expect(written).toEqual([]);
+    expect(written).toHaveLength(1);
   });
 
   it("another change in the panel takes it along, and is the only one", () => {

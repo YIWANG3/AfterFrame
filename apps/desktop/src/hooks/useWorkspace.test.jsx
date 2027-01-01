@@ -369,6 +369,15 @@ it("reads a view whose first read failed when the grid asks for more, from its f
   expect(cards()).toBe(360);
 });
 
+it("filters by what is made of the latest filters, also of those not drawn yet", async () => {
+  act(() => {
+    workspace.setFilters({ camera: "X" });
+    workspace.setFilters((latest) => ({ ...latest, iso_min: 800 }));
+  });
+  expect(workspace.filters).toEqual({ camera: "X", iso_min: 800 });
+  await settle();
+});
+
 it("does not read a view that cannot be read over and over, and does as it can again", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   // Near its end the grid asks at every render that nothing is out.
