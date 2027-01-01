@@ -42,6 +42,7 @@
   "deleteStyle": "删除风格",
   "saveAsStyle": "存为风格",
   "saveStyle": "保存风格",
+  "styleNotSaved": "没能保存对风格的修改，请重试。",
   "styleName": "风格名称",
   "loadingStyles": "正在加载风格…",
   "expandedView": "展开视图",

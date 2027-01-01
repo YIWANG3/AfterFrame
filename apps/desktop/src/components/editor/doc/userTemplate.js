@@ -27,7 +27,7 @@ const PIXELS_LEFT_OUT = { get: () => "data:" };
  *   measure: as resolveArtboard's env has it
  *   exif: the photo's. Its own camera is saved as "auto": the next photo gets its own
  *   stickers: the sticker library, as templateFromLayers has it
- * @returns {{ template: object, skipped: number, ungraded: number, leftOnPhoto: number }} as templateFromLayers,
+ * @returns {{ template: object, skipped: number, fromFiles: number, ungraded: number, leftOnPhoto: number }} as templateFromLayers,
  *   and how many layers that are seen are not in it because they are attached to the photo: of
  *   what could be on the artboard, so no wash
  */

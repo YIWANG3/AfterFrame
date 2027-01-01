@@ -27,18 +27,14 @@ export default function WatermarkSettings() {
 
   useEffect(() => {
     let alive = true;
-    (async () => {
-      const [profile, list, mine] = await Promise.all([
-        api.getWatermarkProfile().catch(() => null),
-        api.listFrameTemplates().catch(() => []),
-        api.listPersonalLogos().catch(() => null),
-      ]);
-      if (!alive) return;
+    // Each as it comes: the logos can take a second, and the name is being typed by then.
+    const load = (asked, show) => asked.catch(() => null).then((answer) => { if (alive) show(answer); });
+    load(api.getWatermarkProfile(), (profile) => {
       savedAuthor.current = profile?.author || "";
       setAuthor(savedAuthor.current);
-      setTemplates(Array.isArray(list) ? list : []);
-      setLogos(Array.isArray(mine?.logos) ? mine.logos : []);
-    })();
+    });
+    load(api.listFrameTemplates(), (list) => setTemplates(Array.isArray(list) ? list : []));
+    load(api.listPersonalLogos(), (mine) => setLogos(Array.isArray(mine?.logos) ? mine.logos : []));
     return () => { alive = false; };
   }, []);
 
