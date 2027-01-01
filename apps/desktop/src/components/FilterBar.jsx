@@ -195,7 +195,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
   // For the panels with a slider (filters/useFilterDraft.js): where the view is,
   // whatever it is narrowed by, and whether its last change has been answered.
   const drafting = {
-    place: JSON.stringify({ ...facetScope, search: undefined, filters: undefined }),
+    place: embedded ? undefined : JSON.stringify({ ...facetScope, search: undefined, filters: undefined }),
     isAnswered: facetsReady,
   };
 

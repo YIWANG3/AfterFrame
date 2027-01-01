@@ -12,11 +12,15 @@
 // never says it ended (a screen reader).
 //
 // What is held stands on the filters it was made over. When its `keys` are
-// changed by someone else meanwhile (Reset, an agent, another colour), or the
-// bar goes on to another `place`, it is dropped. A change to other filters
-// leaves it, and is kept.
+// changed by someone else meanwhile (Reset, another colour), or the bar goes on
+// to another `place`, it is dropped. A change to other filters leaves it, and is
+// kept.
+//
+// `place`: what the gallery shows, whatever it is narrowed by; none where the
+// filters are not the gallery's (the condition groups, the Folders page).
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import api from "../../api";
 import { setOrDelete } from "./filterValues";
 
 export const PAUSE_MS = 180;
@@ -54,16 +58,23 @@ export default function useFilterDraft({ filters, onChange, keys, place, isAnswe
     setDraft(null);
     last.onChange(next);
   };
+  const drop = () => {
+    now.current.held = null;
+    setDraft(null);
+  };
   const settle = () => {
     const last = now.current;
     if (!last.held) return;
     const next = shownNow();
     if (groundOf(next) !== last.ground) write(next);
-    else {
-      last.held = null;
-      setDraft(null);
-    }
+    else drop();
   };
+
+  // An agent shows the user a photo, and the gallery is emptied of its filters
+  // for it. Dropped as the agent asks: the filters may have been empty before,
+  // and the slider may be let go of before they are drawn so.
+  const ofGallery = place !== undefined;
+  useEffect(() => (ofGallery ? api.onAgentRevealAssets(drop) : undefined), [ofGallery]);
 
   const onPause = useEffectEvent(settle);
   useEffect(() => {

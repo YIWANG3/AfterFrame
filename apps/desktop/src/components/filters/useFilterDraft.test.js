@@ -8,7 +8,7 @@ const KEYS = ["color", "color_share_min"];
 const red = { color: "#e53935" };
 
 describe("a slider of the filter bar", () => {
-  let root, draft, view, written;
+  let root, draft, view, written, agents;
   const Panel = (props) => {
     draft = useFilterDraft({ ...props, keys: KEYS });
     return null;
@@ -30,7 +30,14 @@ describe("a slider of the filter bar", () => {
     vi.useFakeTimers();
     const events = { addEventListener() {}, removeEventListener() {} };
     const document = { ...events, nodeType: 9 };
-    vi.stubGlobal("window", { ...events, document, HTMLIFrameElement: class {} });
+    agents = new Set();
+    const mediaWorkspace = {
+      onAgentRevealAssets(callback) {
+        agents.add(callback);
+        return () => agents.delete(callback);
+      },
+    };
+    vi.stubGlobal("window", { ...events, document, HTMLIFrameElement: class {}, mediaWorkspace });
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     root = createRoot({ ...events, nodeType: 1, nodeName: "DIV", tagName: "DIV", ownerDocument: document });
     written = [];
@@ -140,9 +147,46 @@ describe("a slider of the filter bar", () => {
     expect(written).toEqual([]);
   });
 
+  // The gallery is emptied of its filters for the photo, which none of them may show when
+  // what is held had not been one of them yet.
+  const reveal = () => agents.forEach((callback) => callback());
+  it("gives way to a photo an agent shows, also where no filter changes for it", () => {
+    show({ filters: {} });
+    moveTo(0.5);
+    act(reveal);
+    expect(draft.shown).toEqual({});
+    settle();
+    wait(10_000);
+    expect(written).toEqual([]);
+    moveTo(0.6); // moved on
+    settle();
+    expect(written).toEqual([{ color_share_min: 0.6 }]);
+  });
+
+  it("gives way to it also when let go of before the gallery is drawn without its filters", () => {
+    show({ filters: { ...red, rating_min: 3 } });
+    moveTo(0.5);
+    act(() => {
+      reveal();
+      draft.settle();
+    });
+    show({ filters: {}, place: "everything" });
+    wait(10_000);
+    expect(written).toEqual([]);
+  });
+
+  it("stays where the filters are not the gallery's, which is all an agent changes", () => {
+    show({ place: undefined });
+    moveTo(0.5);
+    act(reveal);
+    settle();
+    expect(written).toEqual([{ ...red, color_share_min: 0.5 }]);
+  });
+
   it("is gone with its panel", () => {
     moveTo(0.5);
     act(() => root.render(null));
+    expect(agents.size).toBe(0);
     wait(10_000);
     expect(written).toEqual([]);
   });
