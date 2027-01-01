@@ -7,7 +7,8 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { readJsonInUse, writeJsonAtomic } = require("../settingsStore");
+const { retryInUse } = require("../atomicReplace");
+const { changeList, readJsonInUse, writeJsonAtomic } = require("../settingsStore");
 const transfer = require("../settingsTransfer");
 const { withoutRetiredModels } = require("../annotationImport");
 
@@ -47,7 +48,7 @@ function register({
     if (!fs.existsSync(filePath)) return;
     const dir = path.dirname(filePath);
     const base = path.basename(filePath, ".json");
-    await fs.promises.copyFile(filePath, path.join(dir, `${base}.backup-${stamp}.json`));
+    await retryInUse(() => fs.promises.copyFile(filePath, path.join(dir, `${base}.backup-${stamp}.json`)));
     const old = (await fs.promises.readdir(dir))
       .filter((name) => name.startsWith(`${base}.backup-`) && name.endsWith(".json"))
       .sort()
@@ -149,27 +150,25 @@ function register({
 
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       await backup(getAppSettingsPath(), stamp);
-      await backup(stylesPath(), stamp);
-      await backup(frameTemplatesPath(), stamp);
+      if (sections.includes("repaint")) await backup(stylesPath(), stamp);
+      if (sections.includes("watermark")) await backup(frameTemplatesPath(), stamp);
 
-      const merge = (current, styles, frameTemplates) => transfer.mergeBundle({
-        settings: current, styles, frameTemplates, bundle, sections,
-      });
-      const styles = await readStyles(sections);
-      const frameTemplates = await readFrameTemplates(sections);
+      // Read first, for nothing to be imported where one can't be.
+      const lists = { styles: await readStyles(sections), frameTemplates: await readFrameTemplates(sections) };
+      const merge = (current, of = lists) => transfer.mergeBundle({ settings: current, ...of, bundle, sections });
       let plan = null;
       await updateAppSettings((current) => {
         // First without the file's models: only what was in use here keeps its permission to annotate imports.
         const local = withoutRetiredModels(current);
-        plan = merge(local, styles, frameTemplates);
+        plan = merge(local);
         plan.settings = withoutRetiredModels(plan.settings, local);
         return plan.settings;
       });
-      if (plan.styles) await writeJsonAtomic(stylesPath(), plan.styles);
-      // With the list as it is by now: the dialog can be closed, and a template saved, meanwhile.
+      // To each list as it is by now: the dialog can be closed, and a style or a template saved, meanwhile.
+      if (plan.styles) await changeList(stylesPath(), (styles) => merge(plan.settings, { styles }).styles);
       if (plan.frameTemplates) {
-        const now = merge(plan.settings, styles, await readFrameTemplates(sections));
-        await writeJsonAtomic(frameTemplatesPath(), { version: 1, templates: now.frameTemplates });
+        await changeList(frameTemplatesPath(), (saved) => (
+          { version: 1, templates: merge(plan.settings, { frameTemplates: saved?.templates }).frameTemplates }));
       }
 
       // Keys follow their providers: only namespaces referenced by an imported

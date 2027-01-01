@@ -335,7 +335,7 @@ test("a list kept in a file is changed one change at a time, and one that fails 
   await withStore(async ({ root }) => {
     const file = path.join(root, "list.json");
     const saved = '{"version":1,  "list":["a"]}';
-    const add = (name) => changeList(file, ({ list = [], ...rest }) => ({ ...rest, list: [...list, name] }));
+    const add = (name) => changeList(file, (saved) => ({ ...saved, list: [...(saved?.list ?? []), name] }));
     const onDisk = async () => JSON.parse(await fs.promises.readFile(file, "utf-8"));
     await put(file, saved);
 

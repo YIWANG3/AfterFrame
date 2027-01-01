@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createDialogs } = require("../../../electron/ipc/dialogs");
+const { finishWrites } = require("../../../electron/settingsStore");
 const { refuseReads } = require("../../../shared/fixtures/refuseReads.cjs");
 const { register } = require("./repaint");
 const mcpTools = require("./mcpTools");
@@ -78,28 +79,66 @@ test("status: the job asked for, or the latest; the sidecar failing is not known
   assert.deepEqual(await status({ jobId: "r1" }, { jobs, catalogPath: null }), { jobId: null });
 });
 
-test("styles: null until saved, then the saved JSON under userData/afterframe/", async () => {
+const BUILT_IN = [{ id: "oil", name: "Oil", prompt: "oil" }];
+const mine = (id) => ({ id, name: id, prompt: id });
+function withStyles(saved) {
   const { handlers, userData } = registered({ canceled: true });
-  assert.equal(await handlers.get("workspace:get-ai-styles")(event), null);
-  await handlers.get("workspace:save-ai-styles")(event, { styles: [{ name: "Film" }] });
-  assert.deepEqual(await handlers.get("workspace:get-ai-styles")(event), { styles: [{ name: "Film" }] });
-  assert.ok(fs.existsSync(path.join(userData, "afterframe", "ai-styles.json")));
-});
+  const file = path.join(userData, "afterframe", "ai-styles.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (saved) fs.writeFileSync(file, saved);
+  const get = () => handlers.get("workspace:get-ai-styles")(event);
+  const update = (change) => handlers.get("workspace:update-ai-styles")(event, change, BUILT_IN);
+  return { file, get, save: (style) => update({ kind: "save", style }), remove: (id) => update({ kind: "delete", id }), start: () => update({ kind: "start" }) };
+}
 
 test("styles that can't be read are an error, not that there are none", async (t) => {
-  const { handlers, userData } = registered({ canceled: true });
-  const styles = [{ id: "mine", name: "Mine", prompt: "x" }];
-  await handlers.get("workspace:save-ai-styles")(event, styles);
-  const file = path.join(userData, "afterframe", "ai-styles.json");
+  const { file, get } = withStyles(JSON.stringify([mine("a")]));
   const moment = refuseReads(t, file, { refused: (n) => n === 1 });
-  assert.deepEqual(await handlers.get("workspace:get-ai-styles")(event), styles);
+  assert.deepEqual(await get(), [mine("a")]);
   assert.equal(moment.reads, 2);
   const held = refuseReads(t, file, { code: "EPERM" });
-  await assert.rejects(handlers.get("workspace:get-ai-styles")(event), { code: "EPERM" });
+  await assert.rejects(get(), { code: "EPERM" });
   held.release();
-  assert.deepEqual(await handlers.get("workspace:get-ai-styles")(event), styles);
+  assert.deepEqual(await get(), [mine("a")]);
   await fs.promises.writeFile(file, "[{");
-  assert.equal(await handlers.get("workspace:get-ai-styles")(event), null);
+  assert.equal(await get(), null);
+});
+
+test("styles that can't be read are left as they are, and the next change is made to all of them", async (t) => {
+  const saved = JSON.stringify([mine("a"), mine("b")]); // not as it is written: other bytes
+  const { file, get, save, remove, start } = withStyles(saved);
+  const held = refuseReads(t, file);
+  for (const change of [save(mine("c")), remove("a"), start()]) await assert.rejects(change, { code: "EBUSY" });
+  assert.equal(await fs.promises.readFile(file, "utf-8"), saved);
+  held.release();
+  assert.deepEqual(await save(mine("c")), [mine("a"), mine("b"), mine("c")]);
+  assert.deepEqual(await get(), [mine("a"), mine("b"), mine("c")]);
+});
+
+test("each change to the styles is made to what the one before left, also those that wait at a quit", async (t) => {
+  const { file, get, save, remove, start } = withStyles(JSON.stringify([{ ...mine("a"), since: 1 }, mine("b")]));
+  const answers = await Promise.all([save(mine("c")), remove("b"), save({ ...mine("a"), prompt: "new" }), start()]);
+  const left = [{ ...mine("a"), since: 1, prompt: "new" }, mine("c")];
+  assert.deepEqual(answers.at(-1), left);
+  assert.deepEqual(await get(), left);
+
+  const held = refuseReads(t, file, { refused: (n) => n === 1 });
+  const removing = remove("c");
+  await Promise.resolve();
+  assert.equal(held.reads, 1);
+  finishWrites();
+  assert.deepEqual(JSON.parse(await fs.promises.readFile(file, "utf-8")), left.slice(0, 1));
+  await removing; // no quit here: made again
+});
+
+test("the styles start from the built-in ones where none are saved, and from none where all were deleted", async () => {
+  const { get, start } = withStyles();
+  assert.equal(await get(), null);
+  assert.deepEqual(await start(), BUILT_IN);
+  assert.deepEqual(await get(), BUILT_IN);
+  assert.deepEqual(await withStyles("[]").start(), BUILT_IN);
+  assert.deepEqual(await withStyles().save(mine("a")), [...BUILT_IN, mine("a")]);
+  assert.deepEqual(await withStyles("[]").save(mine("a")), [mine("a")]);
 });
 
 test("pick-repaint-refs: several images at once, each folder allowed through media://, [] when cancelled", async () => {

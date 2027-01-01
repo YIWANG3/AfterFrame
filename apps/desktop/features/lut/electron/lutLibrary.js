@@ -135,12 +135,17 @@ async function describe(file, stat) {
 function createLutLibrary({ libraryDir, indexPath, readFolders, changeFolders, logger = console }) {
   let index = { files: {}, logMarks: {}, favorites: {}, recent: [] };
   let indexRead = false; // while the file can't be read, `index` is without the user's marks, and isn't written over it
+  let reading = null;
   let byId = new Map(); // id → { path, source, key } from the last scan; key: what its mark, favourite and last use go by
 
   // Once it is read, `index` has it. One that isn't there or is no JSON starts empty; one that
-  // is there and can't be read is asked for again the next time.
-  async function loadIndex() {
-    if (indexRead) return;
+  // is there and can't be read is asked for again the next time. Who asks meanwhile waits for the
+  // same read, and so changes are made in the order they were asked for.
+  const loadIndex = async () => {
+    if (!indexRead) await (reading ??= readIndex().finally(() => { reading = null; }));
+  };
+
+  async function readIndex() {
     let raw;
     try {
       raw = await readJsonInUse(indexPath);
@@ -148,7 +153,6 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, changeFolders, l
       logger.warn?.("[luts] could not read the index:", error?.message || error);
       return;
     }
-    if (indexRead) return; // by another meanwhile, and maybe changed since
     const saved = raw?.version === INDEX_VERSION ? raw : {};
     index = {
       files: { ...saved.files, ...index.files },
@@ -338,7 +342,8 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, changeFolders, l
         let hash = cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs ? cached.hash : null;
         if (!hash) {
           hash = sha1(await fs.promises.readFile(file));
-          index.files[file] = { ...(cached || { size: stat.size, mtimeMs: stat.mtimeMs, ...(await describe(file, stat)) }), size: stat.size, mtimeMs: stat.mtimeMs, hash };
+          const info = cached || await describe(file, stat);
+          index.files[file] = { ...info, size: stat.size, mtimeMs: stat.mtimeMs, hash }; // `index` by now
         }
         hashes.set(hash, file);
       } catch {

@@ -146,13 +146,6 @@ function register({ app, ipcMain, dialog, getMainWindow, sharp, readAppSettings,
   // A brand's frame logo: one of my logos, or (logoId null) its own again.
   // The logo becomes that brand's (a camera logo), and stays so after.
   ipcMain.handle("app:set-brand-logo", async (_event, brandKey, logoId) => {
-    if (logoId) {
-      const brand = String(brandKey).split("#")[0];
-      const other = (logo) => logo.id === logoId && (logo.kind !== "camera" || logo.brand !== brand);
-      if ((await savedLogos()).some(other)) {
-        await changeLogos((logos) => logos.map((logo) => (other(logo) ? { ...logo, kind: "camera", brand } : logo)));
-      }
-    }
     let next = null;
     await updateAppSettings((settings) => {
       const current = cleanProfile(settings.watermarkProfile);
@@ -162,6 +155,15 @@ function register({ app, ipcMain, dialog, getMainWindow, sharp, readAppSettings,
       next = cleanProfile({ ...current, brandLogos });
       return { ...settings, watermarkProfile: next };
     });
+    // The logo is that brand's camera logo from then on. Where that can't be noted, it is chosen all the same.
+    if (logoId) {
+      const brand = String(brandKey).split("#")[0];
+      const other = (logo) => logo.id === logoId && (logo.kind !== "camera" || logo.brand !== brand);
+      if ((await readLogos()).some(other)) {
+        await changeLogos((logos) => logos.map((logo) => (other(logo) ? { ...logo, kind: "camera", brand } : logo)))
+          .catch((error) => console.warn("[personal-logos] not noted as a camera logo:", error?.message || error));
+      }
+    }
     return next;
   });
 

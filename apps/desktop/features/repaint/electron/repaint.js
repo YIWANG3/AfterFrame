@@ -5,7 +5,8 @@
 // are the host's (electron/ipc/ai.js): the editor's handwriting shares them.
 
 const path = require("node:path");
-const { readJsonInUse, writeJsonAtomic } = require("../../../electron/settingsStore");
+const { changeList, readJsonInUse } = require("../../../electron/settingsStore");
+const { applyAiStyleChange } = require("../../../shared/aiStyles.mjs");
 const { withCatalog, jobStatusHandler } = require("../../../electron/ipc/guard");
 
 function register({
@@ -37,13 +38,13 @@ function register({
     return await commands.listRepaintHistory(assetPath);
   });
 
-  // null: none saved yet. Ones that can't be read are an error, as the panel saves its own where
-  // there are none.
+  // null: none saved yet. Ones that can't be read are an error, as the panel has the built-in ones
+  // saved where there are none.
   ipcMain.handle("workspace:get-ai-styles", () => readJsonInUse(aiStylesPath()));
 
-  ipcMain.handle("workspace:save-ai-styles", async (_event, styles) => {
-    await writeJsonAtomic(aiStylesPath(), styles);
-  });
+  // Answers the list as it is then; rejects, with the file as it was, where that can't be read.
+  ipcMain.handle("workspace:update-ai-styles", (_event, change, builtIn) => (
+    changeList(aiStylesPath(), (saved) => applyAiStyleChange(saved, change, builtIn))));
 
   // Style references: photos whose colours and mood the repaint should take
   // on. Several at once; each goes to the job as --reference, and their

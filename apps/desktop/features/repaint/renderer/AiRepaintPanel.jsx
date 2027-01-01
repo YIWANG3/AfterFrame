@@ -1,5 +1,5 @@
 import api from "../../../src/api";
-import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useReducer, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlignJustify,
@@ -20,7 +20,6 @@ import {
   activateProvider, modelsFor, removeProvider, saveProvider, selectModel, useRepaintPanelProviders,
 } from "./preferences";
 import RepaintVersions from "./RepaintVersions";
-import { changeSavedStyles } from "./savedStyles";
 import { useRepaintJob } from "./useRepaintJob";
 import { versionRows } from "./versionRows";
 import AspectChoice from "../../../src/components/AspectChoice";
@@ -211,7 +210,7 @@ function StyleNotSaved() {
   return <div role="alert" className="mt-2 text-[11px] leading-4 text-error">{t("styleNotSaved")}</div>;
 }
 
-function EditStyleModal({ title, draft, notSaved, onChange, onSave, onClose }) {
+function EditStyleModal({ title, draft, saving, notSaved, onChange, onSave, onClose }) {
   const { t } = useTranslation("repaint");
   return (
     <Modal onClose={onClose} z="overlayTop" size="w-full max-w-[360px]">
@@ -228,6 +227,7 @@ function EditStyleModal({ title, draft, notSaved, onChange, onSave, onClose }) {
             value={draft.name}
             onChange={(name) => onChange({ ...draft, name })}
             placeholder={t("styleName")}
+            readOnly={saving}
             className="mt-3 w-full"
             autoFocus
           />
@@ -235,13 +235,14 @@ function EditStyleModal({ title, draft, notSaved, onChange, onSave, onClose }) {
             value={draft.prompt}
             onChange={(prompt) => onChange({ ...draft, prompt })}
             placeholder={t("prompt")}
+            readOnly={saving}
             className="mt-2 min-h-[96px]"
           />
           {notSaved ? <StyleNotSaved /> : null}
         </div>
         <div className="flex items-center gap-2 border-t border-border/60 px-4 py-3">
-          <Button variant="primary" onClick={onSave}>{t("saveStyle")}</Button>
-          <Button variant="secondary" onClick={onClose}>{t("cancel")}</Button>
+          <Button variant="primary" aria-disabled={saving || undefined} onClick={onSave}>{t("saveStyle")}</Button>
+          <Button variant="secondary" aria-disabled={saving || undefined} onClick={onClose}>{t("cancel")}</Button>
         </div>
       </div>
     </Modal>
@@ -287,7 +288,7 @@ export default function AiRepaintPanel({
   const [editingStyleId, setEditingStyleId] = useState(null);
   const [styleDraft, setStyleDraft] = useState({ name: "", prompt: "" });
   const [styleNotSaved, setStyleNotSaved] = useState(false); // the last change to them
-  const savingDraft = useRef(false);
+  const [savingDraft, setSavingDraft] = useState(false);
   // The run's settings, the style and the style list's look are remembered
   // (utils/prefs.js); the prompt typed here is this photo's.
   const [temperature, setTemperature] = usePref("repaint.temperature", 1, numberIn(0, 1));
@@ -304,8 +305,9 @@ export default function AiRepaintPanel({
   const [repaints, setRepaints] = useState([]);
   const [timesListed, listAgain] = useReducer((times) => times + 1, 0);
   const job = useRepaintJob({ originAssetId, repaintingAssetId, followed, onStarted, onResult, onEnd: listAgain });
+  // Where the one chosen is not among them (deleted, or the user's can't be read now), the first.
   const selectedStyle = useMemo(
-    () => styles?.find((entry) => entry.id === selectedStyleId) || null,
+    () => styles?.find((entry) => entry.id === selectedStyleId) ?? styles?.[0] ?? null,
     [styles, selectedStyleId],
   );
 
@@ -327,7 +329,7 @@ export default function AiRepaintPanel({
     } else {
       setStyles(INITIAL_STYLES);
       setSelectedStyleId(INITIAL_STYLES[0]?.id ?? null);
-      void api.saveAiStyles(INITIAL_STYLES);
+      void api.updateAiStyles({ kind: "start" }, INITIAL_STYLES);
     }
   });
 
@@ -359,7 +361,7 @@ export default function AiRepaintPanel({
   // Whether the change was made.
   async function changeStyles(change) {
     try {
-      setStyles(await changeSavedStyles(change, INITIAL_STYLES));
+      setStyles(await api.updateAiStyles(change, INITIAL_STYLES));
       setStyleNotSaved(false);
       return true;
     } catch (error) {
@@ -376,31 +378,19 @@ export default function AiRepaintPanel({
   }
   const resetDraft = () => openDraft(null);
 
-  // The dialog stays, with what was typed, until it is saved.
+  // The dialog stays as it is until that is saved, or can't be.
   async function saveStyleDraft() {
     const name = styleDraft.name.trim();
     const prompt = styleDraft.prompt.trim();
-    if (!name || !prompt || savingDraft.current) return;
+    if (!name || !prompt || savingDraft) return;
 
     const id = editingStyleId === "new" ? `style-${Date.now()}` : editingStyleId;
-    savingDraft.current = true;
-    const saved = await changeStyles((list) => (list.some((entry) => entry.id === id)
-      ? list.map((entry) => (entry.id === id ? { ...entry, name, prompt } : entry))
-      : [...list, { id, name, prompt }]));
-    savingDraft.current = false;
+    setSavingDraft(true);
+    const saved = await changeStyles({ kind: "save", style: { id, name, prompt } });
+    setSavingDraft(false);
     if (!saved) return;
     setSelectedStyleId(id);
     resetDraft();
-  }
-
-  async function deleteStyle(styleId) {
-    let first = null;
-    const deleted = await changeStyles((list) => {
-      const next = list.filter((entry) => entry.id !== styleId);
-      first = next[0]?.id ?? null;
-      return next;
-    });
-    if (deleted) setSelectedStyleId((selected) => (selected === styleId ? first : selected));
   }
 
   async function handleSaveProvider(inst, tokenValue) {
@@ -694,19 +684,19 @@ export default function AiRepaintPanel({
               <StyleRow
                 key={style.id}
                 style={style}
-                active={selectedStyleId === style.id}
+                active={selectedStyle?.id === style.id}
                 onSelect={() => chooseStyle(style.id)}
                 onEdit={() => openDraft(style.id, style)}
-                onDelete={() => deleteStyle(style.id)}
+                onDelete={() => changeStyles({ kind: "delete", id: style.id })}
               />
             ) : (
               <StyleCard
                 key={style.id}
                 style={style}
-                active={selectedStyleId === style.id}
+                active={selectedStyle?.id === style.id}
                 onSelect={() => chooseStyle(style.id)}
                 onEdit={() => openDraft(style.id, style)}
-                onDelete={() => deleteStyle(style.id)}
+                onDelete={() => changeStyles({ kind: "delete", id: style.id })}
               />
             ))}
           </div>
@@ -757,10 +747,11 @@ export default function AiRepaintPanel({
         <EditStyleModal
           title={editingStyleId === "new" ? t("newStyle") : t("editStyle")}
           draft={styleDraft}
+          saving={savingDraft}
           notSaved={styleNotSaved}
           onChange={setStyleDraft}
           onSave={saveStyleDraft}
-          onClose={resetDraft}
+          onClose={() => { if (!savingDraft) resetDraft(); }}
         />
       ) : null}
 

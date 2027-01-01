@@ -5,6 +5,7 @@
 // before/after screenshot (scripts: demo-assets/).
 
 import { applyAiPreference } from "../../shared/aiPreferences.mjs";
+import { applyAiStyleChange } from "../../shared/aiStyles.mjs";
 import beforeUrl from "../../demo-assets/repaint-before.jpg?url";
 import afterUrl from "../../demo-assets/repaint-after.jpg?url";
 import { browserBridge } from "../api/browser/bridge";
@@ -28,7 +29,7 @@ export function fakeRepaint() {
       return prefs;
     },
     getAiStyles: async () => styles,
-    saveAiStyles: async (next) => { styles = next ?? null; },
+    updateAiStyles: async (change, builtIn) => (styles = applyAiStyleChange(styles, change, builtIn)),
     getAiProviderToken: async (id) => (id === PROVIDER.id ? { token: "demo" } : null),
   });
   // The job reads the token from here; in memory only (no persistTokens).

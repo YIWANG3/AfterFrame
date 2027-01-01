@@ -99,7 +99,7 @@ function register({ app, ipcMain, nativeBin, platform = process.platform, media:
     }
     return { filename: thumbFilenameFor(sha), path: outPath };
   }
-  const updateLibrary = (mutate) => changeList(manifestPath(), mutate);
+  const updateLibrary = (mutate) => changeList(manifestPath(), (lib) => mutate(lib ?? {}));
 
   // Lazy backfill: any entry missing a thumb (or whose thumb file vanished)
   // gets one generated and the manifest is rewritten once at the end.

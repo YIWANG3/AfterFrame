@@ -3,6 +3,7 @@
 // persist in localStorage; provider keys are the BYOK tokens of state.js.
 
 import { applyAiPreference } from "../../../shared/aiPreferences.mjs";
+import { applyAiStyleChange } from "../../../shared/aiStyles.mjs";
 import { assets, jobStatus, persistTokens, sessionTokens } from "./state";
 import { ingestFile } from "./files";
 import { collectionMethods } from "./collections";
@@ -114,6 +115,10 @@ function readAiPreferences() {
   try { return JSON.parse(localStorage.getItem("afterframe.aiPrefs")) || {}; } catch { return {}; }
 }
 
+function readAiStyles() {
+  try { return JSON.parse(localStorage.getItem("afterframe.aiStyles")); } catch { return null; }
+}
+
 export const aiMethods = {
   getAiPreferences: async () => readAiPreferences(),
   updateAiPreferences: async (change) => {
@@ -121,11 +126,11 @@ export const aiMethods = {
     localStorage.setItem("afterframe.aiPrefs", JSON.stringify(prefs));
     return prefs;
   },
-  getAiStyles: async () => {
-    try { return JSON.parse(localStorage.getItem("afterframe.aiStyles")); } catch { return null; }
-  },
-  saveAiStyles: async (styles) => {
-    localStorage.setItem("afterframe.aiStyles", JSON.stringify(styles ?? null));
+  getAiStyles: async () => readAiStyles(),
+  updateAiStyles: async (change, builtIn) => {
+    const styles = applyAiStyleChange(readAiStyles(), change, builtIn);
+    localStorage.setItem("afterframe.aiStyles", JSON.stringify(styles));
+    return styles;
   },
   getAiProviderToken: async (id) => sessionTokens.get(id) || null,
   setAiProviderToken: async (id, token) => { sessionTokens.set(id, { token }); persistTokens(); return { token }; },

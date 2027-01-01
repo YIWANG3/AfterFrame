@@ -75,11 +75,14 @@ test("my logos that can't be read are left as they are, and the next change is m
   const busy = { code: "EBUSY" };
   await assert.rejects(call("rename-personal-logo", "a", "Signature"), busy);
   await assert.rejects(call("delete-personal-logo", "a"), busy);
-  await assert.rejects(call("set-brand-logo", "canon", "a"), busy);
   assert.equal((await call("import-personal-logo", svg)).error, "failed");
   assert.equal(await onDisk(), saved);
   assert.deepEqual(fs.readdirSync(pictures).sort(), ["a.png", "b.png", "c.png"]);
-  assert.deepEqual(settings(), {});
+  // The choice of one is a setting, made all the same; that it is a camera's logo isn't noted.
+  t.mock.method(console, "warn", () => {});
+  assert.deepEqual((await call("set-brand-logo", "canon", "a")).brandLogos, { canon: "a" });
+  assert.deepEqual(settings().watermarkProfile.brandLogos, { canon: "a" });
+  assert.equal(await onDisk(), saved);
   // Who only shows them, or draws with them, is not stopped.
   assert.deepEqual(await names(), []);
   assert.deepEqual(personalLogosIn(userData), []);
@@ -91,6 +94,15 @@ test("my logos that can't be read are left as they are, and the next change is m
   await call("set-brand-logo", "canon", "c");
   assert.deepEqual(await names(), ["Signature", "c", "mark"]);
   assert.deepEqual(personalLogosIn(userData).map(({ kind, brand }) => brand ?? kind), ["custom", "canon", "custom"]);
+});
+
+test("of two choices of a brand's logo the later one stays, also where the first has to wait for my logos", async (t) => {
+  const { file, call, settings } = withLogos(t);
+  refuseReads(t, file, { refused: (n) => n < 3 });
+  const first = call("set-brand-logo", "canon", "a");
+  await call("set-brand-logo", "canon", null);
+  await first;
+  assert.deepEqual(settings().watermarkProfile.brandLogos, {});
 });
 
 test("changes to my logos at the same time are all made", async (t) => {

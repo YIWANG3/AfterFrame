@@ -46,11 +46,23 @@ test("a template saved while the settings are imported is kept", async (t) => {
   assert.deepEqual(templates.map(({ id }) => id).sort(), ["user:a", "user:b", "user:imported"]);
 });
 
-test("the templates and the styles are read only where they are imported", async (t) => {
+test("a style added and one deleted while the settings are imported stay so", async (t) => {
+  const { stylesPath, during, apply } = await withImport(t, ["repaint"], {}, {}, [style("imported")]);
+  await writeJsonAtomic(stylesPath, [style("a"), style("b")]);
+  during.settings = () => writeJsonAtomic(stylesPath, [style("b"), style("c")]);
+  const { error } = await apply();
+  assert.equal(error, undefined);
+  assert.deepEqual(idsOf(fs.readFileSync(stylesPath, "utf-8")), ["b", "c", "imported"]);
+});
+
+test("the templates and the styles are read, and backed up, only where they are imported", async (t) => {
   const { readFileSync } = fs;
+  const { copyFile } = fs.promises;
   const given = await withImport(t, ["general"], { previews: { generateHd: true } });
+  for (const file of [given.templatesPath, given.stylesPath]) fs.writeFileSync(file, "{}");
   const read = [];
   t.mock.method(fs, "readFileSync", (file, ...rest) => { read.push(path.basename(String(file))); return readFileSync(file, ...rest); });
+  t.mock.method(fs.promises, "copyFile", (file, ...rest) => { read.push(path.basename(String(file))); return copyFile(file, ...rest); });
   const { error } = await given.apply();
   assert.equal(error, undefined);
   assert.ok(!read.includes("frame-templates.json") && !read.includes("ai-styles.json"));
@@ -135,11 +147,20 @@ const idsOf = (text) => JSON.parse(text).map(({ id }) => id);
 test("styles that can't be read for a moment are kept in an import", async (t) => {
   const { stylesPath, apply } = await withImport(t, ["repaint"], {}, {}, [style("imported")]);
   await fs.promises.writeFile(stylesPath, STYLES);
+  // The copy kept of it is a read too, and the first.
+  const { copyFile } = fs.promises;
+  const copies = [];
+  t.mock.method(fs.promises, "copyFile", async (from, to) => {
+    copies.push(to);
+    if (copies.length === 1) throw Object.assign(new Error("EBUSY: resource busy or locked, copyfile"), { code: "EBUSY" });
+    return copyFile(from, to);
+  });
   const held = refuseReads(t, stylesPath, { refused: (n) => n === 1 });
   const { error } = await apply();
   assert.equal(error, undefined);
-  assert.equal(held.reads, 2);
+  assert.equal(held.reads, 3); // refused, then to see that it can be read, and to change it
   assert.deepEqual(idsOf(await fs.promises.readFile(stylesPath, "utf-8")), ["a", "b", "imported"]);
+  assert.equal(await fs.promises.readFile(copies.at(-1), "utf-8"), STYLES);
 });
 
 test("where the styles can't be read nothing is imported, and trying again keeps them all", async (t) => {

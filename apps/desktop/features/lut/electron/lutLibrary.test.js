@@ -480,6 +480,21 @@ test("while they can't be read the LUTs are listed, and nothing is written over 
   assert.deepEqual([Object.keys(favorites).length, Object.keys(logMarks).length, recent.length], [2, 1, 1]);
 });
 
+test("changes asked for while the index is waited for are made in that order", async (t) => {
+  const { library, idOf, index, marks, cleanup } = await withMarks();
+  t.after(cleanup);
+  const held = refuseReads(t, index, { refused: (n) => n <= 6 }); // all there are for the list, and the first after it
+  assert.deepEqual(await marks(), { A: "", B: "", C: "" });
+  assert.equal(held.reads, 5);
+  await Promise.all([
+    library.noteUsed(idOf.A), library.noteUsed(idOf.B),
+    library.setFavorite(idOf.C, true), library.setFavorite(idOf.C, false),
+    library.setLogMark(idOf.C, "log"), library.setLogMark(idOf.C, "normal"),
+  ]);
+  assert.equal(held.reads, 7);
+  assert.deepEqual(await marks(), { A: "favourite, used 1", B: "log, used 0", C: "used 2" });
+});
+
 test("an index that is no JSON starts empty", async (t) => {
   const { library, idOf, index, marks, cleanup } = await withMarks();
   t.after(cleanup);

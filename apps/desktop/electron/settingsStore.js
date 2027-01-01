@@ -48,11 +48,12 @@ const readJsonInUse = (filePath) => retryInUse(() => readJson(filePath));
 
 const changes = new Set(); // { file, make }: asked for and not made yet, in that order
 
-// The settings in a file with a change made to them, written whole. Where they are there and can't
-// be read, also after a few tries, the change fails: made to {} it would leave nothing else of them.
-// `turn`: after the change before it. `make` answers at once, for a quit meanwhile.
+// What a file has with a change made to it, written whole. Where it is there and can't be read, also
+// after a few tries, the change fails: made to nothing it would leave nothing else of the file.
+// `turn`: after the change before it. `make` is given what readJson() says and answers at once,
+// for a quit meanwhile.
 async function changeJson(filePath, turn, make, options) {
-  const change = { file: path.resolve(filePath), make: (read) => make(asObject(read)) };
+  const change = { file: path.resolve(filePath), make };
   changes.add(change);
   try {
     await turn;
@@ -68,11 +69,18 @@ async function changeJson(filePath, turn, make, options) {
 
 const listChanges = new Map(); // file → its last change, over or not
 
-// A list kept whole in a file of its own (the stickers, the logos): `make` answers at once what the
-// file is to have, given what it has. One change at a time, also after one that failed.
+// A list kept whole in a file of its own (the stickers, the logos, the repaint styles): `make`
+// answers at once what the file is to have, given what it has (null: nothing yet, or no JSON).
+// One change at a time, also after one that failed.
 function changeList(filePath, make) {
   const file = path.resolve(filePath);
-  const run = changeJson(file, listChanges.get(file), (current) => assertSettingsObject(make(current)));
+  const run = changeJson(file, listChanges.get(file), (saved) => {
+    const next = make(saved);
+    if (!next || typeof next !== "object" || typeof next.then === "function") {
+      throw new TypeError("A change to a list must answer what its file is to have, and no promise of it.");
+    }
+    return next;
+  });
   const over = run.catch(() => {}).finally(() => { if (listChanges.get(file) === over) listChanges.delete(file); });
   listChanges.set(file, over);
   return run;
@@ -159,7 +167,7 @@ function createSettingsStore({ getAppSettingsPath, logger = console }) {
   }
 
   function updateAppSettings(mutateFn) {
-    const run = changeJson(getAppSettingsPath(), appWriteQueue, (current) => assertSettingsObject(mutateFn(current)))
+    const run = changeJson(getAppSettingsPath(), appWriteQueue, (read) => assertSettingsObject(mutateFn(asObject(read))))
       .then((next) => {
         lastText = textOf(next);
         return next;
@@ -193,7 +201,10 @@ function createSettingsStore({ getAppSettingsPath, logger = console }) {
     const previous = catalogWriteQueues.get(targetCatalog) || Promise.resolve();
     // A library moved away, or its drive unplugged, while it is open is not made anew where it was.
     const run = changeJson(catalogSettingsPath(targetCatalog), previous,
-      (current) => ({ version: 1, ...current, ...assertSettingsObject(mutateFn(current)) }), { makeFolder: false });
+      (read) => {
+        const current = asObject(read);
+        return { version: 1, ...current, ...assertSettingsObject(mutateFn(current)) };
+      }, { makeFolder: false });
     const settled = run.catch((error) => {
       logger.error?.("[catalog-settings] write failed:", error?.message || error);
     }).finally(() => {
