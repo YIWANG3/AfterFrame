@@ -214,9 +214,20 @@ def _source_record(connection: sqlite3.Connection, metadata: RawMetadata) -> tup
             return known, shown or kind != "raw"
     from ..metadata import stable_asset_id
 
-    own = stable_asset_id("raw", metadata.fingerprint, path)
-    # The photo was imported from here, and has moved since.
-    return (stable_asset_id("raw", metadata.fingerprint, f"source:{path}") if _shown_as(connection, own) else own), False
+    return _unused_id(connection, stable_asset_id("raw", metadata.fingerprint, path), metadata.fingerprint, path), False
+
+
+def _unused_id(connection: sqlite3.Connection, asset_id: str, fingerprint: str, path: str) -> str:
+    """`asset_id`, made of a new file's bytes and path, for its record; or
+    another where a photo that was at `path` has that one, and is elsewhere
+    now (relinked): with the same bytes back here, they are two photos."""
+    from ..metadata import stable_asset_id
+
+    kind, times = asset_id.split("_")[0], 1
+    while canonical_path_of(connection, asset_id) not in (None, path):
+        times += 1
+        asset_id = stable_asset_id(kind, fingerprint, f"{path}#{times}")
+    return asset_id
 
 
 def _shown_as(connection: sqlite3.Connection, asset_id: str) -> bool:
@@ -249,7 +260,8 @@ def upsert_raw_asset(
     if register_source:
         metadata.asset_id, of_photo = _source_record(connection, metadata)
     else:
-        metadata.asset_id = _record_to_import(connection, str(metadata.path)) or metadata.asset_id
+        path = str(metadata.path)
+        metadata.asset_id = _record_to_import(connection, path) or _unused_id(connection, metadata.asset_id, metadata.fingerprint, path)
     asset_metadata = {
         **_file_metadata_fields(metadata),
         "metadata_level": metadata.metadata_level,
@@ -386,7 +398,8 @@ def upsert_clip_asset(
 
 
 def upsert_image_asset(connection: sqlite3.Connection, export: ImageCandidate, commit: bool = True) -> str:
-    asset_id = _record_to_import(connection, str(export.path)) or export.asset_id
+    path = str(export.path)
+    asset_id = _record_to_import(connection, path) or _unused_id(connection, export.asset_id, export.fingerprint, path)
     asset_metadata = _file_metadata_fields(export)
     _upsert_asset_row(connection, "image", _AssetFile.of(asset_id, export), asset_metadata, app_rating=export.rating)
     upsert_asset_location_from_metadata(connection, asset_id, asset_metadata)

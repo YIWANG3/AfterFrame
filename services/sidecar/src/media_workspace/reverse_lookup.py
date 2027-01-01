@@ -84,8 +84,8 @@ RECALL_LIMIT = 200
 
 def _previous_asset_signature(connection, path: Path) -> tuple[str | None, int, str] | None:
     """The file's fingerprint, size and modified time when it was last read.
-    No fingerprint where only the scan of a RAW source has read it: that one
-    is of less of the file."""
+    One that only the scan of a RAW source has read counts as changed: the
+    scan takes in a rewritten file, and leaves the thumbnail of the old one."""
     row = signature_at(connection, str(path.resolve()))
     if row is None:
         return None
@@ -93,9 +93,7 @@ def _previous_asset_signature(connection, path: Path) -> tuple[str | None, int, 
 
 
 def _content_changed(previous: tuple[str | None, int, str] | None, fingerprint: str, file_size: int, modified_time: str) -> bool:
-    if previous is None:
-        return False
-    return previous != (str(fingerprint) if previous[0] is not None else None, int(file_size), str(modified_time))
+    return previous is not None and previous != (str(fingerprint), int(file_size), str(modified_time))
 
 
 class _UnsetType:
@@ -330,8 +328,7 @@ def recall_candidates(connection, export: ImageCandidate) -> list[Row]:
 def _but_itself(export: ImageCandidate, rows: list[Row]) -> list[Row]:
     """A photo of the library can be in a RAW source's folder, and is among
     the candidates then: for other photos, never for itself."""
-    path = str(export.path)
-    return [row for row in rows if row["path"] != path]
+    return [row for row in rows if row["raw_asset_id"] != export.asset_id and row["path"] != str(export.path)]
 
 
 # ── Matching by camera body and shot (#416) ──
@@ -635,6 +632,7 @@ def _match_image(
     """Score the photo against the RAW sources and record the decision. A
     manually confirmed match stands, and so does an automatic one unless
     `refresh`."""
+    export.asset_id = image_asset_id
     existing = get_registry(connection, export.path, resolved=resolved)
     preexisting = existing is not None
 

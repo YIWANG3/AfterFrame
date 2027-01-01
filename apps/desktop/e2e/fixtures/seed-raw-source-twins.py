@@ -6,6 +6,7 @@ stayed behind with its rating, tags and collections.
     seed-raw-source-twins.py <catalog folder> <jpg>...
 """
 import json
+import shutil
 import sqlite3
 import sys
 from pathlib import Path
@@ -36,9 +37,12 @@ for path in sys.argv[2:]:
         (twin, twin, json.dumps([{"raw_asset_id": twin, "score": 0.94}]), path),
     )
     preview = db.execute("SELECT * FROM preview_entries WHERE asset_id = ? AND kind = 'preview'", (photo["asset_id"],)).fetchone()
+    relative = Path(preview["relative_path"])
+    own = relative.with_name(f"{twin}{relative.suffix}")
+    shutil.copyfile(catalog / relative, catalog / own)
     db.execute(
         "INSERT INTO preview_entries (cache_key, asset_id, kind, relative_path, width, height, status) VALUES (?, ?, 'preview', ?, ?, ?, 'ready')",
-        (twin, twin, preview["relative_path"], preview["width"], preview["height"]),
+        (twin, twin, own.as_posix(), preview["width"], preview["height"]),
     )
     db.execute(
         "INSERT INTO asset_visual (asset_id, phash, hash_version, embedding, embedding_model) "

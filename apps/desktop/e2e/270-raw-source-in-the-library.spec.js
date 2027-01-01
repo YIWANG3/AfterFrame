@@ -13,6 +13,7 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { launchApp, closeApp, byImagePath, importThroughToolbar, galleryCards, callToolOk, waitForMcp } = require("./helpers/app");
 const { writeUniqueJpeg, writeSyntheticDng } = require("./helpers/images");
+const { sqlite } = require("./helpers/sqlite");
 const { devPython } = require("../electron/sidecar/transport");
 
 const RAW_FIXTURES = path.join(__dirname, "fixtures", "raw");
@@ -28,6 +29,7 @@ test.describe("a folder that is both imported and a RAW source", () => {
   const allAssets = () => w().getByRole("button", { name: /^All Assets/ });
   const collection = (name) => w().getByTestId("sidebar-folder-scroll").locator("[data-collection-id]")
     .filter({ has: w().locator("span.truncate", { hasText: new RegExp(`^${name}$`) }) });
+  const catalog = (sql) => sqlite(path.join(ctx.catalogDir, "catalog.sqlite3"), sql);
   const status = () => w().evaluate(() => window.mediaWorkspace.getImportStatus());
   const photos = async () => {
     const rows = await w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 200 }));
@@ -59,8 +61,13 @@ test.describe("a folder that is both imported and a RAW source", () => {
     await expect(galleryCards(w())).toHaveCount(4, { timeout: 15_000 });
     for (const name of SHOWN) await expect(card(name)).toBeVisible();
     expect(Object.keys(await photos()).sort()).toEqual(SHOWN);
-    // Every photo has been compared with the others.
-    await expect.poll(async () => (await tool("index_lookalikes", {})).job_id, { timeout: 30_000 }).toBeNull();
+    // The RAWs are in the library too, two of them shown with their JPGs; and
+    // the app has compared all six files with one another, without being asked.
+    expect(catalog("SELECT COUNT(*) FROM raw_pairs WHERE state = 'paired'")).toBe("2");
+    expect(catalog("SELECT COUNT(*) FROM image_lookup_registry")).toBe("6");
+    await expect.poll(() => catalog(
+      "SELECT COUNT(*) FROM image_lookup_registry JOIN asset_visual ON asset_id = image_asset_id WHERE phash IS NOT NULL",
+    ), { timeout: 60_000 }).toBe("6");
     expect((await tool("list_lookalikes", {})).group_count).toBe(0);
     await expect(w().getByRole("button", { name: /^Look-alikes/ })).toHaveCount(0);
   }

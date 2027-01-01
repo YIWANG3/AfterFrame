@@ -150,18 +150,17 @@ _CANDIDATE_SQL = """
 """
 
 
-def pair_asset(connection: sqlite3.Connection, asset_id: str) -> bool:
-    """Pair this photo with its other half, if it has exactly one: same
-    folder, same name but for the case and the extension, one RAW and one
-    JPG/HEIF, shot within MAX_CAPTURE_GAP_SECONDS when both say when. A photo
-    already in a pair, or in one split by an earlier build, is left alone. True when a
-    pair was made. Does not commit."""
+def find_pair(connection: sqlite3.Connection, asset_id: str) -> tuple[str, str] | None:
+    """(JPG, RAW) of this photo and its other half, if it has exactly one:
+    same folder, same name but for the case and the extension, one RAW and
+    one JPG/HEIF, shot within MAX_CAPTURE_GAP_SECONDS when both say when.
+    None for a photo already in a pair, or in one split."""
     row = connection.execute(
         "SELECT asset_id, asset_type, canonical_path, stem, stem_key, meta_capture_time FROM assets WHERE asset_id = ?",
         (asset_id,),
     ).fetchone()
     if row is None or _side(row) is None:
-        return False
+        return None
     folder = Path(str(row["canonical_path"])).parent
     name = str(row["stem"]).casefold()
     raws: list[sqlite3.Row] = []
@@ -175,24 +174,35 @@ def pair_asset(connection: sqlite3.Connection, asset_id: str) -> bool:
         elif side == "cover":
             covers.append(candidate)
     if len(raws) != 1 or len(covers) != 1:
-        return False
+        return None
     raw, cover = raws[0], covers[0]
     taken = connection.execute(
         "SELECT 1 FROM raw_pairs WHERE image_asset_id IN (?, ?) OR raw_asset_id IN (?, ?)",
         (cover["asset_id"], raw["asset_id"], cover["asset_id"], raw["asset_id"]),
     ).fetchone()
     if taken is not None:
-        return False
+        return None
     raw_time, cover_time = _capture(raw["meta_capture_time"]), _capture(cover["meta_capture_time"])
     if raw_time and cover_time and abs((raw_time - cover_time).total_seconds()) > MAX_CAPTURE_GAP_SECONDS:
+        return None
+    return str(cover["asset_id"]), str(raw["asset_id"])
+
+
+def pair_asset(connection: sqlite3.Connection, asset_id: str) -> bool:
+    """Pair this photo with its other half, if it has one (find_pair). True
+    when a pair was made. Does not commit."""
+    pair = find_pair(connection, asset_id)
+    if pair is None:
         return False
-    connection.execute(
-        "INSERT INTO raw_pairs (image_asset_id, raw_asset_id) VALUES (?, ?)",
-        (cover["asset_id"], raw["asset_id"]),
-    )
+    connection.execute("INSERT INTO raw_pairs (image_asset_id, raw_asset_id) VALUES (?, ?)", pair)
     if is_merged(connection):
-        reconcile(connection, str(cover["asset_id"]), str(raw["asset_id"]))
+        reconcile(connection, *pair)
     return True
+
+
+def keep_apart(connection: sqlite3.Connection, pair: tuple[str, str]) -> None:
+    """Have this pair stay two photos, whatever is imported. Does not commit."""
+    connection.execute("INSERT INTO raw_pairs (image_asset_id, raw_asset_id, state) VALUES (?, ?, 'split')", pair)
 
 
 def pair_all(connection: sqlite3.Connection) -> int:

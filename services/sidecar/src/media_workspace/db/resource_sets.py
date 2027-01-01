@@ -15,7 +15,7 @@ from .core import _file_id, _json, _preview_cache_key
 from .edit_recipes import _named, known_originals
 
 
-def _link_id(parent_asset_id: str, child_asset_id: str, relation_type: str) -> str:
+def link_id(parent_asset_id: str, child_asset_id: str, relation_type: str) -> str:
     digest = sha1(f"{parent_asset_id}:{child_asset_id}:{relation_type}".encode()).hexdigest()[:20]
     return f"link_{digest}"
 
@@ -493,7 +493,7 @@ def link_assets(
             confirmed_at = CURRENT_TIMESTAMP
         """,
         (
-            _link_id(parent_asset_id, child_asset_id, relation_type),
+            link_id(parent_asset_id, child_asset_id, relation_type),
             parent_asset_id,
             child_asset_id,
             relation_type,
