@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createDialogs } = require("../../../electron/ipc/dialogs");
+const { refuseReads } = require("../../../shared/fixtures/refuseReads.cjs");
 const { register } = require("./repaint");
 const mcpTools = require("./mcpTools");
 
@@ -83,6 +84,22 @@ test("styles: null until saved, then the saved JSON under userData/afterframe/",
   await handlers.get("workspace:save-ai-styles")(event, { styles: [{ name: "Film" }] });
   assert.deepEqual(await handlers.get("workspace:get-ai-styles")(event), { styles: [{ name: "Film" }] });
   assert.ok(fs.existsSync(path.join(userData, "afterframe", "ai-styles.json")));
+});
+
+test("styles that can't be read are an error, not that there are none", async (t) => {
+  const { handlers, userData } = registered({ canceled: true });
+  const styles = [{ id: "mine", name: "Mine", prompt: "x" }];
+  await handlers.get("workspace:save-ai-styles")(event, styles);
+  const file = path.join(userData, "afterframe", "ai-styles.json");
+  const moment = refuseReads(t, file, { refused: (n) => n === 1 });
+  assert.deepEqual(await handlers.get("workspace:get-ai-styles")(event), styles);
+  assert.equal(moment.reads, 2);
+  const held = refuseReads(t, file, { code: "EPERM" });
+  await assert.rejects(handlers.get("workspace:get-ai-styles")(event), { code: "EPERM" });
+  held.release();
+  assert.deepEqual(await handlers.get("workspace:get-ai-styles")(event), styles);
+  await fs.promises.writeFile(file, "[{");
+  assert.equal(await handlers.get("workspace:get-ai-styles")(event), null);
 });
 
 test("pick-repaint-refs: several images at once, each folder allowed through media://, [] when cancelled", async () => {

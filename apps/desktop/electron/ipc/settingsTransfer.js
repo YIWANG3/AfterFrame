@@ -7,7 +7,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { readJson, writeJsonAtomic } = require("../settingsStore");
+const { readJsonInUse, writeJsonAtomic } = require("../settingsStore");
 const transfer = require("../settingsTransfer");
 const { withoutRetiredModels } = require("../annotationImport");
 
@@ -32,15 +32,10 @@ function register({
   // Written by ipc/frameTemplates.js; same directory.
   const frameTemplatesPath = () => path.join(path.dirname(getAppSettingsPath()), "frame-templates.json");
 
-  const readFrameTemplates = (sections) => (sections.includes("watermark") && readJson(frameTemplatesPath())?.templates) || [];
-
-  function readStyles() {
-    try {
-      return JSON.parse(fs.readFileSync(stylesPath(), "utf-8"));
-    } catch {
-      return null;
-    }
-  }
+  // Each only where its section is asked for. One that can't be read is an error: taken for none,
+  // an import would write only its own over it, and an export would be without them.
+  const readFrameTemplates = async (sections) => (sections.includes("watermark") && (await readJsonInUse(frameTemplatesPath()))?.templates) || [];
+  const readStyles = async (sections) => (sections.includes("repaint") ? readJsonInUse(stylesPath()) : null);
 
   function toResult(error) {
     if (error instanceof transfer.TransferError) return { error: error.code };
@@ -92,8 +87,8 @@ function register({
       }
       const { bundle, secretCount, unreadable } = await transfer.buildBundle({
         settings,
-        styles: readStyles(),
-        frameTemplates: readFrameTemplates(sections),
+        styles: await readStyles(sections),
+        frameTemplates: await readFrameTemplates(sections),
         theme: typeof options.theme === "string" ? options.theme : undefined,
         sections,
         includeSecrets,
@@ -157,21 +152,24 @@ function register({
       await backup(stylesPath(), stamp);
       await backup(frameTemplatesPath(), stamp);
 
-      const merge = (current) => transfer.mergeBundle({
-        settings: current, styles: readStyles(), frameTemplates: readFrameTemplates(sections), bundle, sections,
+      const merge = (current, styles, frameTemplates) => transfer.mergeBundle({
+        settings: current, styles, frameTemplates, bundle, sections,
       });
+      const styles = await readStyles(sections);
+      const frameTemplates = await readFrameTemplates(sections);
       let plan = null;
       await updateAppSettings((current) => {
         // First without the file's models: only what was in use here keeps its permission to annotate imports.
         const local = withoutRetiredModels(current);
-        plan = merge(local);
+        plan = merge(local, styles, frameTemplates);
         plan.settings = withoutRetiredModels(plan.settings, local);
         return plan.settings;
       });
       if (plan.styles) await writeJsonAtomic(stylesPath(), plan.styles);
       // With the list as it is by now: the dialog can be closed, and a template saved, meanwhile.
       if (plan.frameTemplates) {
-        await writeJsonAtomic(frameTemplatesPath(), { version: 1, templates: merge(plan.settings).frameTemplates });
+        const now = merge(plan.settings, styles, await readFrameTemplates(sections));
+        await writeJsonAtomic(frameTemplatesPath(), { version: 1, templates: now.frameTemplates });
       }
 
       // Keys follow their providers: only namespaces referenced by an imported

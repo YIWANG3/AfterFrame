@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const { refuseReads } = require("../../shared/fixtures/refuseReads.cjs");
 const { writeJsonAtomic } = require("../settingsStore");
 const { buildBundle } = require("../settingsTransfer");
 const { activeAnnotationProvider } = require("../../shared/annotationProviders.mjs");
@@ -11,24 +12,28 @@ const { register } = require("./settingsTransfer");
 
 const template = (id) => ({ id, kind: "layers", name: id, layers: [] });
 
-async function withImport(t, sections, settings = {}, local = {}) {
+async function withImport(t, sections, settings = {}, local = {}, styles = null) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-transfer-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const file = path.join(directory, "from.afsettings");
-  const { bundle } = await buildBundle({ settings, frameTemplates: [template("user:imported")], sections, includeSecrets: false, decryptToken: () => null });
+  const { bundle } = await buildBundle({ settings, styles, frameTemplates: [template("user:imported")], sections, includeSecrets: false, decryptToken: () => null });
   fs.writeFileSync(file, JSON.stringify(bundle));
   const handlers = {};
   const during = { settings: async () => {} };
   register({
-    app: { getVersion: () => "0" }, ipcMain: { handle: (name, run) => { handlers[name] = run; } },
-    dialog: { showOpenDialog: async () => ({ filePaths: [file] }) }, getMainWindow: () => null,
+    app: { getVersion: () => "0", getPath: () => directory }, ipcMain: { handle: (name, run) => { handlers[name] = run; } },
+    dialog: { showOpenDialog: async () => ({ filePaths: [file] }), showSaveDialog: async () => ({ filePath: path.join(directory, "to.afsettings") }) }, getMainWindow: () => null,
     getAppSettingsPath: () => path.join(directory, "settings.json"), readAppSettings: () => ({}),
     updateAppSettings: async (change) => { const next = change(local); during.saved = next; await during.settings(); return next; },
     tokens: { decryptToken: () => null, setStoredProviderConfig: async () => {}, isEncryptionAvailable: () => true },
     locale: { applyLocale: async () => {} },
   });
   const { importId } = await handlers["settings:import-inspect"]();
-  return { templatesPath: path.join(directory, "frame-templates.json"), during, apply: () => handlers["settings:import-apply"](null, { importId, sections }) };
+  return {
+    directory, templatesPath: path.join(directory, "frame-templates.json"), stylesPath: path.join(directory, "ai-styles.json"), during,
+    exported: (of) => handlers["settings:export"](null, { sections: of }),
+    apply: () => handlers["settings:import-apply"](null, { importId, sections }),
+  };
 }
 
 test("a template saved while the settings are imported is kept", async (t) => {
@@ -41,14 +46,14 @@ test("a template saved while the settings are imported is kept", async (t) => {
   assert.deepEqual(templates.map(({ id }) => id).sort(), ["user:a", "user:b", "user:imported"]);
 });
 
-test("the templates are read only where they are imported", async (t) => {
+test("the templates and the styles are read only where they are imported", async (t) => {
   const { readFileSync } = fs;
   const given = await withImport(t, ["general"], { previews: { generateHd: true } });
   const read = [];
   t.mock.method(fs, "readFileSync", (file, ...rest) => { read.push(path.basename(String(file))); return readFileSync(file, ...rest); });
   const { error } = await given.apply();
   assert.equal(error, undefined);
-  assert.ok(!read.includes("frame-templates.json"));
+  assert.ok(!read.includes("frame-templates.json") && !read.includes("ai-styles.json"));
 });
 
 test("an imported model, retired or not, is no permission to annotate imports with the one in its place", async (t) => {
@@ -120,4 +125,47 @@ test("a service that isn't in use comes in without permission for the model in i
     assert.equal(during.saved.aiAnnotation.activeProviderId, "other");
     assert.deepEqual(during.saved.annotationImportApprovals, { library: { id: "a", service: after } }, local);
   }
+});
+
+const style = (id) => ({ id, name: id, prompt: id });
+// Not as the app writes them: written again, they would be other bytes.
+const STYLES = JSON.stringify([style("a"), style("b")]);
+const idsOf = (text) => JSON.parse(text).map(({ id }) => id);
+
+test("styles that can't be read for a moment are kept in an import", async (t) => {
+  const { stylesPath, apply } = await withImport(t, ["repaint"], {}, {}, [style("imported")]);
+  await fs.promises.writeFile(stylesPath, STYLES);
+  const held = refuseReads(t, stylesPath, { refused: (n) => n === 1 });
+  const { error } = await apply();
+  assert.equal(error, undefined);
+  assert.equal(held.reads, 2);
+  assert.deepEqual(idsOf(await fs.promises.readFile(stylesPath, "utf-8")), ["a", "b", "imported"]);
+});
+
+test("where the styles can't be read nothing is imported, and trying again keeps them all", async (t) => {
+  const { stylesPath, during, apply } = await withImport(t, ["repaint", "watermark"], {}, {}, [style("imported")]);
+  await fs.promises.writeFile(stylesPath, STYLES);
+  t.mock.method(console, "error", () => {});
+  const held = refuseReads(t, stylesPath);
+  assert.equal((await apply()).error, "failed");
+  assert.equal(during.saved, undefined);
+  assert.equal(await fs.promises.readFile(stylesPath, "utf-8"), STYLES);
+  held.release();
+  const { error } = await apply();
+  assert.equal(error, undefined);
+  assert.deepEqual(idsOf(await fs.promises.readFile(stylesPath, "utf-8")), ["a", "b", "imported"]);
+});
+
+test("an export is not made without the styles it can't read", async (t) => {
+  const { directory, stylesPath, exported } = await withImport(t, ["general"], { previews: { generateHd: true } });
+  const to = path.join(directory, "to.afsettings");
+  await fs.promises.writeFile(stylesPath, STYLES);
+  t.mock.method(console, "error", () => {});
+  const held = refuseReads(t, stylesPath);
+  assert.equal((await exported(["repaint"])).error, "failed");
+  assert.ok(!fs.existsSync(to));
+  assert.equal((await exported(["watermark"])).error, undefined, "one without styles needs none");
+  held.release();
+  assert.equal((await exported(["repaint"])).error, undefined);
+  assert.deepEqual(JSON.parse(fs.readFileSync(to, "utf-8")).sections.repaint.styles.map(({ id }) => id), ["a", "b"]);
 });

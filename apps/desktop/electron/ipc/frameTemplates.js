@@ -14,7 +14,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { processLogo, LogoError } = require("../personalLogos");
-const { readJson, writeJsonAtomic } = require("../settingsStore");
+const { changeList, readJson, readJsonInUse, writeJsonAtomic } = require("../settingsStore");
 
 const AUTHOR_MAX = 80;
 const TEMPLATES_MAX = 200;
@@ -89,29 +89,32 @@ const logosDirIn = (userData) => path.join(userData, "afterframe", "personal-log
 const logosManifestIn = (userData) => path.join(userData, "afterframe", "personal-logos.json");
 const logoPathIn = (userData, logo) => path.join(logosDirIn(userData), path.basename(logo.file));
 
-function readLogosIn(userData) {
-  try {
-    const list = JSON.parse(fs.readFileSync(logosManifestIn(userData), "utf-8"))?.logos;
-    return Array.isArray(list) ? list.filter((l) => l && typeof l.id === "string" && typeof l.file === "string") : [];
-  } catch {
-    return [];
-  }
-}
+const logosOf = (manifest) => (Array.isArray(manifest?.logos)
+  ? manifest.logos.filter((l) => l && typeof l.id === "string" && typeof l.file === "string") : []);
 
 /** The user's logos as they are now, each with the path of its picture: for a saved edit,
- *  which keeps those it has (./editAssets.js). */
-const personalLogosIn = (userData) => readLogosIn(userData).map((logo) => ({ ...logo, path: logoPathIn(userData, logo) }));
+ *  which keeps those it has (./editAssets.js). None where they can't be read. */
+function personalLogosIn(userData) {
+  let manifest = null;
+  try { manifest = readJson(logosManifestIn(userData)); } catch { /* in use */ }
+  return logosOf(manifest).map((logo) => ({ ...logo, path: logoPathIn(userData, logo) }));
+}
 
 function register({ app, ipcMain, dialog, getMainWindow, sharp, readAppSettings, updateAppSettings }) {
   const templatesPath = () => path.join(app.getPath("userData"), "afterframe", "frame-templates.json");
   const userData = () => app.getPath("userData");
-  const readLogos = () => readLogosIn(userData());
   const withPath = (logo) => ({
     ...logo,
     ...logoKind(logo, cleanProfile(readAppSettings()?.watermarkProfile).brandLogos),
     path: logoPathIn(userData(), logo),
   });
-  const saveLogos = (logos) => writeJsonAtomic(logosManifestIn(userData()), { version: 1, logos });
+  const savedLogos = () => readJsonInUse(logosManifestIn(userData())).then(logosOf);
+  // To show them: none where they can't be read.
+  const readLogos = () => savedLogos().catch(() => []);
+  // `change` answers the list as it is to be, given the one saved. Resolves to it; rejects, with
+  // the file as it was, where that can't be read or written.
+  const changeLogos = (change) => changeList(logosManifestIn(userData()), (manifest) => ({ version: 1, logos: change(logosOf(manifest)) }))
+    .then(({ logos }) => logos);
 
   ipcMain.handle("app:watermark-profile", () => cleanProfile(readAppSettings()?.watermarkProfile));
 
@@ -145,9 +148,9 @@ function register({ app, ipcMain, dialog, getMainWindow, sharp, readAppSettings,
   ipcMain.handle("app:set-brand-logo", async (_event, brandKey, logoId) => {
     if (logoId) {
       const brand = String(brandKey).split("#")[0];
-      const logos = readLogos();
-      if (logos.some((logo) => logo.id === logoId && (logo.kind !== "camera" || logo.brand !== brand))) {
-        await saveLogos(logos.map((logo) => (logo.id === logoId ? { ...logo, kind: "camera", brand } : logo)));
+      const other = (logo) => logo.id === logoId && (logo.kind !== "camera" || logo.brand !== brand);
+      if ((await savedLogos()).some(other)) {
+        await changeLogos((logos) => logos.map((logo) => (other(logo) ? { ...logo, kind: "camera", brand } : logo)));
       }
     }
     let next = null;
@@ -175,19 +178,23 @@ function register({ app, ipcMain, dialog, getMainWindow, sharp, readAppSettings,
   // Logos from before the camera / custom split get their kind written once,
   // so a camera logo set back to default stays that brand's.
   ipcMain.handle("app:personal-logos", async () => {
-    const logos = readLogos();
+    let logos = await readLogos();
     if (logos.some((logo) => !logo.kind)) {
       const brandLogos = cleanProfile(readAppSettings()?.watermarkProfile).brandLogos;
-      await saveLogos(logos.map((logo) => (logo.kind ? logo : { ...logo, ...logoKind(logo, brandLogos) })));
-      return { logos: readLogos().map(withPath) };
+      // Shown with the kind it would get (withPath), also where that can't be written now.
+      logos = await changeLogos((list) => list.map((logo) => (logo.kind ? logo : { ...logo, ...logoKind(logo, brandLogos) })))
+        .catch(() => logos);
     }
     return { logos: logos.map(withPath) };
   });
 
   // One logo file into my logos. Throws LogoError for a file that is no logo.
   async function importOne(source, kindOf) {
-    const logos = readLogos();
-    if (logos.length >= LOGOS_MAX) throw new LogoError("too_many");
+    const withRoom = (logos) => {
+      if (logos.length >= LOGOS_MAX) throw new LogoError("too_many");
+      return logos;
+    };
+    withRoom(await savedLogos());
     const stat = await fs.promises.stat(source);
     if (stat.size > 10 * 1024 * 1024) throw new LogoError("too_large");
     const processed = await processLogo(sharp, await fs.promises.readFile(source), source);
@@ -200,7 +207,7 @@ function register({ app, ipcMain, dialog, getMainWindow, sharp, readAppSettings,
       id, name, file, width: processed.width, height: processed.height,
       tintable: processed.tintable, color: processed.color, createdAt: new Date().toISOString(), ...kindOf,
     };
-    await saveLogos([...logos, logo]);
+    await changeLogos((logos) => [...withRoom(logos), logo]);
     return withPath(logo);
   }
 
@@ -243,19 +250,19 @@ function register({ app, ipcMain, dialog, getMainWindow, sharp, readAppSettings,
 
   ipcMain.handle("app:rename-personal-logo", async (_event, id, name) => {
     const clean = String(name ?? "").replace(/\s+/g, " ").trim().slice(0, LOGO_NAME_MAX);
-    if (!clean) return { logos: readLogos().map(withPath) };
-    const logos = readLogos().map((logo) => (logo.id === id ? { ...logo, name: clean } : logo));
-    await saveLogos(logos);
+    if (!clean) return { logos: (await readLogos()).map(withPath) };
+    const logos = await changeLogos((list) => list.map((logo) => (logo.id === id ? { ...logo, name: clean } : logo)));
     return { logos: logos.map(withPath) };
   });
 
   // Templates that used it keep working; the logo is just left out. A brand
   // that used it goes back to its own logo.
   ipcMain.handle("app:delete-personal-logo", async (_event, id) => {
-    const logos = readLogos();
-    const gone = logos.find((logo) => logo.id === id);
-    const rest = logos.filter((logo) => logo.id !== id);
-    await saveLogos(rest);
+    let gone = null;
+    const rest = await changeLogos((logos) => {
+      gone = logos.find((logo) => logo.id === id);
+      return logos.filter((logo) => logo.id !== id);
+    });
     if (gone) await fs.promises.rm(logoPathIn(userData(), gone), { force: true });
     const profile = cleanProfile(readAppSettings()?.watermarkProfile);
     if (Object.values(profile.brandLogos).includes(id)) {

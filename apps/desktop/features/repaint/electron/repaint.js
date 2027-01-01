@@ -5,8 +5,7 @@
 // are the host's (electron/ipc/ai.js): the editor's handwriting shares them.
 
 const path = require("node:path");
-const fs = require("node:fs");
-const { writeJsonAtomic } = require("../../../electron/settingsStore");
+const { readJsonInUse, writeJsonAtomic } = require("../../../electron/settingsStore");
 const { withCatalog, jobStatusHandler } = require("../../../electron/ipc/guard");
 
 function register({
@@ -20,13 +19,6 @@ function register({
 }) {
   function aiStylesPath() {
     return path.join(app.getPath("userData"), "afterframe", "ai-styles.json");
-  }
-  function readAiStyles() {
-    try {
-      return JSON.parse(fs.readFileSync(aiStylesPath(), "utf-8"));
-    } catch {
-      return null;
-    }
   }
 
   // One job, for who follows it: rejects when the sidecar fails, as "not
@@ -45,7 +37,9 @@ function register({
     return await commands.listRepaintHistory(assetPath);
   });
 
-  ipcMain.handle("workspace:get-ai-styles", () => readAiStyles());
+  // null: none saved yet. Ones that can't be read are an error, as the panel saves its own where
+  // there are none.
+  ipcMain.handle("workspace:get-ai-styles", () => readJsonInUse(aiStylesPath()));
 
   ipcMain.handle("workspace:save-ai-styles", async (_event, styles) => {
     await writeJsonAtomic(aiStylesPath(), styles);

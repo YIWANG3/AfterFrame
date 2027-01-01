@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AiRepaintPanel from "./AiRepaintPanel";
 
 const api = vi.hoisted(() => ({
-  getAiStyles: async () => [{ id: "oil", name: "Oil", prompt: "as an oil painting" }],
+  getAiStyles: null,
+  saveAiStyles: null,
   startAiRepaint: null,
   getAiRepaintStatus: null,
   listRepaintHistory: null,
@@ -110,6 +111,8 @@ beforeEach(() => {
   root = createRoot(container);
   editor = { onStarted: vi.fn(), onResult: vi.fn(), onUse: vi.fn(), followed: createRef() };
   jobs = { latest: none, r1: running("r1") };
+  api.getAiStyles = vi.fn(async () => [{ id: "oil", name: "Oil", prompt: "as an oil painting" }]);
+  api.saveAiStyles = vi.fn(async () => {});
   api.startAiRepaint = vi.fn(async () => running("r1"));
   api.getAiRepaintStatus = vi.fn(async ({ jobId = "latest" } = {}) => {
     if (jobs[jobId] instanceof Error) throw jobs[jobId];
@@ -466,6 +469,47 @@ describe("a repaint started elsewhere", () => {
     jobs.r1 = done("r1");
     await poll();
     expect(editor.onResult.mock.calls).toEqual([[{ jobId: "r1", assetId: "asset r1", path: "/photos/r1.png" }]]);
+  });
+});
+
+describe("the styles", () => {
+  const mine = [{ id: "oil", name: "Oil", prompt: "as an oil painting" }, { id: "mine", name: "Mine", prompt: "as I like it" }];
+  const busy = async () => { throw new Error("EBUSY"); };
+  const deleteFirst = () => act(async () => {
+    propsOf(buttons().find((node) => node.attributes.title === "deleteStyle")).onClick({ stopPropagation: () => {} });
+  });
+
+  it("are the built-in ones where none are saved yet, which are saved then", async () => {
+    api.getAiStyles.mockImplementation(async () => null);
+    await show();
+    expect(shown()).toContain("Watercolor");
+    expect(api.saveAiStyles).toHaveBeenCalledTimes(1);
+    expect(api.saveAiStyles.mock.calls[0][0].map(({ id }) => id)).toContain("watercolor");
+  });
+
+  it("that can't be read are not written over with the built-in ones, which are only shown", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    api.getAiStyles.mockImplementation(busy);
+    await show();
+    expect(shown()).toContain("Watercolor");
+    await deleteFirst();
+    expect(shown()).toContain("styleNotSaved");
+    expect(api.saveAiStyles).not.toHaveBeenCalled();
+  });
+
+  it("are changed in the list as it is saved, once that can be read again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    api.getAiStyles.mockImplementation(busy);
+    await show();
+    await deleteFirst();
+    api.getAiStyles.mockImplementation(async () => mine);
+    await deleteFirst(); // a built-in one, which is not among the user's
+    expect(api.saveAiStyles.mock.calls).toEqual([[mine]]);
+    expect(shown()).toContain("Mine");
+    expect(shown()).not.toContain("Watercolor");
+    expect(shown()).not.toContain("styleNotSaved");
+    await deleteFirst();
+    expect(api.saveAiStyles).toHaveBeenLastCalledWith([mine[1]]);
   });
 });
 

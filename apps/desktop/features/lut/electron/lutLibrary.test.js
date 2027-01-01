@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { refuseReads } = require("../../../shared/fixtures/refuseReads.cjs");
 const { createLutLibrary, lutId } = require("./lutLibrary");
 
 const sha1 = (text) => crypto.createHash("sha1").update(text).digest("hex");
@@ -21,7 +22,7 @@ function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lut-library-"));
   let folders = [];
   let full = false;
-  const created = createLutLibrary({
+  const given = {
     libraryDir: path.join(dir, "userData", "luts"),
     indexPath: path.join(dir, "userData", "luts-index.json"),
     readFolders: () => folders,
@@ -31,7 +32,8 @@ function setup() {
       folders = next;
     },
     logger: { warn() {} },
-  });
+  };
+  const created = createLutLibrary(given);
   const library = {
     ...created,
     list: async () => {
@@ -45,7 +47,7 @@ function setup() {
     fs.writeFileSync(file, text);
     return file;
   };
-  return { dir, library, write, folders: () => folders, fill: (yes) => { full = yes; }, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+  return { dir, library, write, again: () => createLutLibrary(given), folders: () => folders, fill: (yes) => { full = yes; }, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
 test("an empty library lists nothing and reports where it lives", async () => {
@@ -429,4 +431,60 @@ test("a LUT read while its file is written comes whole, with the revision of wha
     fs.promises.open = open;
     cleanup();
   }
+});
+
+// A library whose index has a mark of each kind, as the app finds it at its next start.
+async function withMarks() {
+  const made = setup();
+  const files = ["A", "B", "C"].map((name, i) => made.write(`in/${name}.cube`, cube(2, () => [i / 3, 0, 0])));
+  await made.library.importPaths(files);
+  const idOf = Object.fromEntries((await made.library.list()).luts.map(({ id, name }) => [name, id]));
+  await made.library.setFavorite(idOf.A, true);
+  await made.library.setLogMark(idOf.B, "log");
+  await made.library.noteUsed(idOf.C);
+  const index = path.join(made.dir, "userData", "luts-index.json");
+  const saved = JSON.stringify(JSON.parse(fs.readFileSync(index, "utf8"))); // not as it is written: other bytes
+  fs.writeFileSync(index, saved);
+  const library = made.again();
+  const marks = async () => Object.fromEntries((await library.list()).luts.filter(({ source }) => source !== "builtin")
+    .map(({ name, favorite, log, recent }) => [name, [favorite && "favourite", log && "log", recent >= 0 && `used ${recent}`].filter(Boolean).join(", ")]));
+  return { ...made, library, idOf, index, saved, marks, onDisk: () => fs.promises.readFile(index, "utf8") };
+}
+
+test("favourites, Log marks and the recently used that can't be read for a moment are there all the same", async (t) => {
+  const { index, marks, cleanup } = await withMarks();
+  t.after(cleanup);
+  const held = refuseReads(t, index, { refused: (n) => n === 1 });
+  assert.deepEqual(await marks(), { A: "favourite", B: "log", C: "used 0" });
+  assert.equal(held.reads, 2);
+});
+
+test("while they can't be read the LUTs are listed, and nothing is written over them; then they are there again", async (t) => {
+  const { library, write, idOf, index, saved, marks, onDisk, cleanup } = await withMarks();
+  t.after(cleanup);
+  const held = refuseReads(t, index);
+  assert.deepEqual(await marks(), { A: "", B: "", C: "" });
+  const added = await library.importPaths([write("in/D.cube", cube(2, () => [1, 1, 1]))]);
+  assert.equal(added.imported.length, 1);
+  assert.equal(await library.idOfHash(sha1(cube(2, () => [1, 1, 1]))), added.imported[0]);
+  const notSaved = { error: "not_saved" };
+  assert.deepEqual(await library.setFavorite(idOf.B, true), notSaved);
+  assert.deepEqual(await library.setLogMark(idOf.C, "log"), notSaved);
+  assert.deepEqual(await library.noteUsed(idOf.A), notSaved);
+  assert.equal(await onDisk(), saved);
+
+  held.release();
+  assert.deepEqual(await library.setFavorite(idOf.B, true), { ok: true, favorite: true });
+  assert.deepEqual(await marks(), { A: "favourite", B: "favourite, log", C: "used 0", D: "" });
+  const { favorites, logMarks, recent } = JSON.parse(await onDisk());
+  assert.deepEqual([Object.keys(favorites).length, Object.keys(logMarks).length, recent.length], [2, 1, 1]);
+});
+
+test("an index that is no JSON starts empty", async (t) => {
+  const { library, idOf, index, marks, cleanup } = await withMarks();
+  t.after(cleanup);
+  fs.writeFileSync(index, '{"version":1,"favor');
+  assert.deepEqual(await marks(), { A: "", B: "", C: "" });
+  assert.deepEqual(await library.setFavorite(idOf.B, true), { ok: true, favorite: true });
+  assert.deepEqual(await marks(), { A: "", B: "favourite", C: "" });
 });

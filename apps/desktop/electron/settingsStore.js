@@ -43,6 +43,9 @@ function readJson(filePath) {
   }
 }
 
+// The same, waiting a moment for one in use.
+const readJsonInUse = (filePath) => retryInUse(() => readJson(filePath));
+
 const changes = new Set(); // { file, make }: asked for and not made yet, in that order
 
 // The settings in a file with a change made to them, written whole. Where they are there and can't
@@ -53,7 +56,7 @@ async function changeJson(filePath, turn, make, options) {
   changes.add(change);
   try {
     await turn;
-    const next = change.make(await retryInUse(() => readJson(change.file)));
+    const next = change.make(await readJsonInUse(change.file));
     const written = writeJsonAtomic(change.file, next, options);
     changes.delete(change); // the write's from here on
     await written;
@@ -61,6 +64,18 @@ async function changeJson(filePath, turn, make, options) {
   } finally {
     changes.delete(change);
   }
+}
+
+const listChanges = new Map(); // file → its last change, over or not
+
+// A list kept whole in a file of its own (the stickers, the logos): `make` answers at once what the
+// file is to have, given what it has. One change at a time, also after one that failed.
+function changeList(filePath, make) {
+  const file = path.resolve(filePath);
+  const run = changeJson(file, listChanges.get(file), (current) => assertSettingsObject(make(current)));
+  const over = run.catch(() => {}).finally(() => { if (listChanges.get(file) === over) listChanges.delete(file); });
+  listChanges.set(file, over);
+  return run;
 }
 
 // Quitting, after removeUnfinished(): what still waits is written here and now, or not at all.
@@ -203,5 +218,7 @@ module.exports = {
   createSettingsStore,
   writeJsonAtomic,
   readJson,
+  readJsonInUse,
+  changeList,
   finishWrites,
 };
