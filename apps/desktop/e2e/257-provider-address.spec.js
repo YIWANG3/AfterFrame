@@ -52,7 +52,7 @@ test("a provider that passes requests on is not followed to another address, and
     await editor.getByLabel("Type").selectOption("openai_compatible");
     await editor.getByLabel("Host URL").fill(`${service.origin}/v1`);
     await editor.getByLabel("API key").fill("e2e");
-    const why = `The server passes requests on to ${other.origin}. Nothing was sent there. If that is the service’s address now, enter it instead.`;
+    const why = `The server passes requests on to ${other.origin}. Nothing was sent there. If the service has moved there, update its address.`;
     await editor.getByRole("button", { name: "Test connection" }).click();
     await expect(editor.getByText(why)).toHaveCount(1);
     await editor.getByTitle("Fetch model list from endpoint").click();
@@ -84,7 +84,7 @@ test("a provider that passes requests on is not followed to another address, and
     const { status, error } = await repaintEnd(w);
     expect({ status, error }).toEqual({
       status: "failed",
-      error: `OpenAI request failed: The server passes requests on to ${other.origin}. Nothing was sent there. If that is the service's address now, enter it in Settings.`,
+      error: `OpenAI request failed: The server passes requests on to ${other.origin}. Nothing was sent there. If the service has moved there, update its address in Settings.`,
     });
     await expect(w.getByTitle(error, { exact: true })).toHaveText(error); // the page hears of it a moment later
     await testInfo.attach("repaint-failed", { body: await w.screenshot({ path: testInfo.outputPath("repaint-failed.png") }), contentType: "image/png" });

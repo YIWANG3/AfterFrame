@@ -9,6 +9,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import tempfile
 import threading
 import traceback
@@ -89,6 +90,10 @@ class ProviderCase(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.photo = Path(temp.name) / "photo.jpg"
         self.out = Path(temp.name) / "out.png"
+        # No proxy of this machine's, nor what an SDK finds in the home directory.
+        environment = mock.patch.dict(os.environ, {"no_proxy": "*", "HOME": temp.name})
+        environment.start()
+        self.addCleanup(environment.stop)
         Image.new("RGB", (32, 24), "navy").save(self.photo)
         self.picture = self.photo.read_bytes()
 
@@ -168,6 +173,15 @@ class ElsewhereTest(ProviderCase):
         self.assertEqual(other.asked, [])
         self.assert_kept(raised.exception, f"http://127.0.0.1:{other.port}")
 
+    def test_nor_to_another_name_at_the_same_port(self) -> None:
+        # The name is all there is to go by: on this machine it is the same server.
+        service = self.service(lambda _method, path: (
+            _passed_on(f"http://localhost:{service.port}/landed?{SIGNATURE}") if path == "/v1/models" else _json({"data": []})))
+        with self.assertRaises(Exception) as raised:
+            ai_repaint.fetch_openai_model_ids(KEY, self.base)
+        self.assertEqual([path for _, path, _ in service.asked], ["/v1/models"])
+        self.assert_kept(raised.exception, f"http://localhost:{service.port}")
+
     def test_nor_by_way_of_the_host_itself(self) -> None:
         other = self.server(lambda *_: _json({"data": []}))
         service = self.service(
@@ -197,6 +211,9 @@ class ElsewhereTest(ProviderCase):
         service = self.service(lambda *_: (302, {"location": link}, f'<a href="{link}">Found</a>'.encode()))
         for link in (
             f"app://back/landed?{SIGNATURE}",
+            f"ftp://localhost/landed?{SIGNATURE}",
+            f"https:///landed?{SIGNATURE}",
+            f"https://localhost\\landed\\{SIGNATURE}",
             f"http://127.0.0.1:{SIGNATURE}/landed",  # no port
             f"http://[{SIGNATURE}]/landed",  # no host
             # Two hosts, and who reads it decides which: a proxy can take the first.
@@ -215,6 +232,17 @@ class ElsewhereTest(ProviderCase):
                 tested = annotation.test_connection(provider="openai_compatible", api_key=KEY, base_url=self.base)
                 self.assertEqual(tested, {"ok": False, "error": "HTTP 302: Found"})
         self.assertEqual(other.asked, [])
+
+    def test_nor_is_one_on_the_same_host_that_can_not_be_followed(self) -> None:
+        """A request that is sent again only by hand (307 and 308), and a loop."""
+        for status, words in ((307, "Temporary Redirect"), (308, "Permanent Redirect"), (302, "Found")):
+            self.service(lambda *_, status=status: (
+                status, {"location": f"/landed?{SIGNATURE}"}, f'<a href="/landed?{SIGNATURE}">Here</a>'.encode()))
+            for name in ("a repaint by OpenAI", "a description by Anthropic", "a description by a service", "a description by ChatGPT, streamed"):
+                with self.subTest(name, status=status), self.assertRaises(RuntimeError) as raised:
+                    self.requests()[name]()
+                self.assertRegex(str(raised.exception), f"HTTP {status}.*: {words}$")
+                self.assert_without_secrets("".join(traceback.format_exception(raised.exception)))
 
     def test_the_settings_are_told_where_to(self) -> None:
         other = self.server(lambda *_: _json({}))

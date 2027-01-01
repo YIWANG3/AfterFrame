@@ -3,6 +3,7 @@ nowhere else. Every request with an API key goes through `ask_provider`. What
 has none, such as the link to a finished picture, is for `urlopen`."""
 from __future__ import annotations
 
+import re
 from http.client import HTTPResponse
 from io import BytesIO
 from urllib.error import HTTPError, URLError
@@ -10,6 +11,9 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 _PORTS = {"http": 80, "https": 443}
+# A host and a port. With a user or a backslash in it, who reads it decides which
+# host it is.
+_HOST = re.compile(r"[\w.:\[\]-]+", re.ASCII)
 
 
 class SentElsewhereError(URLError):
@@ -20,26 +24,26 @@ class SentElsewhereError(URLError):
     def __init__(self, link: str) -> None:
         scheme, host, port = _place(link)
         name = f"[{host}]" if ":" in host else host
-        self.address = f"{scheme}://{name}" + ("" if port == _PORTS.get(scheme) else f":{port}")
+        self.address = f"{scheme}://{name}" + ("" if port == _PORTS[scheme] else f":{port}")
         super().__init__(
             f"The server passes requests on to {self.address}. Nothing was sent there. "
-            "If that is the service's address now, enter it in Settings."
+            "If the service has moved there, update its address in Settings."
         )
 
     def __str__(self) -> str:
         return str(self.reason)
 
 
-def _place(url: str) -> tuple[str, str, int | None]:
-    """ValueError where it is no address, or one that could be read in two ways."""
+def _place(url: str) -> tuple[str, str, int]:
+    """Scheme, host and port. ValueError where it is no web address."""
     parts = urlsplit(url)
-    if "@" in parts.netloc:
-        raise ValueError("an address with a user in it")
-    return parts.scheme, parts.hostname or "", parts.port or _PORTS.get(parts.scheme)
+    if parts.scheme not in _PORTS or not parts.hostname or not _HOST.fullmatch(parts.netloc):
+        raise ValueError("no web address")
+    return parts.scheme, parts.hostname, parts.port or _PORTS[parts.scheme]
 
 
 def _is_same_server(url: str, link: str) -> bool:
-    """Also where an http address leads to https on the same host, as many do."""
+    """Also where an http address leads to https on the same host, at any port."""
     old, new = _place(url), _place(link)
     return new == old or (old[0], new[0], new[1]) == ("http", "https", old[1])
 
@@ -52,17 +56,17 @@ class _SameServerOnly(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
     def http_error_302(self, req, fp, code, msg, headers):
-        """A link that can't be read or is no web address is an error of the
-        server's, by its status: what Python says of one has the link in it."""
+        """A redirect that can't be followed is an error of the server's, by its
+        status. The link is in what Python says of it and in the page with it."""
         try:
             return super().http_error_302(req, fp, code, msg, headers)
         except ValueError:
             pass
         except HTTPError as error:
-            if urlsplit(error.url).scheme in _PORTS:
+            if error.headers is not headers:  # the answer there, and not this one
                 raise
         fp.close()
-        raise HTTPError(req.full_url, code, msg, headers, BytesIO())
+        raise HTTPError(req.full_url, code, msg, headers, BytesIO(msg.encode()))
 
     http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 

@@ -320,10 +320,15 @@ class AnswerCutOffTest(TransferCase):
         self.assertEqual(self.out.read_bytes(), self.picture)
 
     def test_a_link_is_not_in_the_traceback_either(self) -> None:
-        self.through(_Provider(InvalidURL("URL can't contain control characters. '/a picture?signature=s'")))
-        with self.assertRaises(RuntimeError) as raised:
-            ai_repaint._download_picture("Ark", LINK)
-        self.assertNotIn("signature", "".join(traceback.format_exception(raised.exception)))
+        for refusal in (
+            InvalidURL("URL can't contain control characters. '/a picture?signature=s'"),
+            HTTPError("app://a?signature=s", 302, "Found - Redirection to url 'app://a?signature=s' is not allowed", Message(), None),
+        ):
+            with self.subTest(refusal=refusal):
+                self.through(_Provider(refusal))
+                with self.assertRaises(RuntimeError) as raised:
+                    ai_repaint._download_picture("Ark", LINK)
+                self.assertNotIn("signature", "".join(traceback.format_exception(raised.exception)))
 
     def test_a_request_that_was_never_sent_whole_says_nothing_of_a_charge(self) -> None:
         provider = _Provider(URLError(TimeoutError("The write operation timed out")))

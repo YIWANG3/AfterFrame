@@ -317,7 +317,7 @@ def _said_in(body: str) -> str:
 # does InvalidURL, and nothing was sent then.
 _TRANSFER_ERRORS = (OSError, IncompleteRead, BadStatusLine)
 # What `urlopen` says of a link it can't follow. It has all of the link, and the
-# signature in it.
+# signature in it. So can an HTTPError, where a redirect can't be followed.
 _NO_ADDRESS = (InvalidURL, ValueError)
 # First in its message, as the panel has room for two lines.
 _NOT_RECEIVED = "The picture may have been generated and charged, but it could not be received."
@@ -417,7 +417,7 @@ def _download_picture(provider_label: str, url: str) -> tuple[bytes, str]:
             if is_refused or pause is None or time.monotonic() + pause > ends:
                 raise RuntimeError(
                     f"{_NOT_RECEIVED} {provider_label} request failed: the picture could not be downloaded ({_what_went_wrong(error)})."
-                ) from None if isinstance(error, _NO_ADDRESS) else error
+                ) from None if isinstance(error, (*_NO_ADDRESS, HTTPError)) else error
         time.sleep(pause)
 
 
