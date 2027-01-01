@@ -174,6 +174,13 @@ describe("what stays at its height where the photos of a place changed", () => {
     expect(keptOf(before, grid(items.slice(5)), "p30")).toBeNull();
     expect(keptOf(before, grid([]), "p30")).toBeNull();
   });
+  it("is the selected one wherever a search that answered again put it", () => {
+    const before = grid([...items, landscape("new")]);
+    const after = grid([landscape("new"), ...items]);
+    const args = { ...view, scroll: at(before, "p34").top - 100, wanted: ["p34"] };
+    expect(keptCard(before.positions, after.positions, args)).toBeNull();
+    expect(keptCard(before.positions, after.positions, { ...args, reordered: true })).toEqual({ id: "p34", by: at(after, "p34").top - at(before, "p34").top });
+  });
   it("is none of those that were given another place themselves", () => {
     const before = grid(items);
     const on = (item) => Number(item.asset_id.slice(1)) >= 16 && Number(item.asset_id.slice(1)) < 32;

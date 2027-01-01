@@ -6,7 +6,8 @@ import { sidebarSlide } from "./sidebarSlide";
 // All layouts share a scroll origin. Keep the pinch target, selected photo
 // or nearest visible row at the same height as its neighbours reflow: at
 // another size, and as photos come in ahead of them. `items` is what is laid
-// out, `place` which place they are of, null for what typing leaves of it.
+// out, `place` which place they are of (useWorkspace's gridPlace), null for
+// what typing leaves of it.
 export function useGalleryZoom({ containerRef, contentRef, layout, items, place, thumbSize, displayMode, onZoom,
   scrollTop, setScrollTop, headerHeight, viewportHeight, selectedAssetId, hit, getContentPoint }) {
   const pinch = useRef({ at: 0, delta: 0 });
@@ -39,10 +40,19 @@ export function useGalleryZoom({ containerRef, contentRef, layout, items, place,
     // A picture saved, an import: what is on screen stays there. At the top
     // of the gallery that is its top, with the new photos. While the sidebar
     // moves, its motion has the cards and the scroll (useSidebarReflow).
-    const kept = node && layout?.positions.length && old && old.items !== items && place != null && old.place === place
-      && node.scrollTop > 0 && !sidebarSlide.moving()
-      ? keptCard(old.layout.positions, layout.positions, { scroll: node.scrollTop - headerHeight, viewportHeight, wanted: [selectedAssetId] })
-      : null;
+    const keeps = node && layout?.positions.length && old && old.items !== items && place && old.place?.id === place.id
+      && node.scrollTop > 0 && !sidebarSlide.moving();
+    // Where it was: shorter than before, it may not go that far down any more,
+    // and then the browser has put it back to its end already.
+    const end = node ? node.scrollHeight - node.clientHeight : 0;
+    const isCut = keeps && end - node.scrollTop < 1;
+    const was = keeps ? Math.max(node.scrollTop - headerHeight, isCut ? old.scroll : -Infinity) : 0;
+    const kept = keeps ? keptCard(old.layout.positions, layout.positions,
+      { scroll: was, viewportHeight, wanted: [selectedAssetId], reordered: old.place.answer !== place.answer }) : null;
+    const to = kept && headerHeight + was + kept.by;
+    // Within a pixel or two of it is at the end: the rows' heights are
+    // fractions, and a screen may scroll by whole pixels only.
+    const leavesEnd = kept?.id === selectedAssetId && end - to >= 2;
     if (!node || !layout?.positions.length) { previous.current = null; return; }
     if (old && (old.size !== thumbSize || old.pitch !== layout.pitch || old.mode !== displayMode)) {
       const boxes = new Map();
@@ -65,15 +75,15 @@ export function useGalleryZoom({ containerRef, contentRef, layout, items, place,
         setScrollTop(node.scrollTop);
       }
       setFlight(matchMedia("(prefers-reduced-motion: reduce)").matches ? null : { boxes, time: performance.now(), cards: !layout.pitch });
-    } else if (old?.atEnd && kept?.id !== selectedAssetId && layout.positions.length > old.layout.positions.length
+    } else if (old?.atEnd && !leavesEnd && layout.positions.length > old.layout.positions.length
       && layout.positions.at(-1).item.asset_id === old.layout.positions.at(-1).item.asset_id) {
       // New imports inserted above the last row. Stay at the end only if
-      // the user was already there and the last photo hasn't changed. Not
-      // with the selected photo on screen, which stays where it is.
+      // the user was already there and the last photo hasn't changed, and
+      // not where that would move the selected photo on screen.
       node.scrollTop = node.scrollHeight;
       setScrollTop(node.scrollTop);
     } else if (kept?.by) {
-      node.scrollTop += kept.by;
+      node.scrollTop = Math.round(to); // a fraction may be cut off, each time up
       setScrollTop(node.scrollTop);
     }
     // PreviewImage mounts its img lazily, after this layout effect. Keep

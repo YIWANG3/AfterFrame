@@ -974,12 +974,7 @@ export default function App() {
   useEffect(() => {
     if (catalogPath) void noticeRawPairs();
   }, [catalogPath]);
-  // Photos were given another file, or were paired with one: as Refresh, in the same place.
-  async function redrawInPlace() {
-    await workspace.refreshAll({ preserveView: true, recheckSources: true });
-    await workspace.reloadDetail?.();
-  }
-  const refreshAfterRawPairs = useEffectEvent(() => redrawInPlace());
+  const refreshAfterRawPairs = useEffectEvent(() => workspace.refreshAll({ inPlace: true }));
   useEffect(() => {
     const onChanged = () => refreshAfterRawPairs();
     window.addEventListener(RAW_PAIRS_CHANGED, onChanged);
@@ -2011,8 +2006,8 @@ export default function App() {
     onRemoveText: removeLocalText,
     readingText: !!textJob,
     onSelectAsset: selectRelatedAsset,
-    onRelinked: redrawInPlace,
-    onRawSourceChanged: redrawInPlace,
+    onRelinked: () => workspace.refreshAll({ inPlace: true }),
+    onRawSourceChanged: () => workspace.refreshAll({ inPlace: true }),
     rawLinks,
     onOpenPersonGroup: openPersonGroup,
     onPeopleChanged: () => workspace.reloadDetail?.(),
@@ -2730,7 +2725,7 @@ export default function App() {
         onClose={() => setCollageItems(null)}
         pushToast={pushToast}
         onExportComplete={async (savePath) => {
-          await workspace.refreshAll?.({ preserveView: true });
+          await workspace.refreshAll?.({ inPlace: true });
           if (savePath) {
             pushToast({
               key: "collage-exported",

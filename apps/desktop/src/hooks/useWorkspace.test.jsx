@@ -459,7 +459,7 @@ it("is at another place with an agent's photos, and not before they are in the g
   expect(workspace.gridPlace).toBe(place);
   await first.release();
   expect(workspace.selectedAssetId).toBe("photo-390");
-  expect(workspace.gridPlace).not.toBe(place);
+  expect(workspace.gridPlace.id).not.toBe(place.id);
 });
 
 it("keeps an agent's photo past the first page when a refresh was waiting for it", async () => {
@@ -747,14 +747,14 @@ describe("searching", () => {
     await settle();
     await answer(1, { ids: ["new", ...ids] });
     expect(browses.at(-1)).toMatchObject({ offset: 0, limit: 360 });
-    expect(workspace).toMatchObject({ selectedAssetId: "p300", gridPlace: place });
+    expect(workspace).toMatchObject({ selectedAssetId: "p300", gridPlace: { id: place.id, answer: place.answer + 1 } });
     expect(workspace.filteredItems[0].asset_id).toBe("new");
 
     await type("noon");
     await answer(2, { ids });
     expect(browses.at(-1)).toMatchObject({ offset: 0, limit: 180 });
     expect(workspace.selectedAssetId).toBe("new");
-    expect(workspace.gridPlace).not.toBe(place);
+    expect(workspace.gridPlace.id).not.toBe(place.id);
   });
 
   it("begins at the first photo where the same is answered without the one picked", async () => {
@@ -767,7 +767,22 @@ describe("searching", () => {
     await settle();
     await answer(1, { ids: ["c", "b"] });
     expect(workspace.selectedAssetId).toBe("c");
-    expect(workspace.gridPlace).not.toBe(place);
+    expect(workspace.gridPlace.id).not.toBe(place.id);
+  });
+
+  it("stays in place through a full refresh, and begins at the first photo where the one picked is gone", async () => {
+    const details = vi.spyOn(api, "getAssetDetailById").mockImplementation(async (id) => ({ asset_id: id }));
+    act(() => workspace.setSelectedAssetId("a"));
+    await settle();
+    details.mockClear();
+    const place = workspace.gridPlace;
+    await act(() => workspace.refreshAll({ inPlace: true }));
+    expect(workspace).toMatchObject({ selectedAssetId: "a", gridPlace: place });
+    expect(details.mock.calls).toEqual([["a"]]); // read again, whatever its row says
+    api.browseImages.mockImplementation(async () => [{ asset_id: "c" }, { asset_id: "b" }]);
+    await act(() => workspace.refreshAll({ inPlace: true }));
+    expect(workspace.selectedAssetId).toBe("c");
+    expect(workspace.gridPlace.id).not.toBe(place.id);
   });
 
   it("is at no place while the box narrows what is loaded", async () => {

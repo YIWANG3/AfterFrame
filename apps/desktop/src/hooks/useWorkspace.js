@@ -209,12 +209,15 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // first so the effect does not browse the same destination again.
   const loadedScopeRef = useRef(null);
   // That scope, its answer with it, for as long as its photos are in the grid: also while
-  // another is read. Null in a grid that was cleared. And which place that is, by number: it
-  // moves with the photos of another, and not for a read that keeps the view.
+  // another is read. Null in a grid that was cleared. And which place that is: `id` is another
+  // with the photos of another, and not for a read that keeps the view; `answer` counts a
+  // search's answers there, each of which may put the same photos in another order.
   const shownScopeRef = useRef(null);
-  const [gridPlace, setGridPlace] = useState(0);
+  const [gridPlace, setGridPlace] = useState({ id: 0, answer: 0 });
   function showsScope(next, { keepsView = false } = {}) {
-    if (!keepsView || !shownScopeRef.current || !isSameChoice(shownScopeRef.current, next)) setGridPlace((place) => place + 1);
+    const shown = shownScopeRef.current;
+    if (!keepsView || !shown || !isSameChoice(shown, next)) setGridPlace(({ id }) => ({ id: id + 1, answer: 0 }));
+    else if (isAnsweredAgain(shown, next)) setGridPlace(({ id, answer }) => ({ id, answer: answer + 1 }));
     shownScopeRef.current = next;
   }
   // The reads of that scope's photos, from the first on: `wanted`, the last
@@ -617,7 +620,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     if (reveal && reveal.dense === dense && reveal.holds()) return;
     if (!isLoaded) {
       // The same search with the photos in it that came since is no other place.
-      void loadBrowser({ scope, preserveView: isAnsweredAgain(shownScopeRef.current, scope) });
+      void loadBrowser({ scope, inPlace: isAnsweredAgain(shownScopeRef.current, scope) });
       return;
     }
     // All there was may be loaded, and a refresh that began before the zoom
@@ -808,7 +811,10 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     return browseViewRef.current(options);
   }
 
-  async function browseView({ scope: target, append = false, preserveView = false, changedIds = null, reshaped = false }) {
+  // `preserveView`: a refresh nobody asked for, which keeps the scroll and the photo picked, or
+  // none where that one is gone. `inPlace`: a full one, which keeps them too but begins at the
+  // first photo where the one picked is gone.
+  async function browseView({ scope: target, append = false, preserveView = false, inPlace = false, changedIds = null, reshaped = false }) {
     if (append && (browserLoadingMore || browserLoading || !browserHasMore)) return;
     const requestId = browserRequestIdRef.current + 1;
     browserRequestIdRef.current = requestId;
@@ -836,7 +842,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       // Where that is the end, the photos that came since have rows of their own: they would push the
       // last ones out, and with them the one selected.
       const reach = Math.max(browserOffset, loadedRowsRef.current?.offset ?? 0);
-      const pageLimit = preserveView ? Math.max(PAGE_SIZE, browserHasMore ? reach : reach + PAGE_SIZE) : PAGE_SIZE;
+      const pageLimit = preserveView || inPlace ? Math.max(PAGE_SIZE, browserHasMore ? reach : reach + PAGE_SIZE) : PAGE_SIZE;
       const { search, base } = searchScopeOf(target);
       const activeFilters = target.filters && Object.keys(target.filters).length ? target.filters : undefined;
       const options = { offset: nextOffset, search, sort: sortOf(target) || undefined, filters: activeFilters, packedIndex: true };
@@ -849,7 +855,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
         });
       const key = scopeKeyOf(target);
       const answeredAgain = isAnsweredAgain(shownScopeRef.current, target);
-      const refresh = preserveView && !append && (key === loadedScopeRef.current || answeredAgain);
+      const refresh = (preserveView || inPlace) && !append && (key === loadedScopeRef.current || answeredAgain);
       const isIndexed = indexedKey === key || (answeredAgain && indexedKey === scopeKeyOf(shownScopeRef.current));
       const expanding = refresh && dense && !isIndexed && browserHasMore;
       const expanded = !append && (dense || (refresh && isIndexed));
@@ -912,17 +918,13 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
         pendingChangesRef.current = new Set();
         pendingShapesRef.current = false;
         const activeSelectedId = selectedAssetIdRef.current;
-        // A search answered again without the photo selected begins at its first one. Not under
-        // the editor, which keeps that photo.
-        const keepsView = preserveView && !(answeredAgain && activeSelectedId && !relatedSelectionRef.current && !editorOpenRef?.current
-          && !payload.some((item) => item.asset_id === activeSelectedId));
-        showsScope(target, { keepsView });
         // The pin (relatedSelectionRef) is cleared by the next ordinary gallery
         // selection through setSelectedAssetId above.
         const choose = (inEditor) => chooseSelectionAfterReload({
-          payload, activeSelectedId, relatedPinned: relatedSelectionRef.current, preserveView: keepsView, inEditor,
+          payload, activeSelectedId, relatedPinned: relatedSelectionRef.current, preserveView: preserveView || (inPlace && !activeSelectedId), inEditor,
         });
         let nextSelectedId = choose(false);
+        showsScope(target, { keepsView: preserveView || (inPlace && (nextSelectedId || null) === (activeSelectedId || null)) });
         if (activeSelectedId && !nextSelectedId && editorOpenRef?.current) {
           // Out of this view, or out of the catalog?
           const inCatalog = await stillInCatalog(activeSelectedId, api.getAssetDetailById);
@@ -1611,7 +1613,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // one before it, so there is no "force": a refresh always refetches.
   // `recheckSources`: with preserveView, ask about the originals in view
   // again all the same (the end of Verify Files, which keeps the place).
-  async function refreshAll({ preserveView = false, browse = true, scope: explicitScope = null, recheckSources = false, changedIds = null, reshaped = false } = {}) {
+  // `inPlace`: as Refresh, and the grid stays where it is (browseView).
+  async function refreshAll({ preserveView = false, inPlace = false, browse = true, scope: explicitScope = null, recheckSources = false, changedIds = null, reshaped = false } = {}) {
     // A reveal in flight (show_in_app, a related photo) is loading the place
     // it shows. Browsing now would supersede it and leave its selection
     // undone, while the agent was told the photo is shown (an import's
@@ -1630,7 +1633,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     // Issue the browse first: it is the answer the user is waiting for, and
     // the sidecar is serial.
     if (browse) changed("photos");
-    const browsing = browse ? loadBrowser({ scope: target, preserveView: preserveView || afterReveal, changedIds, reshaped }) : Promise.resolve();
+    const browsing = browse ? loadBrowser({ scope: target, preserveView: preserveView || afterReveal, inPlace, changedIds, reshaped }) : Promise.resolve();
     const [nextInfo, nextSummary, nextRoots] = await Promise.all([
       api.getInfo(),
       api.getSummary(),

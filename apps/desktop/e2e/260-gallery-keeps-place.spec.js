@@ -73,15 +73,16 @@ test.describe("the gallery under the editor and the collage", () => {
     return ends[Math.floor((ends.length - 1) / 2)];
   }
 
-  // What `act` does leaves the card where it is, at every frame, and selected. Where a new photo
-  // comes in ahead (`pushed`), the card is one place on by the end.
+  // What `act` does leaves the card where it is, at every frame, and selected from when it was.
+  // Where a new photo comes in ahead (`pushed`), the card is one place on by the end.
   async function staysPut({ id, left, top }, act, { pushed = true } = {}) {
     await w().evaluate((assetId) => {
       const grid = document.querySelector("[data-testid='gallery-scroll']");
-      const seen = window.__seen = { tops: new Set(), on: true };
+      const seen = window.__seen = { tops: new Set(), primaries: [], on: true };
       const look = () => {
         const card = grid.querySelector(`[data-asset-id="${assetId}"]`);
         seen.tops.add(card ? Math.round(card.getBoundingClientRect().top) : "gone");
+        if (seen.primaries.at(-1) !== grid.dataset.primary) seen.primaries.push(grid.dataset.primary);
         if (seen.on) requestAnimationFrame(look);
       };
       look();
@@ -92,9 +93,12 @@ test.describe("the gallery under the editor and the collage", () => {
         { message: "the new photo has come in ahead", timeout: 20_000 }).toBeGreaterThan(1);
     }
     await settled();
-    const tops = await w().evaluate(() => { window.__seen.on = false; return [...window.__seen.tops]; });
+    const { tops, primaries } = await w().evaluate(() => {
+      window.__seen.on = false;
+      return { tops: [...window.__seen.tops], primaries: window.__seen.primaries };
+    });
     expect(tops.filter((at) => at === "gone" || Math.abs(at - top) > 1), `the card was at ${top}`).toEqual([]);
-    expect(await primary()).toBe(id);
+    expect(primaries.slice(primaries.indexOf(id)), "the photos selected one after the other").toEqual([id]);
   }
 
   async function edit(id) {
@@ -105,8 +109,8 @@ test.describe("the gallery under the editor and the collage", () => {
     await expect(editor()).toBeVisible({ timeout: 15_000 });
     await waitForEditor(w(), { preview: true });
   }
-  async function saveAs() {
-    const file = newFile("saved");
+  async function saveAs(name = "saved") {
+    const file = newFile(name);
     await w().evaluate((to) => window.__afterframeTest.saveAs(to), file);
     await expect(toast(path.basename(file))).toBeVisible({ timeout: 30_000 });
     return file;
@@ -128,13 +132,16 @@ test.describe("the gallery under the editor and the collage", () => {
   }
   const idOf = async (file) => (await w().evaluate((at) => window.mediaWorkspace.getAssetDetail(at), file)).asset_id;
 
-  // These photos in a collage of their own, exported and closed again. The first one is where the
-  // menu is opened, which makes it the one the Inspector shows.
-  async function collage(ids) {
+  // Both selected, the first one last: that is the one the Inspector shows.
+  async function pick(ids) {
     await dismissToasts(w());
-    for (const id of ids.slice(1)) await cardOf(id).click({ modifiers: id === ids[1] ? [] : ["ControlOrMeta"] });
+    await cardOf(ids[1]).click();
     await cardOf(ids[0]).click({ modifiers: ["ControlOrMeta"] });
     await expect.poll(selected).toEqual([...ids].sort());
+    await expect.poll(primary).toBe(ids[0]);
+  }
+  // The photos picked in a collage of their own, exported and closed again.
+  async function collage(ids) {
     const file = newFile("collage");
     await ctx.app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, file);
     await cardOf(ids[0]).click({ button: "right" });
@@ -252,6 +259,7 @@ test.describe("the gallery under the editor and the collage", () => {
     const card = await endOfRow();
     const cards = await shown();
     const other = cards[cards.findIndex(({ id }) => id === card.id) - 1];
+    await pick([card.id, other.id]);
     await staysPut(card, () => collage([card.id, other.id]));
     expect(await selected()).toEqual([other.id, card.id].sort());
   });
@@ -269,28 +277,38 @@ test.describe("the gallery under the editor and the collage", () => {
 
   test("at the end of the library too, where new photos add a row below", async () => {
     test.setTimeout(120_000);
-    await goToTheEnd();
     const height = () => scroller().evaluate((grid) => grid.scrollHeight);
-    const before = await height();
+    const inFirstColumn = async () => {
+      const cards = await shown();
+      const first = Math.min(...cards.map(({ left }) => left));
+      return { columns: new Set(cards.map(({ left }) => Math.round(left))).size, card: cards.find(({ left }) => left - first < 2) };
+    };
     // The first of its row stays in it until the row is filled by new ones, and by then the last
-    // row of the library was full once.
-    const cards = await shown();
-    const first = Math.min(...cards.map(({ left }) => left));
-    const columns = new Set(cards.map(({ left }) => Math.round(left))).size;
-    const card = cards.find(({ left }) => left - first < 2);
+    // row of the library was full once. Not where it has one photo only: one more, then.
+    let count = await goToTheEnd();
+    if (count % (await inFirstColumn()).columns === 1) {
+      await edit((await inFirstColumn()).card.id);
+      await saveAs();
+      await escapeEditor(w());
+      await expect.poll(async () => (await order()).length).toBe(count + 1);
+      count = await goToTheEnd();
+    }
+    const before = await height();
+    const { columns, card } = await inFirstColumn();
     await staysPut(card, async () => {
       await edit(card.id);
       for (let i = 1; i < columns; i += 1) await saveAs();
       await escapeEditor(w());
-      await expect.poll(async () => Number(await scroller().getAttribute("data-count"))).toBe((await order()).length);
+      await expect.poll(async () => Number(await scroller().getAttribute("data-count"))).toBe(count + columns - 1);
     });
-    console.log(`[e2e 260] ${columns} columns, the grid grew by ${await height() - before} px`);
+    expect(await height()).toBeGreaterThan(before);
   });
 
   test("the last photo of the library stays selected after a collage of it", async () => {
     test.setTimeout(90_000);
     const count = await goToTheEnd();
     const ids = (await shown()).slice(-2).map(({ id }) => id).reverse();
+    await pick(ids);
     await collage(ids);
     await expect.poll(async () => Number(await scroller().getAttribute("data-count")), { timeout: 20_000 }).toBe(count + 1);
     await settled();
@@ -305,11 +323,11 @@ test.describe("the gallery under the editor and the collage", () => {
     await cardOf(card.id).click();
     await expect.poll(primary).toBe(card.id);
     await staysPut(card, async () => {
-      // Something else of the photo changes without the window being told, which shows that it
-      // has read the photo again.
-      await w().evaluate((id) => window.mediaWorkspace.setAssetRating([id], 4), card.id);
+      // Something of the photo that its card doesn't have changes without the window being told,
+      // which shows that it has read the photo again.
+      await w().evaluate((id) => window.mediaWorkspace.setAssetDescription([id], "a red one"), card.id);
       await w().evaluate(() => window.dispatchEvent(new Event("afterframe:raw-pairs-changed")));
-      await expect(w().getByTestId("inspector-rating")).toHaveAttribute("data-value", "4");
+      await expect(w().getByText("a red one", { exact: true })).toBeVisible();
     }, { pushed: false });
   });
 
@@ -326,39 +344,66 @@ test.describe("the gallery under the editor and the collage", () => {
     expect(await primary()).toBe(card.id);
   });
 
+  // The picture model is stood in for: these photos show a dusk, the first the most, and the first
+  // few of them a noon.
+  const answerWith = (ids) => ctx.app.evaluate(({ ipcMain }, found) => {
+    ipcMain.removeHandler("workspace:find");
+    ipcMain.handle("workspace:find", (_event, { text }) => {
+      const here = text === "dusk" ? found : found.slice(0, 20);
+      return { words: text, filters: [], conditions: [], ids: here, alike: here, weaker: [], pictures: "used" };
+    });
+  }, ids);
+
   test("a search answered again, with the new photo in it, goes on where it was; another text starts at the top", async () => {
     test.setTimeout(120_000);
-    // The picture model is stood in for: every photo shows a dusk, the oldest the most, and the
-    // first few of them a noon.
     const all = (await order()).toReversed();
-    await ctx.app.evaluate(({ ipcMain }, ids) => {
-      globalThis.found = ids;
-      ipcMain.removeHandler("workspace:find");
-      ipcMain.handle("workspace:find", (_event, { text }) => {
-        const here = text === "dusk" ? globalThis.found : globalThis.found.slice(0, 20);
-        return { words: text, filters: [], conditions: [], ids: here, alike: here, weaker: [], pictures: "used" };
-      });
-    }, all);
+    await answerWith(all);
     await box().fill("dusk");
     await expect.poll(async () => (await shown())[0]?.id, { timeout: 20_000 }).toBe(all[0]);
     await box().evaluate((input) => input.blur());
     await goDeep();
     const card = await endOfRow();
     expect(all.indexOf(card.id)).toBeGreaterThan(PAGE);
+    let saved;
     await staysPut(card, async () => {
       await edit(card.id);
-      const saved = await idOf(await saveAs());
-      await ctx.app.evaluate((_, id) => { globalThis.found = [id, ...globalThis.found]; }, saved);
+      saved = await idOf(await saveAs());
+      await answerWith([saved, ...all]);
       // Its picture has been compared: what the end of that job says (src/hooks/useJobs.js).
       await w().evaluate(() => window.dispatchEvent(new Event("semantic:changed")));
       await escapeEditor(w());
     });
 
-    const [first] = await ctx.app.evaluate(() => globalThis.found);
     await box().fill("noon");
-    await expect.poll(async () => (await shown())[0]?.id, { timeout: 20_000 }).toBe(first);
+    await expect.poll(async () => (await shown())[0]?.id, { timeout: 20_000 }).toBe(saved);
     expect(await scroller().evaluate((grid) => grid.scrollTop)).toBe(0);
-    await expect.poll(primary).toBe(first);
+    await expect.poll(primary).toBe(saved);
+    await box().fill("");
+    await expect(w().getByTestId("search-strip")).toHaveCount(0);
+  });
+
+  test("nor does a photo move that a search finds by its name first, and then by what it shows", async () => {
+    test.setTimeout(120_000);
+    const few = (await order()).slice(-(PAGE + 20));
+    await answerWith(few);
+    await box().fill("dusk");
+    await expect.poll(async () => (await shown())[0]?.id, { timeout: 20_000 }).toBe(few[0]);
+    await box().evaluate((input) => input.blur());
+    await expect.poll(async () => {
+      await scroller().evaluate((grid) => { grid.scrollTop = grid.scrollHeight; });
+      return Number(await scroller().getAttribute("data-count"));
+    }, { timeout: 30_000 }).toBe(few.length);
+    await scroller().evaluate((grid) => { grid.scrollTop = grid.scrollHeight * 0.5; });
+    await settled();
+    const card = await endOfRow();
+    await staysPut(card, async () => {
+      await edit(card.id);
+      const saved = await idOf(await saveAs("dusk"));
+      await expect.poll(async () => Number(await scroller().getAttribute("data-count")), { timeout: 20_000 }).toBe(few.length + 1);
+      await answerWith([saved, ...few]);
+      await w().evaluate(() => window.dispatchEvent(new Event("semantic:changed")));
+      await escapeEditor(w());
+    });
     await box().fill("");
     await expect(w().getByTestId("search-strip")).toHaveCount(0);
   });
@@ -373,7 +418,10 @@ test.describe("the gallery under the editor and the collage", () => {
       await expect(w().locator("[data-layer='lightbox']")).toBeVisible();
       await openEditorOn(w(), await w().evaluate((id) => window.mediaWorkspace.getAssetDetailById(id), card.id));
       await saveAs();
+      const title = w().locator("[data-layer='lightbox'] [data-lightbox-title]");
+      const name = await title.textContent();
       await escapeEditor(w());
+      await expect(title).toHaveText(name);
       await w().keyboard.press("Escape");
       await expect(w().locator("[data-layer='lightbox']")).toHaveCount(0);
     });

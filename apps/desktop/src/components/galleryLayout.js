@@ -41,8 +41,9 @@ export function anchorOf(positions, { scroll, viewportHeight, wanted = [] }) {
 // and how far it is down from where it was, which is what to scroll by. Photos that came in ahead
 // push it down, and one that got another shape can take its row with it. Null where none of those
 // on screen is still in its order: photos were deleted ahead of them, or they were given another
-// place themselves (their stars, in the order of stars).
-export function keptCard(before, after, { scroll, viewportHeight, wanted }) {
+// place themselves (their stars, in the order of stars). `reordered`: whatever place each has now
+// is the search's doing, which answered again, and none of it the user's.
+export function keptCard(before, after, { scroll, viewportHeight, wanted, reordered = false }) {
   const were = new Map();
   before.forEach((entry, index) => {
     const top = entry.top - scroll;
@@ -50,14 +51,18 @@ export function keptCard(before, after, { scroll, viewportHeight, wanted }) {
   });
   const isAsBefore = ({ entry, index }) => after[index]?.item.asset_id === entry.item.asset_id && after[index].top === entry.top;
   if ([...were.values()].every(isAsBefore)) return null;
-  const known = new Set(before.map((entry) => entry.item.asset_id));
+  const known = new Set(reordered ? null : before.map((entry) => entry.item.asset_id));
   const now = new Map();
   let came = 0; // new ones so far
   after.forEach((entry, index) => {
     const id = entry.item.asset_id;
-    if (!known.has(id)) { came += 1; return; }
-    const on = were.has(id) ? index - were.get(id).index : -1;
-    if (on >= 0 && on <= came) now.set(were.get(id).entry, entry);
+    const was = were.get(id);
+    if (!was) {
+      if (!known.has(id)) came += 1;
+      return;
+    }
+    const on = index - was.index;
+    if (reordered || (on >= 0 && on <= came)) now.set(was.entry, entry);
   });
   const anchor = anchorOf([...now.keys()], { scroll, viewportHeight, wanted });
   return anchor && { id: anchor.item.asset_id, by: now.get(anchor).top - anchor.top };
