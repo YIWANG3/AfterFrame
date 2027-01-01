@@ -2,16 +2,21 @@
 // network share, and ejecting it for the drive going away (macOS only:
 // hdiutil). Every spec that mounts one uses it.
 //
-// `hdiutil detach -force` now and then failed on CI's macOS runner, and with
-// its output thrown away nobody could say why. detachDiskImage() tries again
-// a few times. If it took more than one try, it prints what hdiutil said and
-// what had files open on the drive; if the drive is still there after the
-// last try, it throws with the same.
+// Ejecting is two steps: the volume is unmounted, then the image's device
+// (/dev/diskN) is let go. -force unmounts a volume with files open on it, but
+// nothing ejects a device that a process has open: "couldn't eject "disk5" -
+// Resource busy", with the volume already gone. On GitHub's macOS runner the
+// system's storagekitd has it open now and then, for up to 5.3 s as seen
+// (2027-01-01), while root there, not the app, runs `diskutil info` on it. So
+// detachDiskImage() gives the two steps limits of their own. If it took more
+// than one try, it prints what hdiutil said and who had the drive open; past
+// a limit, it throws with the same.
 
 const { execFileSync, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 
-const DETACH_TRIES = 6;
+const UNMOUNT_TRIES = 6;
+const RELEASE_MS = 30_000; // for the device, from when the volume is gone
 const DETACH_PAUSE_MS = 400;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -22,10 +27,16 @@ function run(command, args, timeout = 20_000) {
   return { ok: result.status === 0, status: result.status ?? result.signal ?? result.error?.code, said };
 }
 
-// What has files open on the volume, as lsof lists it.
-function holders(volume) {
-  if (!fs.existsSync(volume)) return "";
-  const lines = run("lsof", ["-n", "-P", "-w", "+f", "--", volume]).said.split("\n").filter(Boolean);
+// What has files open on the volume, as lsof lists it; once that is
+// unmounted, what has the device or a partition of it open. The system's own
+// processes are listed to root only, which GitHub's runner lets anyone be.
+function holders(volume, device) {
+  const lsof = process.env.RUNNER_ENVIRONMENT === "github-hosted" ? ["sudo", "-n", "lsof"] : ["lsof"];
+  const disk = device?.replace("/dev/", "");
+  const nodes = fs.existsSync(volume) ? ["+f", "--", volume]
+    : fs.readdirSync("/dev").filter((name) => disk && new RegExp(`^r?${disk}(s\\d+)*$`).test(name)).map((name) => `/dev/${name}`);
+  if (!nodes.length) return "nothing";
+  const lines = run(lsof[0], [...lsof.slice(1), "-n", "-P", "-w", ...nodes]).said.split("\n").filter(Boolean);
   if (!lines.length) return "nothing";
   return lines.length > 30 ? [...lines.slice(0, 30), `… ${lines.length - 30} more`].join("\n") : lines.join("\n");
 }
@@ -63,20 +74,31 @@ function attachDiskImage(image) {
 // Ejects the image mounted at `volume`, files open on it or not, as a drive
 // pulled out. Resolves once the volume is gone and the image detached.
 async function detachDiskImage(image, volume) {
-  const tries = [];
-  for (let attempt = 1; attempt <= DETACH_TRIES; attempt += 1) {
-    if (gone(image, volume)) break;
+  const said = []; // about the first failure and the last: lsof takes a moment
+  let failures = 0;
+  let stillMounted = 0;
+  let unmountedAt = null;
+  while (!gone(image, volume)) {
     // By device once the volume is unmounted but the image still attached.
-    const target = attachedDevice(image) || volume;
+    const device = attachedDevice(image);
+    const target = device || volume;
     const result = run("hdiutil", ["detach", target, "-force"]);
     if (gone(image, volume)) break;
-    // lsof takes a moment: asked after the first and the last failure only.
-    const held = attempt === 1 || attempt === DETACH_TRIES ? `\n  open on ${volume}:\n${holders(volume)}` : "";
-    tries.push(`try ${attempt}: hdiutil detach ${target} -force → ${result.ok ? "exit 0, but it is still there" : `exit ${result.status}`}${result.said ? `: ${result.said}` : ""}${held}`);
-    if (attempt < DETACH_TRIES) await sleep(DETACH_PAUSE_MS);
+    failures += 1;
+    const mounted = fs.existsSync(volume);
+    if (mounted) stillMounted += 1;
+    else unmountedAt ??= Date.now();
+    const last = mounted ? stillMounted >= UNMOUNT_TRIES : Date.now() - unmountedAt >= RELEASE_MS;
+    if (failures === 1 || last) {
+      said.push(`try ${failures}: hdiutil detach ${target} -force → ${result.ok ? "exit 0, but it is still there" : `exit ${result.status}`}${result.said ? `: ${result.said}` : ""}\n  ${mounted ? `open on ${volume}` : `the volume is gone; open on ${target}`}:\n${holders(volume, device)}`);
+    }
+    if (last) throw new Error(`couldn't ${mounted ? "unmount" : "detach"} ${volume} (${image}), ${failures} tries:\n${said.join("\n")}`);
+    await sleep(DETACH_PAUSE_MS);
   }
-  if (!gone(image, volume)) throw new Error(`couldn't eject ${volume} (${image}):\n${tries.join("\n")}`);
-  if (tries.length) console.warn(`[disk-image] ejected ${volume}, after ${tries.length} failed ${tries.length === 1 ? "try" : "tries"}:\n${tries.join("\n")}`);
+  if (failures) {
+    const waited = unmountedAt ? `, ${((Date.now() - unmountedAt) / 1000).toFixed(1)} s after its volume was gone` : "";
+    console.warn(`[disk-image] ejected ${volume}, after ${failures} failed ${failures === 1 ? "try" : "tries"}${waited}:\n${said.join("\n")}`);
+  }
 }
 
 module.exports = { createDiskImage, attachDiskImage, detachDiskImage };
