@@ -1,9 +1,12 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { keyOwner } from "../ui/layers";
+import { anchorOf, heightOf, pushedDown } from "./galleryLayout";
 
 // All layouts share a scroll origin. Keep the pinch target, selected photo
-// or nearest visible row at the same height as its neighbours reflow.
-export function useGalleryZoom({ containerRef, contentRef, layout, thumbSize, displayMode, onZoom,
+// or nearest visible row at the same height as its neighbours reflow: at
+// another size, and as photos come in ahead of them. `items` is what is laid
+// out, `place` which place they are of: in another the grid begins at its top.
+export function useGalleryZoom({ containerRef, contentRef, layout, items, place, thumbSize, displayMode, onZoom,
   scrollTop, setScrollTop, headerHeight, viewportHeight, selectedAssetId, hit, getContentPoint }) {
   const pinch = useRef({ at: 0, delta: 0 });
   const pointer = useRef(null);
@@ -35,24 +38,20 @@ export function useGalleryZoom({ containerRef, contentRef, layout, thumbSize, di
     if (!node || !layout?.positions.length) { previous.current = null; return; }
     if (old && (old.size !== thumbSize || old.pitch !== layout.pitch || old.mode !== displayMode)) {
       const boxes = new Map();
-      let anchor;
-      let closest = Infinity;
       for (const entry of old.layout.positions) {
         const top = entry.top - old.scroll;
-        const height = entry.height ?? entry.imgHeight;
+        const height = heightOf(entry);
         if (top + height < 0 || top > viewportHeight) continue;
         const id = entry.item.asset_id;
         boxes.set(id, { left: entry.left, top, width: entry.width, height, image: old.cards?.get(id)?.querySelector("img"),
           stamp: entry.item.preview_updated_at, path: entry.item.preview_path });
-        const distance = id === pointer.current ? -2 : id === selectedAssetId ? -1
-          : Math.abs(top + height / 2 - viewportHeight / 2);
-        if (distance < closest) { anchor = id; closest = distance; }
       }
+      const anchor = anchorOf(old.layout.positions, { scroll: old.scroll, viewportHeight, wanted: [pointer.current, selectedAssetId] })?.item.asset_id;
       pointer.current = null;
       const target = layout.positions.find((entry) => entry.item.asset_id === anchor);
       const start = boxes.get(anchor);
       if (target && start) {
-        const top = target.top - start.top + ((target.height ?? target.imgHeight) - start.height) / 2;
+        const top = target.top - start.top + (heightOf(target) - start.height) / 2;
         const group = thumbSize === 0 && layout.groups?.find((g) => target.top >= g.top && target.top < g.top + g.height);
         node.scrollTop = headerHeight + (group && group.height <= viewportHeight ? group.top : top);
         setScrollTop(node.scrollTop);
@@ -64,6 +63,15 @@ export function useGalleryZoom({ containerRef, contentRef, layout, thumbSize, di
       // the user was already there and the last photo hasn't changed.
       node.scrollTop = node.scrollHeight;
       setScrollTop(node.scrollTop);
+    } else if (old && old.items !== items && old.place === place && node.scrollTop > 0) {
+      // A picture saved, an import: what is on screen stays there. At the top
+      // of the gallery that is its top, with the new photos.
+      const by = pushedDown(old.layout.positions, layout.positions,
+        { scroll: node.scrollTop - headerHeight, viewportHeight, wanted: [selectedAssetId] });
+      if (by) {
+        node.scrollTop += by;
+        setScrollTop(node.scrollTop);
+      }
     }
     // PreviewImage mounts its img lazily, after this layout effect. Keep
     // the mounted cards and look up their images when zoom actually starts.
@@ -74,8 +82,8 @@ export function useGalleryZoom({ containerRef, contentRef, layout, thumbSize, di
       }
     }
     const atEnd = node.scrollTop > 0 && node.scrollHeight - node.clientHeight - node.scrollTop < 1;
-    previous.current = { size: thumbSize, pitch: layout.pitch, mode: displayMode, layout, cards, atEnd, scroll: node.scrollTop - headerHeight };
-  }, [layout, thumbSize, displayMode, viewportHeight, selectedAssetId, headerHeight, scrollTop, containerRef, contentRef, setScrollTop]);
+    previous.current = { size: thumbSize, pitch: layout.pitch, mode: displayMode, layout, items, place, cards, atEnd, scroll: node.scrollTop - headerHeight };
+  }, [layout, items, place, thumbSize, displayMode, viewportHeight, selectedAssetId, headerHeight, scrollTop, containerRef, contentRef, setScrollTop]);
 
   useLayoutEffect(() => {
     if (!flight) return;

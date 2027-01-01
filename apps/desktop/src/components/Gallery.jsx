@@ -41,6 +41,7 @@ export default function Gallery({
   displayMode,
   thumbSize,
   sort,
+  place,
   catalog,
   onZoom,
   collections,
@@ -366,7 +367,7 @@ export default function Gallery({
     return (hitBoxes.current || visibleItems).find((e) =>
       x >= e.left && x < e.left + e.width && y >= e.top && y < e.top + (e.height ?? e.imgHeight))?.item;
   }
-  const transition = useGalleryZoom({ containerRef, contentRef, layout, thumbSize, onZoom,
+  const transition = useGalleryZoom({ containerRef, contentRef, layout, items, place, thumbSize, onZoom,
     // The contact sheet draws its own way to the width without a sidebar.
     displayMode: dense ? `${displayMode} ${gained}` : displayMode,
     scrollTop, setScrollTop, headerHeight, viewportHeight, selectedAssetId, hit, getContentPoint });

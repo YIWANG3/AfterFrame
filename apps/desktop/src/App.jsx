@@ -974,7 +974,7 @@ export default function App() {
   useEffect(() => {
     if (catalogPath) void noticeRawPairs();
   }, [catalogPath]);
-  const refreshAfterRawPairs = useEffectEvent(() => workspace.refreshAll());
+  const refreshAfterRawPairs = useEffectEvent(() => workspace.refreshAll({ preserveView: true, recheckSources: true }));
   useEffect(() => {
     const onChanged = () => refreshAfterRawPairs();
     window.addEventListener(RAW_PAIRS_CHANGED, onChanged);
@@ -2006,8 +2006,8 @@ export default function App() {
     onRemoveText: removeLocalText,
     readingText: !!textJob,
     onSelectAsset: selectRelatedAsset,
-    onRelinked: () => workspace.refreshAll(),
-    onRawSourceChanged: () => workspace.refreshAll(),
+    onRelinked: () => workspace.refreshAll({ preserveView: true, recheckSources: true }),
+    onRawSourceChanged: () => workspace.refreshAll({ preserveView: true, recheckSources: true }),
     rawLinks,
     onOpenPersonGroup: openPersonGroup,
     onPeopleChanged: () => workspace.reloadDetail?.(),
@@ -2454,6 +2454,7 @@ export default function App() {
                   displayMode={displayMode}
                   thumbSize={compact ? COMPACT_THUMB_SIZE : thumbSize}
                   sort={workspace.gallerySort}
+                  place={workspace.gridPlace}
                   catalog={workspace.info?.catalogPath}
                   onZoom={stepThumbSize}
                   touch={touch}
@@ -2724,7 +2725,7 @@ export default function App() {
         onClose={() => setCollageItems(null)}
         pushToast={pushToast}
         onExportComplete={async (savePath) => {
-          await workspace.refreshAll?.();
+          await workspace.refreshAll?.({ preserveView: true });
           if (savePath) {
             pushToast({
               key: "collage-exported",

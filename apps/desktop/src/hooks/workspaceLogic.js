@@ -140,6 +140,12 @@ export const scopeKeyOf = (scope) => browseScopeKey({
 export const isSameChoice = (one, other) => Object.keys({ ...one, ...other }).every((key) => key === "found"
   || one[key] === other[key] || JSON.stringify(one[key]) === JSON.stringify(other[key]));
 
+// Whether `now` is what the grid shows (`shown`) with another answer to its text: the
+// library changed, and the same was asked again by itself. Not its first answer, which the
+// user waits for, nor the weaker matches, which they ask for.
+export const isAnsweredAgain = (shown, now) => !!shown && isSameChoice(shown, now) && isAnswered(shown) && isAnswered(now)
+  && shown.found.showWeaker === now.found.showWeaker;
+
 // The sorts that mean something anywhere. "Most recently added" only means
 // something inside a folder.
 export const LIBRARY_SORTS = ["imported-desc", "imported-asc", "captured-desc", "captured-asc", "rating-desc", "name-asc", "name-desc"];

@@ -717,6 +717,49 @@ describe("searching", () => {
     expect(questions).toHaveLength(6);
   });
 
+  it("reads as far as the grid went and keeps the photo picked when the same is answered again, and begins another text at its first page", async () => {
+    const library = Array.from({ length: 500 }, (_, i) => ({ asset_id: `p${i}`, stem: `p${i}` }));
+    let first = [];
+    api.browseImages.mockImplementation(async (options) => {
+      browses.push(options);
+      return [...first, ...library].slice(options.offset, options.offset + options.limit);
+    });
+    const ids = library.map(({ asset_id: id }) => id);
+    await type("sea");
+    await answer(0, { ids });
+    await act(() => workspace.loadMoreBrowser());
+    expect(cards()).toBe(360);
+    act(() => workspace.setSelectedAssetId("p300"));
+    const place = workspace.gridPlace;
+    first = [{ asset_id: "new", stem: "new" }];
+    act(() => { window.dispatchEvent(new Event("semantic:changed")); });
+    await settle();
+    await answer(1, { ids: ["new", ...ids] });
+    expect(browses.at(-1)).toMatchObject({ offset: 0, limit: 360 });
+    expect(workspace).toMatchObject({ selectedAssetId: "p300", gridPlace: place });
+    expect(workspace.filteredItems[0].asset_id).toBe("new");
+
+    await type("noon");
+    await answer(2, { ids });
+    expect(browses.at(-1)).toMatchObject({ offset: 0, limit: 180 });
+    expect(workspace.selectedAssetId).toBe("new");
+    expect(workspace.gridPlace).not.toBe(place);
+  });
+
+  it("keeps the last photo of the library picked when others come in ahead of it", async () => {
+    const library = Array.from({ length: 200 }, (_, i) => ({ asset_id: `p${i}`, stem: `p${i}` }));
+    let first = [];
+    api.browseImages.mockImplementation(async (options) => [...first, ...library].slice(options.offset, options.offset + options.limit));
+    await act(() => workspace.refreshAll());
+    await act(() => workspace.loadMoreBrowser());
+    expect(cards()).toBe(200);
+    act(() => workspace.setSelectedAssetId("p199"));
+    first = [{ asset_id: "new", stem: "new" }];
+    await act(() => workspace.refreshAll({ preserveView: true }));
+    expect(workspace.selectedAssetId).toBe("p199");
+    expect(cards()).toBe(201);
+  });
+
   it("trusts the photos of a question put in other words", async () => {
     await type("sea");
     await answer(0, { ids: ["b", "a"] });

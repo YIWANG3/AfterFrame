@@ -17,7 +17,7 @@ import { isEmptyValue,
   rulesFromScope, scopeFromRules, scopeKeyOf, searchScopeOf, rejectedFilters, showsRejected, sortOutsideFolder,
   scopeShowsMissingOnly, shouldResetScopeForReveal, stillInCatalog,
   readGalleryRows, unchangedGalleryRows,
-  GOES_BY, NO_SEARCH, RELEVANCE, searchFor, foundFor, isAnswered, isSameChoice, isSearch, questionKey, questionOf, sortOf,
+  GOES_BY, NO_SEARCH, RELEVANCE, searchFor, foundFor, isAnswered, isAnsweredAgain, isSameChoice, isSearch, questionKey, questionOf, sortOf,
 } from "./workspaceLogic";
 import { listText, pickedAssetIds } from "../utils/pickList";
 import { closeQuestion } from "../components/confirm";
@@ -208,6 +208,15 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // rendered scope against it; a reveal that loads a scope itself sets it
   // first so the effect does not browse the same destination again.
   const loadedScopeRef = useRef(null);
+  // That scope, its answer with it, for as long as its photos are in the grid: also while
+  // another is read. Null in a grid that was cleared. And which place that is, by number: it
+  // moves where the grid is to begin at its top, and not for a read that keeps the view.
+  const shownScopeRef = useRef(null);
+  const [gridPlace, setGridPlace] = useState(0);
+  function showsScope(next, { keepsView = false } = {}) {
+    if (!keepsView || !shownScopeRef.current || !isSameChoice(shownScopeRef.current, next)) setGridPlace((place) => place + 1);
+    shownScopeRef.current = next;
+  }
   // The reads of that scope's photos, from the first on: `wanted`, the last
   // one there was a reason for; `shown`, the one the grid has; `request`, its
   // number while it is out; `words`, which of the library's `changes` it
@@ -594,6 +603,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     }
     const isLoaded = scopeKey === loadedScopeRef.current;
     if (isLoaded) {
+      shownScopeRef.current = scope;
       // The same photos asked for in other words: "cat", then "find cat".
       const loaded = loadedRowsRef.current;
       const query = scope.query.trim();
@@ -606,7 +616,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     if (reveal && !dense) reveal.dense = false;
     if (reveal && reveal.dense === dense && reveal.holds()) return;
     if (!isLoaded) {
-      void loadBrowser({ scope });
+      // The same search with the photos in it that came since is no other place.
+      void loadBrowser({ scope, preserveView: isAnsweredAgain(shownScopeRef.current, scope) });
       return;
     }
     // All there was may be loaded, and a refresh that began before the zoom
@@ -822,7 +833,10 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     try {
       const nextOffset = append ? browserOffset : 0;
       // As far as it reaches, also if that was only just loaded (loadedRowsRef).
-      const pageLimit = preserveView ? Math.max(PAGE_SIZE, browserOffset, loadedRowsRef.current?.offset ?? 0) : PAGE_SIZE;
+      // Where that is the end, the photos that came since have rows of their own: they would push the
+      // last ones out, and with them the one selected.
+      const reach = Math.max(browserOffset, loadedRowsRef.current?.offset ?? 0);
+      const pageLimit = preserveView ? Math.max(PAGE_SIZE, browserHasMore ? reach : reach + PAGE_SIZE) : PAGE_SIZE;
       const { search, base } = searchScopeOf(target);
       const activeFilters = target.filters && Object.keys(target.filters).length ? target.filters : undefined;
       const options = { offset: nextOffset, search, sort: sortOf(target) || undefined, filters: activeFilters, packedIndex: true };
@@ -834,9 +848,11 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
           ...options, status: target.status, base, similarTo: target.similarTo || undefined, ...read,
         });
       const key = scopeKeyOf(target);
-      const refresh = preserveView && key === loadedScopeRef.current && !append;
-      const expanding = refresh && dense && indexedKey !== key && browserHasMore;
-      const expanded = !append && (dense || (refresh && indexedKey === key));
+      const answeredAgain = isAnsweredAgain(shownScopeRef.current, target);
+      const refresh = preserveView && !append && (key === loadedScopeRef.current || answeredAgain);
+      const isIndexed = indexedKey === key || (answeredAgain && indexedKey === scopeKeyOf(shownScopeRef.current));
+      const expanding = refresh && dense && !isIndexed && browserHasMore;
+      const expanded = !append && (dense || (refresh && isIndexed));
       pageRequestRef.current = expanded ? 0 : requestId;
       // Imports add IDs. Targeted writes also invalidate the supplied IDs.
       // When the writer cannot name the rows it changed, reload metadata.
@@ -893,6 +909,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       } else {
         // An appended page cannot satisfy pending changes on earlier pages.
         setItems(rows);
+        showsScope(target, { keepsView: preserveView });
         pendingChangesRef.current = new Set();
         pendingShapesRef.current = false;
         const activeSelectedId = selectedAssetIdRef.current;
@@ -1098,6 +1115,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // `indexed`: they are every row, as the contact sheet has them.
   function installLoadedScope(next, { keepRows = false, rows = null, offset = 0, indexed = false } = {}) {
     loadedScopeRef.current = scopeKeyOf(next);
+    showsScope({ ...DEFAULT_SCOPE, ...next }, { keepsView: true });
     if (!keepRows) setIndexedScope(indexed ? next : null);
     noteLoadedBrowse(loadedScopeRef.current, next.query.trim(), () => rows, offset);
     setTypedQuery(next.query);
@@ -1451,6 +1469,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       // The grid no longer shows what was loaded: whatever place this ends on,
       // including the one just left, has to be browsed.
       loadedScopeRef.current = null;
+      shownScopeRef.current = null;
       setNavigation((count) => count + 1);
     }
     setTypedQuery(full.query);
@@ -1907,6 +1926,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     catalogOpening,
     browserLoadingMore,
     browserHasMore,
+    gridPlace,
     loadMoreBrowser,
     revealAssets,
     lastAgentChange,

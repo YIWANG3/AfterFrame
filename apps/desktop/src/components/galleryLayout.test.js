@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { contactLayout, groupRuns, LABEL_WIDTH } from "./contactLayout";
 import {
   CAPTION_HEIGHT, GAP, VIEW_PADDING,
-  buildGalleryGridLayout, buildGridLayout, buildJustifiedGalleryLayout, buildTileLayout, buildWaterfallLayout,
+  buildGalleryGridLayout, buildGridLayout, buildJustifiedGalleryLayout, buildTileLayout, buildWaterfallLayout, pushedDown,
 } from "./galleryLayout";
 
 const photo = (id, width, height, shape) => ({ asset_id: id, image_metadata: { width, height }, display_shape: shape });
@@ -129,6 +129,46 @@ describe("buildJustifiedGalleryLayout", () => {
       if (i > 0) expect(layout.rowTops[i]).toBeGreaterThanOrEqual(layout.rowBottoms[i - 1]);
     }
     expect(layout.containerHeight).toBeGreaterThanOrEqual(layout.rowBottoms.at(-1));
+  });
+});
+
+describe("photos that come in ahead of the ones on screen", () => {
+  const items = Array.from({ length: 60 }, (_, i) => (i % 3 ? landscape(`p${i}`) : portrait(`p${i}`)));
+  const layouts = [["grid", buildGalleryGridLayout], ["tiles", buildTileLayout], ["justified", buildJustifiedGalleryLayout], ["waterfall", buildWaterfallLayout]];
+  const view = { viewportHeight: 500 };
+  const at = (layout, id) => layout.positions.find((entry) => entry.item.asset_id === id);
+
+  it.each(layouts)("push the selected one by as much as it went down: %s", (_, build) => {
+    const before = build(items, 700, 160);
+    for (const id of ["p30", "p31", "p32", "p33", "p34"]) {
+      const after = build([landscape("new"), ...items], 700, 160);
+      const by = pushedDown(before.positions, after.positions, { ...view, scroll: at(before, id).top - 200, wanted: [id] });
+      expect(by).toBe(at(after, id).top - at(before, id).top);
+    }
+  });
+  it("go by the one in the middle where the selected one is not on screen", () => {
+    const before = buildGalleryGridLayout(items, 700, 160);
+    const after = buildGalleryGridLayout(Array.from({ length: 4 }, (_, i) => landscape(`n${i}`)).concat(items), 700, 160);
+    const row = at(before, "p4").top;
+    expect(pushedDown(before.positions, after.positions, { ...view, scroll: 2 * row, wanted: ["p0"] })).toBe(row);
+  });
+  it("push nothing from behind, and deleted ones pull nothing up", () => {
+    const before = buildGalleryGridLayout(items, 700, 160);
+    const scroll = at(before, "p30").top - 100;
+    const push = (next) => pushedDown(before.positions, buildGalleryGridLayout(next, 700, 160).positions, { ...view, scroll, wanted: ["p30"] });
+    expect(push([...items, landscape("new")])).toBe(0);
+    expect(push(items.slice(5))).toBe(0);
+    expect(push(items.filter((item) => item.asset_id !== "p30"))).toBe(0);
+    expect(push([])).toBe(0);
+  });
+  it("don't take the grid along with a selected one that got another place itself", () => {
+    const before = buildGalleryGridLayout(items, 700, 160);
+    const scroll = at(before, "p20").top - 100;
+    const moved = [...items.filter((item) => item.asset_id !== "p20"), at(before, "p20").item];
+    const push = (next) => pushedDown(before.positions, buildGalleryGridLayout(next, 700, 160).positions, { ...view, scroll, wanted: ["p20"] });
+    expect(push(moved)).toBe(0);
+    const row = at(before, "p4").top;
+    expect(push([...Array.from({ length: 5 }, (_, i) => landscape(`n${i}`)), ...moved])).toBeLessThanOrEqual(2 * row);
   });
 });
 

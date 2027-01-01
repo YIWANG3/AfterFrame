@@ -17,6 +17,50 @@ export const GRID_ASPECT_RATIO = 4 / 3;
 export const TILE_ASPECT_RATIO = 3 / 4;
 export const VIEW_PADDING = 8;
 
+// The height a position has on screen, without its caption.
+export const heightOf = (entry) => entry.height ?? entry.imgHeight;
+
+// The position the eye is on, which a change of the grid leaves where it is: the first of
+// `wanted` (asset ids) that is on screen, else the one nearest the middle. `scroll` is how far
+// the content is up, `viewportHeight` what is seen of it.
+export function anchorOf(positions, { scroll, viewportHeight, wanted = [] }) {
+  let anchor = null;
+  let closest = Infinity;
+  for (const entry of positions) {
+    const top = entry.top - scroll;
+    const height = heightOf(entry);
+    if (top + height < 0 || top > viewportHeight) continue;
+    const rank = wanted.indexOf(entry.item.asset_id);
+    const distance = rank < 0 ? Math.abs(top + height / 2 - viewportHeight / 2) : rank - wanted.length;
+    if (distance < closest) { anchor = entry; closest = distance; }
+  }
+  return anchor;
+}
+
+// How far photos that came in ahead of the ones on screen pushed those down, which is what to
+// scroll by for them to stay where they are. 0 where there are fewer ahead than before (some
+// were deleted) or as many. Most of the ones on screen go the same number of places on; one that
+// doesn't was given another place itself (its stars, in the order of stars), and is no anchor.
+export function pushedDown(before, after, { scroll, viewportHeight, wanted }) {
+  const were = new Map();
+  before.forEach((entry, index) => {
+    const top = entry.top - scroll;
+    if (top + heightOf(entry) >= 0 && top <= viewportHeight) were.set(entry.item.asset_id, { entry, index });
+  });
+  const alike = new Map(); // by how many places on
+  after.forEach((entry, index) => {
+    const was = were.get(entry.item.asset_id);
+    if (!was) return;
+    const by = index - was.index;
+    if (!alike.has(by)) alike.set(by, []);
+    alike.get(by).push({ ...was, now: entry });
+  });
+  const [by, most] = [...alike].reduce((a, b) => (b[1].length > a[1].length ? b : a), [0, []]);
+  if (by <= 0) return 0;
+  const anchor = anchorOf(most.map(({ entry }) => entry), { scroll, viewportHeight, wanted });
+  return most.find(({ entry }) => entry === anchor).now.top - anchor.top;
+}
+
 function columnsFor(width, thumbSize, gap) {
   return Math.max(1, Math.floor((width + gap) / (thumbSize + gap)));
 }
