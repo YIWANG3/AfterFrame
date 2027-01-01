@@ -12,12 +12,18 @@ import { createPhotoPictures } from "./photoPictures";
  *     one of the photo that was open just before: a file may have been written over since
  *   describes: whether it is asked what the main process says of the files
  *   onLetGo(preview): one was let go of
+ *   copyOf(path): loadPicture's
  * @returns photoPictures.js's { hold, heldOf, stateOf, dressed, using, trim }, of this opening
  */
-export function usePhotoPictures({ stay, describes, onLetGo }) {
-  const latest = useRef(onLetGo);
-  latest.current = onLetGo;
-  const make = () => ({ stay, pictures: createPhotoPictures({ describes, onLetGo: (preview) => latest.current(preview) }) });
+export function usePhotoPictures({ stay, describes, onLetGo, copyOf = () => null }) {
+  const latest = useRef(null);
+  latest.current = { onLetGo, copyOf };
+  const make = () => ({
+    stay,
+    pictures: createPhotoPictures({
+      describes, onLetGo: (preview) => latest.current.onLetGo(preview), copyOf: (path) => latest.current.copyOf(path),
+    }),
+  });
   const [last, setLast] = useState(make);
   let now = last;
   if (last.stay !== stay) {

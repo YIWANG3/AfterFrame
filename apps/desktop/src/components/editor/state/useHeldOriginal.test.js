@@ -90,6 +90,39 @@ describe.each([["", false], [" in StrictMode", true]])("useHeldOriginal%s", (_, 
     expect(api.releaseOriginal.mock.calls).toEqual([["1"], ["2"]]);
   });
 
+  it("has the same stay again when another photo was open meanwhile, and its copy", async () => {
+    const host = mount();
+    const { stay } = host.result;
+    await overwrite(host);
+    expect(host.result.copyNow()).toEqual({ path: "/held/1/a.jpg", version: VERSION });
+    host.render({ owner: "b" });
+    await settled();
+    expect([host.result.stay === stay, host.result.copyPath, host.result.copyNow()]).toEqual([false, null, null]);
+    host.render({ owner: "a" });
+    await settled();
+    expect([host.result.stay === stay, host.result.copyPath, api.releaseOriginal.mock.calls.length]).toEqual([true, "/held/1/a.jpg", 0]);
+    host.render({ owner: "b" });
+    await overwrite(host);
+    host.render({ owner: null });
+    await settled();
+    expect(api.releaseOriginal.mock.calls.toSorted()).toEqual([["1"], ["2"]]);
+  });
+
+  it("has another stay of a photo that is forgotten, and lets go of its copy", async () => {
+    const host = mount();
+    const { stay } = host.result;
+    await overwrite(host);
+    host.render({ owner: "b" });
+    host.result.forget("a");
+    await settled();
+    expect(api.releaseOriginal.mock.calls).toEqual([["1"]]);
+    host.render({ owner: "a" });
+    expect([host.result.stay === stay, host.result.copyPath]).toEqual([false, null]);
+    host.render({ owner: null });
+    await settled();
+    expect(api.releaseOriginal).toHaveBeenCalledTimes(1);
+  });
+
   it("has nothing to let go of where nothing was overwritten", async () => {
     const host = mount();
     host.render({ owner: "b" });

@@ -1568,6 +1568,49 @@ describe("the split tool's", () => {
   });
 });
 
+describe("what the history is told", () => {
+  const saveNoter = (noted) => () => (doc, options) => noted.push([doc.layers.map(({ text }) => text), options?.over ?? false]);
+
+  it("is the edit that was written, whatever there is by then, and into which file", async () => {
+    const noted = [];
+    const edit = { layers: [layer("one")] };
+    const host = mount({ layers: edit.layers, edit, pictures: { saveNoter: saveNoter(noted) } });
+    let finish;
+    saveDocument.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ assetId: "a" }); }));
+    const saving = host.result.executeSaveRef.current("/photos/copy.jpg");
+    await vi.waitFor(() => expect(saveDocument).toHaveBeenCalledTimes(1));
+    edit.layers = [layer("two")];
+    expect([noted, host.result.isBusy()]).toEqual([[], true]);
+    finish();
+    await saving;
+    await host.result.handleOverwrite();
+    expect(noted).toEqual([[["one"], false], [["two"], true]]);
+  });
+
+  it("is nothing of a save that failed, which is counted", async () => {
+    const noted = [];
+    const host = mount({ layers: [layer("one")], pictures: { saveNoter: saveNoter(noted) } });
+    saveDocument.mockRejectedValueOnce(new Error("disk full"));
+    await host.result.executeSaveRef.current("/photos/copy.jpg");
+    expect([noted, host.result.failures()]).toEqual([[], 1]);
+    confirm.mockResolvedValueOnce(false);
+    await host.result.handleOverwrite();
+    expect(host.result.failures()).toBe(1); // it was the user's
+  });
+});
+
+describe("a file another photo's edit is of", () => {
+  const usedElsewhere = () => ["/photos/other.jpg"];
+
+  it("is not written over, neither as the output nor picked for a copy", async () => {
+    const item = { ...photo, image_path: "/photos/other.jpg" };
+    const host = mount({ item, layers: [layer("one")], pictures: { usedElsewhere } });
+    expect([host.result.canOverwrite, host.result.overwriteReason]).toEqual([false, "inUse"]);
+    expect(await mount({ layers: [], pictures: { usedElsewhere } }).result.whyNotTo("/photos/other.jpg", [])).toBe("overlay.pickedInUse");
+    expect(await mount({ layers: [], pictures: { usedElsewhere } }).result.whyNotTo("/photos/new.jpg", [])).toBe(null);
+  });
+});
+
 describe("the canvases lost while a save is drawn", () => {
   const said = () => pushToast.mock.calls.map(([toast]) => [toast.title, toast.message]);
 

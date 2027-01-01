@@ -9,7 +9,8 @@
 // LUT's file or the picture of its photo is another) the file holds nothing of it, and there
 // is something to overwrite it with at once.
 //
-// Of a photo that is opened as it is, nothing here does anything.
+// Of a photo that is opened as it is, nothing here does anything. One whose photo was left, and
+// is open again, is what it was: what was found out of it is kept by its stay.
 
 import { useEffect, useRef, useState } from "react";
 import { lutsIn } from "../../../../shared/editRecipe.mjs";
@@ -41,7 +42,7 @@ const lutsSeen = ({ doc, layout, offBoard }) => [
  * @param {object} options
  *   recipe: api.getEditRecipe's answer, with the frame's camera among what is missing
  *     (withCameraMissing); null for a photo that is opened as it is
- *   original: useHeldOriginal's
+ *   original: useHeldOriginal's; begun: whether the edit of its stay is in the history
  *   doc: the document there is; partsNow: useEditDocument's
  *   depth: useSceneDepth's; rendition: which picture it is of, null until that is known
  *   luts: { library, refresh } of useLutTool; envRef: { current }, what the artboard is laid
@@ -49,12 +50,12 @@ const lutsSeen = ({ doc, layout, offBoard }) => [
  *   savedOf(parts): what of an edit goes into the file (saveArgs.savedEdit's), of partsNow's
  */
 export function useReopenedEdit({
-  recipe, original, doc, partsNow, depth, rendition, luts, envRef, settle, savedOf, pushToast, t,
+  recipe, original, begun, doc, partsNow, depth, rendition, luts, envRef, settle, savedOf, pushToast, t,
 }) {
   const { stay } = original;
-  // Of this opening: { stay, isAsSaved, wantsDepth }, null until its document is there.
-  const [last, setLast] = useState(null);
-  const now = last?.stay === stay ? last : null;
+  // Of each opening: { isAsSaved, wantsDepth, saidFonts }; null until its document is there.
+  const [perStay] = useState(() => new WeakMap());
+  const now = (begun && perStay.get(stay)) || null;
   const [lutsOf, setLutsOf] = useState(null); // the opening whose LUTs were listed
   const [triedDepth, setTriedDepth] = useState(null); // { stay, picture }
 
@@ -75,7 +76,7 @@ export function useReopenedEdit({
     const wantsDepth = isBehind && recipe.recipe.render.maskKeys !== null;
     // It was saved with its depth cleared: what is behind the subject was drawn in front.
     if (isBehind && !wantsDepth) depth.clear();
-    setLast({ stay, isAsSaved, wantsDepth });
+    perStay.set(stay, { isAsSaved, wantsDepth, saidFonts: false }); // rendered with `begun`
   }
 
   useEffect(() => {
@@ -95,7 +96,8 @@ export function useReopenedEdit({
     let isOpen = true;
     const texts = needsResources(doc, envRef.current ?? {}).fonts;
     void loadSystemFontFamilies().then(() => {
-      const names = isOpen ? missingFonts(texts) : [];
+      const names = isOpen && !now.saidFonts ? missingFonts(texts) : [];
+      if (isOpen) now.saidFonts = true;
       if (names.length) say(OPENING_TOASTS.fonts, t("overlay.reedit.fonts", { names: names.join(", ") }));
     });
     // The versions of the LUTs' files, one of which is part of what the file holds.

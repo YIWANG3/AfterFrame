@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const env = vi.hoisted(() => ({ missing: [], loadSystemFontFamilies: vi.fn(async () => []) }));
@@ -60,11 +61,10 @@ function mount(patch = {}) {
   let host = null;
   host = effectHost(({ owner, recipe, doc = {}, depth, rendition = PICTURE, library = { luts: [] } }) => {
     const original = useHeldOriginal(owner, { reopens: !!recipe });
+    const [inHistoryOf, setInHistoryOf] = useState(null);
     const field = (!depth.cleared && depth.field) || null;
-    return {
-      original,
-      ...useReopenedEdit({
-        recipe, original, doc, rendition, envRef: { current: {} }, luts: { library, refresh },
+    const reopened = useReopenedEdit({
+        recipe, original, begun: inHistoryOf === original.stay, doc, rendition, envRef: { current: {} }, luts: { library, refresh },
         // Of the document there is by then, not the one of this render.
         partsNow: ({ asOpened: first } = {}) => partsOf(first ? asOpened : { nodes: [FRONT], lut: null, ...host?.props }),
         depth: {
@@ -78,7 +78,13 @@ function mount(patch = {}) {
         settle: (...args) => settle(...args),
         savedOf: (parts) => ({ ...savedOf(parts), depthField: field }),
         pushToast: ({ key, title }) => toasts.push([key, title]), t: (key, values) => (values ? `${key} ${values.names}` : key),
-      }),
+    });
+    return {
+      ...reopened, original,
+      begin(how) {
+        reopened.begin(how);
+        setInHistoryOf(original.stay);
+      },
     };
   }, { owner: "a", recipe: recipeOf(), depth: {}, ...patch });
   return host;

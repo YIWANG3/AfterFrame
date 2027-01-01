@@ -77,24 +77,28 @@ async function decodedSmaller(url, checkWanted) {
 
 /**
  * @param {string} path
- * @param {object} options  isWanted(): false once nobody waits for it any more; it goes on
- *   no further then, and throws NotWanted
+ * @param {object} options
+ *   isWanted(): false once nobody waits for it any more; it goes on no further then, and
+ *     throws NotWanted
+ *   copyOf(path): { path, version } of a copy of the file as the editor knows it, where the
+ *     file has been written over since (useHeldOriginal): its pixels are that one's. Else null
  * @returns {Promise<{ path, image, preview, size, version, downsampled }>}
  *   size: { w, h } of `image`, upright; version: of the file it was read from, null where
  *   that can't be told; downsampled: `image` is smaller than the file's picture, and is the
  *   preview too. Rejects where it can't be read, with `isGone` on the error where there is no
  *   such file
  */
-export async function loadPicture(path, { isWanted }) {
+export async function loadPicture(path, { isWanted, copyOf = () => null }) {
   const checkWanted = () => { if (!isWanted()) throw new NotWanted(path); };
   // Which version of the file the picture is of, for an overwrite to go by: asked for
   // first, so that a file written from here on is another. The version is in the URL, or
   // Chromium answers with the picture it loaded of an earlier one.
   await whenOverwritten(path);
+  const copy = copyOf(path);
   const tells = api.has("fileVersion");
-  const version = tells ? await api.fileVersion(path).catch(() => undefined) : undefined;
+  const version = copy ? copy.version : tells ? await api.fileVersion(path).catch(() => undefined) : undefined;
   checkWanted();
-  const url = localFileUrl(path, version ?? null);
+  const url = localFileUrl(copy?.path ?? path, version ?? null);
   try {
     const image = await decoded(url).catch(() => decodedSmaller(url, checkWanted));
     checkWanted();
@@ -117,7 +121,9 @@ export function renditionOf(info, path) {
   return { renditionKey, s1: W0 > 0 && H0 > 0 ? d4Dims(d4FromExif(orientation), W0, H0) : null };
 }
 
-export async function askRendition(path) {
-  const info = api.has("renditionInfo") ? await api.renditionInfo({ path }).catch(() => null) : null;
+/** `path`'s, or that of the copy its pixels are read from (loadPicture), which is the same of
+ *  what was worked out from them. */
+export async function askRendition(path, { copyOf = () => null } = {}) {
+  const info = api.has("renditionInfo") ? await api.renditionInfo({ path: copyOf(path)?.path ?? path }).catch(() => null) : null;
   return renditionOf(info, path);
 }

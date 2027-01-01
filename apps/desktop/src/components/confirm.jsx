@@ -15,6 +15,7 @@ import ConfirmDialog from "./ConfirmDialog";
 let request = null;
 let dismiss = null;
 let closed = 0;
+let isOpen = false;
 
 // The question that is open is put away, as if it was cancelled: what it is
 // about isn't there any more (another library is opened).
@@ -31,8 +32,12 @@ export function confirm(options) {
   return request(options).then((result) => result === true);
 }
 
+// Whether a question is open.
+export const isAsking = () => isOpen;
+
 // Which of several actions: `choices` is [{ id, label, danger }]; resolves to
-// the id picked, or null on Cancel / Esc.
+// the id picked, or null on Cancel / Esc. `until`: a promise; once it is through the
+// question goes by itself, and that is null too.
 export function choose(options) {
   if (!request) return Promise.resolve(null);
   return request(options).then((result) => (typeof result === "string" ? result : null));
@@ -43,6 +48,7 @@ export function ConfirmHost() {
   const resolveRef = useRef(null);
 
   const settle = (result) => {
+    isOpen = false;
     setState(null);
     const resolve = resolveRef.current;
     resolveRef.current = null;
@@ -55,10 +61,12 @@ export function ConfirmHost() {
         // A second request while one is open: resolve the stale one false.
         resolveRef.current?.(false);
         resolveRef.current = resolve;
+        isOpen = true;
         setState(options || {});
+        void options?.until?.then(() => { if (resolveRef.current === resolve) settle(false); });
       });
     dismiss = () => { if (resolveRef.current) settle(false); };
-    return () => { request = null; dismiss = null; };
+    return () => { request = null; dismiss = null; isOpen = false; };
   }, []);
 
   return (

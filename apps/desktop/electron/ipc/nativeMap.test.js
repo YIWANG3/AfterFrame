@@ -83,7 +83,7 @@ test("a reload, a closed page and quitting take the map away; opening again leav
   assert.equal(closes(calls), 2);
   ask("open"); sender.emit("destroyed");
   assert.equal(closes(calls), 3);
-  ask("open"); app.emit("before-quit");
+  ask("open"); app.emit("will-quit");
   assert.equal(closes(calls), 4);
 });
 

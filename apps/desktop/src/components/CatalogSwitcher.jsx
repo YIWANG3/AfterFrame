@@ -14,6 +14,7 @@ import useDismiss from "../ui/useDismiss";
 import { fileName, localFileUrl } from "../utils/format";
 import { showCatalogHistory } from "./CatalogHistory";
 import { closeQuestion } from "./confirm";
+import { mayLeaveEdits } from "./editor/openEdits";
 import { holdGallery } from "./galleryGhost";
 
 const PANEL_WIDTH = 304;
@@ -96,7 +97,7 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.opened - a.opened).slice(0, OTHERS_MAX);
 
   async function go(path, action = "open") {
-    if (running.current || path === current) return;
+    if (running.current || path === current || !(await mayLeaveEdits())) return;
     running.current = true;
     if (action === "open") setPending(path);
     const release = holdGallery();

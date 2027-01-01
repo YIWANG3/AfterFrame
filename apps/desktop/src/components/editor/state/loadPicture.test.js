@@ -33,6 +33,25 @@ describe("renditionOf", () => {
   });
 });
 
+describe("a file that was written over since", () => {
+  const copyOf = (path) => (path === A ? { path: "/held/a.jpg", version: "7" } : null);
+
+  it("is read, and described, from the copy of it as it was", async () => {
+    const urls = [];
+    vi.stubGlobal("Image", class {
+      set src(url) { urls.push(url); }
+      async decode() {}
+    });
+    await loadPicture(A, { isWanted: () => true, copyOf }).catch(() => {});
+    expect(urls[0]).toContain(encodeURI("/held/a.jpg"));
+    expect(api.fileVersion).not.toHaveBeenCalled();
+    api.renditionInfo.mockReset().mockResolvedValue(info("k"));
+    expect(await askRendition(A, { copyOf })).toMatchObject({ renditionKey: "k" });
+    await askRendition("/photos/b.jpg", { copyOf });
+    expect(api.renditionInfo.mock.calls).toEqual([[{ path: "/held/a.jpg" }], [{ path: "/photos/b.jpg" }]]);
+  });
+});
+
 describe("a picture that can't be read", () => {
   beforeEach(() => {
     vi.stubGlobal("Image", class { async decode() { throw new Error("no picture"); } });

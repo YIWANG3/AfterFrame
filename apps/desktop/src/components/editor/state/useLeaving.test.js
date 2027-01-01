@@ -1,0 +1,237 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const env = vi.hoisted(() => ({ asked: [], answers: [], isAsking: false, onClosing: null, has: true }));
+const api = vi.hoisted(() => ({ has: vi.fn(), holdClosing: vi.fn(), answerClosing: vi.fn(), onClosing: vi.fn() }));
+vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/effectHost")).hooks }));
+vi.mock("../../../api", () => ({ default: api }));
+vi.mock("../../../ui", () => ({ Spinner: "spinner" }));
+vi.mock("../../confirm", () => ({
+  isAsking: () => env.isAsking,
+  choose: (question) => {
+    env.asked.push([question.title, ...question.choices.map(({ id }) => id)]);
+    return Promise.race([question.until?.then(() => null), new Promise((resolve) => { env.answers.push(resolve); })].filter(Boolean));
+  },
+}));
+
+import { effectHost } from "../../../testing/effectHost";
+import { areEditsAtStake, editsSettled, isEditKept, mayLeaveEdits } from "../openEdits";
+import { useLeaving } from "./useLeaving";
+
+const settled = () => new Promise((resolve) => { setTimeout(resolve); });
+const edit = (name, isOpen = false) => ({ owner: name, output: { image_path: `/p/${name}.jpg` }, isOpen });
+
+let busy;
+let failed;
+let left;
+let options;
+beforeEach(() => {
+  Object.assign(env, { asked: [], answers: [], isAsking: false, onClosing: null });
+  api.has.mockReset().mockReturnValue(true);
+  api.holdClosing.mockReset();
+  api.answerClosing.mockReset();
+  api.onClosing.mockReset().mockImplementation((listener) => {
+    env.onClosing = listener;
+    return () => { env.onClosing = null; };
+  });
+  busy = false;
+  failed = 0;
+  left = [];
+  options = {
+    open: true, unsaved: () => left, keeps: (owner) => owner === "a", writing: [{ isBusy: () => busy, failures: () => failed }], isChoosing: false,
+    isIdle: () => true, settle: vi.fn(), inTurn: vi.fn(async (task) => task()), saveAs: vi.fn(async () => {}), onShow: vi.fn(),
+    t: (key, { name, count } = {}) => `${key.split(".").at(-1)}${name ? ` ${name}` : ""}${count ? ` ${count}` : ""}`,
+  };
+});
+const mount = (patch) => effectHost(useLeaving, { ...options, ...patch });
+const pick = async (id) => {
+  env.answers.shift()(id);
+  await settled();
+};
+
+describe("what is asked", () => {
+  it("is nothing where every edit is in a file, or the editor is closed", async () => {
+    const host = mount();
+    expect([await mayLeaveEdits(), areEditsAtStake()]).toEqual([true, false]);
+    left = [edit("a", true)];
+    expect(areEditsAtStake()).toBe(true);
+    host.render({ open: false });
+    expect([await mayLeaveEdits(), areEditsAtStake(), isEditKept("a")]).toEqual([true, false, false]);
+    expect(env.asked).toEqual([]);
+  });
+
+  it.each([
+    ["discard", true],
+    [null, false],
+  ])("is about the one that is open: %s", async (id, may) => {
+    left = [edit("a", true)];
+    mount();
+    const answer = mayLeaveEdits();
+    await settled();
+    expect(options.settle).toHaveBeenCalled(); // a number still typed is part of it
+    expect(env.asked).toEqual([["one a.jpg", "save", "discard"]]);
+    await pick(id);
+    expect([await answer, options.saveAs.mock.calls.length]).toEqual([may, 0]);
+  });
+
+  it.each([
+    ["saved", true],
+    ["cancelled or failed", false],
+  ])("saves it from there: %s", async (how, may) => {
+    left = [edit("a", true)];
+    options.saveAs = vi.fn(async () => { if (may) left = []; });
+    mount();
+    const answer = mayLeaveEdits();
+    await settled();
+    await pick("save");
+    expect(await answer).toBe(may);
+  });
+
+  it("leads to another one, and the editor stays", async () => {
+    left = [edit("a"), edit("b", true)];
+    mount();
+    const answer = mayLeaveEdits();
+    await settled();
+    expect(env.asked).toEqual([["many 2", "show", "discard"]]);
+    await pick("show");
+    expect([await answer, options.onShow.mock.calls]).toEqual([false, [["a"]]]);
+    left = [edit("a")];
+    void mayLeaveEdits();
+    await settled();
+    expect(env.asked.at(-1)).toEqual(["one a.jpg", "show", "discard"]);
+  });
+
+  it("is one question, however many ask", async () => {
+    left = [edit("a", true)];
+    mount();
+    const answers = [mayLeaveEdits(), mayLeaveEdits()];
+    await settled();
+    expect(env.asked.length).toBe(1);
+    await pick("discard");
+    expect(await Promise.all(answers)).toEqual([true, true]);
+  });
+
+  it("is not put in the place of a question that is open, nor over the system's dialog", async () => {
+    const host = mount();
+    env.isAsking = true;
+    expect(await mayLeaveEdits()).toBe(true); // nothing to lose
+    left = [edit("a", true)];
+    expect(await mayLeaveEdits()).toBe(false);
+    env.isAsking = false;
+    host.render({ isChoosing: true });
+    expect(await mayLeaveEdits()).toBe(false);
+    expect(env.asked).toEqual([]);
+  });
+});
+
+describe("what is being written", () => {
+  it("is waited for, without a word where it is soon over", async () => {
+    busy = true;
+    mount();
+    const answer = mayLeaveEdits();
+    await settled();
+    busy = false;
+    expect(await answer).toBe(true);
+    expect(env.asked).toEqual([]);
+  });
+
+  it("is waited for behind a question that goes by itself, and then the rest is asked", async () => {
+    busy = true;
+    left = [edit("a", true)];
+    mount();
+    const answer = mayLeaveEdits();
+    await vi.waitFor(() => expect(env.asked).toEqual([["saving 1"]]));
+    busy = false;
+    left = [edit("b", true)];
+    await vi.waitFor(() => expect(env.asked.at(-1)).toEqual(["one b.jpg", "save", "discard"]));
+    env.answers.at(-1)("discard");
+    expect(await answer).toBe(true);
+  });
+
+  it("need not be waited for: the editor stays", async () => {
+    busy = true;
+    mount();
+    const answer = mayLeaveEdits();
+    await vi.waitFor(() => expect(env.asked.length).toBe(1));
+    await pick(null);
+    expect(await answer).toBe(false);
+    busy = false;
+  });
+
+  it("keeps the editor where it failed, with nothing more asked", async () => {
+    busy = true;
+    left = [edit("a", true)];
+    mount();
+    const answer = mayLeaveEdits();
+    await settled();
+    failed += 1;
+    busy = false;
+    expect(await answer).toBe(false);
+    expect(env.asked).toEqual([]);
+  });
+});
+
+describe("another photo", () => {
+  it("waits for the one that is open: a save, a drag, a template on its way", async () => {
+    busy = true;
+    let isIdle = false;
+    const order = [];
+    mount({ isIdle: () => isIdle, inTurn: async (task) => { order.push("turn"); await task(); }, settle: () => order.push("step") });
+    const ready = editsSettled().then(() => order.push("ready"));
+    await settled();
+    busy = false;
+    await settled();
+    expect(order).toEqual([]);
+    isIdle = true;
+    await ready;
+    expect(order).toEqual(["turn", "step", "ready"]);
+  });
+
+  it("waits for the question too", async () => {
+    left = [edit("a", true)];
+    mount();
+    const answer = mayLeaveEdits();
+    await settled();
+    let isReady = false;
+    const ready = editsSettled().then(() => { isReady = true; });
+    await settled();
+    expect(isReady).toBe(false);
+    await pick(null);
+    await ready;
+    expect(await answer).toBe(false);
+  });
+
+  it("is known to be kept", () => {
+    mount();
+    expect(["a", "b"].map(isEditKept)).toEqual([true, false]);
+  });
+});
+
+describe("the window", () => {
+  it("is held while the editor is open, and has the answer", async () => {
+    const host = mount();
+    expect(api.holdClosing.mock.calls).toEqual([[true]]);
+    left = [edit("a", true)];
+    env.onClosing();
+    await settled();
+    await pick("discard");
+    expect(api.answerClosing.mock.calls).toEqual([[true]]);
+    host.render({ open: false });
+    expect([api.holdClosing.mock.calls.at(-1), env.onClosing]).toEqual([[false], null]);
+  });
+
+  it("is the browser's own question on the web", () => {
+    api.has.mockReturnValue(false);
+    const listeners = new Map();
+    vi.stubGlobal("window", { addEventListener: (name, run) => listeners.set(name, run), removeEventListener: (name) => listeners.delete(name) });
+    const host = mount();
+    const event = { preventDefault: vi.fn() };
+    listeners.get("beforeunload")(event);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    left = [edit("a", true)];
+    listeners.get("beforeunload")(event);
+    expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    host.render({ open: false });
+    expect(listeners.size).toBe(0);
+    vi.unstubAllGlobals();
+  });
+});
