@@ -482,9 +482,9 @@ npm --prefix apps/desktop run fetch:exiftool
 
 The Mac app bundles ArcFace for faces and Depth Anything V2 Small for scene
 depth, the Windows app Depth Anything V2 Small as an ONNX file. None is
-committed. `npm run dev` fetches this platform's into `apps/desktop/native/`
-the first time (about 156 MB on a Mac, 50 MB on Windows), and the `dist:mac`
-and `dist:win` scripts do the same. They come from the repository's own
+committed. `dist:mac` and `dist:win` fetch their platform's into
+`apps/desktop/native/` (about 156 MB on a Mac, 50 MB on Windows), and so does
+`npm run dev` on a Mac, the first time. They come from the repository's own
 [`models` release](https://github.com/YIWANG3/AfterFrame/releases/tag/models),
 listed with their hashes in `apps/desktop/scripts/bundled-models.mjs`; a
 download is kept in `native/.cache/`. To fetch them yourself, or just one:

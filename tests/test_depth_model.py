@@ -89,6 +89,12 @@ class DepthModelTests(unittest.TestCase):
         photo.paste((255, 255, 255, 0), (0, 0, 40, 60))
         seen = np.asarray(read_upright(self.write("half.png", photo), 1)[0])
         self.assertEqual((seen[:, : WIDTH // 2 - 8].max(), seen[:, WIDTH // 2 + 8 :].min()), (0, 255))
+        # Of a grey PNG, one of its greys.
+        for depth in (np.uint8, np.uint16):
+            grey = np.full((60, 80), np.iinfo(depth).max, depth)
+            grey[:, :40] = 200
+            seen = np.asarray(read_upright(self.write("keyed.png", Image.fromarray(grey), transparency=200), 1)[0])
+            self.assertEqual((seen[:, : WIDTH // 2 - 8].max(), seen[:, WIDTH // 2 + 8 :].min()), (0, 255))
 
     def test_the_map_goes_from_0_the_farthest_to_255_the_nearest(self):
         given = []
@@ -127,10 +133,10 @@ class DepthModelTests(unittest.TestCase):
         self.assertEqual(json.loads(said.getvalue()), {"space": "S1", "width": WIDTH, "height": HEIGHT, "srcW": 60, "srcH": 90})
         self.assertTrue(target.exists())
 
-        photo.write_bytes(b"no photo")
-        with redirect_stderr(io.StringIO()) as why:
-            self.assertEqual(main(command), 1)
-        self.assertRegex(why.getvalue(), r"\ADepth inference failed: cannot identify image file .*\n\Z")
+        for error, words in ((RuntimeError("no kernel\nfor this node"), "no kernel"), (MemoryError(), "MemoryError")):
+            with patch.object(depth_model, "_infer", side_effect=error), redirect_stderr(io.StringIO()) as why:
+                self.assertEqual(main(command), 1)
+            self.assertEqual(why.getvalue(), f"Depth inference failed: {words}\n")
 
     @unittest.skipUnless(find_spec("onnxruntime"), "the ONNX runtime is not installed")
     def test_the_runtime_runs_a_model_from_its_file(self):

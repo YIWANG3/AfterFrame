@@ -1102,7 +1102,8 @@ def _cmd_compute_depth(args) -> int:
         said = compute_depth(args.source, args.target, args.model, args.orientation)
     except Exception as error:
         # One line, as the Mac's tool has it: the editor's panel shows it.
-        print(f"Depth inference failed: {str(error) or type(error).__name__}", file=sys.stderr)
+        [why, *_] = str(error).splitlines() or [type(error).__name__]
+        print(f"Depth inference failed: {why}", file=sys.stderr)
         return 1
     print(json.dumps(said))
     return 0

@@ -565,6 +565,7 @@ test("the bundled model's key is its file name and version, whatever the app's p
       app: { getPath: () => path.join(at.dir, "userData"), getVersion: () => "0.0.0" },
       ipcMain: { handle: () => {} },
       isPackaged: true,
+      platform: "darwin",
       readAppSettings: () => ({}),
     });
     const model = resolveDepthModelPath();

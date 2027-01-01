@@ -44,7 +44,9 @@ def read_upright(source: Path, orientation: int) -> tuple[Image.Image, int, int]
         if image.mode == "CMYK" and icc_profile:
             frame = _cmyk_to_srgb(image, icc_profile)
         elif image.mode.startswith("I;16"):
-            frame = image.convert("I").point(lambda value: value * (1 / 257)).convert("L").convert("RGB")
+            grey = np.asarray(image)
+            shown = np.where(grey == image.info.get("transparency"), 0, grey)
+            frame = Image.fromarray((shown // 257).astype(np.uint8)).convert("RGB")
         elif image.has_transparency_data:
             rgba = image.convert("RGBA")
             frame = Image.new("RGB", rgba.size)
