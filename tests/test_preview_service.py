@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image, ImageCms
+from PIL.JpegImagePlugin import JpegImageFile
 
 from media_workspace import cli, video
 from media_workspace.catalog import ensure_catalog
@@ -195,6 +196,37 @@ class PillowPreviewTest(unittest.TestCase):
             self.assertEqual(preview.size, (512, 341), "pixels stay as stored; viewers rotate")
             self.assertEqual(preview.getexif().get(0x0112), 6)
             self.assertEqual(preview.info.get("icc_profile"), icc)
+
+    def test_a_jpeg_is_decoded_at_the_smallest_scale_that_covers_the_preview(self) -> None:
+        """By its long edge. By the short one, a 12 MP photo was decoded whole
+        for its 2000 px preview, twice the work."""
+        decoded = []
+        draft = JpegImageFile.draft
+
+        def watched(image, mode, size):
+            result = draft(image, mode, size)
+            decoded.append(image.size)
+            return result
+
+        cases = (  # the photo, what is decoded of it, the preview
+            ((1100, 733), (550, 367), (512, 342)),
+            ((733, 1100), (367, 550), (342, 512)),
+            ((2200, 1467), (550, 367), (512, 342)),
+            ((1024, 683), (512, 342), (512, 342)),
+            ((1023, 1023), (1023, 1023), (512, 512)),  # half of it, rounded down, is a pixel short
+            ((5000, 9), (625, 2), (512, 2)),
+            ((512, 300), (512, 300), (512, 300)),
+            ((300, 200), (300, 200), (300, 200)),
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "photo.jpg"
+            for size, reduced, preview in cases:
+                with self.subTest(size=size):
+                    Image.new("RGB", size, (40, 90, 200)).save(source)
+                    decoded.clear()
+                    with patch.object(JpegImageFile, "draft", watched):
+                        self.assertEqual(self.render(source).size, preview)
+                    self.assertEqual(decoded, [reduced])
 
     def test_cmyk_never_keeps_a_cmyk_profile_on_an_rgb_preview(self) -> None:
         """A print export: the preview is RGB, so a CMYK profile can't ride along."""

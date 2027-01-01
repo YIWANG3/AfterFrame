@@ -118,7 +118,7 @@ def render_pillow_preview(
     - transparency is flattened onto white.
 
     Unlike sips it never enlarges a small image. JPEG sources decode at a
-    reduced scale (draft), which is where most of the time goes.
+    reduced scale (draft_to_cover), which is where most of the time goes.
     `orientation` overrides the source's own tag: a RAW's embedded JPEG
     carries the RAW's (raw_decode.py). `icc_profile` is the source's colour
     space when the source doesn't say (a RAW's Adobe RGB JPEG), and `exif`
@@ -128,7 +128,7 @@ def render_pillow_preview(
     with Image.open(source) as image:
         orientation = orientation or image.getexif().get(_ORIENTATION_TAG)
         icc_profile = image.info.get("icc_profile") or icc_profile
-        image.draft("RGB", (size, size))
+        image_io_previews.draft_to_cover(image, size)
         if image.mode == "CMYK" and icc_profile:
             frame = _cmyk_to_srgb(image, icc_profile)
             icc_profile = None  # the pixels are sRGB now

@@ -129,6 +129,13 @@ class BuiltHelperTest(unittest.TestCase):
                 self.assertEqual(described(image_io)[0], described(pillow)[0])
                 self.assertEqual(preview_shape(image_io), "square")
 
+    def test_a_cropped_photo_is_the_same_size_from_both(self):
+        # Pillow sizes it by its reduced decode, rounded up to whole pixels.
+        for size, preview in (((6000, 3985), 512), ((3985, 6000), 512), ((4001, 3000), 2000)):
+            with self.subTest(size=size):
+                pillow, image_io = self.both(photo(self.root / f"cropped-{size[0]}.jpg", size=size), preview)
+                self.assertEqual(described(image_io)[0], described(pillow)[0])
+
     def test_a_small_photo_is_not_enlarged(self):
         source = photo(self.root / "small.jpg", size=(300, 200))
         for size in (512, 2000):
