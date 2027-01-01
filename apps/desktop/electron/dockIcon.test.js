@@ -131,7 +131,7 @@ test("an icon that is missing or has no picture is not set, nor recorded as set"
   }
 });
 
-test("a file cut short, or no .icns at all, has no picture", () => {
+test("an empty file, half an entry's header or no PNG is no picture", () => {
   const icns = fs.readFileSync(APP_ICNS);
   for (const bytes of [Buffer.alloc(0), Buffer.from("icns"), icns.subarray(0, 12), Buffer.alloc(64)]) {
     assert.equal(largestPng(bytes), null);

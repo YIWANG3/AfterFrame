@@ -3,8 +3,8 @@
 // The Dock draws an app from its own copy of the icon, and looks for a new one only when the app
 // is opened from the Dock. After Restart to Update Squirrel.Mac opens it, so the Dock went on
 // showing the logo from before 0.6.3. An icon the running app sets is drawn instead, until the
-// app quits. The Dock's copy stays as it was: opened from anywhere but the Dock again, the app
-// can have its old icon back (docs/auto-update.md).
+// app quits: then the old copy is back, until the app is next opened from the Dock. Photographed
+// so on macOS 15.8 with a small app; docs/auto-update.md has what was checked where.
 //
 // On that run only. macOS 26 draws an app's own icon dark, clear or tinted, as the user chose,
 // and one that was set always as it is.
