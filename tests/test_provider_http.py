@@ -19,6 +19,7 @@ from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
+from urllib.error import HTTPError
 from urllib.request import HTTPSHandler, Request
 
 from PIL import Image
@@ -90,10 +91,12 @@ class ProviderCase(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.photo = Path(temp.name) / "photo.jpg"
         self.out = Path(temp.name) / "out.png"
-        # No proxy of this machine's, nor what an SDK finds in the home directory.
-        environment = mock.patch.dict(os.environ, {"no_proxy": "*", "HOME": temp.name})
+        # No proxy of this machine's, nor a login that an SDK finds on it.
+        environment = mock.patch.dict(os.environ, {"no_proxy": "*", "HOME": temp.name, "NETRC": os.devnull})
         environment.start()
         self.addCleanup(environment.stop)
+        for name in ("VOLC_ACCESSKEY", "VOLC_SECRETKEY"):
+            os.environ.pop(name, None)
         Image.new("RGB", (32, 24), "navy").save(self.photo)
         self.picture = self.photo.read_bytes()
 
@@ -233,16 +236,40 @@ class ElsewhereTest(ProviderCase):
                 self.assertEqual(tested, {"ok": False, "error": "HTTP 302: Found"})
         self.assertEqual(other.asked, [])
 
-    def test_nor_is_one_on_the_same_host_that_can_not_be_followed(self) -> None:
-        """A request that is sent again only by hand (307 and 308), and a loop."""
-        for status, words in ((307, "Temporary Redirect"), (308, "Permanent Redirect"), (302, "Found")):
-            self.service(lambda *_, status=status: (
-                status, {"location": f"/landed?{SIGNATURE}"}, f'<a href="/landed?{SIGNATURE}">Here</a>'.encode()))
-            for name in ("a repaint by OpenAI", "a description by Anthropic", "a description by a service", "a description by ChatGPT, streamed"):
-                with self.subTest(name, status=status), self.assertRaises(RuntimeError) as raised:
-                    self.requests()[name]()
-                self.assertRegex(str(raised.exception), f"HTTP {status}.*: {words}$")
-                self.assert_without_secrets("".join(traceback.format_exception(raised.exception)))
+    def test_a_redirect_that_is_not_followed_is_told_by_its_status_only(self) -> None:
+        """The link is in its headers and its page, and can be in the server's own words."""
+        link = f"/landed?{SIGNATURE}"
+        page = f'<a href="{link}">Here</a>'.encode()
+        words = ""
+        plain = BaseHTTPRequestHandler.send_response
+        in_its_words = mock.patch.object(BaseHTTPRequestHandler, "send_response", lambda handler, status: plain(handler, status, words))
+        in_its_words.start()
+        self.addCleanup(in_its_words.stop)
+        for status, headers, said in (
+            (307, {"location": link}, "Temporary Redirect"),  # a request like these is sent again only by hand
+            (308, {"location": link}, "Permanent Redirect"),
+            (302, {"location": link}, "Found"),  # in a loop
+            (302, {}, "Found"),
+            (300, {"location": link}, "Multiple Choices"),
+            (399, {"location": link}, "Redirect"),
+        ):
+            self.service(lambda *_, answer=(status, headers, page): answer)
+            for words in (None, f"Go to {link}"):
+                for name in ("a repaint by OpenAI", "a description by Anthropic", "a description by a service", "a description by ChatGPT, streamed"):
+                    with self.subTest(name, status=status, headers=headers, words=words), self.assertRaises(RuntimeError) as raised:
+                        self.requests()[name]()
+                    self.assertRegex(str(raised.exception), f"HTTP {status}.*: {said}$")
+                    self.assert_without_secrets("".join(traceback.format_exception(raised.exception)))
+                with self.assertRaises(HTTPError) as raised:
+                    ask_provider(Request(self.base, b""), timeout=10)
+                with raised.exception as error:
+                    self.assertEqual((error.code, error.headers.items(), error.read().decode()), (status, [], said))
+
+    def test_the_error_after_a_redirect_is_the_one_of_the_answer_there(self) -> None:
+        refusal = json.dumps({"error": {"message": "Incorrect API key provided."}}).encode()
+        self.service(lambda _method, path: (401, {}, refusal) if path == "/moved" else _passed_on("/moved"))
+        with self.assertRaisesRegex(RuntimeError, r"^OpenAI request failed: HTTP 401: Incorrect API key provided\.$"):
+            self.requests()["a repaint by OpenAI"]()
 
     def test_the_settings_are_told_where_to(self) -> None:
         other = self.server(lambda *_: _json({}))

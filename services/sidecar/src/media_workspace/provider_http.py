@@ -4,7 +4,8 @@ has none, such as the link to a finished picture, is for `urlopen`."""
 from __future__ import annotations
 
 import re
-from http.client import HTTPResponse
+from email.message import Message
+from http.client import HTTPResponse, responses
 from io import BytesIO
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -56,22 +57,25 @@ class _SameServerOnly(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
     def http_error_302(self, req, fp, code, msg, headers):
-        """A redirect that can't be followed is an error of the server's, by its
-        status. The link is in what Python says of it and in the page with it."""
         try:
             return super().http_error_302(req, fp, code, msg, headers)
-        except ValueError:
-            pass
-        except HTTPError as error:
-            if error.headers is not headers:  # the answer there, and not this one
-                raise
-        fp.close()
-        raise HTTPError(req.full_url, code, msg, headers, BytesIO(msg.encode()))
+        except ValueError:  # the link is no web address, and is in what Python says of it
+            raise HTTPError(req.full_url, code, msg, headers, fp) from None
 
     http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 def ask_provider(request: Request, *, timeout: float) -> HTTPResponse:
     """`urlopen` for a request with an API key. Raises what that raises, and
-    SentElsewhereError where the server passes the request on to another."""
-    return build_opener(_SameServerOnly).open(request, timeout=timeout)
+    SentElsewhereError where the server passes the request on to another.
+
+    Any other redirect that isn't followed is an error by its status alone: the
+    link can be in the headers, in the page and in the server's own words."""
+    try:
+        return build_opener(_SameServerOnly).open(request, timeout=timeout)
+    except HTTPError as error:
+        if not 300 <= error.code < 400:
+            raise
+        error.close()
+        words = responses.get(error.code, "Redirect")
+        raise HTTPError(request.full_url, error.code, words, Message(), BytesIO(words.encode())) from None
