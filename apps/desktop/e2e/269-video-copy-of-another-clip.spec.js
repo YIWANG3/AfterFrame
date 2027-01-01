@@ -65,18 +65,21 @@ async function cannotDecode() {
   }));
   await video().dispatchEvent("error");
 }
-// Not the clip the test before ended on: closed, the lightbox still has the copy of that one.
+async function step(from, to) {
+  const order = await ctx.window.locator("[data-gallery-item='true']").evaluateAll((cards) => cards.map((one) => one.dataset.imagePath));
+  await ctx.window.keyboard.press(order.indexOf(to) > order.indexOf(from) ? "ArrowRight" : "ArrowLeft");
+  await expect(ctx.window.locator("[data-layer='lightbox'] .lightbox-filmstrip [data-on='true']")).toHaveAttribute("title", path.basename(to));
+}
+// From the other clip: closed on this one, the lightbox would still have its copy.
 async function open(file) {
-  await card(file).dblclick();
+  const other = file === first ? second : first;
+  await card(other).dblclick();
+  await expect(video()).toBeVisible();
+  await step(other, file);
   await hasFile(file);
   await cannotDecode();
   await expect.poll(() => asked(file)).toBe(1);
   await expect(preparing()).toBeVisible();
-}
-async function step(from, to) {
-  const order = await ctx.window.locator("[data-gallery-item='true']").evaluateAll((cards) => cards.map((one) => one.dataset.imagePath));
-  await ctx.window.keyboard.press(order.indexOf(to) > order.indexOf(from) ? "ArrowRight" : "ArrowLeft");
-  await hasFile(to);
 }
 
 test.afterEach(async () => {
@@ -85,36 +88,35 @@ test.afterEach(async () => {
   await expect(ctx.window.locator("[data-video-engine]")).toHaveCount(0);
 });
 
-test("a copy that is done after stepping on doesn't take the next clip's place", async () => {
+test("a copy that is done after stepping on doesn't take the next clip's place, and is there on the way back", async () => {
   await open(first);
   await step(first, second);
   await finish(first, copyOfFirst);
   await hasFile(second);
 
-  // Back on the clip it was made for, the copy is there.
   await step(second, first);
-  await cannotDecode();
-  await expect.poll(() => asked(first)).toBe(2);
-  await finish(first, copyOfFirst);
   await hasFile(copyOfFirst);
   await expect(preparing()).toHaveCount(0);
+  expect(await asked(first)).toBe(1);
 });
 
 test("stepping on and back while the copy is made waits for that one", async () => {
-  await open(second);
-  await step(second, first);
+  await open(first);
   await step(first, second);
-  await cannotDecode();
+  await step(second, first);
+  await hasFile(first);
   await expect(preparing()).toBeVisible();
-  await finish(second, copyOfSecond);
-  await hasFile(copyOfSecond);
+  await cannotDecode();
+  await finish(first, copyOfFirst);
+  await hasFile(copyOfFirst);
   await expect(preparing()).toHaveCount(0);
-  expect(await asked(second)).toBe(1);
+  expect(await asked(first)).toBe(1);
 });
 
 test("two clips whose copies are made at once each get their own", async () => {
   await open(first);
   await step(first, second);
+  await hasFile(second);
   await cannotDecode();
   await expect.poll(() => asked(second)).toBe(1);
 
@@ -129,15 +131,13 @@ test("two clips whose copies are made at once each get their own", async () => {
 
 test("a copy that couldn't be made is asked for again the next time", async () => {
   await open(first);
-  await step(first, second);
-  await step(second, first);
-  await cannotDecode();
-  await expect(preparing()).toBeVisible();
   await finish(first, null);
   await expect(preparing()).toHaveCount(0);
+  await hasFile(first);
 
   await step(first, second);
   await step(second, first);
+  await hasFile(first);
   await cannotDecode();
   await expect.poll(() => asked(first)).toBe(2);
   await finish(first, copyOfFirst);
