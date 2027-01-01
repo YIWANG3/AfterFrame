@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import api from "../api";
 import { SearchCode, Images, Clock, Star, Copy, CornerDownRight, Download, FileSpreadsheet, FolderInput, FolderPlus, FolderCog, Trash2, Pencil, Sparkles, UsersRound, Image as ImageIcon, List, Compass, ChevronDown, ChevronRight, Tags, BarChart3, Album, EyeOff, Settings2, Plus, Unlink } from "lucide-react";
 import { DesktopHint, LOCKED_HINT_KEY } from "./DesktopOnly";
+import WebLanguageSwitch from "./WebLanguageSwitch";
 import { baseName, browseCount, formatTimestamp, navItems, localFileUrl } from "../utils/format";
 import CatalogSwitcher from "./CatalogSwitcher";
 import SmartCollections from "./SmartCollections";
@@ -1016,7 +1017,12 @@ export default function Sidebar({
         />
       )}
 
-      {api.capabilities.web && <div className="shrink-0 pb-3 pt-2"><DesktopHint /></div>}
+      {api.capabilities.web && (
+        <div className="flex shrink-0 flex-col pb-3 pt-2">
+          <DesktopHint />
+          <WebLanguageSwitch />
+        </div>
+      )}
     </aside>
   );
 }

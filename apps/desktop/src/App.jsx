@@ -2153,6 +2153,7 @@ export default function App() {
           {noCatalog ? (
             <WelcomeOverlay
               web={!!api.capabilities.web}
+              compact={compact}
               onSetup={() => setSetupComplete(false)}
               onCreate={handleCreateCatalog}
               onOpen={workspace.openCatalog}

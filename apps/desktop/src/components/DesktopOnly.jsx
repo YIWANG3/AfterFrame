@@ -22,7 +22,8 @@ function openDesktopSite() {
 }
 
 // Global "try the desktop app" entry — the ONE clickable conversion surface.
-// Renders only on the web bridge; sits in the sidebar above Settings.
+// Renders only on the web bridge; sits at the sidebar's foot, above the
+// language switch.
 export function DesktopHint() {
   const { t } = useTranslation("common");
   if (!api.capabilities.web) return null;
@@ -31,7 +32,7 @@ export function DesktopHint() {
       type="button"
       onClick={openDesktopSite}
       data-testid="desktop-hint"
-      className="mb-1.5 flex w-full items-center gap-2.5 rounded-lg px-3 py-1.5 text-left text-muted2 transition-colors hover:bg-hover hover:text-text"
+      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-1.5 text-left text-muted2 transition-colors hover:bg-hover hover:text-text"
     >
       <MonitorDown className="h-4 w-4 shrink-0" />
       <span className="whitespace-nowrap text-[12px]">{t("desktop.try")}</span>

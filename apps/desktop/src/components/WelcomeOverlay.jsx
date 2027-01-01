@@ -4,6 +4,7 @@ import { Check, FolderPlus, FolderOpen, Images, Languages, Loader2 } from "lucid
 import AppLogo from "./AppLogo";
 import { chooseLanguage, SUPPORTED_LOCALES } from "../i18n";
 import { Button, Z } from "../ui";
+import WebLanguageSwitch from "./WebLanguageSwitch";
 import useDismiss from "../ui/useDismiss";
 
 function WelcomeLanguage({ disabled }) {
@@ -71,8 +72,9 @@ function WelcomeLanguage({ disabled }) {
 }
 
 // After setup, a closed or unavailable catalog still leaves the usual
-// gallery welcome, with the sidebar and menu reachable.
-export default function WelcomeOverlay({ onSetup, onCreate, onOpen, onHistory, onSample, sampleBusy = false, web = false }) {
+// gallery welcome, with the sidebar and menu reachable. `compact`: the sidebar,
+// and the web build's language switch at its foot, is in a closed drawer.
+export default function WelcomeOverlay({ onSetup, onCreate, onOpen, onHistory, onSample, sampleBusy = false, web = false, compact = false }) {
   const { t } = useTranslation("app");
 
   return (
@@ -125,6 +127,7 @@ export default function WelcomeOverlay({ onSetup, onCreate, onOpen, onHistory, o
             )}
           </div>
         )}
+        {web && compact && <div className="mt-3"><WebLanguageSwitch /></div>}
         <p className="mt-6 text-balance text-[11px] leading-relaxed text-muted2 peer-has-[[role=menu]]:invisible">{t(web ? "welcome.webExplainer" : "welcome.explainer")}</p>
       </div>
     </div>
