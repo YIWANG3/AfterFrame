@@ -1248,6 +1248,8 @@ html.electron .discover-drag-region { pointer-events: auto; -webkit-app-region: 
 /* 窗口窄,卡片被压窄:名字多给一两行,平常放得下的名字这时也放得下 */
 @container (max-width: 116px) { .pocket > .line-clamp-2 { -webkit-line-clamp: 3; } }
 @container (max-width: 88px) { .pocket > .line-clamp-2 { -webkit-line-clamp: 4; } }
+/* 最后一格窄到放不下「+128」:不写,只留照片 */
+@container (max-width: 53px) { .cover-more { display: none; } }
 .pocket-count { color: rgb(var(--muted-text)); }
 .pocket-cover { height: 102px; background-color: rgb(var(--chrome-bg)); }
 .pocket-cover:not([data-cover-count]) { background-color: var(--fill-2); color: rgb(var(--muted-text)); }

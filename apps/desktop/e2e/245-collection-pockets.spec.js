@@ -170,9 +170,10 @@ test("a card shows a collection the way the collections page does, with its name
 });
 
 test("All shows a photo from each of the next collections, and how many more there are on the last", async () => {
-  // Used last, latest first: North to Kiosk, which are the row, then Jungle to Garden.
+  // Used last, latest first: North to Kiosk, which are the row, then Jungle to
+  // Garden. The row's photo is Garden's: taken from the row, it would come first.
   const next = ["Jungle", "Island", "Harbor", "Garden"];
-  const added = [...next.map((name, i) => [name, assets[i]]).reverse(), ...["Kiosk", "Lake", "Market", "North"].map((name) => [name, assets[0]])];
+  const added = [...next.map((name, i) => [name, assets[i]]).reverse(), ...["Kiosk", "Lake", "Market", "North"].map((name) => [name, assets[3]])];
   for (const [name, asset] of added) {
     ids[name] = (await callTool("manage_collections", { action: "create", name })).collection_id;
     await callTool("manage_collections", { action: "add_items", collection_id: ids[name], asset_ids: [asset.asset_id] });
