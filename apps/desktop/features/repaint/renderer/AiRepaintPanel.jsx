@@ -453,7 +453,7 @@ export default function AiRepaintPanel({
   const generating = job.starting || job.whose === "here" || job.whose === "photo";
   // A RAW is open for a while before there is a picture of it to send.
   const needsStyle = !isUpscaleModel && !customPrompt.trim() && !hasReferences;
-  const cantGenerate = generating || checkingKey || !inputPath || (needsStyle && !styles);
+  const cantGenerate = generating || checkingKey || !inputPath || (needsStyle && !selectedStyle);
   const runningElsewhere = job.whose === "photo" ? t("photoRepainting") : job.whose === "other" ? t("otherRepainting") : null;
 
   if (!prefs) return null;

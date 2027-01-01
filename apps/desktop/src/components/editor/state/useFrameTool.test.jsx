@@ -394,7 +394,7 @@ describe("Save as template", () => {
     };
     const shownOne = addPlaced(framed("bar-id").doc, createImageLayer(paris));
     expect(await saved(addPlaced(framed("bar-id").doc, { ...createImageLayer(paris), visible: false }))).toBe(0);
-    expect(await saved(framed("bar-id").attach(ownSticker()).doc)).toBe(0);
+    expect(await saved(framed("bar-id").attach({ ...ownSticker(), src: paris.source.path }).doc)).toBe(0);
     expect(files.saved).toHaveLength(2);
     await expect(saved(shownOne)).rejects.toThrow("EBUSY");
     expect(files.saved).toHaveLength(2);

@@ -540,6 +540,14 @@ describe("the styles", () => {
     expect(sent()).toContain("classical oil painting");
   });
 
+  it("are none once all are deleted, and Generate can't be pressed without a prompt", async () => {
+    await show();
+    await deleteStyle(1);
+    await deleteStyle(0);
+    expect(main.saved).toEqual([]);
+    expect(generateButton().attributes).toHaveProperty("aria-disabled");
+  });
+
   it("are repainted with the first of those shown where the one chosen is not among them", async () => {
     chosen.style = "mine";
     main.inUse = true;
