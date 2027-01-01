@@ -253,7 +253,7 @@ def main() -> None:
             "--catalog", str(catalog_dir), "run-people-index-job", "--job-id", job_id,
             "--model-id", "arcface-r100-coreml", "--model-version", "b51b655",
             "--model-path", str(NATIVE / "FaceEmbedding.mlpackage"),
-            "--manifest-hash", "743cae41246e637e62e67224211bafd71f2b297dcc696523ed8b4aeaa7613d6c",
+            "--manifest-hash", "fbda8b7fc1069380a346e99776a51dca3e543bf9762a355659be4e05ed65cd16",
             "--worker-path", str(NATIVE / "bin/people-worker"),
         ])
         wall = time.perf_counter() - start
