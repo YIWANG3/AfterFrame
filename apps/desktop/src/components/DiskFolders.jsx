@@ -16,36 +16,46 @@ import { DISK_FOLDER_SORTS, ancestorsOf, canHideLevel, folderName, isSynced, isW
 import SectionMoreMenu from "./SectionMoreMenu";
 import { setSidebarHidden } from "./sidebarLayout";
 import { usePref } from "../hooks/usePref";
-import { oneOf } from "../utils/prefs";
+import { oneOf, strings } from "../utils/prefs";
+
+// Which folders are open to show those in them, remembered per library.
+const EXPANDED_PREF = "sidebar.diskFolderExpanded:";
+const NONE_EXPANDED = [];
 
 // `onImport` picks a folder on disk to import; `onOpenManager` opens the
-// manager on its Folders tab. `headingProps` go on the heading row and
+// manager on its Folders tab. `wentBack`: the folder on screen is the one the
+// user was in last, opened by this start. `headingProps` go on the heading row and
 // `rootProps` on the section itself, as for the smart collections.
-export default function DiskFolders({ folders, watchedDirs, activePath, onOpen, actions, onImport, onOpenManager, onDragOver, onDragLeave, onDrop, dropActive = false, headingProps = {}, rootProps = {} }) {
+export default function DiskFolders({ catalogKey, folders, watchedDirs, activePath, wentBack = false, onOpen, actions, onImport, onOpenManager, onDragOver, onDragLeave, onDrop, dropActive = false, headingProps = {}, rootProps = {} }) {
   const { t } = useTranslation("nav");
   const [open, toggleOpen, showSection] = useSectionOpen("diskFolders");
-  const [expanded, setExpanded] = useState(() => new Set());
+  const [expandedList, setExpandedList] = usePref(EXPANDED_PREF + (catalogKey || ""), NONE_EXPANDED, strings);
+  const expanded = useMemo(() => new Set(expandedList), [expandedList]);
   const [menu, setMenu] = useState(null);
   const [sort, setSort] = usePref("sidebar.diskFolderSort", "name", oneOf(DISK_FOLDER_SORTS));
   const search = useSectionSearch(open, showSection);
   const { query } = search;
 
-  // The folder on screen stays visible: the folders above it open.
+  // A folder opened is visible: the folders above it open, and so does one
+  // that an import puts above it later. One closed by hand stays closed, and
+  // around the folder this start went back to the tree is as it was left.
+  const shownRef = useRef(null);
   useEffect(() => {
-    if (!activePath) return;
+    if (!activePath) shownRef.current = null;
+    if (!activePath || !folders?.some(({ path }) => path === activePath)) return;
     const above = ancestorsOf(folders, activePath);
-    if (!above.length) return;
-    setExpanded((current) => (above.every((path) => current.has(path)) ? current : new Set([...current, ...above])));
-  }, [activePath, folders]);
+    const last = shownRef.current;
+    const known = last?.path === activePath ? last.above : wentBack ? above : [];
+    shownRef.current = { path: activePath, above };
+    const fresh = above.filter((path) => !known.includes(path));
+    if (fresh.length) setExpandedList((current) => [...new Set([...current, ...fresh])]);
+  }, [activePath, folders, wentBack, setExpandedList]);
 
   const rows = useMemo(() => visibleRows(folders, expanded, { sort, query }), [folders, expanded, sort, query]);
   const listRef = useRef(null);
   useRevealRow(listRef, "data-disk-folder", activePath);
-  const toggle = (path) => setExpanded((current) => {
-    const next = new Set(current);
-    if (next.has(path)) next.delete(path); else next.add(path);
-    return next;
-  });
+  const toggle = (path) => setExpandedList((current) => (
+    current.includes(path) ? current.filter((entry) => entry !== path) : [...current, path]));
 
   const menuItems = (folder) => diskFolderMenu(folder, { t, watchedDirs, actions, tree: folders });
 

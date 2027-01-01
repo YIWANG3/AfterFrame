@@ -165,9 +165,11 @@ These are conveniences, global to this Mac unless the table says per library
 | AI Repaint | Style, temperature, aspect ratio, resolution, compact style list | Prompt typed for one photo |
 | Handwriting | Style, fill, provider, model per provider | Text, reference image, a hand-edited prompt |
 | Sticker | Cut-out outline width and colour | |
-| Gallery | Display mode, thumbnail size, library sort (not a folder-only sort) | View, search, filters |
+| Gallery | Display mode, thumbnail size, library sort (not a folder-only sort) | Search, filters, the photo, how far it was scrolled |
+| The place | Per library, where the user was last: a page (Discover, Tags …), a view of the library, a collection, a folder on disk or a person. The next start opens there, or on All Assets when it is gone, and when the app is started with photos to open (`src/hooks/lastPlace.js`) | What narrowed it; a view of similar photos. Changing library opens All Assets |
+| Window | Its size and place, and on Windows whether it is maximized, as JSON in app data, `afterframe/window.json`, once the user has changed it. Larger than the screen there is, it fills it (`electron/windowPlacement.js`) | Full screen |
 | Compare | Side by side or top/bottom | |
-| Sidebar | Folded sections, the collections' order and covers, and, per library, the collections open to show those in them and the target collection | Searches in it |
+| Sidebar | Folded sections, the collections' order and covers, and, per library, the collections and the folders on disk open to show those in them and the target collection | Searches in it |
 | Collections, Tags, Statistics and People pages | Order, grid or list, level by level; the Tags page's order; the statistics' time range; per library, the pets prompt once closed | Search, filters, selection |
 | Editor, split, AI Repaint and collage | Whether what they make joins the collection they were opened from | |
 | Soft Proof | Paper (a preset or a printer's profile), rendering intent, paper and ink, gamut warning. Imported profiles are files in app data, `afterframe/proof-profiles/` | Whether the lightbox opens in it |

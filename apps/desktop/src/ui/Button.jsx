@@ -32,7 +32,7 @@ const LOOKS = {
   secondary: "bg-[var(--fill-2)] font-medium text-text enabled:hover:bg-[var(--fill-3)] aria-disabled:hover:bg-[var(--fill-2)]",
   ghost: "text-muted2 hover:bg-hover hover:text-text disabled:hover:bg-transparent",
   tint: "gap-1.5 bg-accent/10 font-medium text-accent enabled:hover:bg-accent/[0.18] disabled:opacity-60",
-  icon: "text-muted hover:bg-hover hover:text-text disabled:hover:bg-transparent",
+  icon: "text-muted hover:bg-hover hover:text-text disabled:hover:bg-transparent aria-disabled:hover:bg-transparent",
   iconFilled: "bg-[var(--fill-2)] text-text enabled:hover:bg-[var(--fill-3)]",
   danger: "bg-red-500/[0.14] font-medium text-[rgb(var(--danger-text))] enabled:hover:bg-red-500/[0.22]",
   destroy: "bg-red-600 font-medium text-white enabled:hover:bg-red-500",

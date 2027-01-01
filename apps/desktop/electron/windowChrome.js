@@ -63,4 +63,4 @@ function windowChromeOptions(platform, { workArea, theme = "dark" } = {}) {
   return size;
 }
 
-module.exports = { windowChromeOptions, WIN_TITLEBAR_HEIGHT, WIN_SYMBOL_COLOR };
+module.exports = { MIN_SIZE, windowChromeOptions, WIN_TITLEBAR_HEIGHT, WIN_SYMBOL_COLOR };

@@ -23,6 +23,8 @@ import usePhoneLayout, { usePhoneLayoutAttributes } from "./hooks/usePhoneLayout
 import useBackCloses from "./hooks/useBackCloses";
 import { bool, intIn, oneOf } from "./utils/prefs";
 import useSelection from "./hooks/useSelection";
+import { readStart } from "./hooks/lastPlace";
+import useLastPlace from "./hooks/useLastPlace";
 import useAgentBridge from "./hooks/useAgentBridge";
 import useAssetActions from "./hooks/useAssetActions";
 import useEditedFrom from "./hooks/useEditedFrom";
@@ -201,7 +203,19 @@ export default function App() {
         : steps.findLast((v) => v < pitch && v > fitSize.current) ?? 0);
     }
   }
-  const workspace = useWorkspace({ dense, pushToast, onShowMissing: () => showMissingRef.current?.(), editorOpenRef });
+  // Opens where the user was last (hooks/lastPlace.js): on a page at once, on
+  // a place of the gallery when it is known to be there still.
+  const [start] = useState(readStart);
+  const workspace = useWorkspace({
+    dense, pushToast, onShowMissing: () => showMissingRef.current?.(), editorOpenRef,
+    startPlace: start.place?.view ? null : start.place,
+    onPersonOpened: (group) => {
+      setPeopleGroup(group);
+      setShowFilters(true);
+    },
+  });
+  // The library from the first render on, before the workspace has it.
+  const catalogKey = workspace.info ? workspace.info.catalogPath || null : start.catalogPath;
   // The latest workspace, for what must not run again with each render's new object.
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
@@ -226,8 +240,8 @@ export default function App() {
     // The Folders tab lists every folder (DiskFoldersManager.jsx).
     folders: diskFolders.folders.length,
   };
-  // How the gallery shows photos is remembered (utils/prefs.js); what it
-  // shows (the view, the filters) starts fresh.
+  // How the gallery shows photos is remembered (utils/prefs.js), and so is the
+  // place it shows (useLastPlace below); the filters start fresh.
   const [displayMode, setDisplayMode] = usePref("gallery.displayMode", "grid", oneOf(DISPLAY_MODE_KEYS));
   const audioPlayer = useRef(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -297,11 +311,12 @@ export default function App() {
     setCollageSourceId(workspace.activeCollectionId || null);
     setCollageItems(items);
   }
-  const [viewMode, setViewMode] = useState("assets"); // "assets" | "people" | "discover" | "folders" | "tags" | "stats" | a feature view's id ("stickers")
+  const [viewMode, setViewMode] = useState(start.place?.view ?? "assets"); // "assets" | "people" | "discover" | "folders" | "tags" | "stats" | a feature view's id ("stickers")
   const [peopleGroup, setPeopleGroup] = useState(null);
   const [showFilters, setShowFilters] = useState(false);
   // The manager page's tab (FoldersView): smart, collections or folders.
-  const [managerTab, setManagerTab] = useState("collections");
+  const [managerTab, setManagerTab] = useState(start.place?.tab ?? "collections");
+  useLastPlace({ workspace, viewMode, managerTab, personGroup: peopleGroup?.group_id });
   const workspaceSplitRef = useRef(null);
   const mapDrawer = useMapDrawer({
     workspaceRef,
@@ -388,7 +403,7 @@ export default function App() {
   const peopleGroups = usePeopleGroups({
     pushToast,
     enabled: viewMode === "people" || viewMode === "discover",
-    catalogKey: workspace.info?.catalogPath || null,
+    catalogKey,
     settingsOpen,
     peopleJobActive,
   });
@@ -1645,7 +1660,7 @@ export default function App() {
     : null;
   // A search keeps the name of the place it looks in: what it is for is in
   // the search box.
-  const galleryTitle = workspace.activeCollectionId
+  const galleryTitle = workspace.returning ? "" : workspace.activeCollectionId
     ? (pathOf(workspace.collections, workspace.activeCollectionId) || tNav("filter.folder"))
     : workspace.activeFolderPath ? folderName(workspace.activeFolderPath)
     : workspace.reference ? tNav("reference.results")
@@ -2067,7 +2082,8 @@ export default function App() {
           info={workspace.info}
           library={api.has("catalogHistory") ? { onSwitch: workspace.switchCatalog, onCreate: handleCreateCatalog, onOpen: workspace.openCatalog } : null}
           summary={workspace.summary}
-          status={workspace.status}
+          catalogKey={catalogKey}
+          status={workspace.returning ? null : workspace.status}
           setStatus={(next) => {
             goToGallery();
             workspace.setStatusFilter(next);
@@ -2109,6 +2125,7 @@ export default function App() {
           onImportInto={api.can("fileSystem") ? importIntoFolders : undefined}
           diskFolders={api.has("listFolders") ? diskFolders : null}
           activeFolderPath={workspace.activeFolderPath}
+          wentBack={workspace.wentBack}
           onOpenDiskFolder={(path) => {
             goToGallery();
             clearPeopleGroupFilter();
@@ -2186,7 +2203,7 @@ export default function App() {
               people={peopleGroups}
               onOpenGroup={openPersonGroup}
               onOpenSettings={openSettings}
-              catalogKey={workspace.info?.catalogPath || null}
+              catalogKey={catalogKey}
             />
           ) : viewMode === "discover" ? (
             <>
@@ -2194,7 +2211,7 @@ export default function App() {
                 collections={workspace.collections}
                 people={peopleGroups.groups}
                 catalogRevision={workspace.catalogRevision}
-                catalogKey={workspace.info?.catalogPath || null}
+                catalogKey={catalogKey}
                 onOpen={openDiscoverTarget}
                 onOpenPerson={openPersonGroup}
                 onOpenFolders={() => { setManagerTab("collections"); openView("folders"); }}
@@ -2310,6 +2327,7 @@ export default function App() {
                 regularSize={regularSize}
                 thumbSize={thumbSize}
                 setThumbSize={setThumbSize}
+                onStepThumbSize={stepThumbSize}
                 mapExpanded={mapExpanded}
                 onToggleMap={mapDrawer.toggleMap}
                 showFilters={filterBarVisible}

@@ -98,6 +98,8 @@
     "refresh": "Refresh",
     "filters": "Filters",
     "thumbnailSize": "Thumbnail size",
+    "thumbnailSmaller": "Smaller thumbnails",
+    "thumbnailLarger": "Larger thumbnails",
     "sortFallback": "Sort",
     "display": {
       "grid": "Grid",

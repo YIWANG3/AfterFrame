@@ -19,6 +19,7 @@ import { isEmptyValue,
   readGalleryRows, unchangedGalleryRows,
   GOES_BY, NO_SEARCH, RELEVANCE, searchFor, foundFor, isAnswered, isAnsweredAgain, isSameChoice, isSearch, questionKey, questionOf, sortOf,
 } from "./workspaceLogic";
+import { findPlace } from "./lastPlace";
 import { listText, pickedAssetIds } from "../utils/pickList";
 import { closeQuestion } from "../components/confirm";
 
@@ -53,7 +54,9 @@ adoptLegacyPref("afterframe-sidebar-width", "sidebarWidth", Number);
 adoptLegacyPref("afterframe-inspector-width", "inspectorWidth", Number);
 
 // editorOpenRef: is a photo being edited? Read by a refresh when it lands.
-export default function useWorkspace({ dense = false, pushToast, onShowMissing, editorOpenRef = null } = {}) {
+// startPlace: where the user was last (lastPlace.js), for the gallery to open
+// on; null: All Assets. onPersonOpened(group): it is a person.
+export default function useWorkspace({ dense = false, pushToast, onShowMissing, editorOpenRef = null, startPlace = null, onPersonOpened } = {}) {
   const { t } = useTranslation("app");
   const [theme, setTheme] = usePref("theme", "dark", oneOf(THEMES));
   const [sidebarWidth, setSidebarWidth] = usePref("sidebarWidth", 240, intIn(...SIDEBAR_WIDTH_RANGE));
@@ -101,7 +104,18 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   const movesRef = useRef(0);
   // The browse effect left the place on screen as it is, for one written since.
   const leftUnreadRef = useRef(false);
+  // The place this start goes back to, until it is known whether it is still
+  // there: the scope is All Assets so far, and nothing is browsed, or All
+  // Assets would show first. Whatever is opened, searched or filtered
+  // meanwhile (every one a write below) is what the user wants instead.
+  const [returning, setReturning] = useState(startPlace);
+  const returningRef = useRef(returning);
+  const endReturn = useCallback(() => {
+    returningRef.current = null;
+    setReturning(null);
+  }, []);
   const setScopeState = useCallback((write) => {
+    endReturn();
     const last = latestScopeRef.current;
     const next = typeof write === "function" ? write(last) : write;
     const key = scopeKeyOf(last);
@@ -115,7 +129,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     }
     latestScopeRef.current = next;
     drawScope(next);
-  }, []);
+  }, [endReturn]);
   const updateScope = useCallback((patch) => setScopeState((current) => ({ ...current, ...patch })), [setScopeState]);
   const replaceScope = useCallback((next) => setScopeState({ ...DEFAULT_SCOPE, ...next }), [setScopeState]);
   // What the search box holds. It narrows the current page locally at once and
@@ -124,10 +138,13 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   const [typedQuery, drawTypedQuery] = useState("");
   const typedQueryRef = useRef(typedQuery);
   const setTypedQuery = useCallback((text) => {
-    if (text !== typedQueryRef.current) movesRef.current += 1;
+    if (text !== typedQueryRef.current) {
+      movesRef.current += 1;
+      endReturn();
+    }
     typedQueryRef.current = text;
     drawTypedQuery(text);
-  }, []);
+  }, [endReturn]);
   const [facetValues, setFacetValues] = useState(null); // dropdown/slider options
   const [selectedAssetId, setSelectedAssetIdState] = useState(null);
   const selectedAssetIdRef = useRef(null);
@@ -606,6 +623,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // An expanded browse stays valid at every size. Scrolling back to cards
   // must not discard selections or fetch the intervening pages.
   const browseCurrentScope = useEffectEvent(() => {
+    if (returning) return;
     // Another was written since, and may be loaded: it is looked at when drawn.
     leftUnreadRef.current = scopeKeyOf(latestScopeRef.current) !== scopeKey;
     if (leftUnreadRef.current) return;
@@ -641,7 +659,29 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       void loadBrowser({ scope, preserveView: true, changedIds: [] });
     }
   });
-  useEffect(() => { browseCurrentScope(); }, [scopeKey, awaitingFind, navigation, dense]);
+  useEffect(() => { browseCurrentScope(); }, [scopeKey, awaitingFind, navigation, dense, returning]);
+  // Back to where the user was: the first thing the library is asked, as the
+  // grid waits for it. The place has the gallery meanwhile, as a reveal does:
+  // a refresh that comes by itself reads after it.
+  const goBack = useEffectEvent(async (place) => {
+    const found = await findPlace(place, loadCollections);
+    if (returningRef.current !== place) return;
+    if (!found) { endReturn(); return; }
+    if (place.collection) selectCollection(place.collection);
+    else if (place.smart) openSmartCollection(found);
+    else if (place.folder) goTo({ ...folderScope(place.folder), wentBack: true });
+    else if (place.status) goTo({ status: place.status });
+    else {
+      filterByPerson(place.person);
+      onPersonOpened?.(found);
+    }
+  });
+  const releaseReturnRef = useRef(null);
+  useEffect(() => {
+    releaseReturnRef.current?.();
+    releaseReturnRef.current = returning ? holdReveal("return") : null;
+    if (returning) void goBack(returning);
+  }, [returning]);
   // Words find photos that were not in the text index yet. A search is asked
   // again first: the number of a file can let one in that is then found by its
   // look. What it comes to is browsed for being another scope; the same one,
@@ -1543,10 +1583,12 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
 
   // A folder on disk: its photos, with or without the folders under it as
   // the subfolder switch was last left (the same choice a collection's is).
-  function openFolder(folderPath) {
-    if (!folderPath) return;
+  function folderScope(folderPath) {
     const includeDescendants = readIncludeDescendants();
-    goTo({ folderPath, includeDescendants, base: folderBase(folderPath, includeDescendants) });
+    return { folderPath, includeDescendants, base: folderBase(folderPath, includeDescendants) };
+  }
+  function openFolder(folderPath) {
+    if (folderPath) goTo(folderScope(folderPath));
   }
 
   // The toolbar's switch inside a folder: with or without the folders under
@@ -1587,6 +1629,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // All Assets opened empty, and coming back any other way showed the
   // folder's photos under the All Assets title.
   function clearCollection() {
+    endReturn();
     if (scopeRef.current.collectionId || scopeRef.current.folderPath) goTo({});
   }
 
@@ -1964,6 +2007,13 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     clearRefinement,
     activeCollectionId: scope.collectionId,
     activeFolderPath: scope.folderPath || null,
+    // This start went back to that folder, rather than the user opening it.
+    wentBack: !!scope.wentBack,
+    returning: !!returning,
+    // Where the user is, for the next start, in which library: null while
+    // another one is on its way in, whose place is not of this one's path.
+    scope,
+    placeCatalog: catalogOpening === latestOpeningRef.current ? info?.catalogPath || null : null,
     openFolder,
     includeDescendants: scope.includeDescendants !== false,
     setIncludeDescendants,

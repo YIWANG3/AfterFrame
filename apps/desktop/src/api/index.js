@@ -45,6 +45,7 @@ const api = {
   onWatchedDirsAvailable: (...args) => invoke("onWatchedDirsAvailable", ...args),
   onTransferProgress: (...args) => invoke("onTransferProgress", ...args),
   getInitialLocale: (...args) => invoke("getInitialLocale", ...args),
+  getStart: (...args) => invoke("getStart", ...args),
   onNativeMap: (...args) => invoke("onNativeMap", ...args),
 };
 

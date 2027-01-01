@@ -84,6 +84,8 @@
     "refresh": "刷新",
     "filters": "筛选",
     "thumbnailSize": "缩略图大小",
+    "thumbnailSmaller": "缩小缩略图",
+    "thumbnailLarger": "放大缩略图",
     "sortFallback": "排序",
     "display": {
       "grid": "网格",
