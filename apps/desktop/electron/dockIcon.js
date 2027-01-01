@@ -62,7 +62,7 @@ async function showIconOfNewVersion({
     if (lastVersion(file) === version) return;
     const png = largestPng(fs.readFileSync(icon));
     const image = png && nativeImage.createFromBuffer(png);
-    // An empty one would leave the app without an icon.
+    // An empty one sets nothing: it is not to be recorded as the new version's icon.
     if (!image || image.isEmpty()) throw new Error(`no picture in ${icon}`);
     app.dock.setIcon(image);
     await writeJsonAtomic(file, { version });

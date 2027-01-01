@@ -43,14 +43,14 @@
 
 ### 发版前手动验一次
 
-真替换只能用签名的包验。第一个带更新器的版本，或者改了更新相关的东西以后：
+真替换只能用签名的包验。第一个带更新器的版本，或者改了更新相关的东西以后（命令都在 `apps/desktop` 里跑）：
 
 1. 打好要发的版本（`PUBLISH=0 bash scripts/release.sh`），装进 `/Applications`。macOS 上再把它留在程序坞里，从程序坞点开一次，然后按 ⌘Q 完全退出。只关窗口不算退出，第 5 步的更新会一直等它。
-2. 本地把版本号临时改高一位，macOS 上把 `apps/desktop/build/icon.icns` 也临时换成另一张（第 6 步才看得出图标换没换），都不提交，再打一个签名的包：`npm run dist:mac`（macOS 12 的包是 `npm run dist:mac:macos12-arm64` 或 `dist:mac:macos12-intel`）。
-3. 把 `apps/desktop/release` 当成更新源：
+2. 本地把版本号临时改高一位，macOS 上把 `build/icon.icns` 也临时换成另一张（第 6 步才看得出图标换没换），都不提交，再打一个签名的包：`npm run dist:mac`（macOS 12 的包是 `npm run dist:mac:macos12-arm64` 或 `npm run dist:mac:macos12-intel`）。
+3. 把 `release` 当成更新源：
 
    ```bash
-   python3 -m http.server 8765 --directory apps/desktop/release
+   python3 -m http.server 8765 --directory release
    ```
 
 4. 指着它打开已安装的 app：

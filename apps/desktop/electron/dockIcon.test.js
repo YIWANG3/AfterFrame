@@ -91,13 +91,15 @@ test("a record that can't be read is as none, and is written again", async (t) =
   const made = withApp(t);
   await made.run("0.6.4");
   const { readFileSync } = fs;
-  t.mock.method(fs, "readFileSync", (file, ...rest) => {
+  const reads = t.mock.method(fs, "readFileSync", (file, ...rest) => {
     if (file === made.file) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
     return readFileSync(file, ...rest);
   });
-  await made.run("0.6.4");
+  await made.run("0.6.5");
   assert.equal(made.set.length, 2);
   assert.deepEqual(made.warned, []);
+  reads.mock.restore();
+  assert.deepEqual(made.recorded(), { version: "0.6.5" });
 });
 
 test("a record that can't be written is said and no more, and the settings stay as they are", async (t) => {
