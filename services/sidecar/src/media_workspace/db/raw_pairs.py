@@ -194,13 +194,12 @@ def pair_asset(connection: sqlite3.Connection, asset_id: str, *, keep_both: bool
     `keep_both`: where the user wrote one thing on one and another on the
     other, they stay two photos, whatever is imported, rather than the JPG's
     standing (reconcile). For those a version up to 0.6.3 kept from being a
-    pair: the repair asks for it, and a JPG it left recorded twice gets it
+    pair: the repair asks for it, and a JPG it could not put right gets it
     from any import."""
     pair = find_pair(connection, asset_id)
     if pair is None:
         return False
-    if (keep_both or _left_recorded_twice(connection, pair[0])) and values_differ(connection, *pair):
-        connection.execute("INSERT INTO raw_pairs (image_asset_id, raw_asset_id, state) VALUES (?, ?, 'split')", pair)
+    if (keep_both or _left_by_a_source(connection, pair[0])) and _keep_apart(connection, pair):
         return False
     connection.execute("INSERT INTO raw_pairs (image_asset_id, raw_asset_id) VALUES (?, ?)", pair)
     if is_merged(connection):
@@ -208,10 +207,30 @@ def pair_asset(connection: sqlite3.Connection, asset_id: str, *, keep_both: bool
     return True
 
 
-def _left_recorded_twice(connection: sqlite3.Connection, asset_id: str) -> bool:
+def keep_both_apart(connection: sqlite3.Connection, asset_id: str) -> None:
+    """Before a JPG a source left typed 'raw' (_left_by_a_source) is made an
+    ordinary photo: it and its RAW stay two, where the user wrote one thing on
+    one and another on the other."""
+    pair = find_pair(connection, asset_id)
+    if pair is not None:
+        _keep_apart(connection, pair)
+
+
+def _keep_apart(connection: sqlite3.Connection, pair: tuple[str, str]) -> bool:
+    if not values_differ(connection, *pair):
+        return False
+    connection.execute("INSERT INTO raw_pairs (image_asset_id, raw_asset_id, state) VALUES (?, ?, 'split')", pair)
+    return True
+
+
+def _left_by_a_source(connection: sqlite3.Connection, asset_id: str) -> bool:
+    """Whether this JPG of the library is as the scan of a RAW source left it
+    up to 0.6.3: typed 'raw', or recorded twice."""
     return connection.execute(
+        "SELECT 1 FROM assets WHERE asset_id = ? AND asset_type = 'raw' UNION ALL "
         "SELECT 1 FROM assets AS photo JOIN assets AS other ON other.stem_key = photo.stem_key "
-        "AND other.canonical_path = photo.canonical_path AND other.asset_id != photo.asset_id WHERE photo.asset_id = ?", (asset_id,),
+        "AND other.canonical_path = photo.canonical_path AND other.asset_id != photo.asset_id WHERE photo.asset_id = ?",
+        (asset_id, asset_id),
     ).fetchone() is not None
 
 
@@ -237,8 +256,9 @@ def values_differ(connection: sqlite3.Connection, asset_id: str, other_id: str) 
 def pair_all(connection: sqlite3.Connection) -> int:
     """Pair every photo in the library that has an unpaired other half (the
     upgrade to schema 15, and a catch-up). Only the RAW side is walked: a
-    pair always has one. A JPG that is recorded twice waits until that is put
-    right (source_twins), after the upgrades. Does not commit."""
+    pair always has one. A JPG a RAW source's scan left typed 'raw', or
+    recorded twice, waits until that is put right (source_twins), after the
+    upgrades. Does not commit."""
     made = 0
     rows = connection.execute(
         """
@@ -250,7 +270,7 @@ def pair_all(connection: sqlite3.Connection) -> int:
     ).fetchall()
     for row in rows:
         pair = find_pair(connection, str(row[0]))
-        if pair is not None and not _left_recorded_twice(connection, pair[0]):
+        if pair is not None and not _left_by_a_source(connection, pair[0]):
             made += pair_asset(connection, pair[0])
     return made
 

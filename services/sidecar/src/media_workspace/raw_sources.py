@@ -57,7 +57,7 @@ from .db.raw_sources import (
     unused_gone_raws,
 )
 from .db.resource_sets import link_assets
-from .metadata import normalize_stem, stem_key
+from .metadata import normalize_stem, quick_fingerprint, stem_key
 from .reverse_lookup import rematch_unchanged_image, resolve_image
 from .source_presence import probe, probe_all
 
@@ -111,10 +111,23 @@ def _copies_left(connection: sqlite3.Connection, root: str, roots: list[str]) ->
 
 def _photos_left(connection: sqlite3.Connection, root: str, roots: list[str]) -> dict[str, str]:
     """RAWs in `root` of which another source has a copy that is a photo of
-    the library on its own, or the other way round: that one's id."""
+    the library on its own, or the other way round: that one's id. A head and
+    a size that are the same don't say it is one: where the library hasn't
+    read both files to the end, they are read here, and have to be there."""
     found = photos_in(connection, root, [other for other in roots if other != root])
-    states = probe_all([path for _, path in found.values()])
-    return {raw_id: same_id for raw_id, (same_id, path) in found.items() if states[path][0] != "missing"}
+    states = probe_all([copy.path for copy in found])
+    left: dict[str, str] = {}
+    for copy in found:
+        if copy.of_id not in left and states[copy.path][0] != "missing" and (copy.certain or _same_bytes(Path(copy.path), Path(copy.of_path))):
+            left[copy.of_id] = copy.raw_id
+    return left
+
+
+def _same_bytes(one: Path, other: Path) -> bool:
+    try:
+        return quick_fingerprint(one) == quick_fingerprint(other)
+    except OSError:
+        return False
 
 
 def list_raw_sources(connection: sqlite3.Connection) -> list[dict[str, Any]]:

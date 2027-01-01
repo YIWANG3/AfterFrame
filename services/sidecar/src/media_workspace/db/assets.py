@@ -18,7 +18,7 @@ from .core import RESOLVER_VERSION, _json, _preview_cache_key, set_record_of
 from .files import asset_id_at, canonical_path_of, is_photo
 from .locations import upsert_asset_location_from_metadata
 from .raw_links import NOT_SOURCE_OF
-from .raw_pairs import HIDDEN_RAW_CLAUSE
+from .raw_pairs import HIDDEN_RAW_CLAUSE, keep_both_apart
 from .raw_sources import candidates_of, match_from, part_candidate
 from .resource_sets import get_resource_set_for_asset, link_assets, repaint_jobs, repaint_origin
 from .visual import measure_again
@@ -101,11 +101,14 @@ def _upsert_asset_row(
 
     A record of another kind becomes this one: a JPG read as part of a RAW
     source is a 'raw' until it is imported. Look-alikes are compared within a
-    kind, so it is measured again."""
+    kind, so it is measured again. One of the library was left so by a version
+    up to 0.6.3, and never paired: what the user wrote on it and on its RAW
+    since stays."""
     if connection.execute(
         "SELECT 1 FROM assets WHERE asset_id = ? AND asset_type != ?", (file.asset_id, asset_type)
     ).fetchone() is not None:
         measure_again(connection, [file.asset_id])
+        keep_both_apart(connection, file.asset_id)
     known = asset_id_at(connection, file.path)
     connection.execute(
         """
@@ -194,6 +197,7 @@ def _record_to_import(connection: sqlite3.Connection, path: str, fingerprint: st
         was = connection.execute("SELECT fingerprint FROM assets WHERE asset_id = ?", (known,)).fetchone()[0]
         if was in (fingerprint, quick_fingerprint(Path(path), mode="head-only")):  # an import's, or a source's
             connection.execute("UPDATE image_lookup_registry SET image_path = ? WHERE image_path = ?", (path, photos[0]))
+            connection.execute("DELETE FROM asset_files WHERE path = ?", (photos[0],))
             return known
     return None
 
@@ -211,6 +215,29 @@ def _source_record(connection: sqlite3.Connection, metadata: RawMetadata) -> tup
     if known is not None and not is_photo(connection, known):
         return known, connection.execute("SELECT asset_type FROM assets WHERE asset_id = ?", (known,)).fetchone()[0] != "raw"
     return metadata.asset_id, is_photo(connection, metadata.asset_id)
+
+
+def _matched_from_its_own(connection: sqlite3.Connection, asset_id: str, path: str) -> bool:
+    """Whether RAWs are matched from this photo where the library has it, and
+    `path` is a copy. A source of copies doesn't take it from there: imported,
+    they are photos of their own."""
+    row = connection.execute(
+        "SELECT cache.path FROM raw_metadata_cache AS cache JOIN image_lookup_registry AS registry "
+        "ON registry.image_path = cache.path AND registry.image_asset_id = cache.raw_asset_id WHERE cache.raw_asset_id = ? AND cache.path != ?",
+        (asset_id, path),
+    ).fetchone()
+    return row is not None and probe([row[0]])[row[0]][0] == "present"
+
+
+def _read_in_part(connection: sqlite3.Connection, metadata: RawMetadata) -> sqlite3.Row | None:
+    """The record of a photo that a source's scan made (up to 0.6.3, a JPG's),
+    where that read no more of the file than matching needs."""
+    return connection.execute(
+        "SELECT asset_type, json_extract(metadata_json, '$.sidecar_modified_time') AS sidecar FROM assets "
+        "WHERE asset_id = ? AND canonical_path = ? "
+        "AND CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.enrichment_status') END = 'pending'",
+        (metadata.asset_id, str(metadata.path)),
+    ).fetchone()
 
 
 def _unused_id(connection: sqlite3.Connection, asset_id: str, fingerprint: str, path: str) -> str:
@@ -260,7 +287,16 @@ def upsert_raw_asset(
         "fingerprint_level": metadata.fingerprint_level,
         "enrichment_status": metadata.enrichment_status,
     }
-    if of_photo:
+    in_part = _read_in_part(connection, metadata) if of_photo and metadata.enrichment_status == "done" else None
+    if in_part is not None:
+        # The rest of it. What makes the next import read the file stays (source_twins).
+        if in_part["sidecar"] is not None:
+            asset_metadata["sidecar_modified_time"] = in_part["sidecar"]
+        _upsert_asset_row(
+            connection, in_part["asset_type"], _AssetFile.of(metadata.asset_id, metadata), asset_metadata, app_rating=metadata.rating,
+        )
+        upsert_asset_location_from_metadata(connection, metadata.asset_id, asset_metadata)
+    elif of_photo:
         set_record_of(connection, str(metadata.path), metadata.asset_id)
         connection.execute(
             "UPDATE assets SET exists_on_disk = 1 WHERE asset_id = ? AND canonical_path = ? AND exists_on_disk != 1",
@@ -275,7 +311,7 @@ def upsert_raw_asset(
     else:
         _upsert_asset_row(connection, "raw", _AssetFile.of(metadata.asset_id, metadata), asset_metadata, app_rating=metadata.rating)
         upsert_asset_location_from_metadata(connection, metadata.asset_id, asset_metadata)
-    if not register_source:
+    if not register_source or (of_photo and _matched_from_its_own(connection, metadata.asset_id, str(metadata.path))):
         if commit:
             connection.commit()
         return

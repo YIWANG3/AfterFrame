@@ -46,6 +46,7 @@ from .db.files import (
 )
 from .db.maintenance import claim_moved_original
 from .db.raw_pairs import pair_asset
+from .db.raw_sources import one_file
 from .file_types import in_catalog_pictures, is_ignored_path
 from .metadata import (
     camera_stem_token,
@@ -304,14 +305,14 @@ def score_candidate(export: ImageCandidate, raw: Row) -> tuple[float, dict[str, 
 
 
 def recall_candidates(connection, export: ImageCandidate) -> list[Row]:
-    rows = _but_itself(export, load_raw_candidates(connection, export.stem_key, limit=RECALL_LIMIT))
+    rows = _but_itself(connection, export, load_raw_candidates(connection, export.stem_key, limit=RECALL_LIMIT))
     if rows:
         return rows
     image_camera_token = camera_stem_token(export.stem)
     if image_camera_token:
-        return _but_itself(export, load_raw_candidates_by_camera_token(connection, image_camera_token, limit=RECALL_LIMIT))
+        return _but_itself(connection, export, load_raw_candidates_by_camera_token(connection, image_camera_token, limit=RECALL_LIMIT))
     if export.capture_time:
-        rows = _but_itself(export, load_raw_candidates_by_capture_window(
+        rows = _but_itself(connection, export, load_raw_candidates_by_capture_window(
             connection,
             export.capture_time,
             camera_model=export.camera_model,
@@ -320,22 +321,22 @@ def recall_candidates(connection, export: ImageCandidate) -> list[Row]:
         if rows:
             return rows
     if export.camera_model:
-        rows = _but_itself(export, load_raw_candidates_by_camera(connection, export.camera_model, limit=RECALL_LIMIT))
+        rows = _but_itself(connection, export, load_raw_candidates_by_camera(connection, export.camera_model, limit=RECALL_LIMIT))
         if rows:
             return rows
-    return _but_itself(export, load_raw_cache(connection, limit=RECALL_LIMIT))
+    return _but_itself(connection, export, load_raw_cache(connection, limit=RECALL_LIMIT))
 
 
-def _but_itself(export: ImageCandidate, rows: list[Row]) -> list[Row]:
+def _but_itself(connection, export: ImageCandidate, rows: list[Row]) -> list[Row]:
     """A photo of the library can be in a RAW source's folder, and is among
     the candidates then: for other photos, never for itself, and neither is a
     copy of it."""
-    own = {_bytes_of(row) for row in rows if row["raw_asset_id"] == export.asset_id or row["path"] == str(export.path)}
-    return [row for row in rows if _bytes_of(row) not in own]
-
-
-def _bytes_of(row: Row) -> tuple[str, int]:
-    return str(row["fingerprint"]), int(row["file_size"])
+    itself = {str(row["raw_asset_id"]) for row in rows if row["raw_asset_id"] == export.asset_id or row["path"] == str(export.path)}
+    if not itself:
+        return rows
+    files = one_file(connection, rows)
+    own = {files[raw_id] for raw_id in itself}
+    return [row for row in rows if files[str(row["raw_asset_id"])] not in own]
 
 
 # ── Matching by camera body and shot (#416) ──
@@ -410,7 +411,7 @@ def recall_by_capture(connection, export: ImageCandidate) -> list[Row]:
     taken = _parse_time(export.capture_time)
     if taken is None or not export.camera_model:
         return []
-    return _but_itself(export, load_raw_candidates_taken_between(
+    return _but_itself(connection, export, load_raw_candidates_taken_between(
         connection,
         (taken - CAPTURE_WINDOW).isoformat(),
         (taken + CAPTURE_WINDOW + timedelta(seconds=1)).isoformat(),
@@ -437,11 +438,12 @@ def rank_candidates(
     recalled = [*name_rows, *recall_by_capture(connection, export)]
     # One the user ruled out (`rejected`) isn't a candidate at all: not even
     # to tie with the one that is the shot.
-    seen = {_bytes_of(row): "" for row in recalled if str(row["raw_asset_id"]) in rejected}
+    files = one_file(connection, recalled)
+    seen = {files[raw_id]: "" for raw_id in files if raw_id in rejected}
     rows: dict[str, Row] = {}
     for row in recalled:
         raw_asset_id = str(row["raw_asset_id"])
-        if raw_asset_id not in rejected and seen.setdefault(_bytes_of(row), raw_asset_id) == raw_asset_id:
+        if raw_asset_id not in rejected and seen.setdefault(files[raw_asset_id], raw_asset_id) == raw_asset_id:
             rows.setdefault(raw_asset_id, row)
     # Only what was taken with the photo needs its capture_ids: name recall
     # brings up to RECALL_LIMIT rows, most of them from other times.

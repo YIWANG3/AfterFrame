@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections import Counter
 from pathlib import PurePath
-from typing import Any
+from typing import Any, NamedTuple
 
 from .files import asset_id_at
 from .folders import folder_clause
@@ -51,6 +52,17 @@ def raws_outside(connection: sqlite3.Connection, roots: list[str]) -> list[str]:
     )]
 
 
+# Two candidates of one file, as far as a source reads it: its head and its
+# size. Where the library has read both to the end, that says (an import's
+# fingerprint is another than a source's): two uncompressed RAWs can have one
+# head and one size.
+_ONE_FILE = (
+    "same.fingerprint = cache.fingerprint AND same.file_size = cache.file_size AND NOT EXISTS ("
+    "SELECT 1 FROM assets AS one JOIN assets AS other ON other.asset_id = same.raw_asset_id WHERE one.asset_id = cache.raw_asset_id "
+    "AND one.fingerprint NOT IN (cache.fingerprint, other.fingerprint) AND other.fingerprint != same.fingerprint)"
+)
+
+
 def source_counts(connection: sqlite3.Connection, root: str, others: list[str]) -> dict[str, int]:
     """How many RAWs `root` holds, how many photos are linked to them, and
     `unlinks`, how many of those to a RAW that stops being matched from when
@@ -68,7 +80,8 @@ def source_counts(connection: sqlite3.Connection, root: str, others: list[str]) 
     only = (
         f"{inside} AND NOT {elsewhere} AND NOT EXISTS "
         f"(SELECT 1 FROM asset_files AS files WHERE files.asset_id = cache.raw_asset_id AND {copies}) "
-        f"AND (cache.fingerprint, cache.file_size) NOT IN (SELECT same.fingerprint, same.file_size FROM raw_metadata_cache AS same WHERE {same})"
+        "AND cache.raw_asset_id NOT IN (SELECT cache.raw_asset_id FROM raw_metadata_cache AS cache "
+        f"JOIN raw_metadata_cache AS same ON {_ONE_FILE} WHERE {same})"
     )
     only_params = [*params, *other_params, *copy_params, *same_params]
     return {
@@ -92,18 +105,49 @@ def copies_in(connection: sqlite3.Connection, root: str, others: list[str]) -> d
     )}
 
 
-def photos_in(connection: sqlite3.Connection, root: str, others: list[str]) -> dict[str, tuple[str, str]]:
+class Copy(NamedTuple):
+    of_id: str
+    of_path: str
+    raw_id: str
+    path: str
+    certain: bool  # both read to the end
+
+
+def photos_in(connection: sqlite3.Connection, root: str, others: list[str]) -> list[Copy]:
     """copies_in, for the copies that are photos of their own, or were read as
-    another record than the photo `root` has: their id and path."""
+    another record than the photo `root` has. Of RAWs anything is matched to,
+    or that were ruled out. The certain ones first."""
     inside, params = _within("cache.path", root)
     elsewhere, other_params = _within_any("cache.path", others)
     same, same_params = _within_any("same.path", others)
-    return {str(row[0]): (str(row[1]), str(row[2])) for row in connection.execute(
-        "SELECT cache.raw_asset_id, same.raw_asset_id, same.path FROM raw_metadata_cache AS cache JOIN raw_metadata_cache AS same "
-        "ON same.fingerprint = cache.fingerprint AND same.file_size = cache.file_size AND same.raw_asset_id != cache.raw_asset_id "
-        f"WHERE {inside} AND NOT {elsewhere} AND {same}",
-        [*params, *other_params, *same_params],
-    )}
+    return [Copy(str(row[0]), str(row[1]), str(row[2]), str(row[3]), bool(row[4])) for row in connection.execute(
+        "SELECT cache.raw_asset_id, cache.path, same.raw_asset_id, same.path, "
+        "(SELECT one.fingerprint = other.fingerprint AND one.fingerprint != cache.fingerprint FROM assets AS one, assets AS other "
+        "WHERE one.asset_id = cache.raw_asset_id AND other.asset_id = same.raw_asset_id) AS certain "
+        f"FROM raw_metadata_cache AS cache JOIN raw_metadata_cache AS same ON {_ONE_FILE} AND same.raw_asset_id != cache.raw_asset_id "
+        f"WHERE {inside} AND NOT {elsewhere} AND {same} AND (cache.raw_asset_id IN (SELECT raw_asset_id FROM image_lookup_registry) "
+        "OR cache.raw_asset_id IN (SELECT parent_asset_id FROM asset_links WHERE relation_type = ?)) ORDER BY certain DESC, same.path",
+        [*params, *other_params, *same_params, NOT_SOURCE_OF],
+    )]
+
+
+def one_file(connection: sqlite3.Connection, rows: list[sqlite3.Row]) -> dict[str, tuple[object, ...]]:
+    """What tells each of these candidates from the others, the same for
+    copies of one file (_ONE_FILE), by its id."""
+    found: dict[str, tuple[object, ...]] = {str(row["raw_asset_id"]): (row["fingerprint"], row["file_size"]) for row in rows}
+    times = Counter(found.values())
+    several = [raw_id for raw_id, head in found.items() if times[head] > 1]
+    whole = {
+        str(row[0]): str(row[1]) for row in connection.execute(
+            "SELECT asset_id, fingerprint FROM assets WHERE asset_id IN (SELECT value FROM json_each(?))", (_ids(several),),
+        ) if row[1] != found[str(row[0])][0]
+    } if several else {}
+    of_head: dict[tuple[object, ...], set[str]] = {}
+    for raw_id, fingerprint in whole.items():
+        of_head.setdefault(found[raw_id], set()).add(fingerprint)
+    return {
+        raw_id: (*head, whole.get(raw_id, raw_id)) if len(of_head.get(head, ())) > 1 else head for raw_id, head in found.items()
+    }
 
 
 def pass_matches_on(connection: sqlite3.Connection, raw_id: str, same_id: str) -> None:

@@ -329,7 +329,7 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
     record): that is source_twins' to put right, or was left as it is.
     """
     from ..metadata import stable_asset_id
-    from .assets import name_after_path
+    from .assets import _unused_id, name_after_path
 
     dupes = connection.execute("""
         SELECT image_asset_id, COUNT(*) AS cnt
@@ -365,9 +365,8 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
             if entry_path == canonical_path:
                 continue  # Keep original
 
-            new_id = stable_asset_id("image", str(asset_row["fingerprint"]), entry_path)
-            if new_id == old_id:
-                continue  # Would collide, skip
+            fingerprint = str(asset_row["fingerprint"])
+            new_id = _unused_id(connection, stable_asset_id("image", fingerprint, entry_path), fingerprint, entry_path)
 
             # Create new asset record
             connection.execute("""

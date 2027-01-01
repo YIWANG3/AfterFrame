@@ -17,7 +17,7 @@ on one record and another on the other (a rating, a flag, a description, a
 place, a person, an edit). Both stay as they are then. Nothing the user wrote
 is chosen over, or dropped.
 
-No original is read or touched. A RAW that only a source's scan has read stays
+No original is read or changed. A RAW that only a source's scan has read stays
 out of the library, as it should where nobody imported it: the next import of
 its folder brings it in.
 """
@@ -33,6 +33,7 @@ from typing import NamedTuple
 
 from .. import formats
 from ..shot_ids import two_shots
+from ..source_presence import gone as files_gone
 from .assets import mark_previews_stale, name_after_path
 from .core import backup_before_repair, set_record_of
 from .edit_recipes import RELATION as EDIT_RECIPE
@@ -242,13 +243,19 @@ def _same_picture(connection: sqlite3.Connection, photo_id: str, twin_id: str) -
     says when it was taken, and with what, and which shot of a burst it is.
     Where it doesn't, its size tells (the same bytes elsewhere have their own
     time), but for formats in which any two pictures can be of one size."""
-    if not _read_at_different_times(connection, photo_id, twin_id):
-        return True
     one, other = connection.execute(
-        "SELECT file_size, extension, json_extract(metadata_json, '$.capture_time') AS taken, json_extract(metadata_json, '$.camera_make') AS make, "
+        "SELECT file_size, modified_time, extension, json_extract(metadata_json, '$.capture_time') AS taken, json_extract(metadata_json, '$.camera_make') AS make, "
         "json_extract(metadata_json, '$.camera_model') AS camera, json_extract(metadata_json, '$.capture_ids') AS ids FROM assets WHERE asset_id IN (?, ?)", (photo_id, twin_id),
     ).fetchall()
-    if (one["taken"], one["camera"]) != (other["taken"], other["camera"]) or two_shots(*(json.loads(row["ids"] or "{}") for row in (one, other))):
+    ids = [None if row["ids"] is None else json.loads(row["ids"]) for row in (one, other)]
+    if two_shots(*ids):
+        return False
+    # A file has several times, and a reader that didn't look for these numbers
+    # (an older version's) could take another one.
+    alike = None in ids or None in (one["taken"], other["taken"]) or one["taken"] == other["taken"]
+    if alike and (one["file_size"], one["modified_time"]) == (other["file_size"], other["modified_time"]):
+        return True
+    if (one["taken"], one["camera"]) != (other["taken"], other["camera"]):
         return False
     if None not in (one["make"], other["make"]) and one["make"] != other["make"]:
         return False
@@ -337,8 +344,12 @@ def give_back(connection: sqlite3.Connection, twin_id: str, photos: dict[str, st
     else:
         connection.execute("UPDATE image_lookup_registry SET raw_asset_id = ? WHERE raw_asset_id = ?", (photo_id, twin_id))
     _replace(connection, twin_id, photo_id)
+    copies = [str(row[0]) for row in connection.execute("SELECT path FROM asset_files WHERE asset_id = ?", (twin_id,))]
+    copies = sorted(set(copies) - files_gone(copies))
     if source is not None:
-        return _Done(photo_id, False, _leave_to_the_source(connection, twin_id, str(source[0])))
+        return _Done(photo_id, False, _leave_to_the_source(connection, twin_id, str(source[0]), copies))
+    for path in copies:  # a source's, read as the same file
+        set_record_of(connection, path, photo_id)
     connection.execute("DELETE FROM raw_metadata_cache WHERE raw_asset_id = ?", (twin_id,))
     return _Done(photo_id, True, delete_raw_records(connection, [twin_id]))
 
@@ -360,10 +371,13 @@ def _leave_matches(connection: sqlite3.Connection, twin_id: str, photo_id: str) 
     _drop_candidates(connection, row, {twin_id})
 
 
-def _leave_to_the_source(connection: sqlite3.Connection, twin_id: str, path: str) -> list[str]:
-    """What the user gave it is the photo's now."""
+def _leave_to_the_source(connection: sqlite3.Connection, twin_id: str, path: str, copies: list[str]) -> list[str]:
+    """What the user gave it is the photo's now. It is the record of the
+    `copies` other sources have too."""
     previews = [str(row[0]) for row in connection.execute("SELECT relative_path FROM preview_entries WHERE asset_id = ?", (twin_id,))]
-    connection.execute("DELETE FROM asset_files WHERE asset_id = ? AND path != ?", (twin_id, path))
+    connection.execute(
+        "DELETE FROM asset_files WHERE asset_id = ? AND path != ? AND path NOT IN (SELECT value FROM json_each(?))", (twin_id, path, json.dumps(copies)),
+    )
     for table in ("asset_tags", "people_asset_index", "asset_faces", "preview_entries"):
         connection.execute(f"DELETE FROM {table} WHERE asset_id = ?", (twin_id,))
     connection.execute(
