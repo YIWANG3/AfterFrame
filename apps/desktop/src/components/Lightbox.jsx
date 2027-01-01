@@ -389,8 +389,9 @@ export default function Lightbox({
   const videoSrc = isVideo && currentItem?.exists_on_disk !== false ? currentItem?.image_path : null;
   const title = fileName(currentItem?.image_path) || currentItem?.stem || "Selected asset";
 
-  // Reset the proxy when switching items.
-  useEffect(() => { setProxy(null); }, [currentItem?.asset_id]);
+  // Reset the proxy when switching items, but not one this item asked for as it
+  // came up, before this ran.
+  useEffect(() => { setProxy((now) => (now?.assetId === currentItem?.asset_id ? now : null)); }, [currentItem?.asset_id]);
   const ownProxy = proxy && proxy.assetId === currentItem?.asset_id ? proxy : null;
   const proxySrc = ownProxy?.src || null;
   const proxyPending = !!ownProxy && !ownProxy.src;
