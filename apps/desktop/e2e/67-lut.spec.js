@@ -16,6 +16,7 @@ const { launchApp, closeApp, closeEditor, expectSoundDocument, importAndWait, la
 const { writeSyntheticDng } = require("./helpers/images");
 const { registerPhoto } = require("./helpers/slices");
 const { addSwapLut } = require("./helpers/swapLut");
+const { sqlite } = require("./helpers/sqlite");
 const { BUILT_IN_LUTS } = require("../features/lut/builtIn/list.mjs");
 const { groups: GROUP_NAMES } = require("../features/lut/renderer/locales/en.json").builtIn;
 
@@ -976,12 +977,35 @@ test.describe("a RAW where it takes no LUT (Windows)", () => {
     // With the RAW selected the page is gone, and the button greyed.
     await expect(lutButton).toHaveAttribute("title", GREY);
     await expectSoundDocument(ctx.window);
+
+    // Saved, it is opened again with its edit. Not where it was made on macOS's rendering of the
+    // RAW, which there is as soon as the LUTs are opened there: its crop would be over another
+    // picture here.
+    const saved = path.join(work, "with-picture.jpg");
+    await call("saveAs", saved);
+    const all = () => ctx.window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 50 }));
+    const savedRow = async () => (await all()).find((item) => path.basename(item.image_path) === "with-picture.jpg") ?? null;
+    await expect.poll(savedRow).toBeTruthy();
+    await closeEditor(ctx.window);
+    const row = await savedRow();
+    const openAgain = async () => {
+      const opened = await call("openEditor", row, { from: "original" });
+      await waitForEditor(ctx.window, { preview: true, previewTimeout: 90_000 });
+      return opened;
+    };
+    expect(await openAgain()).toEqual({ opened: true, editing: "original", reason: null, via: null });
+    await expect.poll(gradedOf).toEqual([0, "Swap"]);
+    await closeEditor(ctx.window);
+    sqlite(path.join(ctx.catalogDir, "catalog.sqlite3"),
+      `UPDATE asset_links SET recipe_json = json_set(recipe_json, '$.doc.sources.s1.rendition', 'raw-neutral') WHERE relation_type = 'edit_source' AND parent_asset_id = '${row.asset_id}';`);
+    expect(await openAgain()).toEqual({ opened: true, editing: "file", reason: "unsupported", via: null });
     await closeEditor(ctx.window);
 
+    const before = (await all()).length;
     plain.artboards[0].children[0].adjustments = lut;
     const answer = await mcpCall(ctx.mcpPort, "tools/call", { name: "edit_asset", arguments: { asset_id: raw.asset_id, recipe: plain } });
     expect(answer.isError).toBe(true);
     expect(answer.content[0].text).toContain("on Windows a LUT does not go on a RAW yet");
-    expect(await ctx.window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 50 }))).toHaveLength(1);
+    expect(await all()).toHaveLength(before);
   });
 });

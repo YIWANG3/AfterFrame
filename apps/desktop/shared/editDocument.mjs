@@ -401,11 +401,11 @@ const lacksIn = (capabilities) => (kind) => !!kind.capability && capabilities?.[
 // picture. One that is turned off is not drawn.
 const isBarredFromRaw = ({ kind, enabled }, capabilities) => enabled !== false && capabilities?.[own(ADJUSTMENT_KINDS, kind)?.onRaw] === false;
 
-// Whether a photo is drawn from a picture of a RAW: by its source's `rendition`, which a saved
-// edit has (editRecipe.mjs RENDITIONS).
-function isOfRaw({ source }, sources) {
+// Which picture of its file a photo is drawn from, which a saved edit says (editRecipe.mjs
+// RENDITIONS): "raw-…" of a RAW.
+function renditionOfSource({ source }, sources) {
   const rendition = source?.kind === "source" ? own(sources, source.sid)?.rendition : null;
-  return typeof rendition === "string" && rendition.startsWith("raw-");
+  return typeof rendition === "string" ? rendition : "";
 }
 
 // What this app cannot draw or edit, as { reason, at }: kinds it does not know
@@ -463,6 +463,7 @@ const isMadePicture = (layer, version) => layer.source?.kind === "source" && ver
 
 function* unsupportedInImage(layer, path, capabilities, sources) {
   const lacks = lacksIn(capabilities);
+  const rendition = renditionOfSource(layer, sources);
   if (!SOURCE_KINDS.includes(layer.source?.kind)) yield { reason: "unknown-source", at: `${path}.source` };
   for (const [i, version] of list(layer.sourceVersions).entries()) {
     const at = `${path}.sourceVersions[${i}]`;
@@ -476,10 +477,13 @@ function* unsupportedInImage(layer, path, capabilities, sources) {
   for (const [i, adjustment] of list(layer.adjustments).entries()) {
     const at = `${path}.adjustments[${i}]`;
     const reason = adjustmentProblem(adjustment, capabilities)
-      ?? (isOfRaw(layer, sources) && isBarredFromRaw(adjustment, capabilities) ? "no-executor" : null);
+      ?? (rendition.startsWith("raw-") && isBarredFromRaw(adjustment, capabilities) ? "no-executor" : null);
     if (reason) yield { reason, at };
     yield* missingMask(adjustment?.mask, layer.masks, `${at}.mask`, lacks);
   }
+  // A RAW's render for a LUT, which the edit can be on with none on it: on another picture of the
+  // RAW, of another shape, its crop would be another.
+  if (rendition === "raw-neutral" && capabilities?.lutRaw === false) yield { reason: "no-executor", at: `${path}.source` };
   for (const [i, mask] of list(layer.masks).entries()) {
     const at = `${path}.masks[${i}]`;
     const kind = own(MASK_KINDS, mask?.kind);

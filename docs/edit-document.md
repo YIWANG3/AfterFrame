@@ -541,7 +541,7 @@ Component = {                  // 文档里的模板快照：重新打开、再�
   - 有登记了的调整层（`type: "adjustment"`，原因 `adjustment-layer`）；
   - 有没见过的取值（原因 `unsupported`）：底色、尺寸、导出倍率、切片的种类，派生底色的 `mode`，`encode.format`，`blend`、`fit`、`place.of`，`matte` 的种类，多于一个画板；嵌套过深（`too-deep`）；
   - 有不认识或没实现的调整、蒙版 kind，或某项的 `v`、某个图层的 `process` 高于当前应用；`geometry.warp` 是当前应用不支持的；
-  - 有这台机器上没有任何执行器支持的调整（例如 Windows 版不能给 RAW 套 LUT，见 `electron/capabilities.js` 的 `lutRaw`）；
+  - 有这台机器上没有任何执行器支持的调整（例如 Windows 版不能给 RAW 套 LUT，见 `electron/capabilities.js` 的 `lutRaw`），或者照片的底图是这台机器做不出来的（`raw-neutral`，同一个开关）；
   - 有被引用的派生蒙版在这台机器上算不出来（Windows 和 macOS 12 版没有深度，已核对 `electron/capabilities.test.js`、`mac-builds.cjs`）。
 - `normalizeDoc` 原样保留不认识的字段和项，返回 `{ doc, readOnly: null | { reason, at } }`；传进来的 `capabilities` 决定后两种。
 - 从图库读出来的 recipe 走 `shared/editRecipe.mjs` 的 `readRecipe`，它在上面这些之外还查信封和这个版本画不出来的文档：信封的 `v` 更新、`sources` 不正好是 `s1` 加照片 `sourceVersions` 列出的那些、哪一条的字段不对（U4；之前不止 `s1` 就不收）、没有那张叫 `photo` 的照片或画板不贴合它、边框实例不是一个叫 `frame` 的、有裁切组、画板上或组里有蒙层、组里有实例、`rendition` 不认识。普通组两侧都收（U3，`isLayerIn`）。给用户的只有三种说法（`readOnlyKind`）：`unreadable` 读不懂，`unsupported` 这台电脑画不了（没有执行器、算不出深度），其余都是 `newer`，更新的 AfterFrame 存的。

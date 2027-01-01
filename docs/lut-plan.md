@@ -17,7 +17,7 @@
 > **状态（2026-12-31，Windows）**：Windows 上也有 LUT 了，只有 RAW 原图不行（决定 6）。
 > - 开关有两个：`lut`（清单的 `platforms` 加了 `win32`）和 `lutRaw`（`electron/capabilities.js`，Windows 上是 false）。RAW 的重绘、新版本、加上去的图都是普通图片，可以套。
 > - 打开的是 RAW 原图时，右边工具条的「LUT」变灰，提示「Windows 上 RAW 暂时不能套」。套着 LUT 时不能从重绘或新版本换回 RAW 原图，版本列表里写着「先去掉 LUT」；撤销回到 RAW 时，开着的 LUT 列表会关上。
-> - 在 Mac 上存的「RAW + LUT」，在 Windows 上打开的是成品文件本身，不能接着改（`shared/editDocument.mjs` 的 `isBarredFromRaw`，按来源的 `rendition` 判断）。Agent 用 `edit_asset` 给 RAW 套 LUT 会报错。
+> - 在 Mac 上存的「RAW + LUT」，在 Windows 上打开的是成品文件本身，不能接着改（`shared/editDocument.mjs` 的 `isBarredFromRaw`，按来源的 `rendition` 判断）。底图是 `raw-neutral`、但照片上没有 LUT 的编辑也一样（例如在 Mac 上只给加上去的图套了 LUT）：Windows 做不出这份底图，换成相机自带的预览，形状可能不同，裁剪就偏了。Agent 用 `edit_asset` 给 RAW 套 LUT 会报错。
 > - 为什么不用 LibRaw 的渲染顶上：它发灰，套出来和 Mac 上不是一回事。
 > - 调色的算法和 Mac 上是同一份，输出逐字节相同。
 >

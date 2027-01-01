@@ -607,9 +607,13 @@ test("a LUT on a RAW is read-only where a RAW takes none, and on any other pictu
   for (const rendition of ["raw-hd", "raw-render", "raw-neutral"]) {
     assert.deepEqual(readOnly(of(rendition)), { reason: "no-executor", at }, rendition);
     for (const flags of [{}, { lutRaw: true }, null]) assert.equal(readOnly(of(rendition), flags), null);
-    // None on it, or one that is turned off and draws nothing.
-    assert.equal(readOnly((d) => { of(rendition)(d); photo(d).adjustments = []; }), null);
-    assert.equal(readOnly((d) => { of(rendition)(d); photo(d).adjustments[0].enabled = false; }), null);
+    // None on it, or one that is turned off and draws nothing: only the render that is a LUT's is
+    // not to be had.
+    const without = rendition === "raw-neutral" ? { reason: "no-executor", at: "artboards[0].children[0].source" } : null;
+    for (const off of [(d) => { photo(d).adjustments = []; }, (d) => { photo(d).adjustments[0].enabled = false; }]) {
+      assert.deepEqual(readOnly((d) => { of(rendition)(d); off(d); }), without, rendition);
+      assert.equal(readOnly((d) => { of(rendition)(d); off(d); }, { lutRaw: true }), null);
+    }
     // On a picture made of the RAW, which is there still.
     assert.equal(readOnly((d) => {
       of(rendition)(d);

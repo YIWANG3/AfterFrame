@@ -115,6 +115,10 @@ const ROWS = {
     answer: { recipe: recipeOf({ change: (doc) => { doc.sources.s1.rendition = "raw-neutral"; } }) }, capabilities: { lutRaw: false },
     opens: { ...AS_FILE, reason: "unsupported", says: [editor("openedFile.unsupported")] }, row: cannot("unreadable"),
   },
+  "it is on a RAW's render for a LUT, where there is none": {
+    answer: { recipe: recipeOf({ change: (doc) => { doc.sources.s1.rendition = "raw-neutral"; doc.artboards[0].children[0].adjustments = []; } }) }, capabilities: { lutRaw: false },
+    opens: { ...AS_FILE, reason: "unsupported", says: [editor("openedFile.unsupported")] }, row: cannot("unreadable"),
+  },
   "it cannot be read": {
     answer: { recipe: null, readOnly: { reason: "unreadable", at: "kind", code: "bad-value" } },
     opens: { ...AS_FILE, reason: "unreadable", says: [editor("openedFile.unreadable")] }, row: cannot("unreadable"),

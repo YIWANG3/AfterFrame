@@ -466,6 +466,14 @@ test("on Windows a LUT is refused on a RAW, whoever put it there, and goes on a 
     if (file) assert.equal(drawn().at(-1).pixelPath, file.image_path);
   }
   assert.equal(drawn().length, 4);
+
+  // Made on a Mac on the render a LUT is graded on, with none on it.
+  const onRender = docOf("raw");
+  onRender.sources.s1.rendition = "raw-neutral";
+  assert.match((await call("edit_asset", { asset_id: "raw", recipe: onRender })).error, /^The recipe was made on macOS's rendering of the RAW/);
+  delete onRender.sources.s1.rendition;
+  assert.equal((await call("edit_asset", { asset_id: "raw", recipe: onRender })).error, undefined);
+  assert.deepEqual([drawn().length, drawn().at(-1).neutral], [5, undefined]);
 });
 
 test("a RAW that was saved with its LUT on the camera's own picture is drawn on that again; one that gets a LUT is not", async (t) => {
