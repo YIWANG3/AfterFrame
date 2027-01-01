@@ -115,6 +115,8 @@ test.describe("Scene depth", () => {
   const generateButton = () => depthButton(/^Generate$/);
   const readyButton = () => depthButton(/^Regenerate$/);
   const cachedMaps = () => fs.readdirSync(path.join(userDataDir, "depth-cache")).filter((name) => name.endsWith(".png"));
+  // Which files they are on the disk: a map that is made again is another file by the same name.
+  const mapFiles = () => cachedMaps().map((name) => `${name} ${fs.statSync(path.join(userDataDir, "depth-cache", name), { bigint: true }).ino}`);
   // The panel of this layer, which has the photo's depth.
   async function openPanelOf(id) {
     await selectLayers(window, [id]);
@@ -281,11 +283,13 @@ test.describe("Scene depth", () => {
     await expect.poll(mask).not.toBe(null);
     const ofPreview = await mask();
     if (!onMacOS()) {
+      const files = mapFiles();
       await closeEditor(window);
       await openRaw();
       await expect(readyButton()).toBeVisible();
       await expect.poll(mask).toEqual(ofPreview);
-      expect(cachedMaps()).toHaveLength(maps + 1);
+      expect(files).toHaveLength(maps + 1);
+      expect(mapFiles()).toEqual(files);
       return;
     }
 

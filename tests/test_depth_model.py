@@ -92,8 +92,9 @@ class DepthModelTests(unittest.TestCase):
         # Of a grey PNG, one of its greys.
         for depth in (np.uint8, np.uint16):
             grey = np.full((60, 80), np.iinfo(depth).max, depth)
-            grey[:, :40] = 200
-            seen = np.asarray(read_upright(self.write("keyed.png", Image.fromarray(grey), transparency=200), 1)[0])
+            key = np.iinfo(depth).max // 2
+            grey[:, :40] = key
+            seen = np.asarray(read_upright(self.write("keyed.png", Image.fromarray(grey), transparency=key), 1)[0])
             self.assertEqual((seen[:, : WIDTH // 2 - 8].max(), seen[:, WIDTH // 2 + 8 :].min()), (0, 255))
 
     def test_the_map_goes_from_0_the_farthest_to_255_the_nearest(self):

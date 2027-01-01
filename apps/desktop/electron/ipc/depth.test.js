@@ -416,7 +416,7 @@ test("on Windows too, what is no whole map of the picture on screen is refused, 
   const { at, asked, sidecar } = setupWindows(t);
   const whole = await png(518, 392);
   for (const [change, message] of [
-    [{ error: new Error("The depth model answered with no numbers") }, /no numbers/],
+    [{ error: new Error("2026 [E:onnxruntime:] a node\r\nDepth inference failed: a node\r\n") }, /^Depth inference failed: a node$/],
     [{ map: whole.subarray(0, whole.length - 5) }, /no whole depth map/],
     [{ said: { space: "S1", width: 518, height: 392, srcW: 40, srcH: 60 } }, /read a 40x60 photo where the editor shows 60x40/],
   ]) {

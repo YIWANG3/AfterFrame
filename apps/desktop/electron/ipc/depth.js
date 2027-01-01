@@ -168,7 +168,12 @@ function register({
   // The depth of the file the editor decodes, into `target`. Answers what that is, see parseToolLine.
   async function runModel({ rendition, modelPath, target }) {
     const { decodedPath: source, orientation } = rendition;
-    if (isWindows) return commands.computeDepth({ source, target, model: modelPath, orientation });
+    if (isWindows) {
+      return commands.computeDepth({ source, target, model: modelPath, orientation }).catch((error) => {
+        // The editor shows it, and the ONNX runtime logs a line of its own before the sidecar's.
+        throw new Error(error.message.trim().split("\n").pop());
+      });
+    }
     const args = [source, target, modelPath, "--orientation", String(orientation)];
     const compiledModelPath = compiledModels.pathFor(modelPath);
     if (compiledModelPath) {

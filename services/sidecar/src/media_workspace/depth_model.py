@@ -53,8 +53,9 @@ def read_upright(source: Path, orientation: int) -> tuple[Image.Image, int, int]
             frame.paste(rgba, mask=rgba.getchannel("A"))
         else:
             frame = image.convert("RGB")
-    frame.getexif()[_ORIENTATION] = turn
-    return ImageOps.exif_transpose(frame).resize((WIDTH, HEIGHT), Image.Resampling.BILINEAR), width, height
+    small = frame.resize((HEIGHT, WIDTH) if turn >= 5 else (WIDTH, HEIGHT), Image.Resampling.BILINEAR)
+    small.getexif()[_ORIENTATION] = turn
+    return ImageOps.exif_transpose(small), width, height
 
 
 def _infer(model: Path, pixels: NDArray[np.float32]) -> NDArray[np.float32]:
@@ -63,7 +64,7 @@ def _infer(model: Path, pixels: NDArray[np.float32]) -> NDArray[np.float32]:
     options: Any = ort.SessionOptions()
     options.intra_op_num_threads = _THREADS
     options.inter_op_num_threads = 1
-    # An arena never gives back what one step needed: a quarter more memory, no faster.
+    # Both keep what one step needed for the next: 250 MB more at the peak, and hardly faster.
     options.enable_cpu_mem_arena = False
     options.enable_mem_pattern = False
     # Not ALL, the default: its layer-norm fusion fails on the casts this half-precision file gets.
