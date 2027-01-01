@@ -22,8 +22,9 @@ function drawnAgain(picture) {
  * @param {object} options
  *   describes: whether it is asked what the main process says of a file (its `rendition`)
  *   onLetGo(preview): one was let go of
+ *   copyOf(path): loadPicture's
  */
-export function createPhotoPictures({ describes, onLetGo }) {
+export function createPhotoPictures({ describes, onLetGo, copyOf }) {
   // path → { status, picture, rendition, error, whole, isDressed }, the one shown last at the end
   const entries = new Map();
   const readers = new Map(); // path → what reads that one, promises
@@ -48,12 +49,12 @@ export function createPhotoPictures({ describes, onLetGo }) {
     const entry = { status: "loading", picture: null, rendition: null, error: null, whole: null, isDressed: false };
     entries.set(path, entry);
     const isWanted = () => entries.get(path) === entry;
-    const described = !describes ? null : askRendition(path).then((rendition) => {
+    const described = !describes ? null : askRendition(path, { copyOf }).then((rendition) => {
       entry.rendition = rendition;
       if (entry.picture) entry.picture = { ...entry.picture, rendition };
       if (isWanted()) tell();
     });
-    const decoded = loadPicture(path, { isWanted }).then((loaded) => {
+    const decoded = loadPicture(path, { isWanted, copyOf }).then((loaded) => {
       if (!isWanted()) {
         if (loaded.downsampled) releaseCanvasImage(loaded.image);
         throw new NotWanted(path);

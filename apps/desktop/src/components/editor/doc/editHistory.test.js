@@ -2644,3 +2644,84 @@ describe("the orientation, the angle and the box", () => {
     expect(sameView(doc, patchPhoto(doc, { style: { radius: 1, shadow: 0 } }))).toBe(true);
   });
 });
+
+// What the user is asked about before the editor goes (state/useLeaving.js).
+describe("an edit that is in no file", () => {
+  const cropped = withGeometry(ANGLED);
+
+  it("is one that differs from the photo, for as long as it does", () => {
+    expect(h.isUnsaved).toBe(false);
+    h.record(cropped);
+    expect(h.isUnsaved).toBe(true);
+    h.undo();
+    expect(h.isUnsaved).toBe(false);
+    h.redo();
+    expect(h.isUnsaved).toBe(true);
+  });
+
+  it("is one that is no step yet too", () => {
+    h.apply(cropped);
+    expect([h.steps.length, h.isUnsaved]).toEqual([1, true]);
+  });
+
+  it("is in one once it is saved, wherever, and in the last copy only", () => {
+    h.record(cropped);
+    const first = h.live.doc;
+    h.noteSaved(first);
+    expect(h.isUnsaved).toBe(false);
+    add(text("a"));
+    expect(h.isUnsaved).toBe(true);
+    h.noteSaved(h.live.doc);
+    expect(h.isUnsaved).toBe(false);
+    h.undo();
+    expect(h.isUnsaved).toBe(true);
+  });
+
+  it("is what the file was before it was written over", () => {
+    h.record(cropped);
+    h.noteSaved(h.live.doc, { over: true });
+    expect(h.isUnsaved).toBe(false);
+    h.undo();
+    expect(h.isUnsaved).toBe(true);
+  });
+
+  it("is not told by the slices", () => {
+    h.command((doc) => setSliceCount(doc, 3, h.layoutOf(doc)));
+    expect(h.isUnsaved).toBe(false);
+  });
+
+  it("is still that of the save once the photo is another rendition", () => {
+    h.record(cropped);
+    h.noteSaved(h.live.doc);
+    h.setPhoto({ s1: { w: 3024, h: 2012 }, source: { assetId: 1, path: "/a.jpg" } });
+    expect(h.isUnsaved).toBe(false);
+  });
+
+  it("is none where nothing is open", () => {
+    h.record(cropped);
+    h.end();
+    expect(h.isUnsaved).toBe(false);
+  });
+});
+
+describe("what was copied on another photo", () => {
+  it("is pasted on this one, and is at home again on its own", () => {
+    const pasting = { idOf: ({ id }) => `${id}+`, groupIdOf: newGroupId };
+    add(text("a", { x: 0.2, y: 0.3 }));
+    h.copyNodes(["a"]);
+    const given = h.giveCopied();
+    const first = h;
+    create();
+    open({ w: 4000, h: 3000 }, "/b.jpg");
+    h.takeCopied(given);
+    expect(h.hasCopied).toBe(true);
+    h.paste(pasting);
+    expect(childrenOf(h.live).map(({ text: written }) => written)).toEqual(["a"]);
+    first.takeCopied(h.giveCopied());
+    first.paste(pasting);
+    const [own, pasted] = childrenOf(first.live);
+    // At its own point of the photo, a little off: not by how it was seen on the other.
+    expect(pasted.anchor.u - own.anchor.u).toBeCloseTo(0.02, 6);
+    expect(validateDoc(first.live.doc)).toEqual([]);
+  });
+});

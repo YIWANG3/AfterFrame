@@ -37,24 +37,39 @@ function envOf(session) {
   return session.pageEnv;
 }
 
+// `edits` is the history of the photo that is open. Another takes its place with another photo
+// (putAway, takeOut), so what goes on past a render asks the session for it.
 function createSession({ cropViewRef, setCropView }, envRef, measureRef, fontsRef) {
   const session = { envRef, measureRef, fontsRef, pageEnv: null, layerCommitTimer: null };
-  const edits = createEditHistory({ get: () => cropViewRef.current, set: setCropView }, { env: () => envOf(session) });
+  const newEdits = () => createEditHistory({ get: () => cropViewRef.current, set: setCropView }, { env: () => envOf(session) });
+  const refTo = (read) => ({ get current() { return read(session.edits); } });
   return Object.assign(session, {
-    edits,
+    newEdits,
+    edits: newEdits(),
     refs: {
-      editRef: { get current() { return edits.live; } },
-      geometryRef: { get current() { return photoOf(edits.live.doc).geometry; } },
-      layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
-      offBoardRef: { get current() { return edits.offBoardOf(edits.live.doc); } },
-      depthFeatherRef: { get current() { return edits.feather; } },
-      historyRef: { get current() { return edits.steps; } },
-      historyIndexRef: { get current() { return edits.index; } },
+      editRef: refTo((edits) => edits.live),
+      geometryRef: refTo((edits) => photoOf(edits.live.doc).geometry),
+      layoutRef: refTo((edits) => edits.layoutOf(edits.live.doc)),
+      offBoardRef: refTo((edits) => edits.offBoardOf(edits.live.doc)),
+      depthFeatherRef: refTo((edits) => edits.feather),
+      historyRef: refTo((edits) => edits.steps),
+      historyIndexRef: refTo((edits) => edits.index),
       // Whether a photo is open, its first step made.
-      hasBegunRef: { get current() { return !!edits.baseline; } },
+      hasBegunRef: refTo((edits) => !!edits.baseline),
       // The crop panel's Reset puts this geometry back: it is of the picture there is. Null
       // where nothing is open.
-      untouchedGeometryRef: { get current() { return edits.untouched && photoOf(onPictureOf(edits.untouched.doc, edits.live.doc)).geometry; } },
+      untouchedGeometryRef: refTo((edits) => edits.untouched && photoOf(onPictureOf(edits.untouched.doc, edits.live.doc)).geometry),
+    },
+    // What is asked of the history, the same functions for as long as the editor is there.
+    asks: {
+      newSid: () => session.edits.newSid(),
+      knownSources: () => session.edits.knownSources(),
+      sourceFiles: () => session.edits.sourceFiles(),
+      getProblems: () => session.edits.problems,
+      copyNodes: (ids) => session.edits.copyNodes(ids),
+      canCopy: (ids) => session.edits.canCopy(ids),
+      hasCopied: () => session.edits.hasCopied,
+      isUnsaved: () => session.edits.isUnsaved,
     },
   });
 }
@@ -78,7 +93,7 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
   session.envRef = envRef;
   session.measureRef = measureRef;
   session.fontsRef = fontsRef;
-  const { edits, refs } = session;
+  const { edits, refs, asks } = session;
   // What this render reads the edit with.
   const readWith = envRef.current;
   const readFonts = fontsRef.current;
@@ -92,10 +107,13 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
 
   const rendering = (write) => (...args) => {
     write(...args);
-    setEdit(edits.live);
-    setHistory(edits.steps);
-    setHistoryIndex(edits.index);
+    const { live, steps, index } = session.edits;
+    setEdit(live);
+    setHistory(steps);
+    setHistoryIndex(index);
   };
+  // A method of the history's, of the photo that is open by then.
+  const does = (name) => rendering((...args) => session.edits[name](...args));
 
   return {
     /** { doc }: another object for another edit. */
@@ -116,6 +134,9 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     depthFeather: featherOf(edit.doc),
     /** The header's mark. Undone by all that Undo takes back, layers included. */
     edited: edits.isEdited(edit),
+    /** Whether what there is of it by now would be lost with the editor: no file has it
+     *  (editHistory.isUnsaved). */
+    isUnsaved: asks.isUnsaved,
     /** A change on its way, no step yet (editHistory.isOnItsWay): a panel's control dragged,
      *  until its release; a number typed in a panel's field, until Enter or a blur. */
     onItsWay: edits.isOnItsWay(edit),
@@ -125,99 +146,124 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     /** What a command of the photo's or the canvas's makes of it (doc/canvasCommands.js), live:
      *  no step (editHistory.apply). A drag of the crop gives `from`, the document it began on
      *  (editRef's): its camera's margins are worked out from there. */
-    apply: rendering(edits.apply),
+    apply: does("apply"),
     /** What a command of the document's makes of it, live: no step (a drag of layers, or
      *  of the split tool's region, on its way). Its release is one, by commitCurrent. With
      *  `ifChanged` a write of nothing is no edit, and ends no run of them (so command and
      *  commandCoalesced). */
-    applyDoc: rendering(edits.applyDoc),
-    record: rendering(edits.record),
+    applyDoc: does("applyDoc"),
+    record: does("record"),
     /** A command in a run of those of one signature (editHistory.commandCoalesced), which is
      *  one step once nothing more has come for a while: typing in the inspector is no step
      *  until it pauses, nor waits for something else. */
     commandCoalesced: rendering((signature, make, options) => {
-      if (!edits.commandCoalesced(signature, make, options)) return;
+      if (!session.edits.commandCoalesced(signature, make, options)) return;
       // Nothing but a softness, a nudge or a browse has to clear it: what else ends the run
       // leaves it nothing to flush.
       clearTimeout(session.layerCommitTimer);
-      session.layerCommitTimer = setTimeout(rendering(edits.flushLayerCommit), LAYER_COMMIT_MS);
+      session.layerCommitTimer = setTimeout(does("flushLayerCommit"), LAYER_COMMIT_MS);
     }),
     /** What a command of the document's makes of it (doc/commands.js, doc/frameCommands.js),
      *  as a step of its own. */
-    command: rendering(edits.command),
+    command: does("command"),
     /** The frame's commands, each a step (doc/frameCommands.js). */
-    applyTemplate: rendering(edits.applyTemplate),
-    removeFrame: rendering(edits.removeFrame),
-    setMockup: rendering(edits.setMockup),
+    applyTemplate: does("applyTemplate"),
+    removeFrame: does("removeFrame"),
+    setMockup: does("setMockup"),
     /** A drag of it is one step however long it rests, so no timer ends it: the slider's
      *  release does (flushLayerCommit), or the next thing that is done. */
     setDepthFeather: rendering((feather) => {
       clearTimeout(session.layerCommitTimer);
-      edits.setFeather(feather);
+      session.edits.setFeather(feather);
     }),
     /** What the arrow keys move (editHistory.nudge): `ids`, those moved. A key held down is
      *  one step however long, so no timer ends it: the key's release does (endNudge), or the
      *  next thing that is done. */
     nudge: rendering((ids, make) => {
       clearTimeout(session.layerCommitTimer);
-      edits.nudge(ids, make);
+      session.edits.nudge(ids, make);
     }),
-    endNudge: rendering(edits.endNudge),
+    endNudge: does("endNudge"),
     /** The LUTs the arrow keys pass (editHistory.browse): one step once they have stopped, which
      *  is for the LUT tool to say (endBrowse), or before the next thing that is done. */
     browse: rendering((make) => {
       clearTimeout(session.layerCommitTimer);
-      edits.browse(make);
+      session.edits.browse(make);
     }),
-    endBrowse: rendering(edits.endBrowse),
-    flushLayerCommit: rendering(edits.flushLayerCommit),
-    commitCurrent: rendering(edits.commitCurrent),
-    recordGeometry: rendering(edits.recordGeometry),
-    undo: rendering(edits.undo),
-    redo: rendering(edits.redo),
-    mapHistory: rendering(edits.mapHistory),
+    endBrowse: does("endBrowse"),
+    flushLayerCommit: does("flushLayerCommit"),
+    commitCurrent: does("commitCurrent"),
+    recordGeometry: does("recordGeometry"),
+    undo: does("undo"),
+    redo: does("redo"),
+    mapHistory: does("mapHistory"),
 
-    end: rendering(edits.end),
+    end: does("end"),
     /** A photo is open: the first step, and what Edited goes by (editHistory.seed). */
-    seed: rendering(edits.seed),
+    seed: does("seed"),
     /** A photo is open with an edit of it that was saved (editHistory.open). */
     reopen: rendering((doc, photo, options) => {
-      edits.setPhoto(photo);
-      edits.open(doc, options);
+      session.edits.setPhoto(photo);
+      session.edits.open(doc, options);
     }),
-    setPhoto: rendering(edits.setPhoto),
+    /** The photo is left: its edit as it is, what is on its way a step of it, and none is open
+     *  in its place. What was copied stays copied. Gives what takeOut is given once the photo is
+     *  back, `isUnsaved`, `live` and knownSources() of it too; null where none was open. */
+    putAway() {
+      const was = session.edits;
+      clearTimeout(session.layerCommitTimer);
+      if (was.baseline) was.commitCurrent();
+      session.edits = session.newEdits();
+      session.edits.takeCopied(was.giveCopied());
+      does("end")(); // the view of the last one's crop goes too
+      return was.baseline ? was : null;
+    },
+    /** One that was put away is open again, with all its steps. */
+    takeOut: rendering((was) => {
+      was.takeCopied(session.edits.giveCopied());
+      session.edits = was;
+    }),
+    setPhoto: does("setPhoto"),
     /** What the photo is drawn from (editHistory.js, doc/photoSources.js): another of its
      *  pictures, or one more, as a step; a name for a new one; what is known of the files, and
      *  which there are. */
-    changeSource: rendering(edits.changeSource),
-    newSid: edits.newSid,
+    changeSource: does("changeSource"),
+    newSid: asks.newSid,
     knowSource: (sid, facts) => {
-      edits.knowSource(sid, facts);
+      session.edits.knowSource(sid, facts);
       readAgain(); // what is laid out with it is made in the render
     },
-    knownSources: edits.knownSources,
-    sourceFiles: edits.sourceFiles,
+    knownSources: asks.knownSources,
+    sourceFiles: asks.sourceFiles,
+    /** Gives what a save says of the edit there is now once a file has it, which can be with
+     *  another photo open: (doc, { over }) as editHistory.noteSaved. */
+    saveNoter() {
+      const of = session.edits;
+      return (doc, options) => {
+        of.noteSaved(doc, options);
+        readAgain();
+      };
+    },
     /** What the file is made of (saveArgs.savedEdit's), of the edit as it is by now, or with
      *  `asOpened` as it was opened. */
     partsNow: ({ asOpened = false } = {}) => {
-      const at = asOpened ? edits.baseline : edits.live;
-      return {
-        doc: at.doc, layout: edits.layoutOf(at.doc), offBoard: edits.offBoardOf(at.doc), depthFeather: featherOf(at.doc),
-      };
+      const { baseline, live, layoutOf, offBoardOf } = session.edits;
+      const { doc } = asOpened ? baseline : live;
+      return { doc, layout: layoutOf(doc), offBoard: offBoardOf(doc), depthFeather: featherOf(doc) };
     },
-    getProblems: () => edits.problems,
+    getProblems: asks.getProblems,
     /** The pixels the documents name by their hash (doc/blobStore.js). */
     blobs: edits.blobs,
 
-    copyNodes: edits.copyNodes,
+    copyNodes: asks.copyNodes,
     /** Whether copyNodes would copy something of these: the menu's Copy, by the same rule. */
-    canCopy: edits.canCopy,
-    hasCopied: () => edits.hasCopied,
+    canCopy: asks.canCopy,
+    hasCopied: asks.hasCopied,
     /** What was copied once more, as a step (editHistory.paste). Returns the ids of what to
      *  select. */
     paste: (options) => {
       let top;
-      rendering(() => { top = edits.paste(options); })();
+      rendering(() => { top = session.edits.paste(options); })();
       return top;
     },
   };

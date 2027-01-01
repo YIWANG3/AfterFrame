@@ -86,6 +86,7 @@ export function useSplitExport({
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState(null);
   const exportingRef = useRef(false);
+  const failuresRef = useRef(0);
   // The render's own, after the wait too: what the edit is drawn with may have come meanwhile
   // (the full-size picture, a depth field), as in useEditorSave.
   const buildSaveRef = useRef(buildSave);
@@ -110,7 +111,10 @@ export function useSplitExport({
       // the editor was closed meanwhile; none where that took too long, which is said.
       let save = pressed;
       if (await ready(on, t("split.notReady"))) save = buildSaveRef.current();
-      else if (original.isOpen(on)) return null;
+      else if (original.isOpen(on)) {
+        failuresRef.current += 1;
+        return null;
+      }
       const { count } = resolveSlices(save.doc, save.env.layout);
       let set;
       if (preset) {
@@ -156,6 +160,7 @@ export function useSplitExport({
       await onSaveComplete?.();
       return files;
     } catch (error) {
+      failuresRef.current += 1;
       pushToast?.({
         title: t("split.failed"),
         // None of the panels was written (saveDocument draws the artboard once, first). The
@@ -175,5 +180,11 @@ export function useSplitExport({
     }
   }
 
-  return { exporting, choosing, progress, exportSplit };
+  return {
+    exporting, choosing, progress, exportSplit,
+    /** Whether panels are being written by now; how many sets were not, which was said
+     *  (useEditorSave's failures). */
+    isExporting: () => exportingRef.current,
+    failures: () => failuresRef.current,
+  };
 }

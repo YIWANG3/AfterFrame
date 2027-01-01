@@ -298,8 +298,10 @@ describe("a split export", () => {
     const exporting = host.result.exportSplit({ outputDir: "/out", subfolder: false });
     expect(hooks().lastSplitExport()).toBe(null); // while it runs
     await settled();
+    expect([host.result.isExporting(), host.result.failures()]).toEqual([true, 0]);
     fail(new Error("disk full"));
     expect(await exporting).toBe(null);
+    expect([host.result.isExporting(), host.result.failures()]).toEqual([false, 1]);
     expect(hooks().lastSplitExport()).toBe(null);
     expect(toasts.at(-1)).toEqual(expect.objectContaining({ title: "split.failed", message: "disk full" }));
   });

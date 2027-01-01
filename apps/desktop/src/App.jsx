@@ -46,6 +46,7 @@ import useSlideshow from "./hooks/useSlideshow";
 import usePhotoLocation from "./hooks/usePhotoLocation";
 import useTagShortcuts from "./hooks/useTagShortcuts";
 import EditorOverlay from "./components/EditorOverlay";
+import { areEditsAtStake, mayLeaveEdits } from "./components/editor/openEdits";
 import { OPENING_TOASTS, toastOf } from "./components/editor/openRecipe";
 import { useEditorOpening } from "./components/editor/state/useEditorOpening";
 import QuickJump from "./components/QuickJump";
@@ -247,7 +248,7 @@ export default function App() {
   const editorOpening = useEditorOpening();
   const editorItem = editorOpening.editing?.item ?? null;
   const setEditorItem = editorOpening.setItem;
-  useBackCloses(touch && !!editorItem, () => setEditorItem(null));
+  useBackCloses(touch && !!editorItem, () => void editorOpening.close());
   // What was said of the edit that was open is not of what is there after it.
   useEffect(() => {
     if (!editorItem) dismissToasts(Object.values(OPENING_TOASTS));
@@ -1062,7 +1063,7 @@ export default function App() {
   // and follows the import main started. Reset deletes and rebuilds the same
   // catalog.
   async function runSampleCatalogAction(action) {
-    if (sampleBusy) return;
+    if (sampleBusy || !(await mayLeaveEdits())) return;
     setSampleBusy(true);
     try {
       const res = await action();
@@ -1723,7 +1724,7 @@ export default function App() {
     if (!workspace.selectedAssetId) {
       setLightboxOpen(false);
       setProofMode(false);
-      setEditorItem(null);
+      if (!areEditsAtStake()) setEditorItem(null); // else it is the user's to close
     }
   }, [workspace.selectedAssetId, setEditorItem]);
 
@@ -2701,7 +2702,8 @@ export default function App() {
         followedRepaint={followedRepaintRef}
         onRepaintStarted={({ jobId }) => workspace.pokeJobs({ jobId, jobType: "ai_repaint" })}
         repaintingAssetId={workspace.jobs.find((job) => job.jobType === "ai_repaint")?.origin?.assetId ?? null}
-        onClose={() => setEditorItem(null)}
+        onClose={editorOpening.close}
+        onShowKept={editorOpening.show}
         pushToast={pushToast}
         onSaveComplete={async (savePath, notice) => {
           // preserveView keeps the user's selection and scroll depth; without it

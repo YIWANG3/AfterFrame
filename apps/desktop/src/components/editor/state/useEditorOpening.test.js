@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const api = vi.hoisted(() => ({ capabilities: null, has: vi.fn(), getEditRecipe: vi.fn(), getAssetDetailById: vi.fn() }));
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/effectHost")).hooks }));
 vi.mock("../../../api", () => ({ default: api }));
+// The editor's answers (useLeaving.js): which openings' edits are kept, and when another may come.
+const edits = vi.hoisted(() => ({ kept: new Set(), may: true, settled: null }));
+vi.mock("../openEdits", () => ({ isEditKept: (name) => edits.kept.has(name), mayLeaveEdits: async () => edits.may, editsSettled: async () => edits.settled }));
 
 import fixture from "../../../../shared/fixtures/edit-document.json";
 import { findNode } from "../../../../shared/editDocument.mjs";
@@ -38,6 +41,7 @@ beforeEach(() => {
   api.getEditRecipe.mockReset().mockResolvedValue(ANSWER);
   api.getAssetDetailById.mockReset().mockResolvedValue(S);
   told = [];
+  Object.assign(edits, { kept: new Set(), may: true, settled: null });
   host = effectHost(useEditorOpening);
 });
 
@@ -235,4 +239,95 @@ describe("what does not open", () => {
     expect(await third).toEqual(not("superseded"));
     expect([host.result.editing, asked()[0]]).toEqual([{ item: PLAIN }, 2]);
   });
+});
+
+describe("a photo whose edit is kept since the editor was opened", () => {
+  const LATER = { ...ANSWER, source: { ...SOURCE, version: "written over since" } };
+
+  it("goes on as it was opened, with nothing asked of the library", async () => {
+    await open(POST, { from: "original" });
+    const was = host.result.editing;
+    await open(PLAIN, { from: "file" });
+    edits.kept.add("post|s");
+    api.getEditRecipe.mockClear();
+    api.getEditRecipe.mockResolvedValue(LATER);
+    expect(await open({ ...POST })).toEqual({ opened: true, editing: "original", reason: null, via: null });
+    expect(host.result.editing).toBe(was);
+    expect(asked()[0]).toBe(0);
+  });
+
+  it("is the way that is asked for, the last one where nothing says so", async () => {
+    await open(POST, { from: "original" });
+    await open(POST, { from: "file" });
+    await open(PLAIN, { from: "file" });
+    edits.kept.add("post|s").add("post");
+    expect(await open(POST)).toMatchObject({ editing: "file" });
+    expect(await open(POST, { from: "original" })).toMatchObject({ editing: "original" });
+    expect(host.result.editing.recipe).toBe(ANSWER);
+    await open(PLAIN, { from: "file" });
+    expect(await open(POST)).toMatchObject({ editing: "original" });
+  });
+
+  it("is opened anew where it is not kept, and after the editor was closed", async () => {
+    await open(POST);
+    await open(PLAIN, { from: "file" });
+    api.getEditRecipe.mockResolvedValue(LATER);
+    await open(POST);
+    expect(host.result.editing.recipe).toBe(LATER);
+    edits.kept.add("post|s");
+    host.result.setItem(null);
+    api.getEditRecipe.mockResolvedValue(ANSWER);
+    await open(POST);
+    expect(host.result.editing.recipe).toBe(ANSWER);
+  });
+
+  it("has its file where that is by now, and does not open where that is gone", async () => {
+    await open(POST, { from: "original" });
+    await open(PLAIN, { from: "file" });
+    edits.kept.add("post|s");
+    const moved = { ...POST, image_path: "/elsewhere/post.jpg" };
+    expect(await open({ ...moved, exists_on_disk: false })).toMatchObject({ opened: false, reason: "fileMissing" });
+    expect(host.result.editing.item).toBe(PLAIN);
+    await open(moved);
+    expect(host.result.editing).toEqual({ item: moved, source: S, recipe: ANSWER });
+  });
+
+  it("is led to by its name", async () => {
+    await open(POST, { from: "original" });
+    const was = host.result.editing;
+    await open(PLAIN, { from: "file" });
+    await host.result.show("post|s");
+    expect(host.result.editing).toBe(was);
+    await host.result.show("nothing of that name");
+    expect(host.result.editing).toBe(was);
+  });
+});
+
+it("opens another photo once the one that is open can be left, unless it is closed first", async () => {
+  await open(PLAIN, { from: "file" });
+  let settle;
+  const slowly = () => { edits.settled = new Promise((resolve) => { settle = resolve; }); };
+  slowly();
+  const opening = open(S, { from: "file" });
+  await Promise.resolve();
+  expect(host.result.editing.item).toBe(PLAIN);
+  settle();
+  expect(await opening).toMatchObject({ opened: true });
+  expect(host.result.editing.item).toBe(S);
+  slowly();
+  const late = open(PLAIN, { from: "file" });
+  host.result.setItem(null);
+  settle();
+  expect(await late).toMatchObject({ opened: false, reason: "superseded" });
+  expect(host.result.editing).toBe(null);
+});
+
+it("closes unless the user would rather not", async () => {
+  await open(PLAIN, { from: "file" });
+  edits.may = false;
+  await host.result.close();
+  expect(host.result.editing.item).toBe(PLAIN);
+  edits.may = true;
+  await host.result.close();
+  expect(host.result.editing).toBe(null);
 });

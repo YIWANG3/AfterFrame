@@ -1,11 +1,14 @@
 // What the editor is open on, and how a photo comes to be: with the edit it was saved with,
 // on its original, or as the file it is (openRecipe.js). That is known before the editor
 // opens, so it never opens on the one and goes over to the other. A photo that is known to
-// have no recipe is opened at once, with nothing asked of the library.
+// have no recipe is opened at once, with nothing asked of the library. Nor is anything of one
+// whose edit is kept since the editor was opened (useKeptEdits): it goes on as it was opened,
+// whatever the library has of it since.
 
 import { useCallback, useRef, useState } from "react";
 import api from "../../../api";
 import { whenOverwritten } from "../../../utils/replacedFiles";
+import { editsSettled, isEditKept, mayLeaveEdits } from "../openEdits";
 import { UNREAD, openRecipe } from "../openRecipe";
 import { openingOf } from "./useOpening";
 
@@ -46,11 +49,31 @@ export function useEditorOpening() {
   const latest = useRef(null);
   latest.current = editing;
   const asked = useRef(0);
+  // All that was opened since the editor was, the last one at the end: openingOf → what it was
+  // opened with.
+  const round = useRef(new Map());
   const drop = useCallback(() => { asked.current += 1; }, []);
+  const edit = useCallback((next) => {
+    if (next) {
+      round.current.delete(nameOf(next));
+      round.current.set(nameOf(next), next);
+    } else round.current.clear();
+    setEditing(next);
+  }, []);
   const setItem = useCallback((item) => {
     drop();
-    setEditing(item && { item });
-  }, [drop]);
+    edit(item && (keptOf(item, "file") ?? { item }));
+  }, [drop, edit]);
+
+  // What another edit than the one that is open was opened with, if it is kept: of that photo, and
+  // opened that way, or any where `from` says none.
+  function keptOf(item, from) {
+    const now = latest.current;
+    const found = [...round.current.values()].findLast((was) => was !== now && nameOf({ item: was.item }) === nameOf({ item })
+      && (!from || !was.recipe === (from === "file")) && isEditKept(nameOf(was)));
+    // Its file can have been moved meanwhile.
+    return found && (found.item.image_path === item.image_path ? found : { ...found, item });
+  }
 
   return {
     /** What the editor is given: item, the row of the file; source and recipe, of its
@@ -61,6 +84,18 @@ export function useEditorOpening() {
     setItem,
     /** What is still being looked up opens no more, and what is open stays. */
     drop,
+    /** Closed, unless the user would rather have what is in no file saved first (useLeaving). */
+    async close() {
+      if (await mayLeaveEdits()) setItem(null);
+    },
+    /** Another of the edits that are kept is opened, by its name (openingOf). */
+    async show(name) {
+      drop();
+      const nth = asked.current;
+      await editsSettled();
+      const was = round.current.get(name);
+      if (was && asked.current === nth) edit(was);
+    },
     /**
      * @param {object} photo
      *   find(): the row of the photo, or a promise of it where that is to be read
@@ -91,14 +126,16 @@ export function useEditorOpening() {
       // Decision (a): no full-quality editing on a missing original — the editor
       // would have only the downscaled preview to work from. Send them to relink.
       const isMissing = item.exists_on_disk === false;
-      const recipe = isMissing || from === "file" ? false : hasRecipe(item, shownDetail);
+      const isOpen = latest.current && nameOf({ item: latest.current.item }) === nameOf({ item });
+      const kept = isMissing || (isOpen && !from) ? undefined : keptOf(item, from);
+      const recipe = isMissing || kept || from === "file" ? false : hasRecipe(item, shownDetail);
       const how = recipe === false ? null : await lookUp(item, { from, isKnown: recipe === true });
       if (!isStill()) return NOT_OPENED("superseded");
       if (isMissing || how?.opens === null) {
         onMissing?.();
         return NOT_OPENED("fileMissing");
       }
-      const next = { item, source: how?.source, recipe: how?.recipe };
+      const next = kept ?? { item, source: how?.source, recipe: how?.recipe };
       const now = latest.current;
       const isAnother = !now || nameOf(now) !== nameOf(next);
       // Open already, the other way, and nothing says which it is to be (show_in_app): that
@@ -107,9 +144,14 @@ export function useEditorOpening() {
         onOpen?.(false);
         return { opened: true, editing: now.recipe ? "original" : "file", reason: null, via: null };
       }
+      // What is being done to the photo that is open comes to its end first.
+      if (isAnother && now) {
+        await editsSettled();
+        if (!isStill()) return NOT_OPENED("superseded");
+      }
       onOpen?.(isAnother);
-      setEditing(next);
-      const { opens: editing = "file", reason = null, via = null, says = [] } = how ?? {};
+      edit(next);
+      const { opens: editing = next.recipe ? "original" : "file", reason = null, via = null, says = [] } = how ?? {};
       if (editing === "file" && says.length) onSay?.(says);
       return { opened: true, editing, reason, via };
     },

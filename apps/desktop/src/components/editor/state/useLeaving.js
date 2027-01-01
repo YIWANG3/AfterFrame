@@ -1,0 +1,122 @@
+// What is asked before the editor is left, with every edit there is in it (useKeptEdits): its
+// Close and Escape, Back on a phone, another library, the window closed, the app quit or
+// updated (electron/closing.js), the page loaded again. They all go by the same answer
+// (openEdits.js).
+//
+//  - What is being written is waited for, behind a question that says so: nothing is changed
+//    meanwhile. It can be cancelled, and the editor stays. So it does where a file could not be
+//    written, which was said.
+//  - Then the user is asked, once, about what is in no file. The one that is open can be saved
+//    from there. Another is shown instead: it is saved as any is, with it on the stage.
+
+import { useEffect, useRef } from "react";
+import api from "../../../api";
+import { fileName } from "../../../utils/format";
+import { Spinner } from "../../../ui";
+import { choose, isAsking } from "../../confirm";
+import { answerForEdits, areEditsAtStake } from "../openEdits";
+import { until } from "./until";
+
+// A save that is over in a moment is waited for without a word.
+const SAID_AFTER_MS = 250;
+
+/**
+ * @param {object} options
+ *   open: whether the editor is
+ *   unsaved(), keeps(owner): useKeptEdits's
+ *   writing: what writes files, each { isBusy(), failures() }; isChoosing: whether one of them
+ *     has a system dialog open
+ *   isIdle(): nothing is being dragged; settle(): what is on its way becomes a step;
+ *   inTurn(task): useTurns's, whose end is waited for
+ *   saveAs(): Promise, once that is over; onShow(owner): another of the kept edits is opened
+ */
+export function useLeaving(options) {
+  const latest = useRef(null);
+  latest.current = options;
+  const askingRef = useRef(null); // the question going on, a promise of its answer
+  const { open } = options;
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const mayLeave = () => {
+      askingRef.current ??= ask(() => latest.current).finally(() => { askingRef.current = null; });
+      return askingRef.current;
+    };
+    const takeBack = answerForEdits({
+      mayLeave,
+      async settled() {
+        await until(() => !askingRef.current && !isWriting(latest.current) && latest.current.isIdle());
+        await latest.current.inTurn(() => {});
+        latest.current.settle();
+      },
+      isAtStake: () => isWriting(latest.current) || latest.current.unsaved().length > 0,
+      keeps: (opening) => latest.current.keeps(opening),
+    });
+    const stopListening = holdClosing(mayLeave);
+    return () => {
+      takeBack();
+      stopListening();
+    };
+  }, [open]);
+}
+
+const writingNow = ({ writing }) => writing.filter(({ isBusy }) => isBusy()).length;
+const isWriting = (options) => writingNow(options) > 0;
+const failuresOf = ({ writing }) => writing.reduce((sum, { failures }) => sum + failures(), 0);
+
+// The window and the app ask first, for as long as the editor is open. In a browser the page can
+// only say that there is something to lose: the question is the browser's.
+function holdClosing(mayLeave) {
+  if (!api.has("holdClosing")) {
+    const keep = (event) => { if (areEditsAtStake()) event.preventDefault(); };
+    window.addEventListener("beforeunload", keep);
+    return () => window.removeEventListener("beforeunload", keep);
+  }
+  void api.holdClosing(true);
+  const stop = api.onClosing(() => { void mayLeave().then((ok) => api.answerClosing(ok)); });
+  return () => {
+    stop();
+    void api.holdClosing(false);
+  };
+}
+
+async function ask(now) {
+  // A question of its own is open, or the system's dialog for a save: that is to be answered
+  // first, where there is anything to lose.
+  if (isAsking() || now().isChoosing) return !isWriting(now()) && !now().unsaved().length;
+  now().settle();
+  const { t } = now();
+  const cancelLabel = t("actions.cancel", { ns: "common" });
+  if (isWriting(now())) {
+    const failed = failuresOf(now());
+    if (!(await written())) return false;
+    if (failuresOf(now()) > failed) return false;
+    now().settle(); // a save that waited let go of the edit meanwhile
+  }
+  const left = now().unsaved();
+  if (!left.length) return true;
+  const isThisOne = left.length === 1 && left[0].isOpen;
+  const answer = await choose({
+    title: left.length === 1 ? t("overlay.leave.one", { name: fileName(left[0].output?.image_path) }) : t("overlay.leave.many", { count: left.length }),
+    message: t("overlay.leave.lost"),
+    choices: [
+      isThisOne ? { id: "save", label: t("overlay.saveAs") } : { id: "show", label: t("overlay.leave.show") },
+      { id: "discard", label: t("overlay.leave.discard"), danger: true },
+    ],
+    cancelLabel,
+  });
+  if (answer === "discard") return true;
+  if (answer === "show") now().onShow(left[0].owner);
+  if (answer !== "save") return false;
+  await now().saveAs();
+  return !now().unsaved().length;
+
+  // Whether it came to its end before the user thought better of it.
+  async function written() {
+    let isOver = false;
+    const over = until(() => !isWriting(now())).then(() => { isOver = true; });
+    await Promise.race([over, new Promise((resolve) => { setTimeout(resolve, SAID_AFTER_MS); })]);
+    if (!isOver) await choose({ icon: Spinner, title: t("overlay.leave.saving", { count: writingNow(now()) }), choices: [], cancelLabel, until: over });
+    return isOver;
+  }
+}

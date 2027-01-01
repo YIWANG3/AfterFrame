@@ -1,6 +1,6 @@
 # 连续编辑 · 不退出编辑器，一张接一张地改
 
-> **状态（2027-01-01）**：调研和样子，等用户挑，没有改产品代码，没有排期，不进 0.6.4。样子在 [prototypes/continuous-editing.html](prototypes/continuous-editing.html)（三版，页面顶上切换）。和 [#829](https://github.com/YIWANG3/AfterFrame/issues/829)（批量套用、就地保存）的关系见第 9 节。
+> **状态（2027-01-01）**：用户定了做 A 版，其余按推荐来。正在做第 1 个 PR（改动留得住），不进 0.6.4。样子在 [prototypes/continuous-editing.html](prototypes/continuous-editing.html)（三版，页面顶上切换）。和 [#829](https://github.com/YIWANG3/AfterFrame/issues/829)（批量套用、就地保存）的关系见第 9 节。
 
 用户的原话：
 

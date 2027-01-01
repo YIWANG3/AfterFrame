@@ -33,7 +33,7 @@ function fakeAutoUpdater({ check = "available", version = "0.6.0", download = "o
   return emitter;
 }
 
-function setup({ autoUpdater = fakeAutoUpdater(), packaged = true, platform = "darwin", env = {}, settings = {}, execPath = "/Applications/AfterFrame.app/Contents/MacOS/AfterFrame", canWrite = () => true } = {}) {
+function setup({ autoUpdater = fakeAutoUpdater(), packaged = true, platform = "darwin", env = {}, settings = {}, execPath = "/Applications/AfterFrame.app/Contents/MacOS/AfterFrame", canWrite = () => true, mayQuit } = {}) {
   const handlers = new Map();
   const sent = [];
   const timers = [];
@@ -48,6 +48,7 @@ function setup({ autoUpdater = fakeAutoUpdater(), packaged = true, platform = "d
     env,
     execPath,
     canWrite,
+    mayQuit,
     loadAutoUpdater: () => autoUpdater,
     setTimer: (fn, ms) => { const entry = { fn, ms, cleared: false }; timers.push(entry); return entry; },
     clearTimer: (entry) => { entry.cleared = true; },
@@ -83,16 +84,31 @@ test("download, then restart installs silently and reopens the app", async () =>
   const state = await updater.download();
   assert.equal(state.status, "ready");
   assert.ok(sent.some(([, payload]) => payload.status === "downloading" && payload.percent === 42));
-  assert.equal(updater.install(), true);
+  assert.equal(await updater.install(), true);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(autoUpdater.calls.at(-1), ["quitAndInstall", true, true]);
 });
 
+test("restart installs nothing where the user would rather not quit", async () => {
+  let may = false;
+  const { updater, autoUpdater } = setup({ mayQuit: async () => may });
+  await updater.check();
+  await updater.download();
+  const installed = () => autoUpdater.calls.some(([name]) => name === "quitAndInstall");
+  assert.equal(await updater.install(), false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(installed(), false);
+  may = true;
+  assert.equal(await updater.install(), true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(installed(), true);
+});
+
 test("restart does nothing before a download is ready", async () => {
   const { updater, autoUpdater } = setup();
-  assert.equal(updater.install(), false);
+  assert.equal(await updater.install(), false);
   await updater.check();
-  assert.equal(updater.install(), false);
+  assert.equal(await updater.install(), false);
   assert.ok(!autoUpdater.calls.some((call) => Array.isArray(call)));
 });
 
