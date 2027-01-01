@@ -93,11 +93,13 @@ export function useEditorOpening() {
     async show(names, { onMissing, onChanged } = {}) {
       drop();
       const nth = asked.current;
-      await editsSettled();
+      const isStill = () => asked.current === nth;
+      await editsSettled(isStill);
       let first = null;
       for (const was of names.map((name) => round.current.get(name)).filter(Boolean)) {
         const why = await whyNot(was);
-        if (asked.current !== nth) return;
+        if (!why) await editsSettled(isStill); // what was begun meanwhile
+        if (!isStill()) return;
         if (!why) return void edit(was);
         first ??= { item: was.item, tell: why === "missing" ? onMissing : onChanged };
       }
@@ -154,13 +156,13 @@ export function useEditorOpening() {
         return { opened: true, editing: now.recipe ? "original" : "file", reason: null, via: null };
       }
       // What is being done to the photo that is open comes to its end first.
-      if (isAnother && now) {
-        await editsSettled();
-        if (!isStill()) return NOT_OPENED("superseded");
-      }
+      const isLeft = isAnother && now;
+      if (isLeft) await editsSettled(isStill);
+      if (!isStill()) return NOT_OPENED("superseded");
       // An edit is not put on another picture than it was made on, nor dropped: it stays kept.
       // Asked last, as the file can be another by the time the one that is open can be left.
       const why = kept ? await whyNot(kept) : null;
+      if (kept && isLeft && !why) await editsSettled(isStill); // what was begun meanwhile
       if (!isStill()) return NOT_OPENED("superseded");
       if (why === "missing") return missing();
       if (why) {

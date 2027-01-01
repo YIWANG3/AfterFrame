@@ -4,6 +4,7 @@ import { ExternalLink, Github, Download, FileText, MessageSquare } from "lucide-
 import { FieldRow, Group, PrimaryButton, SecondaryButton, Toggle } from "./SettingsPrimitives";
 import { ProgressBar, Spinner } from "../../ui";
 import useUpdateState from "../../hooks/useUpdateState";
+import { leaveEdits } from "../editor/openEdits";
 import AppLogo from "../AppLogo";
 import api from "../../api";
 
@@ -71,7 +72,7 @@ function UpdateRows({ update, openExternal }) {
     line = t("about.updateDownloading", { percent: percent ?? 0 });
   } else if (status === "ready") {
     line = jobsRunning ? t("about.updateJobsRunning") : t("about.updateReady", { version });
-    action = <PrimaryButton disabled={jobsRunning} onClick={() => api.installUpdate()}>{t("about.updateRestart")}</PrimaryButton>;
+    action = <PrimaryButton disabled={jobsRunning} onClick={async () => { if (await leaveEdits()) void api.installUpdate(); }}>{t("about.updateRestart")}</PrimaryButton>;
   } else if (status === "error") {
     line = <span className="text-error">{t(`about.updateError.${error?.stage || "check"}`)}</span>;
     action = error?.stage === "download"

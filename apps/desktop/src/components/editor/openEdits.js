@@ -5,7 +5,7 @@
 
 let editor = null;
 
-/** @param {{ mayLeave(): Promise<boolean>, close(): void, settled(): Promise<void>, isAtStake(): boolean,
+/** @param {{ mayLeave(): Promise<boolean>, close(): void, settled(isWanted): Promise<void>, isAtStake(): boolean,
  *    keeps(opening): boolean, whyNot(opening, path): Promise<string|null> }} answers
  *  @returns what takes them back */
 export function answerForEdits(answers) {
@@ -25,8 +25,8 @@ export async function leaveEdits() {
 }
 
 /** Once another photo can take the place of the one that is open: nothing of it is in hand or
- *  being written. */
-export const editsSettled = async () => editor?.settled();
+ *  being written. Or once isWanted() is false. */
+export const editsSettled = async (isWanted) => editor?.settled(isWanted);
 
 /** Whether something would be lost, or is being written, if the editor closed now. */
 export const areEditsAtStake = () => editor?.isAtStake() ?? false;

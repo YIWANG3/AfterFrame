@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const env = vi.hoisted(() => ({ asked: [], answers: [], isAsking: false, onClosing: null, has: true }));
 const api = vi.hoisted(() => ({ has: vi.fn(), holdClosing: vi.fn(), answerClosing: vi.fn(), onClosing: vi.fn() }));
@@ -38,12 +38,15 @@ beforeEach(() => {
   failed = 0;
   left = [];
   options = {
-    open: true, unsaved: () => left, keeps: (owner) => owner === "a", writing: [{ isBusy: () => busy, failures: () => failed }], isChoosing: false,
+    open: true, unsaved: () => left, keeps: (owner) => owner === "a", writing: [{ isBusy: () => busy, failures: () => failed, letGo: vi.fn() }], isChoosing: false,
+    isBegun: () => false, isTurnOn: () => false,
     isIdle: () => true, settle: vi.fn(), inTurn: vi.fn(async (task) => task()), saveAs: vi.fn(async () => {}), onShow: vi.fn(), close: vi.fn(), whyNot: vi.fn(async () => "changed"),
     t: (key, { name, count } = {}) => `${key.split(".").at(-1)}${name ? ` ${name}` : ""}${count ? ` ${count}` : ""}`,
   };
 });
-const mount = (patch) => effectHost(useLeaving, { ...options, ...patch });
+let host = null;
+const mount = (patch) => { host = effectHost(useLeaving, { ...options, ...patch }); return host; };
+afterEach(() => host?.unmount());
 const pick = async (id) => {
   env.answers.shift()(id);
   await settled();
@@ -113,26 +116,48 @@ describe("what is asked", () => {
     const answer = leaveEdits();
     await until(() => env.asked.length === 1);
     expect(env.asked[0]).toEqual(["saving 1", "go"]);
+    expect(options.writing[0].letGo).not.toHaveBeenCalled();
     await pick("go");
-    expect(env.asked[1]).toEqual(["one a.jpg", "save", "discard"]);
+    expect(options.writing[0].letGo).toHaveBeenCalledTimes(1);
+    expect(env.asked[1]).toEqual(["one a.jpg", "discard"]); // a save would wait for that one
     await pick("discard");
     expect(await answer).toBe(true);
   });
 
-  it("nor for the one it began itself, which is waited for once its file is picked", async () => {
+  it("nor for the one it began itself, before or after the system's dialog, which nothing is put over", async () => {
     left = [edit("a", true)];
     options.saveAs = vi.fn(() => new Promise(() => { busy = true; }));
     const host = mount();
     const answer = leaveEdits();
     await settled();
     await pick("save");
-    await new Promise((resolve) => { setTimeout(resolve, 400); });
-    expect(env.asked.length).toBe(1); // the system's dialog is open
-    host.render({ isSaving: true });
-    await until(() => env.asked.length === 2);
+    await until(() => env.asked.length === 2); // a name for it is looked for
     expect(env.asked[1]).toEqual(["saving 1", "go"]);
-    await pick("go");
-    await pick("discard");
+    host.render({ isChoosing: true });
+    await new Promise((resolve) => { setTimeout(resolve, 400); });
+    expect(env.asked.length).toBe(2);
+    host.render({ isChoosing: false });
+    await until(() => env.asked.length === 3);
+    expect(env.asked[2]).toEqual(["saving 1", "go"]);
+    env.answers.at(-1)("go");
+    await settled();
+    expect(env.asked[3]).toEqual(["one a.jpg", "discard"]);
+    env.answers.at(-1)("discard");
+    expect(await answer).toBe(true);
+  });
+
+  it("lets a question of the save's own take its place, and waits on after that", async () => {
+    busy = true;
+    mount();
+    const answer = leaveEdits();
+    await until(() => env.asked.length === 1);
+    env.isAsking = true; // Overwrite?
+    await pick(null);
+    await new Promise((resolve) => { setTimeout(resolve, 400); });
+    expect(env.asked.length).toBe(1);
+    env.isAsking = false;
+    await until(() => env.asked.length === 2);
+    busy = false;
     expect(await answer).toBe(true);
   });
 
@@ -283,6 +308,17 @@ describe("another photo", () => {
     expect([turns, options.settle.mock.calls.length]).toEqual([2, 1]);
   });
 
+  it("is not waited for any more once it is not wanted", async () => {
+    busy = true;
+    mount();
+    let isWanted = true;
+    const ready = editsSettled(() => isWanted);
+    await settled();
+    isWanted = false;
+    await ready;
+    expect(options.settle).not.toHaveBeenCalled();
+  });
+
   it("is known to be kept, and why it can't go on", async () => {
     mount();
     expect(["a", "b"].map(isEditKept)).toEqual([true, false]);
@@ -316,10 +352,21 @@ describe("the window", () => {
     expect(api.holdClosing.mock.calls.at(-1)).toEqual([true, false]);
   });
 
-  it("is told again what there is to lose where React runs the effects twice", () => {
+  it("is told what there is to lose, also where nothing is drawn for it, until the editor is closed", async () => {
+    let isBegun = false;
+    const host = mount({ isBegun: () => isBegun });
+    const told = () => api.holdClosing.mock.calls.at(-1);
+    expect(told()).toEqual([true, false]);
+    isBegun = true; // words typed in
+    await vi.waitFor(() => expect(told()).toEqual([true, true]));
+    isBegun = false;
+    await vi.waitFor(() => expect(told()).toEqual([true, false]));
+    host.render({ isTurnOn: () => true });
+    expect(told()).toEqual([true, true]);
+    host.render({ open: false });
     left = [edit("a", true)];
-    effectHost(useLeaving, options, { strict: true });
-    expect(api.holdClosing.mock.calls.at(-1)).toEqual([true, true]);
+    await new Promise((resolve) => { setTimeout(resolve, 300); });
+    expect([told(), api.holdClosing.mock.calls.length]).toEqual([[false], 5]);
   });
 
   it("has an answer also where the question fails, and is asked anew after that", async () => {

@@ -29,8 +29,8 @@ import { ORIGINAL, sourceIdOf } from "../doc/photoSources";
  *   resume(previewSource): its edit goes on, on the photo's preview (null where another picture
  *     of it is shown)
  *   whyNot(owner, path): Promise of why that edit can't go on, "missing" or "changed": the file it
- *     is drawn from is not there, or is another by now, or the photo itself is, which its steps
- *     were made on. Else null. `path`: where the photo is
+ *     is drawn from is not there, or is another by now, or one that a step of it was
+ *     made on is. Else null. `path`: where the photo is
  *   unsaved(): of those whose edit is in no file by now, [{ owner, output, isOpen }], the one
  *     that is open at the end
  *   usedElsewhere(): the files that the edits of the other photos are of, or are drawn from
@@ -82,17 +82,22 @@ export function useKeptEdits({ owner, output, isUnsaved, putAway, takeOut, parts
       const whyNotOn = async (sid, file) => {
         const known = edits.knownSources()[sid]?.version;
         // A photo that was written over here is read from the copy.
-        if (!known || (isCopied && sid === ORIGINAL)) return null;
+        if (!known || !file || (isCopied && sid === ORIGINAL)) return null;
         const version = await api.fileVersion(file).catch(() => known);
         if (!version) return "missing";
         return version === known ? null : "changed";
       };
       const sid = sourceIdOf(doc);
       const why = await whyNotOn(sid, sid === ORIGINAL ? path : sourcePath);
-      if (why || sid === ORIGINAL || !edits.steps.some((step) => sourceIdOf(step.doc) === ORIGINAL)) return why;
-      // An undo goes back to the photo itself, and would be put on the other one. Where that is not
-      // there none is, which is said then.
-      return await whyNotOn(ORIGINAL, path) === "changed" ? "changed" : null;
+      if (why) return why;
+      // An undo or a redo goes to another picture of it, and would be put on the one that is there
+      // now. Where there is none that is said then.
+      const others = new Map(edits.steps.map((step) => [sourceIdOf(step.doc), step.doc]));
+      others.delete(sid);
+      for (const [other, { sources }] of others) {
+        if (await whyNotOn(other, other === ORIGINAL ? path : sources[other]?.path) === "changed") return "changed";
+      }
+      return null;
     },
     unsaved: () => [
       ...others().filter(({ edits }) => edits.isUnsaved).map((one) => ({ owner: one.owner, output: one.output, isOpen: false })),

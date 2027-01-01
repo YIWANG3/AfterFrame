@@ -330,6 +330,22 @@ describe("a photo whose edit is kept since the editor was opened", () => {
     expect(host.result.editing.item).toBe(PLAIN);
   });
 
+  it("waits for what was begun while its file was looked at", async () => {
+    await open(POST, { from: "original" });
+    await open(PLAIN, { from: "file" });
+    edits.kept.add("post|s");
+    let settle;
+    edits.why = () => {
+      edits.settled = new Promise((resolve) => { settle = resolve; });
+      return null;
+    };
+    const opening = open(POST);
+    await new Promise((resolve) => { setTimeout(resolve); });
+    expect(host.result.editing.item).toBe(PLAIN);
+    settle();
+    expect(await opening).toMatchObject({ opened: true });
+  });
+
   it.each([["missing", "fileMissing"], ["changed", "changedSince"]])("does not go on where its photo is %s by now, which is said, and stays kept", async (why, reason) => {
     await open(POST, { from: "original" });
     await open(PLAIN, { from: "file" });

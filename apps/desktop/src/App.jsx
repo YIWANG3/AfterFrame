@@ -89,7 +89,7 @@ import ToastStack, { useToasts } from "./components/Toast";
 import { useCopySmallImage } from "./hooks/useCopySmallImage";
 import CornerCards from "./components/CornerCards";
 import DevStaleNotice from "./components/DevStaleNotice";
-import { ConfirmHost, confirm, choose } from "./components/confirm";
+import { ConfirmHost, confirm, choose, timesClosed } from "./components/confirm";
 import LocationDialog from "./components/LocationDialog";
 import TagBatchDialog from "./components/TagBatchDialog";
 import CollectionExportDialog from "./components/CollectionExportDialog";
@@ -558,13 +558,12 @@ export default function App() {
     if (lastCatalog.current && lastCatalog.current !== activeCatalogPath) {
       setSelectedIds([]);
       setSelectionAnchorId(null);
-      setEditorItem(null);
-      setLightboxOpen(false);
+      setLightboxOpen(false); // the editor was closed before, and what is in it now is of this one
       invalidateAnnotations();
       invalidateTags();
     }
     lastCatalog.current = activeCatalogPath;
-  }, [activeCatalogPath, setSelectedIds, setSelectionAnchorId, setEditorItem]);
+  }, [activeCatalogPath, setSelectedIds, setSelectionAnchorId]);
   const selectedAssetIds = selectedIds;
   const canPlaySlideshow = viewMode === "assets" && !featureView;
   const { start: startSlideshow, show } = useSlideshow({
@@ -1602,7 +1601,8 @@ export default function App() {
   function watchPlace() {
     const place = placeRef.current;
     const hasOpened = watchLayers();
-    return () => !isLibraryOnItsWay() && !hasOpened() && place.every((part, i) => part === placeRef.current[i]);
+    const since = timesClosed(); // once for each library that is opened
+    return () => !isLibraryOnItsWay() && timesClosed() === since && !hasOpened() && place.every((part, i) => part === placeRef.current[i]);
   }
 
   // What is said of a photo that does not open.

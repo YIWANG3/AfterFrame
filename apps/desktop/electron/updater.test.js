@@ -108,6 +108,21 @@ test("restart installs nothing where the user would rather not quit, and says so
   assert.equal(stayed, 1);
 });
 
+test("restart installs nothing where that failed while the user was asked", async () => {
+  let answer;
+  let stayed = 0;
+  const { updater, autoUpdater } = setup({ mayQuit: () => new Promise((resolve) => { answer = resolve; }), staysOpen: () => { stayed += 1; } });
+  await updater.check();
+  await updater.download();
+  const installing = updater.install();
+  autoUpdater.emit("error", new Error("not signed"));
+  answer(true);
+  assert.equal(await installing, false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(!autoUpdater.calls.some(([name]) => name === "quitAndInstall"));
+  assert.equal(stayed, 2); // what the user said yes to is taken back
+});
+
 test("restart does nothing before a download is ready", async () => {
   const { updater, autoUpdater } = setup();
   assert.equal(await updater.install(), false);

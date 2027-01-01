@@ -123,7 +123,7 @@ function isUnrelated(DatabaseSync, database) {
 
 function register({ ipcMain, readAppSettings, updateAppSettings, catalog, appShell, dialogs, sharp, getUserDataPath, t }, accept, switchTo) {
   const covers = createCovers({ dir: path.join(getUserDataPath(), "library-covers"), sharp });
-  ipcMain.handle("workspace:catalog-history", async (event, { action, path: target, about }) => {
+  ipcMain.handle("workspace:catalog-history", async (event, { action, path: target, about, chosen }) => {
     const list = () => entries(readAppSettings(), catalog);
     if (action === "list") return list();
     if (action === "overview") return overview(list(), covers);
@@ -133,17 +133,21 @@ function register({ ipcMain, readAppSettings, updateAppSettings, catalog, appShe
       await covers.keep(target, about?.covers);
       return null;
     }
-    if (action === "open" || action === "locate") {
-      const row = list().find((item) => item.path === target);
-      if (!row) return { missing: true };
-      const current = catalog.generation();
-      let chosen = target;
-      if (action === "locate") {
+    // All that is asked of the user before one is opened, while this one still is: the editor is
+    // left after it. The folder to open, or null where it was called off.
+    if (action === "choose") {
+      let folder = target;
+      if (about?.isLost) {
         const selection = await dialogs.showOpenDialogFor(event, catalogDialogOptions({ action: "open", defaultDir: require("node:os").homedir(), t: t() }));
         if (selection.canceled || !selection.filePaths[0]) return null;
-        chosen = selection.filePaths[0];
+        folder = selection.filePaths[0];
       }
-      if (!(await accept(event, chosen, "open")) || current !== catalog.generation()) return null;
+      return (await accept(event, folder, "open")) ? folder : null;
+    }
+    // The one of the list at `path`, which is at `chosen` now.
+    if (action === "open") {
+      const row = list().find((item) => item.path === target);
+      if (!row) return { missing: true };
       try { return { path: chosen, ...await switchTo(chosen, row) }; }
       catch { return { missing: true }; }
     }

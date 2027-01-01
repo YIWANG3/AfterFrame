@@ -15,7 +15,7 @@ const http = require("node:http");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { launchApp, closeApp, closeEditor, openEditorOn } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn } = require("./helpers/app");
 
 const CURRENT = require("../package.json").version;
 const NEXT = "99.0.0";
@@ -211,5 +211,6 @@ test("Download fetches the version and checks it; Restart to Update hands it to 
   await restart();
   await question.getByRole("button", { name: "Don’t Save" }).click();
   await expect.poll(installs).toBe(1);
-  await closeEditor(w);
+  // The installer can take a while: what is edited until it closes the window is asked about then.
+  await expect(w.locator("[data-layer='editor']")).toHaveCount(0);
 });

@@ -118,9 +118,7 @@ export function useSplitExport({
       const { count } = resolveSlices(save.doc, save.env.layout);
       let set;
       if (preset) {
-        setChoosing(preset.destination === "ask");
-        const dir = await exportDirectory(preset, originPath, t);
-        setChoosing(false);
+        const dir = await exportDirectory(preset, originPath, t, { onAsk: setChoosing });
         if (!dir) return null;
         set = splitPanelSet(originPath, dir, false, count, preset);
       } else {

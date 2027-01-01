@@ -691,6 +691,7 @@ describe("a save waits for what the edit is drawn with", () => {
   it.each([["Save As", "handleSaveAs"], ["Overwrite", "handleOverwrite"]])("%s writes nothing, and says nothing, once another photo is open", async (_what, press) => {
     const host = mount({ layers: [layer("one")], settle });
     const pressed = host.result[press]();
+    await settled();
     host.render({ item: { ...photo, asset_id: "b", image_path: "/photos/b.jpg" } });
     await end();
     await pressed;
@@ -1650,16 +1651,38 @@ describe("a file another photo's edit was saved in last", () => {
     expect(copies[2].forget).toHaveBeenCalledTimes(1);
   });
 
-  it("has it no more either where the slices fail after that one", async () => {
+  it("has it no more where the save is not waited for any more, whatever it has written by then", async () => {
+    const copies = ["/out/copy.jpg", "/out/else.jpg"].map((path) => ({ path, forget: vi.fn() }));
+    const host = mount({ layers: [layer("one")], pictures: { copiesElsewhere: () => copies } });
+    const forgotten = () => copies.map(({ forget }) => forget.mock.calls.length);
+    host.result.letGoOfWrites();
+    let end;
+    saveDocument.mockReturnValueOnce(new Promise((resolve) => { end = resolve; }));
+    const saving = host.result.executeSaveRef.current("/out/copy.jpg");
+    await settled();
+    api.isSameFile.mockClear();
+    host.result.letGoOfWrites();
+    expect([forgotten(), api.isSameFile.mock.calls.length]).toEqual([[1, 0], 0]); // the disk may not answer
+    end({ assetId: "a" });
+    await saving;
+    host.result.letGoOfWrites();
+    expect(copies[1].forget).not.toHaveBeenCalled();
+  });
+
+  it("opens no dialog for a photo that was left while a name was looked for", async () => {
+    const host = mount({ layers: [layer("one")] });
+    const pressed = host.result.handleSaveAs();
+    host.render({ item: { ...photo, asset_id: "b", image_path: "/photos/b.jpg" } });
+    await pressed;
+    expect([api.pickSavePath.mock.calls.length, host.result.isBusy()]).toEqual([0, false]);
+  });
+
+  it("has it no more either where the slices fail, as those before it may be written", async () => {
     const copies = ["/out/1.jpg", "/out/2.jpg"].map((path) => ({ path, forget: vi.fn() }));
     const host = mount({ layers: [layer("one")], pictures: { copiesElsewhere: () => copies } });
-    const onProgress = vi.fn();
-    saveDocument.mockImplementationOnce(async (_doc, _env, { slices }) => {
-      slices.onProgress(1);
-      throw new Error("disk full");
-    });
-    await expect(host.result.writeSlices(host.result.takeEdit(), { savePaths: ["/out/1.jpg", "/out/2.jpg"], onProgress })).rejects.toThrow("disk full");
-    expect([copies.map(({ forget }) => forget.mock.calls.length), onProgress.mock.calls]).toEqual([[1, 0], [[1]]]);
+    saveDocument.mockRejectedValueOnce(new Error("disk full"));
+    await expect(host.result.writeSlices(host.result.takeEdit(), { savePaths: ["/out/1.jpg", "/out/3.jpg"] })).rejects.toThrow("disk full");
+    expect(copies.map(({ forget }) => forget.mock.calls.length)).toEqual([1, 0]);
   });
 });
 

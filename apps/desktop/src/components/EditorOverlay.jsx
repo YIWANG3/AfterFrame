@@ -821,7 +821,7 @@ export default function EditorOverlay({
   });
   const {
     saving, choosing, executeSaveRef, offersOverwrite, canOverwrite, overwriteReason, hasChanges, handleSaveAs, handleOverwrite, handleSave,
-    handleNewVersion, isMakingVersion, isBusy: isSaving, failures: saveFailures, whyNotTo, ready: saveReady, takeEdit, usingPicture, writeSlices,
+    handleNewVersion, isMakingVersion, isBusy: isSaving, failures: saveFailures, letGoOfWrites, whyNotTo, ready: saveReady, takeEdit, usingPicture, writeSlices,
   } = useEditorSave({
     preset,
     output, outputPath,
@@ -832,7 +832,7 @@ export default function EditorOverlay({
       quality: recipe.recipe.file.quality, overwriteReason: reopened.overwriteReason,
     },
     keptBack: reopened.keptBack,
-    source, originPath, original,
+    source, originPath, original, catalogKey,
     shownEdit: savedAt(savedScale, { doc: edit.doc, layout: editLayout, offBoard, depthFeather }),
     exportNative: isNativeScale(savedScale),
     buildSave,
@@ -919,14 +919,18 @@ export default function EditorOverlay({
   // waited for. What is typed is ended.
   useLeaving({
     open, unsaved, keeps: keepsEdit, whyNot: whyNotKept, close: onClose, t,
-    writing: [{ isBusy: isSaving, failures: saveFailures }, { isBusy: splitExport.isExporting, failures: splitExport.failures }],
+    writing: [
+      { isBusy: isSaving, failures: saveFailures, letGo: letGoOfWrites },
+      { isBusy: splitExport.isExporting, failures: splitExport.failures, letGo: letGoOfWrites },
+    ],
     isChoosing: choosing || splitExport.choosing,
     isIdle: () => !pointerHeld() && !layerGestures.isActive() && !activeInteraction,
     settle() {
       if (editorRootRef.current?.contains(document.activeElement) && shouldIgnoreKey({ target: document.activeElement })) document.activeElement.blur();
       commitWhatIsLive();
     },
-    inTurn: frameTurns.take, saveAs: handleSaveAs, isSaving: !!saving, onShow: onShowKept,
+    isBegun: layerCanvas.hasDraft,
+    inTurn: frameTurns.take, isTurnOn: frameTurns.isOn, saveAs: handleSaveAs, onShow: onShowKept,
   });
   // The pictures the photo can be drawn from, and the ways to another.
   const photoSources = usePhotoSources({

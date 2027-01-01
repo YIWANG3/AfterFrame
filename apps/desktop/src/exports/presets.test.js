@@ -33,6 +33,13 @@ describe("desktop export presets", () => {
     expect(exportOptions({ ...preset, format: "png" })).toEqual({ unique: true });
     api.pickDirectory.mockResolvedValueOnce(null);
     expect(await exportDirectory(ask, "/a.png", t)).toBeNull();
+    // The dialog is over before the folder is looked at, whose drive may not answer.
+    const onAsk = vi.fn();
+    api.pickDirectory.mockResolvedValueOnce("/gone");
+    api.prepareExportDirectory.mockReturnValueOnce(new Promise(() => {}));
+    void exportDirectory(ask, "/a.png", t, { onAsk });
+    await vi.waitFor(() => expect(api.prepareExportDirectory).toHaveBeenCalledTimes(1));
+    expect(onAsk.mock.calls).toEqual([[true], [false]]);
   });
 
   it("honours either platform's root and keeps a whole batch in the first source folder", async () => {

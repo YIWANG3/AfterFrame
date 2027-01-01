@@ -540,7 +540,20 @@ test("another library, the window and the app all ask first", async () => {
   await answer("discard");
   await expect.poll(library, { timeout: 15_000 }).toBe(other);
   await expect(editor()).toHaveCount(0);
-  await gone(quits); // the other tests are of the first one
+
+  // A photo that is opened as soon as its library shows it stays open, whatever of that is still
+  // to come.
+  expect((await importAndWait(ctx.mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
+  await holdWrites("workspace:summary");
+  await menu(`catalog:recent:${at}`);
+  await expect.poll(writesAsked, { timeout: 15_000 }).toBeGreaterThan(0);
+  await expect.poll(async () => (await showInEditor("pier.jpg")).opened, { timeout: 15_000 }).toBe("editor");
+  await isOn("pier.jpg");
+  await cropped();
+  await letWrite();
+  await ctx.window.waitForTimeout(1000); // nothing is to be seen of it behind the editor
+  await expect(editor()).toHaveCount(1);
+  expect((await rendered()).photo.geometry.aspect).toBe("1:1");
 });
 
 // As at the end of a session: a Mac tells each app to quit, Windows asks each window whether it
@@ -567,8 +580,24 @@ test("the system that shuts down asks too, and is not held where there is nothin
   test.skip(process.platform === "linux", "nothing tells of it there");
   const isWindows = process.platform === "win32";
   await openEditorOn(ctx.window, await row("pier.jpg"), "crop");
-  if (isWindows) expect(await systemEnds()).toBe(true);
+  // Main is told within a moment. Held for nothing, the app would quit by itself.
+  const mayEnd = async () => {
+    if (!isWindows) return;
+    await ctx.window.waitForTimeout(700);
+    expect(await systemEnds()).toBe(true);
+  };
+  await mayEnd();
   await cropped();
+  const id = await call("addTextLayer", "a pier");
+  await saved("pier-before-the-end.jpg");
+  await mayEnd();
+  // Words that are being typed are no step yet.
+  await ctx.window.locator(`[data-editor-layer-wrapper="${id}"] > div`).first().dblclick();
+  await expect(ctx.window.locator("[data-text-editor]")).toBeFocused();
+  const { historyIndex } = await rendered();
+  await ctx.window.keyboard.type("more");
+  expect((await rendered()).historyIndex).toBe(historyIndex);
+  if (isWindows) await ctx.window.waitForTimeout(700);
   for (const choice of [null, "discard"]) {
     expect(await systemEnds()).toBe(isWindows ? false : null);
     await expect(question()).toContainText("“pier.jpg” isn’t saved");
@@ -584,6 +613,27 @@ test("with the editor open and nothing to lose in it the app quits unasked", asy
   await gone(process.platform === "darwin" ? systemEnds : quits);
 });
 
+test("a file that is written once another library is open is not put in that one", async () => {
+  const library = () => ctx.window.evaluate(() => window.mediaWorkspace.getInfo().then((info) => info.catalogPath ?? info.catalog_path));
+  const other = path.join(path.dirname(await library()), "Other.afcatalog");
+  await openEditorOn(ctx.window, await row("pier.jpg"), "crop");
+  await cropped();
+  await holdWrites("workspace:process-and-save");
+  void call("saveAs", inDir("pier-late.jpg")).catch(() => {});
+  await expect.poll(writesAsked).toBe(1);
+  await ctx.app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, other);
+  await menu("catalog:open");
+  await question().getByRole("button", { name: "Don’t Wait" }).click();
+  await answer("discard");
+  await expect.poll(library, { timeout: 15_000 }).toBe(other);
+  await expect(editor()).toHaveCount(0);
+  await letWrite();
+  await expect.poll(() => fs.existsSync(inDir("pier-late.jpg")), { timeout: 30_000 }).toBe(true);
+  await expect(toastWith("pier-late.jpg")).toHaveCount(1, { timeout: 15_000 });
+  expect(await row("pier-late.jpg")).toBe(undefined);
+  await gone(quits); // the other tests are of the first one
+});
+
 // A drive that is gone: the write is never over.
 test("the app can be quit while a save does not end", async () => {
   await openEditorOn(ctx.window, await row("pier.jpg"), "crop");
@@ -596,6 +646,7 @@ test("the app can be quit while a save does not end", async () => {
   await expect(question()).toContainText("Saving 1 photo…");
   await question().getByRole("button", { name: "Don’t Wait" }).click();
   await expect(question()).toContainText("“pier.jpg” isn’t saved");
+  await expect(question().getByRole("button", { name: "Save As…" })).toHaveCount(0); // it would wait too
   await cancel();
   await expect(editor()).toHaveCount(1);
   // And another time.

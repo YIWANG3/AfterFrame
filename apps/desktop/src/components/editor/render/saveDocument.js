@@ -47,8 +47,10 @@ async function isAsLoaded(bridge, path, version) {
 // The catalog's record of the file written. Where it is a nice-to-have (the editor's save)
 // a failure is no failed save: no catalog loaded, the sidecar down. Where it is not (an
 // agent's), a file that is not in the catalog is not handed back.
-// `given`: what else quickRegister is told, or nothing.
-async function registered(bridge, savePath, originPath, register, ...given) {
+// `catalogPath`: the library it is of, or it goes to the one that is open; `options`: what else
+// quickRegister is told.
+async function registered(bridge, savePath, originPath, { register, catalogPath }, options) {
+  const given = catalogPath ? [{ ...options, catalogPath }] : options ? [options] : [];
   if (register === "required") {
     const asset = await bridge.quickRegister(savePath, originPath, ...given).catch((error) => {
       throw new Error(`${savePath} was written but is not in the catalog: ${error?.message || error}`);
@@ -68,9 +70,9 @@ async function registered(bridge, savePath, originPath, register, ...given) {
 // The same with the file's recipe, whose document is `prepared` (saveRecipe.js); null where
 // it cannot be stored, as the one of a file that was there before is not of this one. With
 // no library open there is nothing to say of either.
-async function registeredWithRecipe(bridge, savePath, originPath, register, prepared, made) {
+async function registeredWithRecipe(bridge, savePath, originPath, into, prepared, made) {
   const { doc, reason } = await prepared;
-  const record = await registered(bridge, savePath, originPath, register, { editRecipe: recipeOf(doc, made) });
+  const record = await registered(bridge, savePath, originPath, into, { editRecipe: recipeOf(doc, made) });
   if (reason === "no_library") return record;
   if (!record.asset) return { ...record, unregistered: true };
   return { ...record, recipe: doc ? record.asset.edit_recipe : { stored: false, reason } };
@@ -129,7 +131,9 @@ function leftOut(pictures, { layout, logoError }, overwrite = null) {
  *   originPath: the file the saved one is a version of (quickRegister), by default the
  *     pixels' own; metadataPath: the file its EXIF is read from, likewise (its XMP is
  *     the pixels' file's: a RAW's holds another program's develop settings)
- *   register: "best-effort" (the editor's) or "required" (an agent's)
+ *   register: "best-effort" (the editor's) or "required" (an agent's); catalogPath: the library
+ *     the photo is in, where another can be open by the time the file is written: it is not put
+ *     in that one
  *   recipe: null, or { sources, provenance }: a recipe is stored with each new file, and with
  *     one that was saved and is written over (overwrite's `from`), where the
  *     bridge has a library to store it in. sources: prepareEditRecipe's; provenance:
@@ -169,7 +173,8 @@ export async function saveDocument(doc, env, target) {
     mockupImage = loadMockupImage, api: bridge = api, capabilities: declared = bridge.capabilities ?? null, measure = null,
     pictureSize,
   } = env;
-  const { savePath, overwrite = null, register = "best-effort", recipe = null, slices = null, tooLargeLabel = null } = target;
+  const into = { register: target.register ?? "best-effort", catalogPath: target.catalogPath ?? null };
+  const { savePath, overwrite = null, recipe = null, slices = null, tooLargeLabel = null } = target;
   // How a new file meets one of its name (the main process's writeMode): `unique` never
   // writes over it, `replace` writes over the files the user chose to in the folder
   // `replaceIn` (exports/exportSet.js), `create` makes its folder first.
@@ -230,8 +235,8 @@ export async function saveDocument(doc, env, target) {
   const field = isBehind ? depth[sid] : null;
   const maskKeys = field && { [sid]: { renditionKey: field.renditionKey, modelKey: field.modelKey } };
   const record = (path, { route, ...made }) => (prepared
-    ? registeredWithRecipe(bridge, path, originPath, register, prepared, { file: { ...encode, ...made }, route, maskKeys, provenance: recipe.provenance })
-    : registered(bridge, path, originPath, register));
+    ? registeredWithRecipe(bridge, path, originPath, into, prepared, { file: { ...encode, ...made }, route, maskKeys, provenance: recipe.provenance })
+    : registered(bridge, path, originPath, into));
   // Over a file that was saved, with its recipe: a file of the photo as `record`'s are, but
   // that the main process brings its record up to date, and says so (`catalog`).
   const overSaved = async (edit, made) => {

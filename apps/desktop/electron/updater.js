@@ -219,6 +219,10 @@ function createUpdater({
 
   async function install() {
     if (state.status !== "ready" || !updater || !(await mayQuit())) return false;
+    if (state.status !== "ready") { // it failed while that was asked
+      staysOpen();
+      return false;
+    }
     // Silent, and the app opens again afterwards (Windows; Squirrel.Mac
     // always relaunches).
     setImmediate(() => updater.quitAndInstall(true, true));

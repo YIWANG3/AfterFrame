@@ -97,14 +97,17 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.opened - a.opened).slice(0, OTHERS_MAX);
 
   async function go(path, action = "open") {
-    if (running.current || path === current || !(await leaveEdits())) return;
+    if (running.current || path === current) return;
     running.current = true;
-    if (action === "open") setPending(path);
-    const release = holdGallery();
-    // Main has switched before it answers: a question that is open is about the library left.
-    closeQuestion();
+    let release = () => {};
     try {
-      const result = await withoutEditor(() => api.catalogHistory({ action, path }));
+      const chosen = await api.catalogHistory({ action: "choose", path, about: { isLost: action === "locate" } });
+      if (!chosen || !(await leaveEdits())) return;
+      if (action === "open") setPending(path);
+      release = holdGallery();
+      // Main has switched before it answers: a question that is open is about the library left.
+      closeQuestion();
+      const result = await withoutEditor(() => api.catalogHistory({ action: "open", path, chosen }));
       if (result?.path) {
         setPending(result.path);
         setOpen(false);

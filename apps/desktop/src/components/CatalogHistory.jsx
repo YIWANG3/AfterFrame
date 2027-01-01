@@ -26,15 +26,19 @@ export default function CatalogHistory({ current, onSwitch, onShow }) {
   async function act(action, path) {
     if (running.current) return;
     const switches = action === "open" || action === "locate";
-    if (switches && !(await leaveEdits())) return;
     running.current = true;
     setBusy(true);
     setConfirmClear(false);
-    // Main has switched before it answers: a question that is open is about the library left.
-    if (switches) closeQuestion();
     try {
-      const asked = () => api.catalogHistory({ action, path });
-      const result = await (switches ? withoutEditor(asked) : asked());
+      let chosen;
+      if (switches) {
+        chosen = await api.catalogHistory({ action: "choose", path, about: { isLost: action === "locate" } });
+        if (!chosen || !(await leaveEdits())) return;
+        // Main has switched before it answers: a question that is open is about the library left.
+        closeQuestion();
+      }
+      const result = await (switches
+        ? withoutEditor(() => api.catalogHistory({ action: "open", path, chosen })) : api.catalogHistory({ action, path }));
       if (result?.missing) setMissing(path);
       else if (result?.path) {
         await onSwitch(result.path, { switched: result });

@@ -13,8 +13,11 @@ const SIZES = { first: { w: 3, h: 2 }, last: { w: 3, h: 2 } };
 
 // The history there is (useEditDocument's session): `steps` of it, whether a file has it, which
 // picture of the photo it is on, the files of those made of it, and where its last copy is.
-const historyOf = (name, { steps = 2, isUnsaved = true, sid = "s1", from = sid, files = [], copyPaths = [] } = {}) => ({
-  live: { doc: { name, sid } }, steps: Array.from({ length: steps }, (_, i) => ({ doc: { sid: i ? sid : from } })), isUnsaved, name, copyPaths, forgetCopy: vi.fn(),
+const historyOf = (name, { steps = 2, isUnsaved = true, sid = "s1", from = sid, redo = null, files = [], copyPaths = [] } = {}) => ({
+  live: { doc: { name, sid } },
+  steps: [...Array.from({ length: steps }, (_, i) => (i ? sid : from)), ...(redo ? [redo] : [])]
+    .map((of) => ({ doc: { sid: of, sources: { s2: { path: `/p/repaint of ${name}.png` } } } })),
+  isUnsaved, name, copyPaths, forgetCopy: vi.fn(),
   knownSources: () => ({ s1: { version: "v1" }, s2: { version: "v2" } }), sourceFiles: () => files,
 });
 
@@ -139,6 +142,18 @@ describe.each([["", false], [" in StrictMode", true]])("useKeptEdits%s", (_, str
     expect(await whyNot()).toEqual(["changed", null]);
     api.fileVersion.mockImplementation(async (path) => (path.includes("repaint") ? "v2" : null)); // its drive is away
     expect(await whyNot()).toEqual([null, null]);
+  });
+
+  it("nor on the photo itself where a redo goes to a picture of it that is another by now", async () => {
+    const host = mount(strict);
+    open(host, "a", historyOf("a", { redo: "s2" }));
+    open(host, "b");
+    const whyNot = () => host.result.whyNot("a", "/p/a.jpg");
+    expect(await whyNot()).toBe(null);
+    api.fileVersion.mockImplementation(async (path) => (path.includes("repaint") ? "v3" : "v1"));
+    expect(await whyNot()).toBe("changed");
+    api.fileVersion.mockImplementation(async (path) => (path.includes("repaint") ? null : "v1")); // said once it is redone
+    expect(await whyNot()).toBe(null);
   });
 
   it("tells which are in no file, the one that is open at the end", () => {

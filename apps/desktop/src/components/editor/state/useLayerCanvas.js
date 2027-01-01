@@ -48,6 +48,8 @@ export function useLayerCanvas({ open, pictures, editRef, layoutRef, measureRef 
   // it draws them; once the text is no longer typed in, from the document again.
   const [typedLayerId, setTypedLayerId] = useState(null);
   const typedBoxRef = useRef(null);
+  const hasDraftRef = useRef(false); // words were typed that are no step yet
+  useEffect(() => { hasDraftRef.current = false; }, [typedLayerId]);
   // The layers resized by a handle on the stage (TextCanvas), their ids: a text with effects is
   // held while it is, and each of several.
   const [resizedLayers, setResizedLayers] = useState(null);
@@ -56,6 +58,7 @@ export function useLayerCanvas({ open, pictures, editRef, layoutRef, measureRef 
   // left or right across the artboard (a frame's) keeps that edge, moved as the layout moves
   // it, by its measure (pinnedShift), so that nothing moves as they go in.
   const draftTyped = useCallback((id, text) => {
+    hasDraftRef.current = true;
     const doc = editRef.current.doc;
     const layout = layoutRef.current;
     const frame = frameOf(doc);
@@ -67,5 +70,6 @@ export function useLayerCanvas({ open, pictures, editRef, layoutRef, measureRef 
   return {
     layerCompositor, layerCanvasRef, pictures, stickerPicture,
     typedLayerId, setTypedLayerId, typedBoxRef, resizedLayers, setResizedLayers, draftTyped,
+    hasDraft: () => hasDraftRef.current,
   };
 }

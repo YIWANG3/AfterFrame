@@ -19,6 +19,7 @@ import { until } from "./until";
 
 // A save that is over in a moment is waited for without a word.
 const SAID_AFTER_MS = 250;
+const TOLD_EVERY_MS = 250;
 // How long the editor stays for a template that was picked and waits for a logo or a font.
 const TURN_LIMIT_MS = 1000;
 
@@ -26,19 +27,20 @@ const TURN_LIMIT_MS = 1000;
  * @param {object} options
  *   open: whether the editor is
  *   unsaved(), keeps(owner), whyNot(owner, path): useKeptEdits's; close(): closes it
- *   writing: what writes files, each { isBusy(), failures() }; isChoosing: whether one of them
- *     has a system dialog open
+ *   writing: what writes files, each { isBusy(), failures(), letGo() }: the last once its end is
+ *     not waited for, as what it writes over may be gone by then
+ *   isChoosing: whether one of them has a system dialog open
  *   isIdle(): nothing is being dragged; settle(): what is on its way becomes a step;
- *   inTurn(task): useTurns's, whose end is waited for
- *   saveAs(): Promise, once that is over; isSaving: whether a file that was picked is being
- *     written; onShow(owners): another of the kept edits is opened, the
+ *   isBegun(): whether a change is that is no step yet: words typed in
+ *   inTurn(task): useTurns's, whose end is waited for; isTurnOn(): whether there is any
+ *   saveAs(): Promise, once that is over; onShow(owners): another of the kept edits is opened, the
  *     first of these that can be
  */
 export function useLeaving(options) {
   const latest = useRef(null);
   latest.current = options;
   const askingRef = useRef(null); // the question going on, a promise of its answer
-  const toldRef = useRef(null); // whether there is something to lose, as main knows it
+  const tellRef = useRef(null); // tells main whether there is something to lose, where that changed
   const { open } = options;
 
   useEffect(() => {
@@ -50,10 +52,11 @@ export function useLeaving(options) {
     const takeBack = answerForEdits({
       mayLeave,
       close: () => latest.current.close(),
-      async settled() {
+      async settled(isWanted = () => true) {
         const isFree = () => !askingRef.current && !isWriting(latest.current) && latest.current.isIdle();
         do {
-          await until(isFree);
+          await until(() => isFree() || !isWanted());
+          if (!isWanted()) return;
           await latest.current.inTurn(() => {});
         } while (!isFree()); // something else was begun meanwhile
         latest.current.settle();
@@ -62,27 +65,20 @@ export function useLeaving(options) {
       keeps: (opening) => latest.current.keeps(opening),
       whyNot: (...of) => latest.current.whyNot(...of),
     });
-    const stopListening = holdClosing(mayLeave);
-    toldRef.current = null;
+    const { tell, stop } = holdClosing(mayLeave);
+    tellRef.current = tell;
     return () => {
       takeBack();
-      stopListening();
+      tellRef.current = null;
+      stop();
     };
   }, [open]);
-
-  // After every render, as what is edited is drawn: Windows does not wait for an answer.
-  useEffect(() => {
-    if (!open || !api.has("holdClosing")) return;
-    const is = isAtStake(latest.current);
-    if (is === toldRef.current) return;
-    toldRef.current = is;
-    void api.holdClosing(true, is);
-  });
+  useEffect(() => tellRef.current?.());
 }
 
 const writingNow = ({ writing }) => writing.filter(({ isBusy }) => isBusy()).length;
 const isWriting = (options) => writingNow(options) > 0;
-const isAtStake = (options) => isWriting(options) || options.unsaved().length > 0;
+const isAtStake = (options) => isWriting(options) || options.unsaved().length > 0 || options.isBegun() || options.isTurnOn();
 const failuresOf = ({ writing }) => writing.reduce((sum, { failures }) => sum + failures(), 0);
 
 // The window and the app ask first, for as long as the editor is open. In a browser the page can
@@ -91,17 +87,32 @@ function holdClosing(mayLeave) {
   if (!api.has("holdClosing")) {
     const keep = (event) => { if (areEditsAtStake()) event.preventDefault(); };
     window.addEventListener("beforeunload", keep);
-    return () => window.removeEventListener("beforeunload", keep);
+    return { tell() {}, stop: () => window.removeEventListener("beforeunload", keep) };
   }
+  // Windows does not wait for an answer, so main knows beforehand. Told as what is edited is
+  // drawn, and every so often: a save that ends, or words typed in, draw nothing.
+  let told = null;
+  const tell = () => {
+    const is = areEditsAtStake();
+    if (is === told) return;
+    told = is;
+    void api.holdClosing(true, is);
+  };
+  tell();
+  const timer = setInterval(tell, TOLD_EVERY_MS);
   // Answered whatever happens: until then nobody is asked again.
   const answer = () => mayLeave().catch((error) => {
     console.error("[editor] could not ask before closing", error);
     return false;
   }).then((ok) => api.answerClosing(ok));
-  const stop = api.onClosing(() => { void answer(); });
-  return () => {
-    stop();
-    void api.holdClosing(false);
+  const stopListening = api.onClosing(() => { void answer(); });
+  return {
+    tell,
+    stop() {
+      clearInterval(timer);
+      stopListening();
+      void api.holdClosing(false);
+    },
   };
 }
 
@@ -125,38 +136,53 @@ async function ask(now) {
     const left = now().unsaved();
     if (!left.length) return true;
     const isThisOne = left.length === 1 && left[0].isOpen;
+    const wayToSave = isThisOne ? { id: "save", label: t("overlay.saveAs") } : { id: "show", label: t("overlay.leave.show") };
     const answer = await choose({
       title: left.length === 1 ? t("overlay.leave.one", { name: fileName(left[0].output?.image_path) }) : t("overlay.leave.many", { count: left.length }),
       message: t("overlay.leave.lost"),
-      choices: [
-        isThisOne ? { id: "save", label: t("overlay.saveAs") } : { id: "show", label: t("overlay.leave.show") },
-        { id: "discard", label: t("overlay.leave.discard"), danger: true },
-      ],
+      // One file is written at a time: beside one that was not waited for there is no other.
+      choices: [...(isWriting(now()) ? [] : [wayToSave]), { id: "discard", label: t("overlay.leave.discard"), danger: true }],
       cancelLabel,
     });
     if (answer === "discard") return true;
     if (answer === "show") now().onShow(left.filter(({ isOpen }) => !isOpen).map(({ owner }) => owner));
     if (answer !== "save") return false;
     const failed = failuresOf(now());
-    let isDone = false;
-    const saving = now().saveAs().finally(() => { isDone = true; });
-    // Once the file is picked it is waited for as any is. An export can have been begun beside it.
-    await Promise.race([saving, until(() => isDone || now().isSaving)]);
-    if (isWriting(now()) && !(await written())) return false;
+    const saving = now().saveAs();
+    const waited = written(); // also for an export that was begun beside it
+    await Promise.race([saving, waited]);
+    if (!(await waited)) return false;
     if (failuresOf(now()) > failed) return false;
     return isWriting(now()) ? aboutUnsaved() : !now().unsaved().length;
   }
 
-  // Whether to go on: it came to its end, or the user won't wait for that, and is asked about
-  // what is in no file without it.
+  // Whether to go on: what is being written came to its end, or the user won't wait for that, and
+  // is asked about what is in no file without it. Where a save asks something itself, or has the
+  // system's dialog open, that is answered first.
   async function written() {
-    let isOver = false;
-    const over = until(() => !isWriting(now())).then(() => { isOver = true; });
-    await Promise.race([over, new Promise((resolve) => { setTimeout(resolve, SAID_AFTER_MS); })]);
-    const picked = isOver ? null : await choose({
-      icon: Spinner, title: t("overlay.leave.saving", { count: writingNow(now()) }),
-      choices: [{ id: "go", label: t("overlay.leave.dontWait") }], cancelLabel, until: over,
-    });
-    return isOver || picked === "go";
+    const isAskingItself = () => now().isChoosing || isAsking();
+    for (;;) {
+      await until(() => !isWriting(now()) || !isAskingItself());
+      if (!isWriting(now())) return true;
+      let isLeft = false;
+      const isStill = () => !isLeft && isWriting(now()) && !now().isChoosing;
+      await Promise.race([until(() => !isStill() || isAsking()), new Promise((resolve) => { setTimeout(resolve, SAID_AFTER_MS); })]);
+      if (!isStill() || isAsking()) {
+        isLeft = true;
+        continue;
+      }
+      let wentByItself = false;
+      const picked = await choose({
+        icon: Spinner, title: t("overlay.leave.saving", { count: writingNow(now()) }),
+        choices: [{ id: "go", label: t("overlay.leave.dontWait") }], cancelLabel,
+        until: until(() => !isStill()).then(() => { wentByItself = !isLeft; }),
+      });
+      isLeft = true;
+      if (picked === "go") {
+        for (const one of now().writing) if (one.isBusy()) one.letGo();
+        return true;
+      }
+      if (!wentByItself && !isAsking()) return false; // cancelled; else a question of the save's took its place
+    }
   }
 }

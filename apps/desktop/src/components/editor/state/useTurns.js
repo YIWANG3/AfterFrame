@@ -13,6 +13,7 @@ export function useTurns(owner) {
 export function createTurns() {
   let round = 0;
   let last = Promise.resolve();
+  let count = 0; // of those that have not come to their end
   return {
     // Runs `task` once all that were asked for before are through, and gives what it
     // gives; undefined if it was dropped by then. The task gets dropped(), to ask
@@ -21,12 +22,14 @@ export function createTurns() {
     async take(task) {
       const mine = round;
       const before = last;
+      count += 1;
       let through;
       last = new Promise((resolve) => { through = resolve; });
       await before;
       try {
         return mine === round ? await task(() => mine !== round) : undefined;
       } finally {
+        if (mine === round) count -= 1;
         through();
       }
     },
@@ -35,6 +38,9 @@ export function createTurns() {
     drop() {
       round += 1;
       last = Promise.resolve();
+      count = 0;
     },
+    /** Whether one is asked for that has not come to its end. */
+    isOn: () => count > 0,
   };
 }

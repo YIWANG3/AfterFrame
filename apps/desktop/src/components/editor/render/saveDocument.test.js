@@ -581,6 +581,11 @@ describe("the catalog's record of the file", () => {
     expect(warn.mock.calls[0][0]).toBe("[saveImage] quickRegister skipped:");
   });
 
+  it("goes to the library the photo is of, which is told", async () => {
+    await saveDocument(bare.doc, envOf(bare), { ...AS, catalogPath: "/one.afcatalog" });
+    expect(api.quickRegister.mock.calls.at(-1).slice(2)).toEqual([{ catalogPath: "/one.afcatalog" }]);
+  });
+
   it("is required of an agent's: a file that is not in the catalog is no save, and not saved again", async () => {
     const required = { ...AS, register: "required" };
     api.quickRegister.mockRejectedValueOnce(new Error("no catalog"));

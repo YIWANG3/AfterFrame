@@ -89,7 +89,7 @@ const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize(
  *   output, outputPath: the output's row and its file: what is overwritten
  *   copyOf: the file a copy is named by and put next to, by default the output's
  *   outputVersion: the version of it the editor was opened on, which is what is overwritten
- *   source, originPath: the source's row and its file
+ *   source, originPath: the source's row and its file; catalogKey: the library they are in
  *   again: null, or { versions, quality, overwriteReason }: { [sid]: the version of each
  *     picture's own file (a RAW's: the RAW) it was opened on }; the quality the output was
  *     saved at; a key of overlay.overwriteRefused where the output can't be overwritten, or null
@@ -111,7 +111,7 @@ const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize(
  *   onSaveComplete(path, notice): notice is saveNotice's, for whoever says that it is saved
  */
 export function useEditorSave({
-  output, outputPath, outputVersion, copyOf = outputPath, source, originPath, original, shownEdit, buildSave, savedEdit, canSave,
+  output, outputPath, outputVersion, copyOf = outputPath, source, originPath, original, catalogKey = null, shownEdit, buildSave, savedEdit, canSave,
   onSaveComplete, pushToast, t, joinFolder, settle = null, exportNative = true, preset = null, again = null, keptBack = () => null,
   shownSid, pathOf, using, knownSources, sourceFiles, usedElsewhere = () => [], copiesElsewhere = () => [], contextOf, saveNoter = NOTES_NOTHING, take,
 }) {
@@ -135,6 +135,7 @@ export function useEditorSave({
   // From the press to the end of the save, its dialog included: Return on a
   // button left focused behind the confirmation presses it again.
   const busyRef = useRef(false);
+  const writesRef = useRef(new Set()); // writeDocument's that are not over, { edit, paths }
   const failuresRef = useRef(0); // how many were not written for what went wrong, which was said
   // The photo (useHeldOriginal's stay) a new version is being made of, from the press until the
   // edit is on it or that is said not to be. The file is there before: a save over it would be
@@ -259,11 +260,21 @@ export function useEditorSave({
     if (isWhole || over) edit.notes.noteSaved(isWhole ? edit.doc : null, { over, paths });
   }
 
+  const copiesBeside = (edit) => [...edit.notes.copies(), ...saveNoter().copies(), ...copiesElsewhereRef.current()];
+
   // Something else is in the files `paths` by now: what had been saved there is not any more, of
   // the edit itself, of the one that is open or of any other.
   async function replaced(edit, paths) {
-    for (const copy of [...edit.notes.copies(), ...saveNoter().copies(), ...copiesElsewhereRef.current()]) {
+    for (const copy of copiesBeside(edit)) {
       for (const path of paths) if (await isFile(path, copy.path).catch(() => false)) copy.forget();
+    }
+  }
+
+  /** What is being written is not waited for any more: what it goes over is not counted on. By name
+   *  only, as the disk may be what does not answer. */
+  function letGoOfWrites() {
+    for (const { edit, paths } of writesRef.current) {
+      for (const copy of copiesBeside(edit)) if (paths.some((path) => sameFile(path, copy.path))) copy.forget();
     }
   }
 
@@ -277,7 +288,17 @@ export function useEditorSave({
   // `slices` ({ savePaths, onProgress }): the artboard's slices, not one file.
   // A new file's recipe is stored with it, and one that is edited again has the new one. Over
   // the photo itself there is none: the pixels it would be edited from again are gone.
-  async function writeDocument(edit, savePath, { held = null, overwrite = {}, slices = null, options }) {
+  async function writeDocument(edit, savePath, { slices = null, ...how }) {
+    const write = { edit, paths: slices?.savePaths ?? [savePath] };
+    writesRef.current.add(write);
+    try {
+      return await writeFiles(edit, savePath, { slices, ...how });
+    } finally {
+      writesRef.current.delete(write);
+    }
+  }
+
+  async function writeFiles(edit, savePath, { held = null, overwrite = {}, slices, options }) {
     const { doc, env, photo, sources } = edit;
     const { sid, picture } = photo;
     // A step back to one that is being read: there is nothing to draw yet.
@@ -293,7 +314,7 @@ export function useEditorSave({
 
     const data = isMade ? await dataOf(edit, held?.path ?? outputPath) : ofTheRaw ? { path: originPath, version: photo.version } : null;
     const saved = await saveDocument(doc, { ...env, sources: { [sid]: { picture, pixelPath, version } } }, {
-      savePath, originPath, register: "best-effort",
+      savePath, originPath, register: "best-effort", catalogPath: catalogKey,
       recipe: overPhoto ? null : { sources, provenance: { via: "editor" } },
       overwrite: held && {
         id: held.id, ...overwrite, ...(again ? { from: { version: ofTheRaw ? null : photo.version, metadataVersion: data?.version } } : null),
@@ -449,6 +470,7 @@ export function useEditorSave({
     let savePath;
     try {
       const defaultPath = await copyPathOf(copyOf, { free: !!again, not: used, preset });
+      if (!original.isOpen(original.stay)) return; // it was not waited for
       if (!preset || preset.destination === "ask") setChoosing(true);
       savePath = await saveTarget(preset, outputPath, { defaultPath, filters: SAVE_FILTERS }, t);
     } catch (error) {
@@ -542,6 +564,7 @@ export function useEditorSave({
     /** How many saves were not written so far for what went wrong: that was said. Those the user
      *  let be are none. */
     failures: () => failuresRef.current,
+    letGoOfWrites,
     whyNotTo,
     /** Until what the edit of the photo `on` (useHeldOriginal's, the one open by default)
      *  is drawn with has come: true; false when that photo is not open any more, or it
@@ -551,13 +574,8 @@ export function useEditorSave({
     /** The slices of `edit` (takeEdit's) written as Save As reads the photo
      *  (saveDocument's target.slices): its result. */
     writeSlices: async (edit, slices, options) => {
-      let count = 0;
-      const onProgress = (done) => {
-        count = done;
-        slices.onProgress?.(done);
-      };
-      const made = await usingPicture(edit, writeDocument(edit, null, { slices: { ...slices, onProgress }, options })).catch(async (error) => {
-        if (count) await replaced(edit, slices.savePaths.slice(0, count)); // those before it were written
+      const made = await usingPicture(edit, writeDocument(edit, null, { slices, options })).catch(async (error) => {
+        await replaced(edit, slices.savePaths); // those before it may have been written
         throw error;
       });
       await wrote(edit, made.files.map(({ path }) => path), made);
