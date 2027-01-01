@@ -132,7 +132,7 @@ async function describe(file, stat) {
   }
 }
 
-function createLutLibrary({ libraryDir, indexPath, readFolders, changeFolders, logger = console }) {
+function createLutLibrary({ libraryDir, indexPath, readFolders, changeFolders, logger = console, platform = process.platform }) {
   let index = { files: {}, logMarks: {}, favorites: {}, recent: [] };
   let indexRead = false; // while the file can't be read, `index` is without the user's marks, and isn't written over it
   let reading = null;
@@ -371,7 +371,12 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, changeFolders, l
     return candidate;
   }
 
-  const safeSegment = (s) => s.replace(/[/\\:*?"<>|]/g, "_").replace(/^\.+/, "").trim().slice(0, 80) || "LUT";
+  // On Windows with no dot or space at the end either, which the name can have or the cut leave:
+  // its own programs can't open or delete a folder called that.
+  function safeSegment(name) {
+    const cut = name.replace(/[/\\:*?"<>|]/g, "_").replace(/^\.+/, "").trim().slice(0, 80);
+    return (platform === "win32" ? cut.replace(/[. ]+$/, "") : cut) || "LUT";
+  }
 
   /**
    * Copies .cube files (and the .cube files inside folders) into the library.

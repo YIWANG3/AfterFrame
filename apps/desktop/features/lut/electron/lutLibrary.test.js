@@ -18,7 +18,7 @@ function cube(n, f = (r, g, b) => [r, g, b], header = "") {
 }
 
 // These are of the user's own LUTs: `list` is without the app's (builtInLuts.test.js).
-function setup() {
+function setup({ platform } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lut-library-"));
   let folders = [];
   let full = false;
@@ -32,6 +32,7 @@ function setup() {
       folders = next;
     },
     logger: { warn() {} },
+    platform,
   };
   const created = createLutLibrary(given);
   const library = {
@@ -90,6 +91,28 @@ test("importing a folder keeps the pack's name and the folder each file sat in; 
     assert.equal(listed.luts.find((l) => l.name === "Revenant - Rec709").log, false);
   } finally {
     cleanup();
+  }
+});
+
+test("on Windows no folder or file is called something that ends in a dot or a space, which its programs can't open; elsewhere a name stays", async () => {
+  const onWindows = process.platform === "win32";
+  const long = (end) => `${"x".repeat(79)}${end}`;
+  // Folders called the first can't be made there, nor what other platforms make of these.
+  const packs = [...(onWindows ? [] : ["Looks."]), long(". of the pack"), long("  of the pack")];
+  for (const platform of onWindows ? ["win32"] : ["win32", "darwin"]) {
+    const { library, write, cleanup } = setup({ platform });
+    try {
+      for (const [i, pack] of packs.entries()) {
+        const file = write(`${pack}/Warm..cube`, cube(3, (r, g, b) => [r, g, b * (0.7 + i * 0.1)]));
+        assert.equal((await library.importPaths([file])).imported.length, 1);
+      }
+      const { luts } = await library.list();
+      const [short, dot, space, name] = platform === "win32" ? ["Looks", long(""), long(""), "Warm"] : ["Looks.", long("."), long(" "), "Warm."];
+      assert.deepEqual(luts.map(({ group }) => group).sort(), [...(onWindows ? [] : [short]), dot, space].sort());
+      assert.ok(luts.every((lut) => lut.name.startsWith(name) && /[^. ]$/.test(lut.name) === (platform === "win32")), luts.map((lut) => lut.name).join());
+    } finally {
+      cleanup();
+    }
   }
 });
 

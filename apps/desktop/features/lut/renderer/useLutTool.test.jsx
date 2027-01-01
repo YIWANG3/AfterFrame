@@ -1518,6 +1518,37 @@ describe("the LUT in the editor's history", () => {
     expect([on(), tool.library.luts.length]).toEqual(["new", 2]);
   });
 
+  // On Windows a RAW itself takes none (docs/lut-plan.md).
+  it("a photo that takes none gets none: by a click, by the arrows, nor from an import that ends with the list left", async () => {
+    await listed(["a", "1"]);
+    await run(() => put(editor, [added("one", null)]));
+    await showEditor({ photoTakesOne: () => false });
+    const steps = at();
+    await run(() => tool.select(entry("a")));
+    await press("a");
+    expect([on(), ...at(), ...library.used]).toEqual([null, ...steps]);
+
+    const scan = Promise.withResolvers();
+    library.scanned = scan.promise;
+    await showEditor({ picture: { id: "one", lut: null, geometry: UPRIGHT, source: null } });
+    await run(() => { void tool.importPaths(["new"]); });
+    await showEditor({ active: false, picture: null });
+    await run(() => scan.resolve());
+    expect([on(), ...at(), tool.library.luts.length]).toEqual([null, ...steps, 2]);
+
+    // A picture put on it takes one all the same.
+    await showEditor({ active: true, picture: { id: "one", lut: null, geometry: UPRIGHT, source: null } });
+    await run(() => tool.select(entry("a")));
+    expect([on(), lutOfPicture(photo().children.find(({ id }) => id === "one"))?.id]).toEqual([null, "a"]);
+  });
+  it("whether the photo takes one is asked of the edit as it is by then", async () => {
+    const asked = [];
+    await showEditor({ photoTakesOne: (doc) => { asked.push(doc === editor.editRef.current.doc); return true; } });
+    await run(() => tool.select(entry("a")));
+    await press("b");
+    expect([on(), asked]).toEqual(["b", [true, true]]);
+  });
+
   it.each([
     ["the next photo open", { opening: "2" }, () => openPhoto("/b.jpg"), [0, 1]],
     ["the editor closed", { open: false }, () => run(() => editor.end()), [-1, 0]],

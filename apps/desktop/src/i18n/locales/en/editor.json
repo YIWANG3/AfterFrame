@@ -430,12 +430,14 @@
       "repaintAt": "Repaint {{at, datetime}}",
       "saved": "New version {{number}}",
       "compare": "Compare {{name}} with the original",
+      "noLutOnRaw": "On Windows a LUT can’t go on a RAW yet. Remove it to go back to the original.",
       "state": {
         "preparing": "Loading…",
         "missing": "Missing",
         "offline": "Not connected",
         "notInLibrary": "Not in library",
-        "changed": "Changed"
+        "changed": "Changed",
+        "lut": "Remove the LUT first"
       }
     }
   },
@@ -525,7 +527,8 @@
     "lut": "LUT",
     "cutout": "Cut Out",
     "repaint": "Repaint",
-    "split": "Split"
+    "split": "Split",
+    "noLutOnRaw": "Not for RAW photos on Windows yet"
   },
   "shape": {
     "rect": "Rectangle",

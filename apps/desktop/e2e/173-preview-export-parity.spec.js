@@ -302,7 +302,7 @@ const PARITY = [
 
 for (const c of PARITY) {
   test(`${c.name}: the stage's picture is the file's`, async () => {
-    test.skip(!!c.lut && lacks("lut"), "the LUTs are macOS-only for now (features/lut/manifest.mjs)");
+    test.skip(!!c.lut && lacks("lut"), "this build has no LUTs");
     await open(photos[c.photo]);
     await c.setup?.();
     await settled();
@@ -318,7 +318,7 @@ for (const c of PARITY) {
 // ── 6: part transparent, under a LUT (N22) ───────────────────────────────────
 
 test("a photo part transparent under a LUT at half strength looks on the stage as in the file", async () => {
-  test.skip(process.platform !== "darwin" || lacks("lut"), "the LUTs are macOS-only for now");
+  test.skip(lacks("lut"), "this build has no LUTs");
   // N22: the stage laid the graded picture over the plain one, which covers more where both
   // are part transparent; the file adds the two, and since R4's C4 the stage does too.
   await open(photos.translucent);
@@ -1400,7 +1400,7 @@ test("16: with two of the photo's hues about as strong, the file's background is
 });
 
 test("16b: under a LUT too", async () => {
-  test.skip(lacks("lut"), "the LUTs are macOS-only for now (features/lut/manifest.mjs)");
+  test.skip(lacks("lut"), "this build has no LUTs");
   await openPair();
   await lutAt(90);
   await openTool(ctx.window, "artboard");

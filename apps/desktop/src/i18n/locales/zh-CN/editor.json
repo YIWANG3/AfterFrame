@@ -427,12 +427,14 @@
       "repaintAt": "重绘 {{at, datetime}}",
       "saved": "新版本 {{number}}",
       "compare": "和原图对比：{{name}}",
+      "noLutOnRaw": "Windows 上 RAW 暂时不能套 LUT，去掉后才能换回原图",
       "state": {
         "preparing": "加载中…",
         "missing": "缺失",
         "offline": "未连接",
         "notInLibrary": "不在图库",
-        "changed": "换过"
+        "changed": "换过",
+        "lut": "先去掉 LUT"
       }
     }
   },
@@ -522,7 +524,8 @@
     "lut": "LUT",
     "cutout": "抠图",
     "repaint": "重绘",
-    "split": "切图"
+    "split": "切图",
+    "noLutOnRaw": "Windows 上 RAW 暂时不能套"
   },
   "shape": {
     "rect": "矩形",

@@ -959,7 +959,7 @@ test("what was saved behind the subject has the depth made for it as it is opene
 });
 
 test("a LUT is on the photo again, and while it is missing nothing is saved with it", async () => {
-  test.skip(process.platform !== "darwin", "the LUTs are macOS-only for now");
+  test.skip(lacks("lut"), "this build has no LUTs");
   test.setTimeout(120_000);
   const pack = path.join(ctx.userDataDir, "Recipe pack");
   fs.mkdirSync(pack);

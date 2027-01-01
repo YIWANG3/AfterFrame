@@ -655,7 +655,7 @@ test("a photo not decoded whole: the main process cuts it at its own size, turne
 // and another size. The slices are the document's, not the picture's: they stay as they
 // were dragged. 11.2-8: the panels carry the RAW's EXIF, not the rendition's.
 test("a region dragged on a RAW stays as the LUTs render it anew, and its panels carry the RAW's EXIF", async () => {
-  test.skip(lacks("lut"), "The LUTs' rendering of a RAW is Apple's engine (macOS)");
+  test.skip(lacks("lutRaw"), "The LUTs' rendering of a RAW is Apple's engine (macOS)");
   test.setTimeout(180_000);
   if (await backdoor("getEditorOpen")) await closeEditor(ctx.window);
   await ctx.window.evaluate(() => localStorage.removeItem("afterframe.pref.split.aspect"));
