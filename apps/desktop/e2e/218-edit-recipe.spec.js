@@ -997,7 +997,7 @@ test("an edit with depth from another kind of computer is opened, changed and sa
 });
 
 test("a LUT is on the photo again, and while it is missing nothing is saved with it", async () => {
-  test.skip(process.platform !== "darwin", "the LUTs are macOS-only for now");
+  test.skip(lacks("lut"), "this build has no LUTs");
   test.setTimeout(120_000);
   const pack = path.join(ctx.userDataDir, "Recipe pack");
   fs.mkdirSync(pack);

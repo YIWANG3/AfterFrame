@@ -7,7 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, openTool, pickTool, insertText, insert } = require("./helpers/app");
+const { launchApp, closeApp, lacks, openEditorOn, openTool, pickTool, insertText, insert } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 const { stopGpu, gpuPid } = require("./helpers/gpu");
 
@@ -128,7 +128,7 @@ const splitDrawn = () => expect.poll(() => ctx.window.evaluate(() => window.__af
 const sharpRaster = () => expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getRoi().shown), { timeout: 15_000 }).toBe(true);
 
 for (const [name, edit] of Object.entries(EDITS)) test(`the graphics process ends with ${name}: the stage and the file are as they were`, async ({}, testInfo) => {
-  test.skip(name === "a LUT on it" && process.platform !== "darwin", "the LUTs are macOS-only for now");
+  test.skip(name === "a LUT on it" && lacks("lut"), "this build has no LUTs");
   if (name === TIGHT) {
     const large = path.join(tmp, "large.jpg");
     await sharp(photo).resize(6000).jpeg({ quality: 95 }).toFile(large);

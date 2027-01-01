@@ -17,7 +17,7 @@ AfterFrame 面向拥有大量导出图片的摄影师，提供快速的可视化
 从 [Releases](../../releases) 下载最新版本：
 
 - **Mac**：Apple Silicon 且 macOS 14 或更新版本，下载 `-arm64.dmg`。macOS 12 或 13，或者 Intel Mac，下载 `-macOS12-arm64.dmg`（Apple Silicon）或 `-macOS12-Intel.dmg`（Intel）：功能相同，只是没有人物与宠物、场景深度和贴纸（这三项需要 macOS 14），也没有按画面内容搜索。已使用 Apple Developer ID 签名。若某个版本尚未公证，macOS 首次打开时可能会提示，右键点选 **打开**，或前往系统设置 → 隐私与安全性中允许打开。
-- **Windows**：下载 `-setup.exe`。需要 Windows 10 或 11（64 位）。安装包暂未签名，Windows 提示「Windows 已保护你的电脑」时，点 **更多信息**，再点 **仍要运行**。贴纸、人物与宠物和 LUT 目前仅 macOS 版支持。
+- **Windows**：下载 `-setup.exe`。需要 Windows 10 或 11（64 位）。安装包暂未签名，Windows 提示「Windows 已保护你的电脑」时，点 **更多信息**，再点 **仍要运行**。贴纸、人物与宠物目前仅 macOS 版支持；Windows 版可以套 LUT，但 RAW 暂时还不行。
 - **国内下载**：在中国大陆从 GitHub 下载慢或中途断开的话，可以从国内服务器下载最新版本：[Apple 芯片，macOS 14 或更新](https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-arm64.dmg) · [Apple 芯片，macOS 12 或 13](https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-macOS12-arm64.dmg) · [Intel 芯片](https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-macOS12-Intel.dmg) · [Windows](https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-x64-setup.exe)。
 - **更新**：AfterFrame 会自己检查新版本并安装，在 设置 → 关于 → 软件更新。0.5.29 之前的版本做不到，要手动更新一次。
 
@@ -156,7 +156,7 @@ AfterFrame 的核心：基于 Catalog 的工作流，原图始终留在硬盘上
 
 ![四张使用 AI 手写字完成的夜景摄影作品（AfterFrame 制作）](docs/assets/editor-handwriting-gallery.jpg)
 
-- **LUT**（macOS）：给照片套 `.cube` LUT，强度可调。网格里能看到照片套上每个 LUT 的样子，按包和文件夹分组，支持搜索、收藏和最近使用。应用自带一组，自己的 LUT 文件可以导入 AfterFrame 的 LUT 库，也可以直接读取原位置的 LUT 文件夹。Log 版 LUT 会被标出来，可以一键隐藏；按住看原图；RAW 用苹果的渲染来套，而不是相机内嵌的 JPEG
+- **LUT**：给照片套 `.cube` LUT，强度可调。网格里能看到照片套上每个 LUT 的样子，按包和文件夹分组，支持搜索、收藏和最近使用。应用自带一组，自己的 LUT 文件可以导入 AfterFrame 的 LUT 库，也可以直接读取原位置的 LUT 文件夹。Log 版 LUT 会被标出来，可以一键隐藏；按住看原图；macOS 上 RAW 用苹果的渲染来套，而不是相机内嵌的 JPEG（Windows 上 RAW 暂时不能套）
 
 ![LUT 面板](docs/assets/cn/editor-lut.webp)
 

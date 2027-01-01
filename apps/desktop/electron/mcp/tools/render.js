@@ -7,6 +7,7 @@ const path = require("node:path");
 const { TRANSCODE_RE, exportExtension } = require("../../../shared/formats.mjs");
 const { DEFAULT_QUALITY, qualityOf, recipeError } = require("../../../shared/saveQuality.mjs");
 const { createEditAgain, encodeOf } = require("../editAgain");
+const { refused } = require("../recipeWords");
 const { nameSuffix, recipeErrorOf, thumbnailUrl } = require("./shared");
 
 // Past what a canvas draws the renderer saves the result as large as one draws, the same
@@ -123,6 +124,11 @@ module.exports = (ctx) => {
     const given = await readGivenRecipe(args.recipe);
     const { format, quality } = encodeOf(args, given.encode);
     const { document, detail, picture, metadataPath, isRebased, isNeutral, note, madeOn } = await photoOfRecipe(assetId, given);
+    if ((picture ?? detail).asset_type === "raw" && deps.capabilities().lutRaw === false) {
+      if (given.lut) throw refused(given.lut.at, "on Windows a LUT does not go on a RAW yet. Take it out, or edit a picture made of the RAW (an AI repaint, a saved version). Nothing was saved.");
+      // As the editor, which opens the saved file instead (shared/editDocument.mjs).
+      if (isNeutral) throw new Error("The recipe was made on macOS's rendering of the RAW (rendition raw-neutral), which Windows can't make. Edit the saved file itself, or take the rendition out of the recipe's source to draw it on the camera's own picture, where the crop can be another. Nothing was saved.");
+    }
     const photoId = isRebased ? String(detail.asset_id) : assetId;
     const made = await renderEdit(photoId, {
       document,

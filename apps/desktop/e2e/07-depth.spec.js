@@ -231,7 +231,7 @@ test.describe("Scene depth", () => {
   // The editor opens a RAW on its preview, and the LUTs put Apple's render
   // in its place for as long as their page is open: two pictures, each with a map of its
   // own. This one's are of nothing alike, so their masks tell which is shown.
-  // Off a Mac there are no LUTs of a RAW: the preview's map only, kept and found again.
+  // Where a RAW takes no LUT (Windows) there is the preview's map only, kept and found again.
   test("a RAW's depth stays when the LUTs show another rendering of it, and that one's is back when it is opened again", async () => {
     test.skip(lacks("depth"), "this build has no scene depth");
     test.setTimeout(300_000);
@@ -282,7 +282,7 @@ test.describe("Scene depth", () => {
     await expect(readyButton()).toBeVisible({ timeout: 90_000 });
     await expect.poll(mask).not.toBe(null);
     const ofPreview = await mask();
-    if (!onMacOS()) {
+    if (lacks("lutRaw")) {
       const files = mapFiles();
       await closeEditor(window);
       await openRaw();

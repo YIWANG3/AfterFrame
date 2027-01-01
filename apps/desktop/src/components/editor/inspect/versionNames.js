@@ -22,3 +22,7 @@ export function versionNameOf({ via, number, at, path }, t) {
 /** Whether a version can be shown beside the original. It is of two files, this one's and the
  *  original's, which an edit on another version is opened without. */
 export const canCompare = (row, original) => row.canUse && original.state !== "missing" && original.state !== "offline";
+
+/** Why a version can't be put in use, where its state says what to do and not why: the RAW itself
+ *  with a LUT on the edit, where a RAW takes none. Else undefined. */
+export const whyNotUsed = ({ state }, t) => (state === "lut" ? t("image.versions.noLutOnRaw") : undefined);

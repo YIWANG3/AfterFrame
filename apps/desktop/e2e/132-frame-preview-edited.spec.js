@@ -440,7 +440,7 @@ test("the blurred margins are of the photo alone, whatever is written on it", as
 // ── A LUT ────────────────────────────────────────────────────────────────────
 
 test.describe("under a LUT", () => {
-  test.skip(lacks("lut"), "LUTs are macOS-only for now (features/lut/manifest.mjs)");
+  test.skip(lacks("lut"), "this build has no LUTs");
 
   // In a pack of its own: a LUT used before is under Recently used as well.
   const cellOf = (name) => `[data-lut-cell][data-lut-group-key*='|'][data-lut-name='${name}']`;

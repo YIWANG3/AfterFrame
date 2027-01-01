@@ -1730,7 +1730,7 @@ test("looking at a text in a crop changes nothing: a click on it, into it and ou
 // ── The LUT's page ───────────────────────────────────────────────────────────
 
 test.describe("the LUT's page", () => {
-  test.skip(process.platform !== "darwin", "LUTs are macOS-only for now");
+  test.skip(lacks("lut"), "this build has no LUTs");
 
   // Half as bright, and as it is.
   const cube = (f) => {
