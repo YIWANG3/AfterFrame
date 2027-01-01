@@ -305,7 +305,8 @@ test("the tree, what is open and the switch survive a restart", async () => {
   await collectCoverage(ctx.app);
   await ctx.app.close();
   ctx = await launchApp({ testName: "nested-folders", reuseUserDataDir: ctx.userDataDir, keepCatalog: true });
-  await expect(cards().first()).toBeVisible({ timeout: 15_000 });
+  // On Trips, where it was left.
+  await expect(w().getByTestId("gallery-title")).toHaveText("Trips", { timeout: 15_000 });
   await expect.poll(rowNames, { timeout: 20_000 }).toEqual(["0:Trips", "1:Japan", "0:Europe"]);
   const tree = await folders();
   expect(tree.Kyoto.path).toBe("Trips / Japan / Kyoto");

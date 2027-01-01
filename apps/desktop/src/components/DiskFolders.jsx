@@ -22,7 +22,7 @@ import { oneOf, strings } from "../utils/prefs";
 const EXPANDED_PREF = "sidebar.diskFolderExpanded:";
 const NONE_EXPANDED = [];
 
-// `onImport` picks a folder on disk to import; `onOpenManager` opens the
+// `catalogKey` is the library `folders` are of. `onImport` picks a folder on disk to import; `onOpenManager` opens the
 // manager on its Folders tab. `wentBack`: the folder on screen is the one the
 // user was in last, opened by this start. `headingProps` go on the heading row and
 // `rootProps` on the section itself, as for the smart collections.

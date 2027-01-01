@@ -974,7 +974,7 @@ export default function Sidebar({
             onOpenManager={onOpenFolders ? () => onOpenFolders("folders") : undefined}
             folders={diskFolders.folders}
             watchedDirs={diskFolders.watchedDirs}
-            catalogKey={catalogKey}
+            catalogKey={diskFolders.catalogKey}
             wentBack={wentBack}
             activePath={featureViewMode || peopleMode || discoverMode || foldersMode || tagsMode || statsMode ? null : activeFolderPath}
             onOpen={(path) => onOpenDiskFolder?.(path)}

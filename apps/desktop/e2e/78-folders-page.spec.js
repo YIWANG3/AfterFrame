@@ -164,8 +164,7 @@ test("Discover's Albums row links to the page, and it survives a reload", async 
   await expect(w().getByTestId("manager-tab-collections")).toHaveAttribute("aria-selected", "true");
   await expect(cards()).toHaveCount(1);
   await w().reload();
-  await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
-  await openFoldersPage();
+  await expect(w().getByTestId("manager-tab-collections")).toHaveAttribute("aria-selected", "true", { timeout: 15_000 });
   await expect.poll(names).toEqual(["Trip Tokyo"]);
   // The page's own view preference came back with it.
   await expect(w().getByTestId("folders-list")).toBeVisible();

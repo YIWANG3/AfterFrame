@@ -6,7 +6,8 @@
 // seconds; the tree is asked at most every 30 s then, and once more when the
 // import ends (docs/review/2026-12-05-前后台资源争用梳理.md, B4). Nothing here
 // changes a folder on disk except Move to Trash, which goes through the same
-// path a photo's does.
+// path a photo's does. `catalogKey`: the library on screen; the one given back
+// is the library the tree is of, still the last one's until the new tree comes.
 
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -26,12 +27,15 @@ export const BUSY_REFRESH_INTERVAL_MS = 30_000;
 // What Move to Trash on a folder says it did (diskDeletedFiles).
 const DELETED_TOAST = { trash: "diskFolders.trashed", permanent: "diskFolders.deletedPermanently", mixed: "diskFolders.deletedMixed" };
 
-export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, busy = false }) {
+export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, catalogKey = null, busy = false }) {
   const { t } = useTranslation("nav");
   const { t: tApp } = useTranslation("app");
-  const [folders, setFolders] = useState([]);
+  const [{ folders, catalog }, setTree] = useState({ folders: [], catalog: null });
   const [watchedDirs, setWatchedDirs] = useState([]);
   const loadIdRef = useRef(0);
+  // The latest: an action can end, and ask, after the library changed.
+  const catalogKeyRef = useRef(catalogKey);
+  catalogKeyRef.current = catalogKey;
   // The top levels the user hid (Lightroom's Hide This Parent), by path, a
   // remembered choice of this Mac. The sidebar and the manager show the tree
   // without them; Sync All and a folder's own menu still work on the whole.
@@ -41,12 +45,13 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, bu
   async function refresh() {
     if (!api.has("listFolders")) return;
     const id = ++loadIdRef.current;
+    const catalog = catalogKeyRef.current;
     const [tree, watched] = await Promise.all([
       Promise.resolve(api.listFolders()).catch(() => null),
       api.has("getWatchedDirs") ? Promise.resolve(api.getWatchedDirs()).catch(() => []) : [],
     ]);
     if (id !== loadIdRef.current) return;
-    setFolders(tree?.folders || []);
+    setTree({ folders: tree?.folders || [], catalog });
     setWatchedDirs(watched || []);
   }
 
@@ -285,6 +290,7 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, bu
 
   return {
     folders: shown,
+    catalogKey: catalog,
     watchedDirs,
     refresh,
     hasChildren: (path) => folderHasChildren(folders, path),
