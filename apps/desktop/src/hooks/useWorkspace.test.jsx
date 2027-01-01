@@ -1566,6 +1566,22 @@ describe("the selected photo's details", () => {
     expect(workspace.detail).toEqual({ asset_id: "photo-8" });
   });
 
+  it("are not asked for of the library that is being opened, and again if it can't be", async () => {
+    asked.mockRejectedValue(new Error("sidecar timed out"));
+    await select("photo-8");
+    let fail;
+    api.switchCatalog = vi.fn(() => new Promise((resolve, reject) => { fail = reject; }));
+    let switching;
+    act(() => { switching = workspace.switchCatalog("/other.afcatalog").catch(() => "failed"); });
+    await settle(60_000);
+    expect(readOf("photo-8")).toBe(1);
+    fail(new Error("can't be opened"));
+    expect(await act(() => switching)).toBe("failed");
+    await settle();
+    expect(readOf("photo-8")).toBe(2);
+    delete api.switchCatalog;
+  });
+
   it("don't come once nothing is selected any more", async () => {
     const answer = hold("getAssetDetailById");
     await select("photo-7");

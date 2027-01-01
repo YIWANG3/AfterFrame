@@ -10,14 +10,13 @@ import { TextArea } from "../ui";
 import { Section } from "./AnnotationsSection";
 import { blurLeftWindow, useRefocusOnWindowReturn } from "../hooks/useWindowSwitch";
 
-export default function DescriptionSection({ assetId, description, source, aiCaption, onSave }) {
+export default function DescriptionSection({ assetId, isKnown, description, source, aiCaption, onSave }) {
   const { t } = useTranslation("annotation");
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const areaRef = useRef(null);
-  const savingRef = useRef(null); // the photo whose description is being saved
-  // Escape ends editing without saving, even if the box then reports a blur.
-  const cancelledRef = useRef(false);
+  // Enter and Escape end the editing, even if the box then reports a blur.
+  const isOverRef = useRef(false);
 
   useRefocusOnWindowReturn(areaRef, editing);
 
@@ -32,34 +31,26 @@ export default function DescriptionSection({ assetId, description, source, aiCap
   }, [editing]);
 
   function begin() {
-    cancelledRef.current = false;
+    isOverRef.current = false;
     setDraft(description || "");
     setEditing(true);
   }
 
-  async function save() {
-    if (cancelledRef.current) {
-      cancelledRef.current = false;
-      return;
-    }
-    if (savingRef.current === assetId) return;
+  function save() {
+    if (isOverRef.current) return;
+    isOverRef.current = true;
     const next = draft.trim();
     setEditing(false);
     // Unchanged (an AI caption saved as is stays the AI's).
     if (next === (description || "").trim()) return;
-    savingRef.current = assetId;
-    try {
-      await onSave?.(next);
-    } finally {
-      if (savingRef.current === assetId) savingRef.current = null;
-    }
+    void onSave?.(next);
   }
 
   const ai = source === "ai";
   return (
     <Section title={t("section.description")} badge={ai ? t("badge.ai") : undefined} collapsible>
       <div data-testid="inspector-description" data-source={source || "none"}>
-        {editing ? (
+        {!isKnown ? null : editing ? (
           <>
             <TextArea
               ref={areaRef}
@@ -68,18 +59,18 @@ export default function DescriptionSection({ assetId, description, source, aiCap
               onBlur={(event) => {
                 // Switching to another app keeps the draft open, unsaved.
                 if (blurLeftWindow(event)) return;
-                void save();
+                save();
               }}
               onKeyDown={(event) => {
                 // Enter that ends an input method's composition picks characters.
                 if (event.nativeEvent.isComposing) return;
                 if (event.key === "Enter" && !event.shiftKey) {
                   event.preventDefault();
-                  void save();
+                  save();
                 } else if (event.key === "Escape") {
                   event.preventDefault();
                   event.stopPropagation();
-                  cancelledRef.current = true;
+                  isOverRef.current = true;
                   setEditing(false);
                 }
               }}
@@ -108,7 +99,7 @@ export default function DescriptionSection({ assetId, description, source, aiCap
             {t("description.add")}
           </button>
         )}
-        {!editing && source === "user" && aiCaption && aiCaption !== description ? (
+        {isKnown && !editing && source === "user" && aiCaption && aiCaption !== description ? (
           <button
             type="button"
             onClick={() => void onSave?.(null)}

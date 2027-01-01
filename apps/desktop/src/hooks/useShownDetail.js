@@ -6,12 +6,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 const BLINK_MS = 150;
-// What the user writes beside a photo, which its row has at once.
-const WRITTEN = ["app_rating", "app_flag", "description", "description_source"];
+// What may change of a photo meanwhile, which its row has at once.
+const CHANGING = ["app_rating", "app_flag", "description", "description_source", "exists_on_disk"];
 
 function withRow(detail, row) {
-  const written = WRITTEN.filter((name) => row?.[name] !== undefined && row[name] !== detail[name]);
-  return written.length ? { ...detail, ...Object.fromEntries(written.map((name) => [name, row[name]])) } : detail;
+  const changed = CHANGING.filter((name) => row?.[name] !== undefined && row[name] !== detail[name]);
+  return changed.length ? { ...detail, ...Object.fromEntries(changed.map((name) => [name, row[name]])) } : detail;
 }
 
 /**
@@ -43,7 +43,9 @@ export default function useShownDetail(detail, { assetId, row, isBesidePicture }
   else if (shownRef.current?.asset_id === assetId) {
     // The lightbox stays at a photo until the one picked next is among the rows, and that one's
     // details may be there before.
-    shownRef.current = shownRef.current.partial ? partial : withRow(shownRef.current, row);
+    // (Found at another path meanwhile, the details are of the file before.)
+    const isMoved = row?.image_path && row.image_path !== shownRef.current.image_path;
+    shownRef.current = shownRef.current.partial || isMoved ? partial : withRow(shownRef.current, row);
   } else if (isBesidePicture || isLate) shownRef.current = partial;
   return shownRef.current;
 }

@@ -410,9 +410,10 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
     </Section>
   );
 
-  const descriptionSection = isIndexed ? null : (
+  const descriptionSection = (
     <DescriptionSection
       assetId={detail.asset_id}
+      isKnown={!isIndexed}
       description={detail.description}
       source={detail.description_source}
       aiCaption={detail.ai_caption}
@@ -529,7 +530,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
           </span>
         ) : (
           <span className="inline-flex max-w-full items-start justify-end gap-1.5">
-            {t("notLinked")}
+            {isIndexed ? null : t("notLinked")}
             {rawLinks && detail.raw_ruled_out ? (
               <button
                 type="button"

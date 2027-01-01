@@ -34,6 +34,8 @@ const titleIn = (details) => details.getByTestId("inspector-asset-title");
 // Only its details know that a photo was put somewhere by hand: the grid's rows don't say.
 const isWhole = (details) => expect(details.getByTestId("inspector-location-source")).toHaveAttribute("data-source", "manual", { timeout: 15_000 });
 const flagOf = (stem) => sqlite(db(), `SELECT COALESCE(app_flag, 0) FROM assets WHERE stem = '${stem}'`);
+const descriptionOf = (stem) => sqlite(db(), `SELECT COALESCE(user_description, 'none') FROM assets WHERE stem = '${stem}'`);
+const tagsOf = (stem) => sqlite(db(), `SELECT group_concat(tag) FROM (SELECT tag FROM asset_tags WHERE asset_id = '${idOf(stem)}' ORDER BY tag)`);
 
 // The library: a few photos that were each put somewhere by hand, and 500 more that
 // were taken at sea, which take the longest to find a place for.
@@ -187,21 +189,26 @@ test("a flag that waits for a job to be done writing leaves no photo with anothe
   expect((await watched()).at(-1)).toBe("shown-08.jpg");
 });
 
-test("descriptions written to one photo after another are all saved, also while the first waits to be", async () => {
+test("descriptions written one after another are all saved, also while the first waits to be", async () => {
   await look("shown-06");
   const done = await writing();
   try {
-    for (const text of ["The sixth", "The seventh"]) {
-      await pane().getByTestId("description-add").press("Enter"); // a job's card may lie over it
+    const write = async (text) => {
+      await pane().getByTestId("inspector-description").locator("button").first().press("Enter"); // a job's card may lie over it
       await pane().getByTestId("description-input").fill(text);
       await key("Enter");
-      await key("ArrowRight");
-    }
+      await expect(pane().getByTestId("inspector-description")).toContainText(text);
+    };
+    await write("The fifth");
+    await write("The sixth"); // no, this one
+    await key("ArrowRight");
+    await write("The seventh");
+    await key("ArrowRight");
     await expect(titleIn(pane())).toHaveText("shown-08.jpg");
   } finally {
     await done();
   }
-  await expect.poll(() => sqlite(db(), "SELECT group_concat(user_description) FROM assets WHERE stem IN ('shown-06', 'shown-07', 'shown-08')")).toBe("The sixth,The seventh");
+  await expect.poll(() => ["shown-06", "shown-07", "shown-08"].map(descriptionOf)).toEqual(["The sixth", "The seventh", "none"]);
 });
 
 test("details that can't be read are read again, and until then the photo has what the grid knows of it", async () => {
@@ -254,6 +261,12 @@ test("until the original picked in the details is on screen, what is done is don
   await key("4");
   await expect(pane().getByTestId("inspector-rating")).toHaveAttribute("data-value", "4");
   await expect(pane().getByTestId("inspector-flag")).toHaveAttribute("data-value", "reject");
+  await key("t");
+  await w().getByTestId("tag-batch-input").fill("harbour");
+  await key("Enter");
+  await w().getByTestId("tag-batch-apply").click();
+  await expect(w().getByTestId("tag-batch-dialog")).toHaveCount(0);
+  await expect(pane().locator("[data-tag='harbour']")).toBeVisible();
   const menu = w().locator("[data-tag-chip-menu='seaside']");
   await pane().locator("[data-tag='seaside']").click({ button: "right" });
   await expect(menu).toBeVisible();
@@ -264,6 +277,7 @@ test("until the original picked in the details is on screen, what is done is don
   await isWhole(pane());
   const written = (stem) => sqlite(db(), `SELECT COALESCE(app_flag, 0) || ' ' || COALESCE(app_rating, 0) FROM assets WHERE stem = '${stem}'`);
   expect([written("shown-16"), written("shown-15")]).toEqual(["-1 4", "0 0"]);
+  expect([tagsOf("shown-16"), tagsOf("shown-15")]).toEqual(["harbour,seaside", "seaside"]);
   expect(await watched()).toEqual(["shown-16.jpg", "shown-15.jpg"]);
   await key("Escape");
   await w().locator("[data-toolbar-search]").fill("");
@@ -287,6 +301,20 @@ test("the grid's details go on to the photo picked too", async () => {
   await free();
   await isWhole(panel());
   await expect(panel().getByTestId("inspector-flag")).toHaveAttribute("data-value", "pick");
+
+  // Pressed in the blink that the photo before is still there for, a flag is that one's.
+  const freeNext = await hindered("hold");
+  const beside = await w().evaluate(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await new Promise(requestAnimationFrame);
+    const details = document.querySelector("[data-inspector-variant='panel']");
+    details.querySelector("[data-flag-button='reject']").click();
+    return details.querySelector("[data-testid='inspector-asset-title']").textContent;
+  });
+  await expect(card("shown-13")).toHaveAttribute("data-selected", "true");
+  const flags = beside === "shown-12.jpg" ? ["-1", "0"] : ["1", "-1"]; // on a slow machine it is over by then
+  await expect.poll(() => ["shown-12", "shown-13"].map(flagOf)).toEqual(flags);
+  await freeNext();
 });
 
 test("a version picked in the details leaves a view by flag as any other photo does, and its details with it", async () => {

@@ -50,6 +50,9 @@ it("stays at the big picture's photo while the one picked next isn't among the r
   expect(shown).toBe(a);
   show({ detail: read("b"), id: "a", row: row("a", { app_rating: 4 }), isBesidePicture: true });
   expect(shown).toEqual({ ...a, app_rating: 4 });
+  // Found elsewhere meanwhile.
+  show({ detail: read("b"), id: "a", row: row("a", { image_path: "/found/a.jpg" }), isBesidePicture: true });
+  expect(shown).toMatchObject({ image_path: "/found/a.jpg", partial: true });
 });
 
 it("changes once in the grid's pane where the details come soon, and doesn't wait for them for long", async () => {

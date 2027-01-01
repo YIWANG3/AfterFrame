@@ -1654,7 +1654,15 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     // A question that is open is about this one. (So is one that is asked
     // while main switches.)
     closeQuestion();
-    const importJobId = (switched || await api.switchCatalog(nextCatalogPath ?? null))?.importJobId;
+    // Nor are the details being read, or to be read again, of the next one.
+    detailRequestRef.current += 1;
+    let importJobId;
+    try {
+      importJobId = (switched || await api.switchCatalog(nextCatalogPath ?? null))?.importJobId;
+    } catch (error) {
+      setDetailRetries((count) => count + 1);
+      throw error;
+    }
     closeQuestion();
     const opening = ++latestOpeningRef.current;
     // Facet filters reference catalog-local entities (person groups, tags) —

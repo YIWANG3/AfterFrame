@@ -707,8 +707,13 @@ export default function App() {
   // routes through onMenuAction). The native menu items send IPC actions so
   // ⌘A / Delete / Copy can be resolved against the live React selection.
 
+  // The photo the lightbox still shows while the one picked is not among its rows
+  // (shownInLightboxRef), or null: what is done meanwhile is done to the photo on screen.
+  const stillShownId = () => (lightboxOpen && !featureView && !show && selectedIndex < 0 ? shownInLightbox?.asset_id ?? null : null);
+
   // The multi-selection, else the primary one.
   const targetAssetIds = () => {
+    if (stillShownId()) return [stillShownId()];
     if (selectedIds.length) return selectedIds;
     if (workspace.selectedAssetId) return [workspace.selectedAssetId];
     return [];
@@ -1259,20 +1264,6 @@ export default function App() {
     setLightboxOpen(true);
   }
 
-  // The photo the lightbox still shows while the one picked is not among its rows
-  // (shownInLightboxRef), or null: what is done meanwhile is done to the photo on screen.
-  function stillShownId() {
-    return lightboxOpen && !featureView && !show && selectedIndex < 0 ? shownInLightbox?.asset_id ?? null : null;
-  }
-
-  // What a rating or flag key acts on: the selection, else the photo shown.
-  function keyTargets() {
-    if (stillShownId()) return [stillShownId()];
-    return selectedAssetIds.length
-      ? selectedAssetIds
-      : [workspace.selectedAssetId].filter((id) => id != null);
-  }
-
   // Shift held with a rating or flag key: on to the next photo once it's set
   // (Lightroom's "set and advance"). One photo at a time only.
   function advanceAfter(targetIds) {
@@ -1281,8 +1272,9 @@ export default function App() {
     if (selectedIndex >= 0 && selectedIndex < currentItems.length - 1) selectByIndex(selectedIndex + 1);
   }
 
-  function applyRating(nextRating, { advance = false } = {}) {
-    const targetIds = keyTargets();
+  // A rating or flag key acts on the selection, else the photo shown.
+  function applyRating(nextRating, { advance = false, ids = null } = {}) {
+    const targetIds = ids?.length ? ids : targetAssetIds();
     if (!targetIds.length) return;
     const saved = workspace.setAssetRating(targetIds, nextRating);
     if (advance) advanceAfter(targetIds);
@@ -1291,7 +1283,7 @@ export default function App() {
 
   // flag: "pick" | "reject" | "none" (P / X / U).
   function applyFlag(flag, { advance = false, ids = null } = {}) {
-    const targetIds = ids?.length ? ids : keyTargets();
+    const targetIds = ids?.length ? ids : targetAssetIds();
     if (!targetIds.length) return;
     void workspace.setAssetFlag(targetIds, flag);
     if (advance) advanceAfter(targetIds);
@@ -1810,7 +1802,7 @@ export default function App() {
         return true;
       }
       case "folder.addToTarget": {
-        const ids = keyTargets();
+        const ids = targetAssetIds();
         if (!ids.length) return false;
         void addToTargetFolder(ids, { advance });
         return true;
@@ -2003,6 +1995,8 @@ export default function App() {
     isBesidePicture: lightboxOpen,
   });
   const editedFrom = useEditedFrom(shownDetail);
+  // The photo before, where its details are still there: what is pressed beside it is for it.
+  const besideIds = shownDetail && shownDetail.asset_id !== workspace.selectedAssetId ? [shownDetail.asset_id] : null;
   const inspectorProps = {
     onRequestAnnotation: runAnnotation,
     // Behind the lightbox the pane waits: what it asks of each photo (the look-alikes) would be
@@ -2019,8 +2013,8 @@ export default function App() {
       clearPeopleGroupFilter();
       workspace.openFolder(path);
     } : undefined,
-    onRatingChange: applyRating,
-    onFlagChange: (flag) => applyFlag(flag),
+    onRatingChange: (rating) => applyRating(rating, { ids: besideIds }),
+    onFlagChange: (flag) => applyFlag(flag, { ids: besideIds }),
     onDescriptionChange: (assetId, text) => workspace.setAssetDescription([assetId], text),
     onAnnotated: () => workspace.reloadDetail?.(),
     onReadText: canReadText ? recognizeText : undefined,
