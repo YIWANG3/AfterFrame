@@ -17,7 +17,7 @@ AfterFrame is built for photographers who work with thousands of exported images
 Download the latest version from [Releases](../../releases):
 
 - **Mac:** `-arm64.dmg` for Apple Silicon on macOS 14 or later. On macOS 12 or 13, or on an Intel Mac, take `-macOS12-arm64.dmg` (Apple Silicon) or `-macOS12-Intel.dmg` (Intel): the same app without People & Pets, Scene Depth and Stickers, which need macOS 14, and without search by what photos show. Signed with an Apple Developer ID. If a build isn't notarized yet, macOS may warn on first launch — right-click the app and choose **Open**, or allow it under System Settings → Privacy & Security.
-- **Windows:** the `-setup.exe`. Windows 10 or 11, 64-bit. The installer isn't signed yet: when Windows says "Windows protected your PC", click **More info**, then **Run anyway**. Stickers, People & Pets and Scene Depth are in the macOS app only for now, and a LUT does not go on a RAW on Windows yet.
+- **Windows:** the `-setup.exe`. Windows 10 or 11, 64-bit. The installer isn't signed yet: when Windows says "Windows protected your PC", click **More info**, then **Run anyway**. Stickers and People & Pets are in the macOS app only for now, and a LUT does not go on a RAW on Windows yet.
 - **Updates:** AfterFrame checks for new versions and installs them itself, in Settings → About → Software Update. Versions before 0.5.29 can't, so update those once by hand.
 
 ![AfterFrame — Browse & Inspect](docs/assets/en/library.webp)
@@ -161,7 +161,7 @@ And around the search box:
 
 - **Overlay layers** — under Shape in the bar at the bottom: stackable solid/gradient washes that dim the photo for readable titles. They are normal layers: reorder them against text and stickers, add several, and they are drawn into the file when you save
 
-- **Depth-aware Text** — on-device CoreML depth inference (Depth Anything V2) lets text sit behind subjects in the scene, iPhone-wallpaper style. Bring your own model via the model picker; preference is persisted
+- **Depth-aware Text** — on-device depth inference (Depth Anything V2, with Core ML on a Mac and ONNX Runtime on Windows) lets text sit behind subjects in the scene, iPhone-wallpaper style. On a Mac you can bring your own model via the model picker; preference is persisted
 
 ![Depth-aware Text](docs/assets/en/editor-text-depth.webp)
 

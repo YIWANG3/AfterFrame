@@ -19,7 +19,7 @@ const FEATURES = {
   aiRepaint: "AI Repaint",
   aiRepaintMultiProvider: "AI Repaint providers other than Gemini (their APIs need the sidecar)",
   colors: "dominant colours and the colour filter (made by the sidecar's preview pass)",
-  depth: "Scene Depth: text behind the subject (Core ML)",
+  depth: "Scene Depth: text behind the subject (Core ML on a Mac, ONNX Runtime on Windows)",
   fileSystem: "Show in Finder, copy path, refresh and delete from disk",
   jxl: "JPEG XL photos (macOS 14 and later decode them)",
   integrations: "Settings ▸ Integrations: the MCP server for AI agents",

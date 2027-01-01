@@ -3,8 +3,8 @@
 // Anything V2 unless the user picks one of theirs), is made from here, and with it where this
 // layer is in it. The rest is the photo's, the same for every layer in it: how softly what is
 // behind goes behind, and the depth map shown over the photo; its model is chosen in Settings,
-// which the last row opens. Without a depth engine
-// (the web build; Windows for now, api.can("depth")) the button is greyed and says what it takes.
+// which the last row opens where there is a choice. Without a depth engine
+// (the web build, the macOS 12 builds; api.can("depth")) the button is greyed and says what it takes.
 
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -13,6 +13,7 @@ import api from "../../../api";
 import { Button, SliderRow } from "../../../ui";
 import { pressedByKeys } from "../../../ui/layers";
 import { LOCKED_HINT_KEY } from "../../DesktopOnly";
+import { canPickDepthModel } from "../state/useDepthModel";
 import { Section } from "./controls";
 
 /** Whether this version can make a photo's depth. */
@@ -132,7 +133,7 @@ export default function DepthSection({
           </label>
         </>
       )}
-      {canMake && (hasSceneDepth || depthError || isCustom) && (
+      {canMake && canPickDepthModel() && (hasSceneDepth || depthError || isCustom) && (
         <button
           type="button"
           data-testid="depth-model-settings"

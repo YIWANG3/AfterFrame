@@ -284,7 +284,7 @@ taken by then):
 | `loadRecipe(recipe)` | An `edit_asset` recipe made into a document the way the agent's save makes it (`src/agent/editRecipe.js`), then `loadDocument`: what the agent's save draws, in the editor. |
 | `failNextDecode()` | Set before the editor opens: the next photo loaded is taken for one the full decode fails on, once, so a spec reaches the smaller picture without a photo Chromium cannot decode. |
 | `setCanvasAreaLimit(n)` | The canvas area the next save goes by, once, in place of 16384 × 16384, so a spec need not make a photo of 268 million pixels to see Save As drawn smaller and Overwrite refused. |
-| `loadTestDepth(url)` | A depth field of the spec's own, in place of the depth engine's. It also stands in for the engine: a build that declares no depth (Windows, the macOS 12 builds) then saves the depth it was given, where a document with a depth mask is otherwise not drawn (`mask-unavailable`, as `normalizeDoc` has it). The engine is the build's own again once the editor closes. |
+| `loadTestDepth(url)` | A depth field of the spec's own, in place of the depth engine's. It also stands in for the engine: a build that declares no depth (the macOS 12 builds) then saves the depth it was given, where a document with a depth mask is otherwise not drawn (`mask-unavailable`, as `normalizeDoc` has it). The engine is the build's own again once the editor closes. |
 | `getLastEncode(by)`, `getWorkerReads(by)` | The canvases encoded so far and how the last one was, `{ count, path, format }`, and how many canvases a worker read back. Both of all callers together, or of one: `by` is `"save"` or `"sticker"` for an encode, and `"frame-thumbs"` (the templates' thumbnails), `"layer-thumb"` (the photo's row in the layers panel), `"layout-samples"` (what is under a frame's text), `"palette"` (the photo's colours) or `"other"` for a read. |
 | `getFrameThumbsMade()` | How many sets of the templates' thumbnails were made and shown: one more each time they are all drawn again. |
 | `openTool(key)` | Takes the editor's right card to `key` as the user's own buttons do, and resolves `{ mode, page, panel }` once that panel is on the page. The keys: `crop` and `split`, the card's modes; `lut`, `cutout`, `repaint`, the photo's pages, which select the photo (`lut` leaves an added picture that is selected: it is of that then); `stickers`, the insert bar's page, over what is selected; `inspect`, the panel of what is selected, left as it is; `photo`, `artboard`, `frame`, each selected and its panel, the frame's with no template on too; `none`, nothing selected and no panel. It first waits until the edit has begun. It throws on a key it does not know, on one of a tool there was (`text`, `frames`, `image`, `sticker`, `ai`), naming what does it now, on a page this build lacks, where nothing can switch (something is dragged), and after 5 s, naming the mode, the page and the panel there are then. `setTool(key)` is the same switch without the two waits: it throws before the edit has begun. |
@@ -481,15 +481,17 @@ npm --prefix apps/desktop run fetch:exiftool
 ```
 
 The Mac app bundles ArcFace for faces and Depth Anything V2 Small for scene
-depth. Neither is committed. `npm run dev` fetches them into
-`apps/desktop/native/` the first time (about 156 MB), and the `dist:mac` scripts do the same. They come from the repository's own
+depth, the Windows app Depth Anything V2 Small as an ONNX file. None is
+committed. `dist:mac` and `dist:win` fetch their platform's into
+`apps/desktop/native/` (about 156 MB on a Mac, 50 MB on Windows), and so does
+`npm run dev` on a Mac, the first time. They come from the repository's own
 [`models` release](https://github.com/YIWANG3/AfterFrame/releases/tag/models),
 listed with their hashes in `apps/desktop/scripts/bundled-models.mjs`; a
 download is kept in `native/.cache/`. To fetch them yourself, or just one:
 
 ```bash
 npm --prefix apps/desktop run fetch:models
-npm --prefix apps/desktop run fetch:models -- depth
+npm --prefix apps/desktop run fetch:models -- depth        # on Windows: depth-onnx
 ```
 
 DINOv2 Small for pets is available in Settings → Photo Analysis, like SigLIP 2.

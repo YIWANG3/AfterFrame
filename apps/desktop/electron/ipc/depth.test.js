@@ -22,6 +22,7 @@ const {
 
 const NOTE = "AfterFrame-Depth";
 const BUNDLED = "DepthAnythingV2SmallF16.mlpackage";
+const BUNDLED_ONNX = "DepthAnythingV2SmallF16.onnx";
 const RESOURCES_PATH = process.resourcesPath;
 const sha1 = (text) => crypto.createHash("sha1").update(text).digest("hex");
 const png = (width, height) => sharp({ create: { width, height, channels: 3, background: "#777" } }).png().toBuffer();
@@ -88,6 +89,7 @@ function setup(t, { rendition = PHOTO, tool = {}, cached = {}, isPackaged = true
   // Registered before depth in main.js, but read when a request comes.
   services.renditionInfo = async (args) => (typeof at.rendition === "function" ? at.rendition(args) : at.rendition);
   at.compute = (more) => handlers.get("workspace:compute-depth")({}, { sourcePath: photo, ...more });
+  at.model = () => handlers.get("workspace:get-depth-model")();
   // A map as the handler leaves one, for the picture and model in use.
   at.cacheMap = async (width, height, { note, ...fields } = {}) => {
     const keys = { renditionKey: at.rendition.renditionKey, modelKey: modelKeyOf(at.resolveDepthModelPath(), at.bundled) };
@@ -357,8 +359,78 @@ test("no picture the editor can show: nothing to find, and nothing is run", asyn
   assert.deepEqual(at.runs, []);
   assert.match(await failure(at.compute({ sourcePath: path.join(at.dir, "gone.jpg") })), /^Source not found/);
   assert.match(await failure(at.compute({ sourcePath: "" })), /^Missing source path/);
-  const windows = setup(t, { platform: "win32" });
-  assert.match(await failure(windows.compute()), /requires macOS/);
+  const linux = setup(t, { platform: "linux" });
+  assert.match(await failure(linux.compute()), /requires macOS or Windows/);
+});
+
+// Windows has no compute-depth: the sidecar's answers, as depth_model.py gives them.
+function setupWindows(t, options) {
+  const asked = [];
+  const sidecar = { said: { space: "S1", width: 518, height: 392, srcW: 60, srcH: 40 }, map: null };
+  const at = setup(t, {
+    platform: "win32",
+    commands: {
+      computeDepth: async (request) => {
+        asked.push(request);
+        if (sidecar.error) throw sidecar.error;
+        fs.writeFileSync(request.target, sidecar.map ?? await png(518, 392));
+        return sidecar.said;
+      },
+    },
+    ...options,
+  });
+  at.onnx = path.join(process.resourcesPath, "native", BUNDLED_ONNX);
+  write(at.onnx, "a stub");
+  return { at, asked, sidecar };
+}
+
+test("on Windows the sidecar makes the map, of the same picture, and it is kept the same way", async (t) => {
+  const { at, asked } = setupWindows(t, { rendition: { ...PHOTO, orientation: 8, W0: 40, H0: 60, decodedPath: "/render of the photo.jpg" } });
+  const made = await at.compute();
+  const modelKey = `bundled:${BUNDLED_ONNX}:${DEPTH_MODEL_VERSION}`;
+  const depthKey = sha1(`${DEPTH_PIPELINE_VERSION}|r1|${modelKey}`);
+  assert.deepEqual(asked, [{
+    source: "/render of the photo.jpg", target: path.join(at.cacheDir, `.${depthKey}.${process.pid}.tmp`), model: at.onnx, orientation: 8,
+  }]);
+  assert.deepEqual(made, {
+    outputPath: path.join(at.cacheDir, `${depthKey}.png`), cached: false,
+    width: 518, height: 392, space: "S1", srcW: 60, srcH: 40, renditionKey: "r1", modelKey, depthKey,
+  });
+  assert.deepEqual(at.files(), [`${depthKey}.png`]);
+  assert.deepEqual(await at.compute(), { ...made, cached: true });
+  assert.equal(asked.length, 1, "from the cache");
+  assert.deepEqual(at.runs, [], "compute-depth is a Mac's");
+});
+
+test("on Windows a model that was picked on a Mac is not used", async (t) => {
+  const { at, asked } = setupWindows(t);
+  at.settings = { depthModelPath: path.join(at.dir, "Mine.mlpackage") };
+  makePackage(at.settings.depthModelPath);
+  assert.equal(at.resolveDepthModelPath(), at.onnx);
+  assert.deepEqual(await at.model(), { available: true, path: at.onnx, name: BUNDLED_ONNX, isCustom: false, bundledPath: at.onnx });
+  await at.compute();
+  assert.equal(asked[0].model, at.onnx);
+});
+
+test("on Windows too, what is no whole map of the picture on screen is refused, and not kept", async (t) => {
+  const { at, asked, sidecar } = setupWindows(t);
+  const whole = await png(518, 392);
+  for (const [change, message] of [
+    [{ error: new Error("2026 [E:onnxruntime:] a node\r\nDepth inference failed: a node\r\n") }, /^Depth inference failed: a node$/],
+    [{ map: whole.subarray(0, whole.length - 5) }, /no whole depth map/],
+    [{ said: { space: "S1", width: 518, height: 392, srcW: 40, srcH: 60 } }, /read a 40x60 photo where the editor shows 60x40/],
+  ]) {
+    const before = { ...sidecar };
+    Object.assign(sidecar, change);
+    assert.match(await failure(at.compute()), message);
+    assert.deepEqual(at.files(), []);
+    Object.assign(sidecar, { error: null, ...before });
+  }
+  const runs = asked.length;
+  fs.rmSync(at.onnx);
+  assert.match(await failure(at.compute()), /^Depth model missing at .*DepthAnythingV2SmallF16\.onnx$/);
+  assert.equal((await at.model()).available, false);
+  assert.equal(asked.length, runs);
 });
 
 test("rendition-info is asked about the file the editor shows", async (t) => {
@@ -493,6 +565,7 @@ test("the bundled model's key is its file name and version, whatever the app's p
       app: { getPath: () => path.join(at.dir, "userData"), getVersion: () => "0.0.0" },
       ipcMain: { handle: () => {} },
       isPackaged: true,
+      platform: "darwin",
       readAppSettings: () => ({}),
     });
     const model = resolveDepthModelPath();
@@ -513,12 +586,15 @@ test("the bundled model's key is its file name and version, whatever the app's p
 // model would go on being shown: a new model in scripts/bundled-models.mjs needs
 // a new DEPTH_MODEL_VERSION, and a line here.
 const BUNDLED_MODELS = {
-  1: "a846ba9a5c2400b2d14f8ba84827015f0acfa602c7657aaf3b15a196de0dc174",
+  1: {
+    depth: [BUNDLED, "a846ba9a5c2400b2d14f8ba84827015f0acfa602c7657aaf3b15a196de0dc174"],
+    "depth-onnx": [BUNDLED_ONNX, "ae03673575a34bc7caea2c5fbc304bbaa306706ba1fc01c4ce8ccdae6f95f511"],
+  },
 };
 test("DEPTH_MODEL_VERSION goes up with the bundled model", async () => {
   const { MODELS } = await import("../../scripts/bundled-models.mjs");
-  const { target, dirHash } = MODELS.find((model) => model.id === "depth");
-  assert.deepEqual([target, dirHash], [BUNDLED, BUNDLED_MODELS[DEPTH_MODEL_VERSION]]);
+  const pinned = MODELS.filter(({ id }) => id.startsWith("depth")).map(({ id, target, dirHash }) => [id, [target, dirHash]]);
+  assert.deepEqual(Object.fromEntries(pinned), BUNDLED_MODELS[DEPTH_MODEL_VERSION]);
 });
 
 test("a cleared depth cache is recreated before checking available space", async (t) => {

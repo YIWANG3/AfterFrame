@@ -1,10 +1,11 @@
 name: Windows installer
 
 # The unsigned NSIS installer for Windows, built as on the Windows dev box:
-# sidecar (PyInstaller) → ExifTool → FFmpeg → renderer → electron-builder,
-# then checked for what a broken build lacked before (sharp, the place index,
-# a sidecar and ExifTool that run, an app that starts) and that the sidecar
-# reads a video with the bundled FFmpeg.
+# sidecar (PyInstaller) → ExifTool → FFmpeg → depth model → renderer →
+# electron-builder, then checked for what a broken build lacked before (sharp,
+# the place index, a sidecar and ExifTool that run, an app that starts) and
+# that the sidecar reads a video with the bundled FFmpeg and works out a
+# photo's depth with the bundled model.
 #
 # Run it by hand (Actions ▸ Windows installer ▸ Run workflow) to get the
 # installer as a build artifact for 14 days. A pull request that changes this
@@ -73,6 +74,14 @@ jobs:
         run: node apps/desktop/scripts/fetch-ffmpeg.mjs
       - name: Install desktop dependencies
         run: npm ci --prefix apps/desktop
+      # The one model this app ships (scripts/bundled-models.mjs).
+      - name: Cache the depth model
+        uses: actions/cache@v4
+        with:
+          path: apps/desktop/native/.cache/DepthAnythingV2SmallF16-2df6223f.onnx
+          key: depth-model-onnx-2df6223f
+      - name: Fetch the depth model
+        run: node apps/desktop/scripts/fetch-models.mjs
       - name: Build the sidecar
         working-directory: services/sidecar
         run: pyinstaller media-workspace.spec --distpath dist --noconfirm
@@ -113,6 +122,14 @@ jobs:
           $probe = & "$resources/sidecar/media-workspace/media-workspace.exe" --catalog $catalog video-tool probe $clip | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $probe.width -ne 3840) { throw "the packaged sidecar can't read a video with the bundled FFmpeg" }
           "video probe: $($probe | ConvertTo-Json -Compress)"
+          node ../scripts/fetch-models.mjs --verify "$resources/native"
+          if ($LASTEXITCODE -ne 0) { throw "the depth model is missing from the app or altered" }
+          $map = Join-Path $env:RUNNER_TEMP "depth.png"
+          $photo = "$resources/sample-photos/sample-01.jpg"
+          $watch = [Diagnostics.Stopwatch]::StartNew()
+          $depth = & "$resources/sidecar/media-workspace/media-workspace.exe" compute-depth --source $photo --target $map --model "$resources/native/DepthAnythingV2SmallF16.onnx" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $depth.space -ne "S1" -or $depth.width -ne 518 -or -not (Test-Path $map)) { throw "the packaged sidecar can't work out a photo's depth" }
+          "depth: $($depth | ConvertTo-Json -Compress) in $([math]::Round($watch.Elapsed.TotalSeconds, 1)) s"
           Get-ChildItem *.exe | ForEach-Object { "$($_.Name): $([math]::Round($_.Length / 1MB)) MB" }
           # In-app updates (electron/updater.js): the installed app reads
           # resources/app-update.yml and looks for latest.yml on the release.

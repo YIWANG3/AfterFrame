@@ -47,7 +47,7 @@ test("annotation limits stay saved behind a keyboard-accessible disclosure", asy
 });
 
 test("a custom depth model stays selected, and a text's panel says so, naming it only where it is chosen", async () => {
-  test.skip(lacks("depth"), "The depth engine needs a supported macOS build.");
+  test.skip(process.platform !== "darwin" || lacks("depth"), "Only a Core ML model can be chosen, in a macOS build with depth.");
   const { app, window, userDataDir } = await launchApp({ testName: "advanced-depth" });
   try {
     // Choose a file before the editor mounts. No inference is needed to

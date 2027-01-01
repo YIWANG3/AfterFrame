@@ -12,15 +12,15 @@ import DepthSection from "./DepthSection";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
-const engine = vi.hoisted(() => ({ has: true, can: true }));
-vi.mock("../../../api", () => ({ default: { platform: "darwin", capabilities: {}, has: (name) => name === "computeDepth" && engine.has, can: (name) => name === "depth" && engine.can } }));
+const engine = vi.hoisted(() => ({ has: true, can: true, platform: "darwin" }));
+vi.mock("../../../api", () => ({ default: { get platform() { return engine.platform; }, capabilities: {}, has: (name) => name === "computeDepth" && engine.has, can: (name) => name === "depth" && engine.can } }));
 
 const TEXT = { id: "a", type: "text", text: "a" };
 
 // pressedByKeys asks whether a button has the keyboard's focus: these are clicked, but for one.
 class Control { hasAttribute() { return false; } }
 const clicked = { currentTarget: {} };
-beforeEach(() => { Object.assign(engine, { has: true, can: true }); vi.stubGlobal("Element", Control); });
+beforeEach(() => { Object.assign(engine, { has: true, can: true, platform: "darwin" }); vi.stubGlobal("Element", Control); });
 afterEach(() => { vi.unstubAllGlobals(); });
 
 function section(props) {
@@ -140,6 +140,12 @@ describe("the model it is made with", () => {
   it("says which it is, a file of the user's by where that is", () => {
     expect([said({ hasSceneDepth: true }), row({ hasSceneDepth: true }).title]).toEqual(["text.depth.modelBundled", undefined]);
     expect([said({ depthModel: CUSTOM }), row({ depthModel: CUSTOM }).title]).toEqual(["text.depth.customModel", "/u/Mine.mlpackage"]);
+  });
+
+  it("is no row on Windows, where there is no choosing one", () => {
+    engine.platform = "win32";
+    expect([row({ hasSceneDepth: true }), row({ depthError: "No memory" })]).toEqual([null, null]);
+    expect(section({ hasSceneDepth: true }).by("depth-make")["aria-disabled"]).toBeUndefined();
   });
 
   it("opens the settings where it is chosen", () => {
