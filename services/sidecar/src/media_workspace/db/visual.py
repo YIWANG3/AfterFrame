@@ -98,6 +98,20 @@ def replace_asset_visual(
         connection.commit()
 
 
+def measure_again(connection: sqlite3.Connection, asset_ids: list[str]) -> None:
+    """Have the next pass hash and group these photos again, and with them
+    the ones in their groups, which they may have brought together. Each keeps
+    its feature print. Does not commit."""
+    for start in range(0, len(asset_ids), 500):
+        ids = asset_ids[start:start + 500]
+        marks = ",".join("?" * len(ids))
+        connection.execute(
+            f"UPDATE asset_visual SET phash = NULL, hash_version = NULL, dup_group = NULL WHERE asset_id IN ({marks}) "
+            f"OR dup_group IN (SELECT dup_group FROM asset_visual WHERE asset_id IN ({marks}) AND dup_group IS NOT NULL)",
+            [*ids, *ids],
+        )
+
+
 _WITH_PREVIEW = """
     FROM assets
     JOIN preview_entries ON preview_entries.asset_id = assets.asset_id

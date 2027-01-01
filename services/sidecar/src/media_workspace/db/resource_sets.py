@@ -324,6 +324,7 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
     additional entries get a new asset record with a path-aware stable ID.
     """
     from ..metadata import stable_asset_id
+    from .assets import name_after_path
 
     dupes = connection.execute("""
         SELECT image_asset_id, COUNT(*) AS cnt
@@ -364,8 +365,9 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
             connection.execute("""
                 INSERT INTO assets (
                     asset_id, asset_type, canonical_path, stem, normalized_stem, stem_key,
-                    extension, fingerprint, file_size, modified_time, metadata_json, app_rating, app_flag
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    extension, fingerprint, file_size, modified_time, metadata_json, app_rating, app_flag,
+                    rating_origin, flag_origin, user_description
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(asset_id) DO NOTHING
             """, (
                 new_id,
@@ -381,7 +383,15 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
                 asset_row["metadata_json"],
                 asset_row["app_rating"],
                 asset_row["app_flag"],
+                asset_row["rating_origin"],
+                asset_row["flag_origin"],
+                asset_row["user_description"],
             ))
+            name_after_path(connection, new_id, entry_path)
+            connection.execute("""
+                INSERT OR IGNORE INTO asset_tags (asset_id, tag, source, created_at)
+                SELECT ?, tag, source, created_at FROM asset_tags WHERE asset_id = ?
+            """, (new_id, old_id))
 
             # Update registry to point to new asset
             connection.execute("""

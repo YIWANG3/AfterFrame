@@ -103,7 +103,7 @@ _LATEST_COLUMNS = [
 # no init again.
 # One-time data fixes _apply_latest_schema makes; naming a new one here brings
 # every catalog through a full init once more, so it runs.
-_DATA_FIXES = ("asset-files-backfill", "hand-tag-stand-ins", "metadata-nul-padding")
+_DATA_FIXES = ("asset-files-backfill", "hand-tag-stand-ins", "metadata-nul-padding", "raw-source-twins")
 
 
 def _init_stamp(sqlite_version: str) -> int:
@@ -345,6 +345,9 @@ def _apply_latest_schema(connection: sqlite3.Connection) -> None:
     for index_sql in _FACET_INDEXES:
         connection.execute(index_sql)
     search_index.install(connection)
+    from .source_twins import repair
+
+    repair(connection)
 
 
 def _drop_hand_tag_stand_ins(connection: sqlite3.Connection) -> None:

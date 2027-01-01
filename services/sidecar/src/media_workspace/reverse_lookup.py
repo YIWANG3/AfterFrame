@@ -37,6 +37,7 @@ from .db.files import (
     forget_removal,
     has_raw_assets,
     has_raw_sources,
+    is_in_library,
     present_states,
     removed_files,
     signature_at,
@@ -143,15 +144,16 @@ def unchanged_asset_id(
     sidecars_by_dir: dict[Path, dict[str, Path]] | None = None,
 ) -> str | None:
     """The asset this file is when the catalog holds it as it is on disk:
-    present, the same size and mtime, its XMP sidecar as it was (Lightroom
-    re-rates a RAW by writing only the sidecar). An import has nothing to
-    read in such a file; a watched folder doesn't import it at all
-    (watched.changed_media). None for anything else, unreadable files too."""
+    a photo of the library, present, the same size and mtime, its XMP sidecar
+    as it was (Lightroom re-rates a RAW by writing only the sidecar). An
+    import has nothing to read in such a file; a watched folder doesn't
+    import it at all (watched.changed_media). None for anything else: a file
+    only the scan of a RAW source has read, and an unreadable one too."""
     if isinstance(known_row, _UnsetType):
         known: Row | None = state_at(connection, str(path))
     else:
         known = known_row
-    if known is None or int(known["exists_on_disk"]) != 1:
+    if known is None or int(known["exists_on_disk"]) != 1 or not known["in_library"]:
         return None
     if isinstance(stat_result, _UnsetType):
         try:
@@ -298,29 +300,33 @@ def score_candidate(export: ImageCandidate, raw: Row) -> tuple[float, dict[str, 
 
 
 def recall_candidates(connection, export: ImageCandidate) -> list[Row]:
-    rows = load_raw_candidates(connection, export.stem_key, limit=RECALL_LIMIT)
+    rows = _but_itself(export, load_raw_candidates(connection, export.stem_key, limit=RECALL_LIMIT))
     if rows:
         return rows
     image_camera_token = camera_stem_token(export.stem)
     if image_camera_token:
-        rows = load_raw_candidates_by_camera_token(connection, image_camera_token, limit=RECALL_LIMIT)
-        if rows:
-            return rows
-        return []
+        return _but_itself(export, load_raw_candidates_by_camera_token(connection, image_camera_token, limit=RECALL_LIMIT))
     if export.capture_time:
-        rows = load_raw_candidates_by_capture_window(
+        rows = _but_itself(export, load_raw_candidates_by_capture_window(
             connection,
             export.capture_time,
             camera_model=export.camera_model,
             limit=RECALL_LIMIT,
-        )
+        ))
         if rows:
             return rows
     if export.camera_model:
-        rows = load_raw_candidates_by_camera(connection, export.camera_model, limit=RECALL_LIMIT)
+        rows = _but_itself(export, load_raw_candidates_by_camera(connection, export.camera_model, limit=RECALL_LIMIT))
         if rows:
             return rows
-    return load_raw_cache(connection, limit=RECALL_LIMIT)
+    return _but_itself(export, load_raw_cache(connection, limit=RECALL_LIMIT))
+
+
+def _but_itself(export: ImageCandidate, rows: list[Row]) -> list[Row]:
+    """A photo of the library can be in a RAW source's folder, and is among
+    the candidates then: for other photos, never for itself."""
+    path = str(export.path)
+    return [row for row in rows if row["path"] != path]
 
 
 # ── Matching by camera body and shot (#416) ──
@@ -441,13 +447,13 @@ def recall_by_capture(connection, export: ImageCandidate) -> list[Row]:
     taken = _parse_time(export.capture_time)
     if taken is None or not export.camera_model:
         return []
-    return load_raw_candidates_taken_between(
+    return _but_itself(export, load_raw_candidates_taken_between(
         connection,
         (taken - CAPTURE_WINDOW).isoformat(),
         (taken + CAPTURE_WINDOW + timedelta(seconds=1)).isoformat(),
         camera_model=export.camera_model,
         limit=CAPTURE_RECALL_LIMIT,
-    )
+    ))
 
 
 def rank_candidates(
@@ -1113,13 +1119,12 @@ def index_raw_file(connection, path: Path, commit: bool = True) -> MatchDecision
     metadata = extract_raw_metadata(resolved, fingerprint_mode="head-tail", metadata_profile="full")
     claimed = claim_moved_original(connection, "raw", resolved, metadata.fingerprint) is not None
     previous_signature = _previous_asset_signature(connection, resolved)
-    existing = asset_id_at(connection, str(resolved))
-    preexisting = existing is not None
+    preexisting = is_in_library(connection, str(resolved))
     # A photo is one file, so key it by path like images and videos. Keyed by
     # content alone, byte-identical copies (a re-downloaded "x (1).3FR") were
     # one asset whose size and mtime matched only one of them: the other card
     # read as changed on disk, and the gallery repaired and re-rendered both
-    # in a loop. A path that already is a RAW asset keeps it (upsert_raw_asset).
+    # in a loop. A path that already has an asset keeps it (upsert_raw_asset).
     metadata.asset_id = stable_asset_id("raw", metadata.fingerprint, str(resolved))
     # Imported RAW is a browseable photo in its own right, NOT a reverse-lookup
     # source: a sibling JPG imported the same way won't bind it as its "raw

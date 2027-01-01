@@ -318,6 +318,60 @@ def _carry_over_decisions(
             )
 
 
+def take_over_faces(connection: sqlite3.Connection, from_id: str, to_id: str) -> None:
+    """The faces of a record that goes, for the one of the same photo that
+    stays (source_twins). Where that one was never looked at, they become its
+    own. Where it was, it keeps its faces, and what was decided about the
+    other's since holds for the face in the same place, over anything but a
+    correction by hand of its own. Does not commit."""
+    for model in connection.execute(
+        "SELECT model_id, model_version FROM people_asset_index WHERE asset_id = ?", (from_id,)
+    ).fetchall():
+        key = (model["model_id"], model["model_version"])
+        if connection.execute(
+            "SELECT 1 FROM people_asset_index WHERE asset_id = ? AND model_id = ? AND model_version = ?", (to_id, *key)
+        ).fetchone() is None:
+            for table in ("people_asset_index", "asset_faces"):
+                connection.execute(
+                    f"UPDATE {table} SET asset_id = ? WHERE asset_id = ? AND model_id = ? AND model_version = ?", (to_id, from_id, *key),
+                )
+            continue
+        own = connection.execute(
+            """
+            SELECT f.face_id, f.bbox_json, f.subject, pgf.source FROM asset_faces AS f
+            LEFT JOIN person_group_faces AS pgf ON pgf.face_id = f.face_id
+            WHERE f.asset_id = ? AND f.model_id = ? AND f.model_version = ?
+            """, (to_id, *key),
+        ).fetchall()
+        for face in connection.execute(
+            """
+            SELECT f.face_id, f.bbox_json, f.subject, pgf.group_id, pgf.membership_state, pgf.source, pgf.reviewed_at
+            FROM asset_faces AS f
+            JOIN person_group_faces AS pgf ON pgf.face_id = f.face_id
+            JOIN person_groups AS pg ON pg.group_id = pgf.group_id
+            WHERE f.asset_id = ? AND f.model_id = ? AND f.model_version = ?
+              AND (pg.state != 'candidate' OR pgf.membership_state = 'rejected')
+            """, (from_id, *key),
+        ).fetchall():
+            box = json.loads(face["bbox_json"])
+            overlap, same = max(
+                ((_box_iou(box, json.loads(row["bbox_json"])), row) for row in own if row["subject"] == face["subject"]),
+                key=lambda pair: pair[0], default=(0.0, None),
+            )
+            if same is None or overlap < _CARRY_OVER_IOU:
+                continue
+            connection.execute(
+                "UPDATE person_groups SET cover_face_id = ? WHERE cover_face_id = ?", (same["face_id"], face["face_id"]),
+            )
+            if face["source"] == "automatic" and same["source"] not in (None, "automatic"):
+                continue
+            connection.execute("DELETE FROM person_group_faces WHERE face_id IN (?, ?)", (face["face_id"], same["face_id"]))
+            connection.execute(
+                "INSERT INTO person_group_faces (group_id, face_id, membership_state, source, reviewed_at) VALUES (?, ?, ?, ?, ?)",
+                (face["group_id"], same["face_id"], face["membership_state"], face["source"], face["reviewed_at"]),
+            )
+
+
 def list_asset_faces(
     connection: sqlite3.Connection,
     *,

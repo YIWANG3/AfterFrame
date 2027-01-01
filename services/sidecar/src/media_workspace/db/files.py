@@ -9,10 +9,13 @@ from __future__ import annotations
 import sqlite3
 
 # What tells a file the catalog holds as it is on disk from one to read again
-# (reverse_lookup.unchanged_asset_id).
+# (reverse_lookup.unchanged_asset_id). `in_library`: whether it is a photo of
+# the library, not only a file of a RAW source (image_lookup_registry).
 _STATE_COLUMNS = """\
 assets.asset_id, assets.file_size, assets.modified_time, assets.exists_on_disk,
-               json_extract(assets.metadata_json, '$.sidecar_modified_time') AS sidecar_modified_time"""
+               json_extract(assets.metadata_json, '$.sidecar_modified_time') AS sidecar_modified_time,
+               EXISTS (SELECT 1 FROM image_lookup_registry AS registry
+                       WHERE registry.image_path = asset_files.path AND registry.image_asset_id = assets.asset_id) AS in_library"""
 
 
 def asset_id_at(connection: sqlite3.Connection, path: str) -> str | None:
@@ -22,6 +25,12 @@ def asset_id_at(connection: sqlite3.Connection, path: str) -> str | None:
 
 def is_known_path(connection: sqlite3.Connection, path: str) -> bool:
     return connection.execute("SELECT 1 FROM asset_files WHERE path = ?", (path,)).fetchone() is not None
+
+
+def is_in_library(connection: sqlite3.Connection, path: str) -> bool:
+    """Whether the file is a photo of the library. One the catalog only reads
+    as part of a RAW source is not."""
+    return connection.execute("SELECT 1 FROM image_lookup_registry WHERE image_path = ?", (path,)).fetchone() is not None
 
 
 def asset_exists(connection: sqlite3.Connection, asset_id: str) -> bool:
@@ -34,12 +43,14 @@ def canonical_path_of(connection: sqlite3.Connection, asset_id: str) -> str | No
 
 
 def signature_at(connection: sqlite3.Connection, path: str) -> sqlite3.Row | None:
-    """The fingerprint, size and modified time of the file as it was last read."""
+    """The fingerprint, size and modified time a photo of the library had when
+    its file was last read."""
     return connection.execute(
         """
         SELECT assets.fingerprint, assets.file_size, assets.modified_time
         FROM asset_files
         JOIN assets ON assets.asset_id = asset_files.asset_id
+        JOIN image_lookup_registry AS registry ON registry.image_path = asset_files.path
         WHERE asset_files.path = ?
         LIMIT 1
         """,
@@ -110,8 +121,9 @@ def stored_read(connection: sqlite3.Connection, asset_id: str) -> sqlite3.Row | 
     ).fetchone()
 
 
-def known_paths(connection: sqlite3.Connection) -> set[str]:
-    return {row["path"] for row in connection.execute("SELECT path FROM asset_files")}
+def library_paths(connection: sqlite3.Connection) -> set[str]:
+    """Every file that is a photo of the library (is_in_library)."""
+    return {row["image_path"] for row in connection.execute("SELECT image_path FROM image_lookup_registry")}
 
 
 def has_raw_sources(connection: sqlite3.Connection) -> bool:

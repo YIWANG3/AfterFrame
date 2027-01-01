@@ -250,14 +250,13 @@ def relink_asset(
         "WHERE image_asset_id = ? AND image_path = ?",
         (new_str, asset_id, old_path),
     )
-    # A RAW added as a source is a matching candidate under its path too
+    # A file of a RAW source is a matching candidate under its path too
     # (raw_metadata_cache.path is UNIQUE: a row already there keeps it).
-    if str(row["asset_type"]) == "raw":
-        connection.execute(
-            "UPDATE raw_metadata_cache SET path = ? WHERE raw_asset_id = ? AND path = ? "
-            "AND NOT EXISTS (SELECT 1 FROM raw_metadata_cache WHERE path = ?)",
-            (new_str, asset_id, old_path, new_str),
-        )
+    connection.execute(
+        "UPDATE raw_metadata_cache SET path = ? WHERE raw_asset_id = ? AND path = ? "
+        "AND NOT EXISTS (SELECT 1 FROM raw_metadata_cache WHERE path = ?)",
+        (new_str, asset_id, old_path, new_str),
+    )
     name_after_path(connection, asset_id, new_str)
 
     if commit:
