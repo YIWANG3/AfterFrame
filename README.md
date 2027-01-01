@@ -58,7 +58,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - **Missing originals as a filter**: photos whose files were moved or deleted show under the Missing files filter (Add filter → Library), in All Assets or any collection, folder or smart collection, to relink them all from a folder (by file name, and only where the content matches) or remove them from the library
 - **A moved photo keeps its record**: import a file you moved or renamed in Finder, or let a synced folder find it, and the photo you already had follows it there, with its rating, tags, collections and versions, instead of a second photo being added
 - Photos, RAW and video in the formats photographers actually shoot — JPEG, HEIF (`.heic` / `.hif`), TIFF, PSD, JPEG XL (on macOS 14 and later), 38 RAW types, AVCHD and the usual containers; the full list is in Settings → Library → Supported formats, and an import tells you which files it skipped. Anything the viewer can't decode itself is rendered on demand, so it shows at full resolution everywhere
-- Unified background-activity dock: imports, previews, annotation, and AI jobs all report progress in one place and can be cancelled
+- Unified background-activity dock: imports, previews, annotation, and AI jobs all report progress in one place, and all but AI Repaint and AI Handwriting can be cancelled
 - **Room on the disk**: imports and background jobs pause when the catalog's drive is nearly full and go on once space is freed, and saves and exports check the destination first. Settings → Library → Cache & storage shows what a catalog takes on disk
 - **Local models**: Settings → Photo Analysis lists what your computer works out about the photos by itself, each with its progress, its switch and its model in one row. People, text in photos and scene depth come with the app; cats and dogs (about 40 MB) and what photos show (1.54 GB) are optional downloads, or can be imported from files fetched elsewhere. Models are shared by every catalog
 - Bilingual interface (English / 简体中文) — switch live in Settings → General
@@ -66,7 +66,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - **Keyboard shortcuts you can rebind** in Settings → Shortcuts, the menu's included
 - Tools open on the settings you used last, after a restart too: text style, collage canvas and export, Split, LUT strength, AI styles, and the gallery's view and sort
 - **Backup & transfer** your settings to another computer (Settings → General): AI services and app preferences in one file. API keys go in only if you ask for them, encrypted with a password, since keychain-encrypted keys do not survive a plain copy of the settings file
-- Local-first: your files stay on your drives, nothing is uploaded
+- Local-first: your files stay on your drives. Optional AI features send pictures to an AI service, and agents on your computer can read photo information and previews through MCP
 
 ![Library import and annotation actions](docs/assets/en/library-actions.webp)
 
@@ -90,9 +90,9 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - **Statistics**: a page in the sidebar counts what you shot with and how, for all time, this year or the last 12 months: cameras and lenses with their keep rate, focal length, aperture, shutter and ISO, culling progress, top cities, a shooting calendar, and where the disk space goes. Most bars and numbers open their photos in the gallery when clicked
 - **Look-alikes**: every photo gets a perceptual hash and, on the Mac, Apple Vision's feature print, so another export, a re-encode or a crop of one picture is found. A Look-alikes view in the sidebar, **Find Similar** on any photo, and a Similar strip in the inspector
 - **Copy** (⌘C) puts the selected photos on the clipboard as files, like Finder: paste them in Finder, WeChat, Notes or anything that takes a file drop
-- Full metadata inspector: EXIF, camera, lens, exposure, dates
+- Full metadata inspector: EXIF, camera, lens, exposure, dates; photos without GPS can be put on the map by place name (Set Location…)
 - **A lightbox that gets out of the way**: the photo fills the window and the bars come out when the pointer reaches the top, the bottom or an arrow; the pin keeps them out, over the photo, which stays where it is. In the Apple Silicon macOS 14 build most photos are drawn on the GPU, sharp at every zoom
-- **Black and white preview** and **slideshows** of the selected photos or the current view, from the lightbox; zoom a RAW past its camera preview and the lightbox shows the RAW's full detail
+- **Black and white preview**, a **soft proof** of the photo on paper (⌘P / Ctrl+P) and **slideshows** of the selected photos or the current view, from the lightbox; zoom a RAW past its camera preview and the lightbox shows the RAW's full detail
 - **Details in the lightbox**: **I** brings the photo's details out beside it (camera, exposure, dates, location, rating, flag, description and tags, editable there). The photo makes room for the pane with the bars pinned or unpinned
 - Star rating system (imports Lightroom XMP ratings, from the file or its `.xmp` sidecar, and follows them until you rate here)
 - Pick and reject flags as in Lightroom (**P** / **X** / **U**, with **Shift** to move on to the next photo), and **Delete Rejected Photos…** to take the rejects out of the library or move them to the Trash
@@ -106,15 +106,20 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 ![Lightbox](docs/assets/en/lightbox.webp)
 
 ### Search & Filter
-- Keyword search across file name, path, camera and lens, description, tags and the text in the picture: each word can match anywhere, and double quotes keep a phrase together
-- **Text in photos**: recognize the Chinese and English text in photos on your computer (Apple Vision on a Mac, RapidOCR on Windows), then find it with the search box
-- **Search by image**: click the icon in the search box, then drop, choose or paste a picture, to find the photos most like it
-- **One search box**: type anything and the best matches come first: names, places, tags, dates, file names, text in the photo. Conditions in a sentence ("last summer", "4 stars", "portrait") become chips you can take off
-- **Search by what photos show**: describe a photo in Chinese or English, tagged or not. Needs an optional model that runs on your computer (SigLIP 2, 1.54 GB, offered from the search box or in Settings → Photo Analysis). In the Apple Silicon macOS 14 build and on Windows
+One search box takes all of it, and the best matches come first:
+
+- **Words**: names, places, tags, dates, file names and paths, camera and lens, descriptions and the text in the photo. Each word can match anywhere, and double quotes keep a phrase together
+- **A sentence**: conditions in it, such as "last summer", "4 stars" or "vertical photos", become chips you can take off
+- **A scene**: describe what the photo shows, in Chinese or English, and it turns up tagged or not. Needs an optional model that runs on your computer (SigLIP 2, 1.54 GB: download it in Settings → Photo Analysis, then choose Analyze). In the Apple Silicon macOS 14 build and on Windows
+- **Numbers or file names**: paste a client's picks (`1723, 1746 1754`, separated by spaces, commas or line breaks) and each one is looked up by file name, a photo's own or its RAW's. Everything it finds can go into a collection at once
+- **A picture**: click the icon in the box to choose one, or drop or paste it into the box, to find the photos most like it
+
+And around the search box:
+
+- **Text in photos** is recognized on your computer, in Chinese and English (Apple Vision on a Mac, RapidOCR on Windows)
 - Faceted filter bar: camera and lens, ISO / aperture / focal-length ranges, capture-date range, star rating, flag, orientation (landscape / portrait / square, as the photo shows), colour (any colour, matched against each photo's dominant colours), country and city, location source, people, faces and pets, pixel dimensions, aspect ratio, file size, media type, and description / text in the picture / path — combined live. Tick several values of one facet. The bar starts with eight facets; Add filter lists every facet by group, ticked where it is on the bar, and chips drag into your own order
 - Filters refine where you are: inside a collection or a folder, the filter bar and search cover it, with counts to match
 - Tag filtering: click any tag in the inspector, or pick from a list grouped the way your tags are, searchable across groups and aliases, matching any tag, one per group, all, or none
-- **Find by List**: paste a list of numbers or file names (`1723, 1746 1754`, in whatever shape it arrives) and each one is looked up by file name, a photo's own or its RAW's. The list then filters the grid or goes into a collection
 - A **Paired RAW** filter for photos with, or without, a paired RAW file
 
 ### People & Pets
@@ -132,7 +137,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 ### Edit
 - **Crop** with preset aspect ratios, rotation, straightening and flip. After Done the crop can still be changed, and the text, frame and LUT stay as they are
 - **Save As or Overwrite**: Save As writes the edit to a new file and leaves the photo as it is; Overwrite writes it back over a JPEG, PNG or WebP photo, which keeps its place, rating and tags in the library
-- **Edit it again**: a file you saved opens from its original with the whole edit still there. Change the crop, the text, the frame or the LUT, then overwrite that version or save another; the original stays as it is
+- **Edit it again**: a file made with Save As opens from its original with the whole edit still there, as long as the original and the saved edit are there and neither the original nor the file has changed. Change the crop, the text, the frame or the LUT, then overwrite that version or save another; the original stays as it is
 - **Save as New Version**: the photo with its crop, LUT, text and stickers becomes a new file beside it, and the edit goes on from there with the frame still live
 - **Layers, and a panel for what is selected**: what is done to the photo is in a strip on the right (crop, frame, LUT, cut-out, repaint, split); a bar at the bottom adds text, stickers, pictures and shapes. A layers panel lists the artboard, the photo, a frame and everything you added, to select, hide, lock, rename and reorder; select one, and its settings open on the right. Layers can be grouped (⌘G), and several selected ones move, scale and turn together. Undo, redo, the photo's versions and the export size are in the top bar: the original size, a long edge of 2048 or 4096, or a size of your own
 - **Shapes and pictures**: put in a rectangle, ellipse, triangle, polygon, star, line or arrow with its own fill and stroke, or a picture file, which can then be cropped, graded with a LUT and given round corners, an outline and a shadow of its own
@@ -151,6 +156,8 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 ![Four night photography pieces with AI handwriting — made with AfterFrame](docs/assets/editor-handwriting-gallery.jpg)
 
 - **LUT** (macOS) — apply `.cube` LUTs with a strength slider, from a grid that shows the photo through every LUT, grouped by pack and folder, with search, favorites and recently used. A set comes with the app; import LUT files into AfterFrame's library or read a LUT folder where it is. Log LUTs are tagged so you can hide them, hold to see the original, and RAW files are graded on Apple's rendering instead of the camera's embedded JPEG
+
+![LUT panel](docs/assets/en/editor-lut.webp)
 
 - **Overlay layers** — under Shape in the bar at the bottom: stackable solid/gradient washes that dim the photo for readable titles. They are normal layers: reorder them against text and stickers, add several, and they are drawn into the file when you save
 
@@ -187,7 +194,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 ### AI Repaint (BYOK)
 Bring your own API key. AfterFrame does not bundle or proxy any AI service — you connect your own provider and all requests go directly from your machine to the API.
 
-- Supports Gemini, GPT Image, Seedream (Volcengine Ark), Jimeng, or any OpenAI-compatible endpoint — manage providers and per-provider model defaults in Settings → AI Repaint; model lists refresh live from each provider's API
+- Supports Gemini, GPT Image, Seedream (Volcengine Ark), Jimeng, or any OpenAI-compatible endpoint — manage providers and per-provider model defaults in Settings → AI Repaint; model lists refresh live from each provider's API (Jimeng's is built in)
 - 25 built-in style prompts (oil painting, anime, watercolor, ink, concept art, and more)
 - Reference images: add one to four photos whose colours, tones and mood the repaint should take on (colour matching against another photographer's look, or your own earlier edit) while this photo's content stays as it is; also available to agents via the MCP `repaint_asset` tool
 - Side-by-side and stacked before/after comparison
@@ -200,7 +207,7 @@ Bring your own API key. AfterFrame does not bundle or proxy any AI service — y
 Generate a caption, tags, and a location guess for your photos with your own LLM provider (Anthropic, OpenAI, or any OpenAI-compatible endpoint), or with your ChatGPT Plus or Pro plan instead of an API key. As with AI Repaint, requests go directly from your machine to the API.
 
 - Annotate one photo, a multi-selection, one or more collections, or every un-annotated asset — all as tracked background jobs with live progress
-- Asks before every send, naming the service, the number of photos and what it receives; try one photo of a selection first
+- When you start it, asks before every send, naming the service, the number of photos and what it receives; try one photo of a selection first
 - Optional auto-annotate on import, allowed library by library, of the photos each import adds
 - Bilingual tags (English / 中文), with configurable tag count and caption length
 - Hand-edit per-photo tags — remove a wrong one or add your own (with the same tag search)
@@ -213,7 +220,7 @@ AfterFrame embeds an [MCP](https://modelcontextprotocol.io) server, so any AI ag
 
 - **41 tools**: search (keywords, EXIF facets and, with the local model, by meaning), thumbnails the agent can actually see, look-alikes and similar photos, import, crop, export, tags/ratings, collections and smart collections, people, the map and locations, AI annotation & repaint jobs, collages, frames and text rendered by the app's own pipeline, saved edits read back and changed, library statistics, Find by List, library maintenance, deletion — plus job control
 - **Two-way selection bridge** — select photos in the app and say "these"; the agent's picks get highlighted and scrolled into view right in your gallery (`show_in_app`)
-- **Visible & cancellable** — agent-started work appears in the same background-activity dock as your own, with live progress and a Cancel button
+- **Visible & cancellable** — agent-started work appears in the same background-activity dock as your own, with live progress, and a Cancel button for all but AI Repaint
 - **Local-only** — the server listens on `127.0.0.1:41706` while the app runs; same BYOK privacy stance as everything else
 
 **Connect an agent** (AfterFrame must be running): Settings → Integrations adds AfterFrame to Claude Code, Codex and Cursor in one click, with a skill that tells the agent how to use it. Or by hand:

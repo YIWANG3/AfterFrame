@@ -37,8 +37,8 @@ ASCENT, DESCENT = 0.881, 0.119
 
 
 VOID = {"area", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
-# The windows redrawn from the app are in the system's face, these two labels aside.
-APP, NOT_APP = {"lib", "ed-win", "mk-card", "find-ui", "org", "ppl"}, {"mk-lut", "mk-cut"}
+# What is redrawn from the app is in the system's face, as it is there.
+APP = {"lib", "ed-win", "mk-card", "find-ui", "org", "ppl", "film-say", "film-hits", "film-badge"}
 
 
 class Words(HTMLParser):
@@ -56,8 +56,6 @@ class Words(HTMLParser):
         out = bool(self.open) and self.open[-1][1]
         if tag in ("head", "script", "style", "svg", "pre", "code") or classes & APP:
             out = True
-        if classes & NOT_APP:
-            out = False
         self.open.append((tag, out))
         # The download button's own words for each build.
         self.said += dict(attrs).get("data-label") or ""
@@ -124,12 +122,10 @@ def ranges(chars: set[int]) -> str:
 def main() -> None:
     source = Path(sys.argv[1])
     latin = set(range(0x20, 0x7F)) | {ord(c) for c in "’‘“”–…"}
-    # What is typed on the home page, and the version on the download page.
-    typed = re.search(r"say: '([^']*[\u4e00-\u9fff][^']*)'", (SITE / "film.js").read_text("utf-8"))[1]
     # All the marks in the one file: they only close up on each other within a font.
     marks = set("，。、：；？！「」（）《》“”‘’…")
-    home = {ord(c) for c in said("workspace-zh.html") | set(typed) | marks}
-    chinese = home | {ord(c) for c in said("download-zh.html", "guide-zh.html", "privacy-zh.html") | set("版本")}
+    home = {ord(c) for c in said("workspace-zh.html") | marks}
+    chinese = home | {ord(c) for c in said("download-zh.html", "guide-zh.html", "privacy-zh.html") | set("版本")}  # the version, on the download page
     every = chinese | {ord(c) for c in said("index.html", "download.html", "guide.html", "privacy.html")}
     signs = {c for c in every if 0x7F < c < 0x2E80} - latin
     # A Chinese page's quotation marks are a character wide: the Chinese file has them too.
