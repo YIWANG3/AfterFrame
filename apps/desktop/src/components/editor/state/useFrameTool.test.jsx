@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const files = vi.hoisted(() => ({ saved: [], stickers: [], asked: 0 }));
+const files = vi.hoisted(() => ({ saved: [], stickers: [], asked: 0, inUse: false }));
 const stored = vi.hoisted(() => ({ profile: {} }));
 vi.mock("../../../api", () => {
   // Each read is another object, as one over IPC is.
@@ -20,6 +20,7 @@ vi.mock("../../../api", () => {
     has: (method) => method === "stickerList",
     stickerList: async () => {
       files.asked += 1;
+      if (files.inUse) throw new Error("EBUSY");
       return files.stickers;
     },
   } };
@@ -110,6 +111,7 @@ beforeEach(() => {
   stored.profile = {};
   files.saved.length = 0;
   files.asked = 0;
+  files.inUse = false;
   labels.camera = null;
   Object.assign(marks, { registry: { byId: new Map(), match: {} }, svgs: {}, prepare: async () => null });
   plains = [];
@@ -346,7 +348,9 @@ describe("Save as template", () => {
     await act(async () => { made = await tool.saveTemplate("Mine", { doc, layout, measure }); });
     const { template } = made;
     expect(template.id).toMatch(/^user:/);
-    expect(made).toEqual(userTemplateFromArtboard(doc, layout, { id: template.id, name: "Mine", measure, exif: {} }));
+    const { fromFiles, ...given } = userTemplateFromArtboard(doc, layout, { id: template.id, name: "Mine", measure, exif: {} });
+    expect(fromFiles).toBe(0);
+    expect(made).toEqual(given);
     // The model's line is drawn light, not in the template's dark ink, and so it is kept.
     const drawn = layout.resolved.frame.filter(({ type }) => type === "text").map(({ fillColor }) => fillColor);
     expect(drawn[0]).toBe("#f4f4f4");
@@ -376,6 +380,24 @@ describe("Save as template", () => {
     expect(await paths(cat({ kind: "file", path: "/Users/me/Paris.jpg" }))).toEqual([[], 1, 3]);
     files.stickers = [];
     expect(await paths(cat(kept))).toEqual([[], 1, 4]);
+  });
+
+  it("needs no sticker library for pictures that are in no template, hidden or attached to the photo", async () => {
+    await show();
+    files.inUse = true;
+    const env = envOf(EXIF["Canon R5"]);
+    const place = { h: { edge: "right", d: 0.1 }, v: { edge: "bottom", d: 0.05 }, of: "parent" };
+    const paris = { id: "paris", source: { kind: "file", path: "/Users/me/Paris.jpg" }, natural: { w: 2, h: 1 }, height: 0.1, place };
+    const saved = async (doc) => {
+      await act(async () => { await tool.saveTemplate("Mine", { doc, layout: resolveArtboard(doc, env), measure }); });
+      return files.asked;
+    };
+    const shownOne = addPlaced(framed("bar-id").doc, createImageLayer(paris));
+    expect(await saved(addPlaced(framed("bar-id").doc, { ...createImageLayer(paris), visible: false }))).toBe(0);
+    expect(await saved(framed("bar-id").attach(ownSticker()).doc)).toBe(0);
+    expect(files.saved).toHaveLength(2);
+    await expect(saved(shownOne)).rejects.toThrow("EBUSY");
+    expect(files.saved).toHaveLength(2);
   });
 
   // The photo's EXIF names no camera there is a picture of; the name the logos give it does.

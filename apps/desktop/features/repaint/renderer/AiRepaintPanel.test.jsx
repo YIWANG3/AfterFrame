@@ -526,6 +526,20 @@ describe("the styles", () => {
     expect(main.saved).toEqual([mine[1]]);
   });
 
+  it("are waited for by Generate, which needs one where no prompt is typed", async () => {
+    let answer;
+    api.getAiStyles.mockReturnValueOnce(new Promise((resolve, reject) => { answer = reject; }));
+    await show();
+    expect(generateButton().attributes).toHaveProperty("aria-disabled");
+    await act(async () => fields.onetimePrompt.onChange("as at sea"));
+    expect(generateButton().attributes).not.toHaveProperty("aria-disabled");
+    await act(async () => fields.onetimePrompt.onChange(""));
+    await act(async () => answer(new Error("EBUSY")));
+    expect(generateButton().attributes).not.toHaveProperty("aria-disabled");
+    await generate();
+    expect(sent()).toContain("classical oil painting");
+  });
+
   it("are repainted with the first of those shown where the one chosen is not among them", async () => {
     chosen.style = "mine";
     main.inUse = true;
