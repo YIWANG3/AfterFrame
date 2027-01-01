@@ -64,8 +64,8 @@ function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encode
     }
     if (!info.heif) return use({ sourcePath: source });
     // Decode the full-size primary image once, including its own EXIF and
-    // profile. The same pillow-heif decoder ships on macOS and Windows; JPEG
-    // XL is macOS's to decode (jxl_image.py).
+    // profile. The same pillow-heif decoder ships on macOS and Windows; what
+    // decodes a JPEG XL differs (jxl_image.py).
     const home = getUserDataPath();
     await requireSpace(home);
     const dir = await fs.mkdtemp(path.join(home, "photo-export-"));

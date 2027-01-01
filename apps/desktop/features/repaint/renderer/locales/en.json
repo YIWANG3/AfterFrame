@@ -42,6 +42,7 @@
   "deleteStyle": "Delete style",
   "saveAsStyle": "Save as style",
   "saveStyle": "Save style",
+  "styleNotSaved": "The change to your styles couldn’t be saved. Please try again.",
   "styleName": "Style name",
   "loadingStyles": "Loading styles…",
   "expandedView": "Expanded view",

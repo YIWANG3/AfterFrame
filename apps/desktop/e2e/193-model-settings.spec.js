@@ -36,10 +36,16 @@ test("Photo Analysis lists only supported models and leaves optional files untou
       const download = button(pets, "Download 40 MB");
       await expect(download).toBeEnabled();
       await expect(download.locator("svg.lucide-download")).toBeVisible();
-      await expect(w.getByTestId("depth-model")).toContainText("Comes with the app");
     } else {
       await expect(pets).toHaveCount(0);
-      await expect(w.getByTestId("depth-model")).toHaveCount(0);
+    }
+    const depth = w.getByTestId("depth-model");
+    if (!lacks("depth")) {
+      await expect(depth).toContainText("Comes with the app");
+      // One of the user's own is a Core ML model: there is no choosing on Windows.
+      await expect(button(depth, "Use another…")).toHaveCount(process.platform === "darwin" ? 1 : 0);
+    } else {
+      await expect(depth).toHaveCount(0);
     }
     if (process.platform !== "linux") await expect(w.getByTestId("text-analysis")).toBeVisible();
     // By what they are for: the models' own names are nowhere.
@@ -76,7 +82,7 @@ test("Photo Analysis lists only supported models and leaves optional files untou
 });
 
 test("depth selection can be changed and reset without modifying the chosen file", async () => {
-  test.skip(lacks("depth"), "Mac depth only");
+  test.skip(process.platform !== "darwin" || lacks("depth"), "Only a Core ML model can be chosen");
   const { app, window: w, userDataDir } = await launchApp({ testName: "depth-settings" });
   try {
     await expect(galleryCards(w).first()).toBeVisible();

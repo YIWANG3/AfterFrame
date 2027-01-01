@@ -1,5 +1,5 @@
-// #708, #709, #722, #723 and #724. Setup can show photos without opening a catalog.
-// The tour runs in the real sample gallery, with its lightbox, ratings and editor.
+// #708, #709, #722, #723 and #724. Setup, drawn in chalk, and the tour, which runs
+// in the real sample gallery with its lightbox, ratings, editor, search and collections.
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -9,6 +9,18 @@ const { launchApp, closeApp, galleryCards, showContactSheet, sizeWindow, waitFor
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const radio = (page, name) => page.getByRole("radio", { name, exact: true });
 
+const ratingOf = (w, id) => w.evaluate(async (assetId) => {
+  const rows = await window.mediaWorkspace.browseImages({ status: "all", limit: 100 });
+  return rows.find((row) => row.asset_id === assetId)?.app_rating;
+}, id);
+
+// Whether the tour's light is on this control, all of it.
+const lights = (w, selector) => w.evaluate((target) => {
+  const light = document.querySelector("[data-tour-spotlight]").getBoundingClientRect();
+  const el = document.querySelector(target).getBoundingClientRect();
+  return el.width > 0 && el.top >= light.top && el.bottom <= light.bottom && el.left >= light.left && el.right <= light.right;
+}, selector);
+
 async function checkPreviewHint(w) {
   const hint = w.getByText(/0\.5–1\s*MB/);
   await expect(hint).toBeVisible();
@@ -16,39 +28,61 @@ async function checkPreviewHint(w) {
   expect(Math.round(lines)).toBe(1);
 }
 
-test("the cover cycles through bundled photos with matching captions before a catalog is opened", async () => {
-  const { app, window: w, userDataDir } = await launchApp({ testName: "setup-photos", noCatalog: true });
+test("the first screen is drawn for its theme, and the words keep clear of the picture, the window's buttons and its edges", async ({}, testInfo) => {
+  test.slow();
+  const { app, window: w, userDataDir } = await launchApp({ testName: "setup-screen", noCatalog: true });
   try {
-    await w.emulateMedia({ reducedMotion: "reduce" });
-    const photos = w.getByRole("figure", { name: "Sample photos" });
-    const picture = photos.locator("img").last();
-    await expect(button(photos, "Play slideshow")).toBeVisible();
-    await expect(picture).toHaveAttribute("src", /sample-12\.jpg$/);
-    await expect(picture).toHaveJSProperty("naturalWidth", 2400);
-    await expect(photos).toContainText("160 mm");
-    await button(photos, "Previous photo").click();
-    await expect(picture).toHaveAttribute("src", /sample-15\.jpg$/);
-    await expect(photos).toContainText("Canon EOS 6D Mark II");
-    await button(photos, "Next photo").click();
-    await expect(photos).toContainText("160 mm");
+    const boat = (theme) => w.locator(`.first-run-boat[data-chalk="${theme}"]`);
+    await expect(boat("dark")).toBeVisible();
+    await expect(boat("dark")).toHaveJSProperty("naturalWidth", 884);
+    await expect(boat("light")).toBeHidden();
+    await radio(w, "Light").click();
+    await expect(boat("light")).toBeVisible();
+    await expect(boat("dark")).toBeHidden();
+    // The titles' own font, cut down to what they need.
+    const title = w.getByRole("heading", { name: "Start with one photo." });
+    await expect(title).toHaveCSS("font-family", /^"AfterFrame Title"/);
+    for (const text of ["Start with one photo.", "从一张照片开始。"]) {
+      expect(await w.evaluate(async (said) => {
+        const faces = await document.fonts.load('400 40px "AfterFrame Title"', said);
+        return faces.length > 0 && faces.every((face) => face.status === "loaded");
+      }, text)).toBe(true);
+    }
 
-    await w.emulateMedia({ reducedMotion: "no-preference" });
-    await button(photos, "Play slideshow").click();
-    await expect(picture).toHaveAttribute("src", /sample-01\.jpg$/, { timeout: 15_000 });
-    await expect(photos).toContainText("125 mm");
-    await button(photos, "Pause slideshow").click();
-    await expect(button(photos, "Play slideshow")).toBeVisible();
-    await radio(w, "简体中文").click();
-    await button(w, "下一张照片").click();
-    const carousel = w.getByRole("figure", { name: "示例照片" });
-    await expect(carousel).toContainText("ISO 3200");
-    // #727: sample-04 now has its own camera and exposure data.
-    await button(carousel, "下一张照片").click();
-    await expect(carousel.locator("img").last()).toHaveAttribute("src", /sample-03\.jpg$/);
-    await button(carousel, "下一张照片").click();
-    await expect(carousel.locator("img").last()).toHaveAttribute("src", /sample-04\.jpg$/);
-    await expect(carousel).toContainText("CFV 100C/907X");
-    await expect(carousel).toContainText("75 mm · f/5.6 · 23s · ISO 400");
+    const measure = () => w.evaluate(() => {
+      const box = (el) => el.getBoundingClientRect();
+      const column = document.querySelector(".first-run-column");
+      // The river at its highest, on the right, and the boat's sail on the left.
+      const river = [...document.querySelectorAll(".first-run-river")].find((el) => box(el).width);
+      const words = box(column.firstElementChild);
+      const skip = box(document.querySelector(".first-run-skip"));
+      return {
+        cut: column.scrollHeight - column.clientHeight,
+        overRiver: Math.round(words.bottom - box(river).top),
+        left: Math.round(words.left), right: Math.round(innerWidth - words.right),
+        sideways: document.documentElement.scrollWidth - innerWidth,
+        skipOverTitle: Math.round(skip.bottom - box(document.querySelector("h1")).top),
+      };
+    });
+    for (const language of ["English", "简体中文"]) {
+      await radio(w, language).click();
+      for (const [size, scale] of [[[1024, 684], 1], [[1024, 684], 1.25], [[1280, 800], 1], [[1280, 800], 0.8], [[1600, 1000], 1.1]]) {
+        await w.evaluate((value) => window.mediaWorkspace.setUiScale(value), scale);
+        await sizeWindow(app, w, size);
+        const at = `${language} ${size.join("×")} at ${scale}`;
+        await expect.poll(async () => (await measure()).cut, { message: at }).toBeLessThanOrEqual(0);
+        const found = await measure();
+        expect(found.overRiver, at).toBeLessThanOrEqual(30); // its crest starts that far under the strip's top
+        expect(found.left, at).toBeGreaterThan(300);
+        expect(found.right, at).toBeGreaterThanOrEqual(16);
+        expect(found.sideways, at).toBeLessThanOrEqual(0);
+        expect(found.skipOverTitle, at).toBeLessThanOrEqual(0);
+        // Playwright's own picture is wrong in a zoomed window.
+        const win = await app.browserWindow(w);
+        const picture = await win.evaluate(async (bw) => (await bw.webContents.capturePage()).toPNG().toString("base64"));
+        await testInfo.attach(at, { body: Buffer.from(picture, "base64"), contentType: "image/png" });
+      }
+    }
     expect(fs.existsSync(path.join(userDataDir, "afterframe", "sample.afcatalog"))).toBe(false);
   } finally {
     await closeApp(app, userDataDir);
@@ -70,7 +104,7 @@ test("the system language follows OS changes until a choice is made in setup or 
   try {
     await expect(radio(w, "简体中文")).toBeChecked();
     await expect(w.locator("html")).toHaveAttribute("lang", "zh-CN");
-    await expect(w.getByRole("heading", { name: "欢迎使用 AfterFrame" })).toBeVisible();
+    await expect(w.getByRole("heading", { name: "从一张照片开始。" })).toBeVisible();
     expect(await menuLabels()).toContain("文件");
 
     // No manual choice. An unsupported OS language now falls back to English.
@@ -150,11 +184,11 @@ test("language, appearance and previews survive an interrupted setup and a skip"
     await expect(preview).toBeEnabled();
     await expect(preview).not.toBeChecked();
     await expect(button(w, "Browse Sample Library")).toBeInViewport();
-    await expect(button(w, "Browse Sample Library")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(button(w, "Browse Sample Library")).toHaveCSS("background-color", "rgb(245, 238, 216)");
     await checkPreviewHint(w);
     await radio(w, "简体中文").click();
     await expect(w.locator("html")).toHaveAttribute("lang", "zh-CN");
-    await expect(w.getByRole("heading", { name: "欢迎使用 AfterFrame" })).toBeVisible();
+    await expect(w.getByRole("heading", { name: "从一张照片开始。" })).toBeVisible();
     expect(await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map(i => i.label))).toContain("文件");
     await radio(w, "跟随系统").click();
     await expect(radio(w, "跟随系统")).toBeChecked();
@@ -233,7 +267,10 @@ test("the tour follows real sample photos, can be skipped or replayed, and stays
     const tour = w.getByRole("region", { name: "Quick tour" });
     await expect(tour).toContainText("View a photo", { timeout: 120_000 });
     await w.mouse.move(10, 10);
-    await expect(button(tour, "Next")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(button(tour, "Next")).toHaveCSS("background-color", "rgb(245, 238, 216)");
+    // The way out of the sample library and its reset come back after the tour.
+    await expect(button(w, "Reset Sample Library")).toHaveCount(0);
+    await expect(button(w, "Create My Library")).toHaveCount(0);
     await expect(w.locator(".sample-catalog-banner svg:not(button svg)")).toHaveCount(0);
     const spot = w.locator("[data-tour-spotlight]");
     await expect(spot).toHaveAttribute("data-tour-spotlight", "view");
@@ -245,20 +282,74 @@ test("the tour follows real sample photos, can be skipped or replayed, and stays
     await expect(w.locator("[data-layer='lightbox']")).toHaveCount(0);
     await expect(tour).toContainText("press 5");
     await expect(spot).toHaveAttribute("data-target", "rating");
+    // The next step goes on to another photo, so its rating is asked for by its id.
+    const rated = await w.getByTestId("gallery-scroll").getAttribute("data-primary");
     await w.keyboard.press("5");
-    await expect(w.getByTestId("inspector-rating")).toHaveAttribute("data-value", "5", { timeout: 15_000 });
-    await expect(tour).toContainText("press E");
+    await expect(tour).toContainText("press E", { timeout: 15_000 });
+    await expect.poll(() => ratingOf(w, rated)).toBe(5);
     await expect(spot).toHaveAttribute("data-tour-spotlight", "edit");
     await expect(spot).toHaveAttribute("data-target", "photo");
     await w.keyboard.press("e");
     await waitForEditor(w, { preview: true, timeout: 30_000, previewTimeout: 30_000 });
     await expect(spot).toHaveCount(0);
     await escapeEditor(w);
-    await expect(tour).toHaveCount(0);
 
+    // Then search. What it finds is seen in the full light, and the tip stays,
+    // also when nothing is found.
+    await expect(tour).toContainText("Try typing");
+    await expect(spot).toHaveAttribute("data-tour-spotlight", "search");
+    expect(await lights(w, '[data-testid="search-box"]')).toBe(true);
+    // It can be typed right away: in the gallery, E would open the editor again.
+    const query = w.getByTestId("search-box").getByRole("textbox");
+    await expect(query).toBeFocused();
+    await w.keyboard.type("five stars");
+    await expect(query).toHaveValue("five stars");
+    await expect(spot).toHaveCount(0);
+    await expect(tour).toContainText("Try typing");
+    await query.fill("zzzz nothing");
+    await expect(galleryCards(w)).toHaveCount(0, { timeout: 15_000 });
+    await expect(tour).toContainText("Try typing");
+    // Back to the steps about a photo, and there is none: the tips stay.
+    await button(tour, "Previous tip").click();
+    await expect(tour).toContainText("press E");
+    await expect(spot).toBeHidden();
+    await button(tour, "Next").click();
+    await expect(query).toBeFocused();
+    await w.keyboard.press("Backspace"); // what was there is selected
+    await expect(query).toHaveValue("");
+    await expect(spot).toBeVisible();
+    await expect(galleryCards(w).first()).toBeVisible({ timeout: 15_000 });
+
+    // A collection: made with +, and photos put in it.
+    await button(tour, "Next").click();
+    await expect(tour).toContainText("Make a collection");
+    expect(await lights(w, '[data-sidebar-section-toggle="folders"]')).toBe(true);
+    await button(w, "New collection").click();
+    await expect(spot).toBeHidden();
+    const name = w.getByRole("navigation").locator("input");
+    await name.fill("Best of");
+    await name.press("Enter");
+    await expect(w.getByRole("button", { name: /^Best of/ })).toBeVisible({ timeout: 15_000 });
+    await expect(tour).toContainText("Make a collection");
+    await expect(spot).toHaveCount(0);
+    await galleryCards(w).first().click({ button: "right" });
+    await w.getByText("Add to Collection", { exact: true }).hover();
+    await w.getByRole("button", { name: "Best of", exact: true }).click();
+    await expect(tour).toContainText("Your own photos", { timeout: 30_000 });
+    expect(await lights(w, '[data-testid="library-switcher"]')).toBe(true);
+    await expect(button(tour, "Create My Library")).toBeVisible();
+    await button(tour, "Keep looking").click();
+    await expect(tour).toHaveCount(0);
+    await expect(spot).toHaveCount(0);
+    await expect(button(w, "Reset Sample Library")).toBeVisible();
+
+    // By Next, with no photo selected: the first one is, so the stars are there.
+    await galleryCards(w).first().click({ modifiers: ["ControlOrMeta"] });
+    await expect(w.getByTestId("inspector-rating")).toHaveCount(0);
     await button(w, "Quick tour").click();
     await button(tour, "Next").click();
     await expect(tour).toContainText("Rate a favorite");
+    await expect(spot).toHaveAttribute("data-target", "rating");
     // A replay on the same five-star photo still recognizes the action.
     await expect(w.getByTestId("inspector-rating")).toHaveAttribute("data-value", "5");
     await w.keyboard.press("5");
@@ -279,6 +370,8 @@ test("the tour follows real sample photos, can be skipped or replayed, and stays
     await app.evaluate(({ dialog }, filePath) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath });
     }, path.join(userDataDir, "My Photos.afcatalog"));
+    // The way to a library of one's own is the last step.
+    for (let step = 2; step <= 6; step++) await button(w, "Next").click();
     await button(w, "Create My Library").click();
     await expect(w.getByTestId("library-switcher")).toContainText("My Photos", { timeout: 30_000 });
     await expect(w.getByRole("region", { name: "Quick tour" })).toHaveCount(0);
@@ -331,18 +424,22 @@ test("the sample spotlight follows the visible photo and lets clicks through to 
     // Clicking the current rating would clear it on a pre-rated sample.
     const rating = (await stars.getAttribute("data-value")) === "4" ? 3 : 4;
     await stars.getByRole("button").nth(rating - 1).click();
-    await expect(stars).toHaveAttribute("data-value", String(rating));
     await expect(spot).toHaveAttribute("data-tour-spotlight", "edit");
-    await expect.poll(litPhoto).toBe(second);
-    await cards.nth(1).click({ button: "right" });
+    await expect.poll(() => ratingOf(w, second)).toBe(rating);
+    // The edit is tried on the next photo, and E would open just that one.
+    const third = await cards.nth(2).getAttribute("data-asset-id");
+    await expect.poll(litPhoto).toBe(third);
+    await expect(scroll).toHaveAttribute("data-primary", third);
+    await cards.nth(2).click({ button: "right" });
     const edit = w.locator('[data-gallery-action="edit"]');
     await w.mouse.move(5, 5);
     await expect(edit).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await edit.click();
     await waitForEditor(w, { preview: true, timeout: 30_000, previewTimeout: 30_000 });
     await escapeEditor(w);
-    await expect(spot).toHaveCount(0);
+    await expect(spot).toHaveAttribute("data-tour-spotlight", "search");
 
+    await button(w, "Skip tour").click();
     await button(w, "Quick tour").click();
     await showContactSheet(w);
     await expect(spot).toBeVisible();

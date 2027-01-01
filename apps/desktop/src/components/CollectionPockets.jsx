@@ -9,13 +9,14 @@
 // no button down, when it leaves the window, or when it goes quiet.
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Album, LayoutGrid } from "lucide-react";
+import { Album } from "lucide-react";
 import { keyOwner } from "../ui/layers";
 import { TextInput, cx } from "../ui";
 import useDismiss from "../ui/useDismiss";
 import { edgeScroll } from "../utils/edgeScroll";
 import { localFileUrl } from "../utils/format";
 import { draggedPhotoIds, endGalleryDrag } from "./galleryDrag";
+import { coversAcross } from "./foldersPage";
 import { CoverMosaic } from "./managerChrome";
 import { collectionRows, quickJumpSearch } from "./quickJumpSearch";
 
@@ -199,12 +200,16 @@ export default function CollectionPockets({ collections, activeCollectionId, pho
     </div>
   );
 
+  // "All" is drawn from the collections that are not in the row, and filled up
+  // from those that are when the others have too few photos.
+  const allCovers = () => coversAcross([...rows.slice(NEAR), ...rows.slice(0, NEAR)].map((row) => row.collection));
+
   return (
     <>
       <div className="pockets absolute inset-x-0 bottom-4 z-40 flex justify-center px-3" data-testid="collection-pockets" data-up={up === "pockets"} data-aimed={!!over} {...target}>
         <div className="pocket-shelf flex max-w-full bg-chrome shadow-overlay">
           {rows.slice(0, NEAR).map((row) => card(row.id, <CoverMosaic paths={row.collection.cover_preview_paths} className={COVER} />, row.name, t("sidebar.folderMeta", { count: countOf(row) })))}
-          {rows.length > NEAR ? card("all", <CoverMosaic icon={LayoutGrid} className={COVER} />, t("pockets.all"), t("pockets.count", { count: rows.length })) : null}
+          {rows.length > NEAR ? card("all", <CoverMosaic paths={allCovers()} more={`+${rows.length - NEAR}`} className={COVER} />, t("pockets.all"), t("pockets.count", { count: rows.length })) : null}
         </div>
       </div>
 

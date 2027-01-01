@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { contactLayout, groupRuns, LABEL_WIDTH } from "./contactLayout";
 import {
   CAPTION_HEIGHT, GAP, VIEW_PADDING,
-  buildGalleryGridLayout, buildGridLayout, buildJustifiedGalleryLayout, buildTileLayout, buildWaterfallLayout,
+  buildGalleryGridLayout, buildGridLayout, buildJustifiedGalleryLayout, buildTileLayout, buildWaterfallLayout, keptCard,
 } from "./galleryLayout";
 
 const photo = (id, width, height, shape) => ({ asset_id: id, image_metadata: { width, height }, display_shape: shape });
@@ -129,6 +129,68 @@ describe("buildJustifiedGalleryLayout", () => {
       if (i > 0) expect(layout.rowTops[i]).toBeGreaterThanOrEqual(layout.rowBottoms[i - 1]);
     }
     expect(layout.containerHeight).toBeGreaterThanOrEqual(layout.rowBottoms.at(-1));
+  });
+});
+
+describe("what stays at its height where the photos of a place changed", () => {
+  const items = Array.from({ length: 60 }, (_, i) => (i % 3 ? landscape(`p${i}`) : portrait(`p${i}`)));
+  const layouts = [["grid", buildGalleryGridLayout], ["tiles", buildTileLayout], ["justified", buildJustifiedGalleryLayout], ["waterfall", buildWaterfallLayout]];
+  const view = { viewportHeight: 500 };
+  const grid = (list) => buildGalleryGridLayout(list, 700, 160);
+  const many = (count) => Array.from({ length: count }, (_, i) => landscape(`n${i}`));
+  const at = (layout, id) => layout.positions.find((entry) => entry.item.asset_id === id);
+  // With `id` selected, 100 px down the screen.
+  const keptOf = (before, after, id, scroll = at(before, id).top - 100) => keptCard(before.positions, after.positions, { ...view, scroll, wanted: [id] });
+
+  it.each(layouts)("is the selected one, as far down as a new one ahead pushed it: %s", (_, build) => {
+    const before = build(items, 700, 160);
+    const after = build([landscape("new"), ...items], 700, 160);
+    for (const id of ["p30", "p31", "p32", "p33", "p34"]) {
+      expect(keptOf(before, after, id)).toEqual({ id, by: at(after, id).top - at(before, id).top });
+    }
+  });
+  it("is the one in the middle where the selected one is not on screen", () => {
+    const before = grid(items);
+    const row = at(before, "p4").top;
+    expect(keptOf(before, grid([...many(4), ...items]), "p0", 2 * row)).toMatchObject({ by: row });
+  });
+  it("is the selected one also where the new one is among those on screen", () => {
+    const before = grid(items);
+    const after = grid([...items.slice(0, 31), landscape("new"), ...items.slice(31)]);
+    for (const id of ["p30", "p31", "p35"]) expect(keptOf(before, after, id)).toEqual({ id, by: at(after, id).top - at(before, id).top });
+    expect(keptOf(before, after, "p35").by).toBeGreaterThan(0);
+  });
+  it("is the selected one where another shape took it to the next row", () => {
+    const before = buildJustifiedGalleryLayout(items, 700, 160);
+    const moved = items.map((item, i) => (i === 30 ? photo("p30", 6000, 1200) : item));
+    const after = buildJustifiedGalleryLayout(moved, 700, 160);
+    const ids = items.slice(30, 36).map((item) => item.asset_id).filter((id) => at(after, id).top !== at(before, id).top);
+    expect(ids).not.toEqual([]);
+    for (const id of ids) expect(keptOf(before, after, id)).toEqual({ id, by: at(after, id).top - at(before, id).top });
+  });
+  it("is nothing where nothing on screen moved, and where photos ahead were deleted", () => {
+    const before = grid(items);
+    expect(keptOf(before, grid([...items, landscape("new")]), "p30")).toBeNull();
+    expect(keptOf(before, grid(items.slice(5)), "p30")).toBeNull();
+    expect(keptOf(before, grid([]), "p30")).toBeNull();
+  });
+  it("is the selected one wherever a search that answered again put it", () => {
+    const before = grid([...items, landscape("new")]);
+    const after = grid([landscape("new"), ...items]);
+    const args = { ...view, scroll: at(before, "p34").top - 100, wanted: ["p34"] };
+    expect(keptCard(before.positions, after.positions, args)).toBeNull();
+    expect(keptCard(before.positions, after.positions, { ...args, reordered: true })).toEqual({ id: "p34", by: at(after, "p34").top - at(before, "p34").top });
+  });
+  it("is none of those that were given another place themselves", () => {
+    const before = grid(items);
+    const on = (item) => Number(item.asset_id.slice(1)) >= 16 && Number(item.asset_id.slice(1)) < 32;
+    const moved = [...items.filter((item) => !on(item)), ...items.filter(on)];
+    expect(keptOf(before, grid(moved), "p20")?.by ?? 0).toBe(0);
+    // One of them, as new ones come in: the others stay.
+    const one = [...items.filter((item) => item.asset_id !== "p20"), at(before, "p20").item];
+    const kept = keptOf(before, grid([...many(5), ...one]), "p20");
+    expect(kept.id).not.toBe("p20");
+    expect(kept.by).toBeLessThanOrEqual(2 * at(before, "p4").top);
   });
 });
 

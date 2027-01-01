@@ -397,6 +397,8 @@ function useStickerView() {
       const list = await api.stickerList();
       setStickers(list || []);
       setSelected((sel) => sel ? list.find((s) => s.id === sel.id) || null : null);
+    } catch (err) {
+      console.error("[StickerView] list failed", err); // what is shown stays
     } finally {
       setLoading(false);
     }

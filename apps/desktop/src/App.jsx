@@ -26,6 +26,7 @@ import useSelection from "./hooks/useSelection";
 import useAgentBridge from "./hooks/useAgentBridge";
 import useAssetActions from "./hooks/useAssetActions";
 import useEditedFrom from "./hooks/useEditedFrom";
+import useShownDetail from "./hooks/useShownDetail";
 import usePickList from "./hooks/usePickList";
 import useRawLinks from "./hooks/useRawLinks";
 import useCatalogCatchUp from "./hooks/useCatalogCatchUp";
@@ -56,6 +57,9 @@ import FirstRunSetup from "./components/FirstRunSetup";
 import WelcomeOverlay from "./components/WelcomeOverlay";
 import SampleCatalogBanner from "./components/SampleCatalogBanner";
 import SampleTourSpotlight from "./components/SampleTourSpotlight";
+import useSampleTour from "./hooks/useSampleTour";
+import AnalysisOffer from "./components/AnalysisOffer";
+import useAnalysisOffer from "./hooks/useAnalysisOffer";
 import MissingFilesBar from "./components/MissingFilesBar";
 import useMissingFiles from "./hooks/useMissingFiles";
 import useRejectedPhotos from "./hooks/useRejectedPhotos";
@@ -703,8 +707,13 @@ export default function App() {
   // routes through onMenuAction). The native menu items send IPC actions so
   // ⌘A / Delete / Copy can be resolved against the live React selection.
 
+  // The photo the lightbox still shows while the one picked is not among its rows
+  // (shownInLightboxRef), or null: what is done meanwhile is done to the photo on screen.
+  const stillShownId = () => (lightboxOpen && !featureView && !show && selectedIndex < 0 ? shownInLightbox?.asset_id ?? null : null);
+
   // The multi-selection, else the primary one.
   const targetAssetIds = () => {
+    if (stillShownId()) return [stillShownId()];
     if (selectedIds.length) return selectedIds;
     if (workspace.selectedAssetId) return [workspace.selectedAssetId];
     return [];
@@ -721,7 +730,7 @@ export default function App() {
   // lightbox the photo on screen, not the others selected behind it; else the
   // selection. (A RAW pair is one item; a merged RAW+JPG pair copies both
   // files.)
-  const shownTargetIds = () => (lightboxOpen && workspace.selectedAssetId ? [workspace.selectedAssetId] : targetAssetIds());
+  const shownTargetIds = () => (lightboxOpen && workspace.selectedAssetId ? [stillShownId() ?? workspace.selectedAssetId] : targetAssetIds());
 
   // The gallery panel stays mounted behind the lightbox. Its text should
   // never win Copy after opening a different view or stepping to a new photo.
@@ -974,7 +983,7 @@ export default function App() {
   useEffect(() => {
     if (catalogPath) void noticeRawPairs();
   }, [catalogPath]);
-  const refreshAfterRawPairs = useEffectEvent(() => workspace.refreshAll());
+  const refreshAfterRawPairs = useEffectEvent(() => workspace.refreshAll({ inPlace: true }));
   useEffect(() => {
     const onChanged = () => refreshAfterRawPairs();
     window.addEventListener(RAW_PAIRS_CHANGED, onChanged);
@@ -1012,22 +1021,30 @@ export default function App() {
   const noCatalog = !!workspace.info && !workspace.info.catalogPath;
   const isSampleCatalog = !!workspace.info?.isSampleCatalog;
   const [setupComplete, setSetupComplete] = usePref("setup.complete", null, bool);
-  const [tourStep, setTourStep] = useState(null);
+  const tour = useSampleTour({
+    isSample: isSampleCatalog, inGallery: viewMode === "assets", hasPhotos: currentItems.length > 0,
+    lightboxOpen, editorOpen: !!editorItem, query: workspace.query, collections: workspace.collections,
+    selected: selectedIds.length > 0,
+    select: (another) => selectSingle(orderedIds[another ? (orderedIds.indexOf(workspace.selectedAssetId) + 1) % orderedIds.length : 0]),
+    focusSearch,
+  });
+  const beginTour = tour.setStep;
+  const analysisOffer = useAnalysisOffer({
+    catalogPath, isSample: isSampleCatalog, hasPhotos: workspace.summary?.browse_assets > 0,
+    finished: workspace.lastFinishedJob, pushToast, updateToast, dismissToasts, openSettings,
+  });
+  const armAnalysisOffer = analysisOffer.arm;
   const showSetup = noCatalog && !api.capabilities.web && (setupComplete === null ? workspace.info.firstRun : !setupComplete);
   useEffect(() => {
-    if (showSetup && setupComplete === null) setSetupComplete(false);
+    if (showSetup && setupComplete === null) {
+      setSetupComplete(false);
+      armAnalysisOffer();
+    }
     if (catalogPath && setupComplete === false) {
       setSetupComplete(true);
-      if (isSampleCatalog) setTourStep("view");
+      if (isSampleCatalog) beginTour("view");
     }
-  }, [showSetup, setupComplete, catalogPath, isSampleCatalog, setSetupComplete]);
-
-  // The tour follows the real sample gallery and lasts only for this visit.
-  useEffect(() => {
-    if (!tourStep) return;
-    if (!isSampleCatalog || (tourStep === "edit" && editorItem)) setTourStep(null);
-    else if (tourStep === "view" && lightboxOpen) setTourStep("rate");
-  }, [tourStep, isSampleCatalog, lightboxOpen, editorItem]);
+  }, [showSetup, setupComplete, catalogPath, isSampleCatalog, setSetupComplete, beginTour, armAnalysisOffer]);
 
   async function handleCreateCatalog() {
     const created = await api.createCatalog();
@@ -1247,13 +1264,6 @@ export default function App() {
     setLightboxOpen(true);
   }
 
-  // What a rating or flag key acts on: the selection, else the photo shown.
-  function keyTargets() {
-    return selectedAssetIds.length
-      ? selectedAssetIds
-      : [workspace.selectedAssetId].filter((id) => id != null);
-  }
-
   // Shift held with a rating or flag key: on to the next photo once it's set
   // (Lightroom's "set and advance"). One photo at a time only.
   function advanceAfter(targetIds) {
@@ -1262,23 +1272,18 @@ export default function App() {
     if (selectedIndex >= 0 && selectedIndex < currentItems.length - 1) selectByIndex(selectedIndex + 1);
   }
 
-  function applyRating(nextRating, { advance = false } = {}) {
-    const targetIds = keyTargets();
+  // A rating or flag key acts on the selection, else the photo shown.
+  function applyRating(nextRating, { advance = false, ids = null } = {}) {
+    const targetIds = ids?.length ? ids : targetAssetIds();
     if (!targetIds.length) return;
     const saved = workspace.setAssetRating(targetIds, nextRating);
     if (advance) advanceAfter(targetIds);
-    // A sample may already have five stars. Count a successful rating even
-    // when it leaves the number of stars unchanged.
-    if (tourStep === "rate" && nextRating > 0) {
-      void saved.then((written) => {
-        if (written) setTourStep((step) => step === "rate" ? "edit" : step);
-      });
-    }
+    if (nextRating > 0) void saved.then((written) => { if (written) tour.rated(); });
   }
 
   // flag: "pick" | "reject" | "none" (P / X / U).
   function applyFlag(flag, { advance = false, ids = null } = {}) {
-    const targetIds = ids?.length ? ids : keyTargets();
+    const targetIds = ids?.length ? ids : targetAssetIds();
     if (!targetIds.length) return;
     void workspace.setAssetFlag(targetIds, flag);
     if (advance) advanceAfter(targetIds);
@@ -1797,7 +1802,7 @@ export default function App() {
         return true;
       }
       case "folder.addToTarget": {
-        const ids = keyTargets();
+        const ids = targetAssetIds();
         if (!ids.length) return false;
         void addToTargetFolder(ids, { advance });
         return true;
@@ -1982,11 +1987,21 @@ export default function App() {
     setProofMode(false);
     setLightboxOpen(false);
   };
-  // The selected photo's details: the grid's right pane, and the lightbox's.
-  const editedFrom = useEditedFrom(workspace.detail);
+  // The details of the photo shown: the grid's right pane, and the lightbox's.
+  const shownInLightbox = show ? show.items[show.index] : currentItems[Math.max(lightboxIndex, 0)];
+  const shownDetail = useShownDetail(workspace.detail, {
+    assetId: lightboxOpen ? shownInLightbox?.asset_id : workspace.selectedAssetId,
+    row: lightboxOpen ? shownInLightbox : itemById.get(workspace.selectedAssetId),
+    isBesidePicture: lightboxOpen,
+  });
+  const editedFrom = useEditedFrom(shownDetail);
+  // The photo before, where its details are still there: what is pressed beside it is for it.
+  const besideIds = shownDetail && shownDetail.asset_id !== workspace.selectedAssetId ? [shownDetail.asset_id] : null;
   const inspectorProps = {
     onRequestAnnotation: runAnnotation,
-    detail: workspace.detail,
+    // Behind the lightbox the pane waits: what it asks of each photo (the look-alikes) would be
+    // asked of those paged past.
+    detail: lightboxOpen ? workspace.detail : shownDetail,
     // The gallery's row, not the detail: the player compares the two.
     onAudition: (assetId) => {
       const item = itemById.get(assetId);
@@ -1998,16 +2013,16 @@ export default function App() {
       clearPeopleGroupFilter();
       workspace.openFolder(path);
     } : undefined,
-    onRatingChange: applyRating,
-    onFlagChange: (flag) => applyFlag(flag),
-    onDescriptionChange: (text) => workspace.setAssetDescription([workspace.detail?.asset_id], text),
+    onRatingChange: (rating) => applyRating(rating, { ids: besideIds }),
+    onFlagChange: (flag) => applyFlag(flag, { ids: besideIds }),
+    onDescriptionChange: (assetId, text) => workspace.setAssetDescription([assetId], text),
     onAnnotated: () => workspace.reloadDetail?.(),
     onReadText: canReadText ? recognizeText : undefined,
     onRemoveText: removeLocalText,
     readingText: !!textJob,
     onSelectAsset: selectRelatedAsset,
-    onRelinked: () => workspace.refreshAll(),
-    onRawSourceChanged: () => workspace.refreshAll(),
+    onRelinked: () => workspace.refreshAll({ inPlace: true }),
+    onRawSourceChanged: () => workspace.refreshAll({ inPlace: true }),
     rawLinks,
     onOpenPersonGroup: openPersonGroup,
     onPeopleChanged: () => workspace.reloadDetail?.(),
@@ -2035,7 +2050,6 @@ export default function App() {
       {api.platform === "win32" ? <WindowTitleBar /> : null}
       {showSetup ? (
         <FirstRunSetup
-          samplePhotosDir={workspace.info.samplePhotosDir}
           theme={workspace.theme}
           setTheme={workspace.setTheme}
           settingsOpen={settingsOpen}
@@ -2137,8 +2151,8 @@ export default function App() {
               <Menu className="h-4 w-4" />
             </button>
           ) : null}
-          {isSampleCatalog && galleryReady && tourStep && !lightboxOpen && !editorItem && !settingsOpen && (
-            <SampleTourSpotlight step={tourStep} layout={layoutItems} />
+          {tour.shown && !tour.underway && !lightboxOpen && !editorItem && !settingsOpen && (
+            <SampleTourSpotlight step={tour.step} layout={layoutItems} />
           )}
           {!noCatalog && isSampleCatalog ? (
             <SampleCatalogBanner
@@ -2146,10 +2160,15 @@ export default function App() {
               onReset={handleResetSampleCatalog}
               busy={sampleBusy}
               galleryReady={galleryReady}
-              step={tourStep}
-              setStep={setTourStep}
+              touring={tour.shown}
+              step={tour.step}
+              setStep={tour.setStep}
             />
           ) : null}
+          {analysisOffer.due && viewMode === "assets" && (
+            <AnalysisOffer key={catalogPath} catalogPath={catalogPath} revision={workspace.catalogRevision}
+              offer={analysisOffer} onAccount={() => openSettings("ai")} />
+          )}
           {noCatalog ? (
             <WelcomeOverlay
               web={!!api.capabilities.web}
@@ -2454,6 +2473,7 @@ export default function App() {
                   displayMode={displayMode}
                   thumbSize={compact ? COMPACT_THUMB_SIZE : thumbSize}
                   sort={workspace.gallerySort}
+                  place={workspace.gridPlace}
                   catalog={workspace.info?.catalogPath}
                   onZoom={stepThumbSize}
                   touch={touch}
@@ -2593,6 +2613,7 @@ export default function App() {
         info={featureView ? null : (
           <Inspector
             {...inspectorProps}
+            detail={shownDetail}
             variant="lightbox"
             onTagFilter={(tag) => { closeLightbox(); inspectorProps.onTagFilter(tag); }}
             onJumpToLocation={compact ? undefined : (assetId) => { closeLightbox(); mapDrawer.jumpToAssetLocation(assetId); }}
@@ -2724,7 +2745,7 @@ export default function App() {
         onClose={() => setCollageItems(null)}
         pushToast={pushToast}
         onExportComplete={async (savePath) => {
-          await workspace.refreshAll?.();
+          await workspace.refreshAll?.({ inPlace: true });
           if (savePath) {
             pushToast({
               key: "collage-exported",

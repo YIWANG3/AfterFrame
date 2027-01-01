@@ -76,7 +76,14 @@ function register({ ipcMain, dialog, shell, getMainWindow, getUserDataPath, cata
     const job = await commands.getJob(id);
     return job?.job_type === "semantic" ? tasks.formatJobStatus(job) : null;
   }));
-  ipcMain.handle("workspace:semantic-action", async (_event, { action, catalogPath, transferId, expectedTotal, jobId }) => {
+  // The model is downloaded once: who asks while it is coming waits for that.
+  let downloading = null;
+  ipcMain.handle("workspace:semantic-action", (_event, options) => {
+    if (options.action !== "download") return act(options);
+    downloading ??= act(options).finally(() => { downloading = null; });
+    return downloading;
+  });
+  async function act({ action, catalogPath, transferId, expectedTotal, jobId }) {
     const check = () => {
       if (current() !== catalogPath) throw new Error("Catalog changed");
     };
@@ -95,6 +102,10 @@ function register({ ipcMain, dialog, shell, getMainWindow, getUserDataPath, cata
       if (job.active && job.jobId === jobId) await commands.cancelJob(jobId);
       return;
     }
+    // Analyze this catalog as soon as the model is there, whoever downloads it
+    // and however often: the sweep after a download, and the one on opening a
+    // catalog, go by the preference.
+    if (action === "auto-later") return setAuto(true, catalogPath);
     if (changing) throw new Error("Busy");
     changing = true;
     try {
@@ -173,7 +184,7 @@ function register({ ipcMain, dialog, shell, getMainWindow, getUserDataPath, cata
       const path = state().currentCatalogPath;
       if (path && preference(path)?.enabled) services.pipeline.requestSweep();
     }
-  });
+  }
   return { catchUp, watchMedia, cancelTransfer: () => transfer?.controller.abort() };
 }
 

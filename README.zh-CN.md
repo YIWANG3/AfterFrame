@@ -17,7 +17,7 @@ AfterFrame 面向拥有大量导出图片的摄影师，提供快速的可视化
 从 [Releases](../../releases) 下载最新版本：
 
 - **Mac**：Apple Silicon 且 macOS 14 或更新版本，下载 `-arm64.dmg`。macOS 12 或 13，或者 Intel Mac，下载 `-macOS12-arm64.dmg`（Apple Silicon）或 `-macOS12-Intel.dmg`（Intel）：功能相同，只是没有人物与宠物、场景深度和贴纸（这三项需要 macOS 14），也没有按画面内容搜索。已使用 Apple Developer ID 签名。若某个版本尚未公证，macOS 首次打开时可能会提示，右键点选 **打开**，或前往系统设置 → 隐私与安全性中允许打开。
-- **Windows**：下载 `-setup.exe`。需要 Windows 10 或 11（64 位）。安装包暂未签名，Windows 提示「Windows 已保护你的电脑」时，点 **更多信息**，再点 **仍要运行**。贴纸、人物与宠物、场景深度目前仅 macOS 版支持；Windows 版可以套 LUT，但 RAW 暂时还不行。
+- **Windows**：下载 `-setup.exe`。需要 Windows 10 或 11（64 位）。安装包暂未签名，Windows 提示「Windows 已保护你的电脑」时，点 **更多信息**，再点 **仍要运行**。贴纸、人物与宠物目前仅 macOS 版支持；Windows 版可以套 LUT，但 RAW 暂时还不行。
 - **国内下载**：在中国大陆从 GitHub 下载慢或中途断开的话，可以从国内服务器下载最新版本：[Apple 芯片，macOS 14 或更新](https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-arm64.dmg) · [Apple 芯片，macOS 12 或 13](https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-macOS12-arm64.dmg) · [Intel 芯片](https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-macOS12-Intel.dmg) · [Windows](https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-x64-setup.exe)。
 - **更新**：AfterFrame 会自己检查新版本并安装，在 设置 → 关于 → 软件更新。0.5.29 之前的版本做不到，要手动更新一次。
 
@@ -58,7 +58,7 @@ AfterFrame 的核心：基于 Catalog 的工作流，原图始终留在硬盘上
 - **RAW+JPG 算一张**：相机同一次拍下、放在同一个文件夹里的同名 RAW 和 JPG 显示成一张，带「JPG+RAW」角标，打星、旗标、标签对两个文件一起生效。在 设置 → 图库 里可以按图库改回分开显示
 - **缺失的原文件是一个筛选条件**：原文件被移动或删掉的照片用「文件缺失」筛出来（添加筛选 → 图库状态），全部素材和任意合集、文件夹、智能合集里都能用，可以从一个文件夹里按文件名全部重新连接（内容一致才连接），或者从图库移除
 - **挪了位置的照片还是原来那张**：在访达里移动或改名过的文件再次导入，或者被自动同步的文件夹发现，图库里原来那张照片会跟过去，评分、标签、合集和各个版本都在，不会多出一张
-- 照片、RAW、视频，覆盖摄影师真会拍到的格式：JPEG、HEIF（`.heic` / `.hif`）、TIFF、PSD、JPEG XL（需要 macOS 14 或更新）、38 种 RAW、AVCHD 和常见视频容器；完整列表在 设置 → 图库 → 支持的格式，导入时会告诉你跳过了哪些文件。查看器自己解不开的格式按需渲染，在哪里都是全分辩率
+- 照片、RAW、视频，覆盖摄影师真会拍到的格式：JPEG、HEIF（`.heic` / `.hif`）、TIFF、PSD、JPEG XL（Mac 需要 macOS 14 或更新）、38 种 RAW、AVCHD 和常见视频容器；完整列表在 设置 → 图库 → 支持的格式，导入时会告诉你跳过了哪些文件。查看器自己解不开的格式按需渲染，在哪里都是全分辩率
 - 统一后台活动面板：导入、预览、标注、AI 任务的进度集中显示，除了 AI 重绘和手写字都可以取消
 - **磁盘空间**：图库所在的磁盘快满时，导入和后台任务会暂停，腾出空间后自动继续；存储和导出前也会先看目标磁盘放不放得下。设置 → 图库 → 缓存与存储 可以看一个图库占了多少空间
 - **本地模型**：设置 → 照片分析 列出你的电脑能自己分析的内容，每项的进度、开关和模型都在同一行。人物、照片里的文字和场景深度随 App 自带；猫和狗（约 40 MB）和画面内容（1.54 GB）按需下载，也可以导入在别处下好的文件。所有图库共用
@@ -162,7 +162,7 @@ AfterFrame 的核心：基于 Catalog 的工作流，原图始终留在硬盘上
 
 - **蒙层图层**：在底部栏的「形状」里。可叠加的纯色/渐变压暗层，让标题在复杂背景上保持可读。蒙层就是普通图层：可与文字、贴纸自由排序、可叠多层，保存时画进文件
 
-- **深度感知文字**：本地 CoreML 深度推理（Depth Anything V2），让文字像 iPhone 锁屏壁纸一样落在主体后面。支持选择自定义模型，偏好设置自动持久化
+- **深度感知文字**：本地深度推理（Depth Anything V2，Mac 上用 Core ML，Windows 上用 ONNX Runtime），让文字像 iPhone 锁屏壁纸一样落在主体后面。Mac 上可以选择自定义模型，偏好设置自动持久化
 
 ![深度感知文字](docs/assets/cn/editor-text-depth.webp)
 

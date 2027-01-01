@@ -4,14 +4,18 @@
 import { act, createRef, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyAiStyleChange } from "../../../shared/aiStyles.mjs";
 import AiRepaintPanel from "./AiRepaintPanel";
 
 const api = vi.hoisted(() => ({
-  getAiStyles: async () => [{ id: "oil", name: "Oil", prompt: "as an oil painting" }],
+  getAiStyles: null,
+  updateAiStyles: null,
   startAiRepaint: null,
   getAiRepaintStatus: null,
   listRepaintHistory: null,
 }));
+const chosen = vi.hoisted(() => ({ style: "oil" }));
+const fields = vi.hoisted(() => ({})); // the text fields by their placeholders: the props they have last
 // The names of the versions in words, every other key as it is, with the name it is said of.
 const NAMES = {
   "image.versions.original": () => "Original",
@@ -24,9 +28,10 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: said, i18n: langua
 vi.mock("../../../src/api", () => ({ default: api }));
 vi.mock("../../../src/ui", async () => ({
   Button: (await vi.importActual("../../../src/ui/Button")).default,
-  Checkbox: () => null, Chip: () => null, Modal: () => null, Select: () => null, SliderRow: () => null, TextArea: () => null, TextInput: () => null,
+  Checkbox: () => null, Chip: () => null, Modal: ({ children }) => children, Select: () => null, SliderRow: () => null,
+  TextArea: (props) => { fields[props.placeholder] = props; return null; }, TextInput: (props) => { fields[props.placeholder] = props; return null; },
 }));
-vi.mock("../../../src/hooks/usePref", () => ({ usePref: (key, fallback) => [key === "repaint.style" ? "oil" : fallback, () => {}] }));
+vi.mock("../../../src/hooks/usePref", () => ({ usePref: (key, fallback) => [key === "repaint.style" ? chosen.style : fallback, () => {}] }));
 vi.mock("./providers", () => ({ ProviderModal: () => null, has4K: () => true }));
 vi.mock("./preferences", () => {
   const providers = { prefs: { providers: [{ id: "p1", type: "openai", name: "Mine" }], activeProvider: "p1", selectedModels: { p1: "m1" } }, configured: { p1: true }, listing: {} };
@@ -110,6 +115,8 @@ beforeEach(() => {
   root = createRoot(container);
   editor = { onStarted: vi.fn(), onResult: vi.fn(), onUse: vi.fn(), followed: createRef() };
   jobs = { latest: none, r1: running("r1") };
+  api.getAiStyles = vi.fn(async () => [{ id: "oil", name: "Oil", prompt: "as an oil painting" }]);
+  api.updateAiStyles = vi.fn(async () => {});
   api.startAiRepaint = vi.fn(async () => running("r1"));
   api.getAiRepaintStatus = vi.fn(async ({ jobId = "latest" } = {}) => {
     if (jobs[jobId] instanceof Error) throw jobs[jobId];
@@ -466,6 +473,120 @@ describe("a repaint started elsewhere", () => {
     jobs.r1 = done("r1");
     await poll();
     expect(editor.onResult.mock.calls).toEqual([[{ jobId: "r1", assetId: "asset r1", path: "/photos/r1.png" }]]);
+  });
+});
+
+describe("the styles", () => {
+  const mine = [{ id: "ink", name: "Ink", prompt: "as in ink" }, { id: "mine", name: "Mine", prompt: "as I like it" }];
+  let main; // the file the main process has them in
+  beforeEach(() => {
+    main = { saved: mine, inUse: false };
+    const read = () => { if (main.inUse) throw new Error("EBUSY"); return main.saved; };
+    api.getAiStyles.mockImplementation(async () => read());
+    api.updateAiStyles.mockImplementation(async (change, builtIn) => (main.saved = applyAiStyleChange(read(), change, builtIn)));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => { chosen.style = "oil"; });
+  const deleteStyle = (at) => act(async () => {
+    propsOf(buttons().filter((node) => node.attributes.title === "deleteStyle")[at]).onClick({ stopPropagation: () => {} });
+  });
+  const type = async (name, prompt) => {
+    await act(async () => fields.styleName.onChange(name));
+    await act(async () => fields.prompt.onChange(prompt));
+  };
+  const named = (title) => buttons().find((node) => node.attributes.title === title || textOf(node) === title);
+  const sent = () => api.startAiRepaint.mock.lastCall[0].prompt;
+
+  it("are the built-in ones where none are saved yet, which are saved then", async () => {
+    main.saved = null;
+    await show();
+    expect(shown()).toContain("Watercolor");
+    expect(main.saved.map(({ id }) => id)).toContain("watercolor");
+  });
+
+  it("that can't be read are not written over with the built-in ones, which are only shown", async () => {
+    main.inUse = true;
+    await show();
+    expect(shown()).toContain("Watercolor");
+    expect(api.updateAiStyles).not.toHaveBeenCalled();
+    await deleteStyle(0);
+    expect(shown()).toContain("styleNotSaved");
+    expect(main.saved).toBe(mine);
+  });
+
+  it("are changed in the list as it is saved, once that can be read again", async () => {
+    main.inUse = true;
+    await show();
+    main.inUse = false;
+    await deleteStyle(0); // a built-in one, which is not among the user's
+    expect(main.saved).toEqual(mine);
+    expect(shown()).toContain("Mine");
+    expect(shown()).not.toContain("Watercolor");
+    await deleteStyle(0);
+    expect(main.saved).toEqual([mine[1]]);
+  });
+
+  it("are waited for by Generate, which needs one where no prompt is typed", async () => {
+    let answer;
+    api.getAiStyles.mockReturnValueOnce(new Promise((resolve, reject) => { answer = reject; }));
+    await show();
+    expect(generateButton().attributes).toHaveProperty("aria-disabled");
+    await act(async () => fields.onetimePrompt.onChange("as at sea"));
+    expect(generateButton().attributes).not.toHaveProperty("aria-disabled");
+    await act(async () => fields.onetimePrompt.onChange(""));
+    await act(async () => answer(new Error("EBUSY")));
+    expect(generateButton().attributes).not.toHaveProperty("aria-disabled");
+    await generate();
+    expect(sent()).toContain("classical oil painting");
+  });
+
+  it("are none once all are deleted, and Generate can't be pressed without a prompt", async () => {
+    await show();
+    await deleteStyle(1);
+    await deleteStyle(0);
+    expect(main.saved).toEqual([]);
+    expect(generateButton().attributes).toHaveProperty("aria-disabled");
+  });
+
+  it("are repainted with the first of those shown where the one chosen is not among them", async () => {
+    chosen.style = "mine";
+    main.inUse = true;
+    await show();
+    await generate();
+    expect(sent()).toContain("classical oil painting");
+    jobs.r1 = done("r1");
+    await poll();
+    main.inUse = false;
+    await deleteStyle(0); // not among the user's: nothing of theirs goes, and the one chosen is there again
+    await generate();
+    expect(sent()).toBe("as I like it");
+    await poll();
+    await deleteStyle(1);
+    await generate();
+    expect(sent()).toBe("as in ink");
+  });
+
+  it("stay as they were typed while one is saved, which is asked for once", async () => {
+    let save;
+    await show();
+    await press(named("newStyle"));
+    await type("Night", "as at night");
+    api.updateAiStyles.mockReturnValueOnce(new Promise((resolve, reject) => { save = { resolve, reject }; }));
+    await press(named("saveStyle"));
+    expect([fields.styleName.readOnly, fields.prompt.readOnly]).toEqual([true, true]);
+    await press(named("saveStyle"));
+    await press(named("cancel"));
+    expect(api.updateAiStyles).toHaveBeenCalledTimes(1);
+    expect(fields.styleName.value).toBe("Night");
+
+    await act(async () => save.reject(new Error("EBUSY")));
+    expect(shown()).toContain("styleNotSaved");
+    expect(fields.styleName).toMatchObject({ value: "Night", readOnly: false });
+    await type("Nights", "as at night");
+    await press(named("saveStyle"));
+    expect(named("saveStyle")).toBeUndefined();
+    expect(shown()).not.toContain("styleNotSaved");
+    expect(main.saved.slice(2)).toEqual([{ id: expect.any(String), name: "Nights", prompt: "as at night" }]);
   });
 });
 

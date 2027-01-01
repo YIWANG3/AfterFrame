@@ -32,6 +32,7 @@ import {
   rulesFromScope,
   scopeFromRules,
   searchScopeOf,
+  isAnsweredAgain,
   isSameChoice,
   scopeKeyOf,
   scopeSelectsByRating,
@@ -478,6 +479,26 @@ describe("isSameChoice", () => {
   it.each([{ smartCollectionId: "b" }, { asList: true }, { ignore: ["camera"] }, { reference: { thumbnail: "t" } }, { filters: { camera: "X" } }, { query: "" }])("is not with %o", (patch) => {
     expect(isSameChoice(scope, { ...scope, ...patch })).toBe(false);
     expect(isSameChoice({ ...scope, ...patch }, scope)).toBe(false);
+  });
+});
+
+describe("isAnsweredAgain", () => {
+  const asked = { ...DEFAULT_SCOPE, query: "dusk" };
+  const answered = (ids, patch) => ({ ...asked, ...patch, found: foundFor({ ...asked, ...patch }, { ids }) });
+  it("is the same search with other photos in it", () => {
+    expect(isAnsweredAgain(answered(["a"]), answered(["b", "a"]))).toBe(true);
+  });
+  it("is not the same answer, nor its first, nor one to nothing on screen", () => {
+    expect(isAnsweredAgain(answered(["a"]), answered(["a"]))).toBe(false);
+    expect(isAnsweredAgain(asked, answered(["a"]))).toBe(false);
+    expect(isAnsweredAgain(null, answered(["a"]))).toBe(false);
+  });
+  it.each([{ query: "noon" }, { filters: { camera: "X" } }, { status: "rated" }, { searchSort: "captured-asc" }, { ignore: ["date"] }])("is not one with %o", (patch) => {
+    expect(isAnsweredAgain(answered(["a"]), answered(["b"], patch))).toBe(false);
+  });
+  it("is not the weaker matches, which were asked for", () => {
+    const now = answered(["a"]);
+    expect(isAnsweredAgain(now, { ...now, found: { ...now.found, showWeaker: true } })).toBe(false);
   });
 });
 

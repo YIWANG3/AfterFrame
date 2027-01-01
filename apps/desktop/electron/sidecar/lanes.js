@@ -19,6 +19,13 @@
 //                (db/folders.py). In the background lane it waited for the
 //                Missing view's check of the whole library, 85 s on a share
 //                with a cold cache (B11).
+//   discover     the Discover page's places and memories (discover-collections):
+//                every photo with a location is looked up, a second or more in
+//                a large library, and again after every write, so that the page
+//                is ready when it is opened. In the interactive lane, flagging
+//                photos one by one left a row of them there, and the next
+//                photo's details behind them for seconds. Below normal
+//                priority, and one waiting is enough for all who ask.
 //   search       the search box's questions (find). The process keeps the
 //                picture model's text half and the photos' vectors in memory,
 //                so it comes when the box is opened and goes once nothing has
@@ -31,6 +38,10 @@
 //                the whole library, reading originals, AI services. It runs
 //                below normal priority and goes away once it has been idle
 //                for a while.
+//
+// In a lane, commands go in the order they came. Only the details of a photo
+// (asset-detail) go before the reads that wait there: the user is looking at
+// that photo. Never before a write, which they are to show.
 //
 // A new command is interactive unless it is listed here. Before leaving one out,
 // make sure it stays fast with the originals on a slow network share
@@ -73,6 +84,15 @@ const BACKGROUND_COMMANDS = new Set([
   "resolve-ai-locations",
 ]);
 
+// What reads only, and so is right just the same after another of them. (Some
+// take the photos written to into the search's index first: nothing that a
+// photo's details have.) One that isn't listed counts as a write.
+const READS = new Set([
+  "asset-detail", "browse-collection", "browse-images", "browse-map-points", "camera-makes", "catalog-stats", "facet-values",
+  "find-similar", "get-annotation", "get-asset-tags", "list-collections", "list-lookalikes", "list-people-groups",
+  "list-tag-groups", "list-tags", "locate-image-asset", "people-group-detail", "search-facet", "selection-locations", "summary",
+]);
+
 const PROOF_COMMANDS = new Set(["proof-profiles", "proof-import", "proof-table"]);
 
 const LANES = {
@@ -83,6 +103,8 @@ const LANES = {
   // Normal priority: its answers are on the cards. The process (about 40 MB)
   // goes away once the grid has been still for a while.
   sources: { timeoutMs: 30_000, idleExitMs: 5 * 60_000 },
+  // `joins`: an answer that is still to be begun is for all who ask the same meanwhile.
+  discover: { timeoutMs: 5 * 60_000, belowNormal: true, idleExitMs: 60_000, joins: true },
   search: { timeoutMs: 30_000, idleExitMs: 5 * 60_000 },
   proof: { timeoutMs: 30_000, idleExitMs: 60_000 },
   // A scan or a Verify of a large library on a network share takes minutes.
@@ -92,6 +114,7 @@ const LANES = {
 function laneOf(command) {
   const verb = String(command?.[0]);
   if (verb === "year-thumbnails") return "thumbnails";
+  if (verb === "discover-collections") return "discover";
   if (verb === "find") return "search";
   if (PROOF_COMMANDS.has(verb)) return "proof";
   if (BACKGROUND_COMMANDS.has(verb)) return "background";
@@ -99,4 +122,13 @@ function laneOf(command) {
   return "interactive";
 }
 
-module.exports = { BACKGROUND_COMMANDS, SOURCES_COMMANDS, LANES, laneOf };
+// Where a command goes among those that `wait` in its lane. The details that
+// were asked for last go first: the photos before were paged past.
+function placeInLane(command, waiting) {
+  let at = waiting.length;
+  if (command[0] !== "asset-detail") return at;
+  while (at > 0 && READS.has(String(waiting[at - 1][0]))) at -= 1;
+  return at;
+}
+
+module.exports = { BACKGROUND_COMMANDS, SOURCES_COMMANDS, LANES, laneOf, placeInLane };

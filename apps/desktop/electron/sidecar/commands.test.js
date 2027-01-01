@@ -78,6 +78,15 @@ test("an overwritten photo is taken in by the resident sidecar, and when that is
   ]);
 });
 
+test("a photo's depth is worked out in a process of its own, which has the time a slow computer takes", async () => {
+  const asked = [];
+  const commands = createSidecarCommands(() => assert.fail("the resident sidecar"), async (argv, timeoutMs) => { asked.push([argv, timeoutMs > 60_000]); });
+  await commands.computeDepth({ source: "/a b.jpg", target: "/cache/.key.1.tmp", model: "/native/Depth.onnx", orientation: 6 });
+  assert.deepEqual(asked, [[
+    ["compute-depth", "--source", "/a b.jpg", "--target", "/cache/.key.1.tmp", "--model", "/native/Depth.onnx", "--orientation", "6"], true,
+  ]]);
+});
+
 // A recipe that may be stored, as createRecipe makes one of a saved file.
 function aRecipe() {
   const doc = structuredClone(EXAMPLES.framed);

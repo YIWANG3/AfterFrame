@@ -11,7 +11,7 @@ from pathlib import Path
 
 from media_workspace import formats
 from media_workspace.derived import SUPPORTED_IMAGE_EXTS
-from media_workspace.platform_tools import macos_version
+from media_workspace.platform_tools import IS_WINDOWS, macos_version
 from media_workspace.reverse_lookup import MEDIA_EXTENSIONS
 from media_workspace.video import is_video
 
@@ -41,7 +41,7 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(formats.AUDIO_EXTENSIONS, {".aac", ".flac", ".m4a", ".mp3", ".ogg", ".opus", ".wav"})
         self.assertEqual(len(formats.RAW_EXTENSIONS), 38)
         self.assertEqual(MEDIA_EXTENSIONS, formats.IMPORTABLE_HERE)
-        self.assertEqual(formats.IMPORTABLE_EXTENSIONS - formats.IMPORTABLE_HERE, set() if macos_version() >= 14 else {".jxl"})
+        self.assertEqual(formats.IMPORTABLE_EXTENSIONS - formats.IMPORTABLE_HERE, set() if IS_WINDOWS or macos_version() >= 14 else {".jxl"})
         self.assertEqual(SUPPORTED_IMAGE_EXTS, {".bmp", ".gif", ".jpg", ".jpeg", ".jfif", ".jpe", ".insp", ".png", ".psd", ".webp", ".tif", ".tiff"})
 
     def test_what_the_browser_shows_and_what_media_transcodes_first(self) -> None:

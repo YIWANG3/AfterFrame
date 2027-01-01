@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { BACKGROUND_COMMANDS, SOURCES_COMMANDS, LANES, laneOf } = require("./lanes");
+const { BACKGROUND_COMMANDS, SOURCES_COMMANDS, LANES, laneOf, placeInLane } = require("./lanes");
 
 test("what browsing waits on is interactive; the cards' check of their originals and the folder list have a lane of their own; scans, whole-library stats and remote calls are background", () => {
   for (const command of ["browse-images", "asset-detail", "find-similar", "summary", "facet-values", "list-active-jobs", "set-asset-rating", "photo-files", "delete-image-assets", "quick-register", "get-edit-recipe"]) {
@@ -12,6 +12,7 @@ test("what browsing waits on is interactive; the cards' check of their originals
     assert.equal(laneOf([command, "--x"]), "background", command);
   }
   assert.equal(laneOf(["year-thumbnails"]), "thumbnails");
+  assert.equal(laneOf(["discover-collections"]), "discover", "every photo's place, after every flag");
   for (const command of ["proof-profiles", "proof-import", "proof-table"]) assert.equal(laneOf([command, "--x"]), "proof", command);
   assert.equal(laneOf([]), "interactive");
 });
@@ -35,4 +36,13 @@ test("the search has a process of its own, which gives its memory back when idle
   assert.equal(laneOf(["find", "--text=sea"]), "search");
   assert.equal(LANES.search.belowNormal, undefined);
   assert.ok(LANES.search.idleExitMs >= 60_000);
+});
+
+test("a photo's details go before the reads that wait, never before a write or a command that isn't known", () => {
+  const place = (verb, ...waiting) => placeInLane([verb], waiting.map((command) => [command]));
+  assert.equal(place("asset-detail"), 0);
+  assert.equal(place("asset-detail", "browse-images", "asset-detail", "find-similar"), 0);
+  assert.equal(place("asset-detail", "browse-images", "set-asset-flag", "browse-images"), 2);
+  assert.equal(place("asset-detail", "browse-images", "one-of-these-days"), 2);
+  assert.equal(place("browse-images", "find-similar"), 1);
 });

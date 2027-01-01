@@ -569,8 +569,8 @@ test("a resized window and a zoomed crop: the screen and the file still agree", 
   await check("zoomed in");
 });
 
-test.describe("with the depth section (macOS)", () => {
-  test.skip(process.platform !== "darwin" || lacks("depth"), "the panel has no depth section here (electron/capabilities.js)");
+test.describe("with the depth section", () => {
+  test.skip(lacks("depth"), "this build makes no scene depth (electron/capabilities.js)");
 
   // One button: it makes the photo's depth, says so meanwhile, and then makes it again.
   const depthButton = (says) => window.locator('[data-editor-panel="layer"]').getByTestId("depth-make").filter({ hasText: says });

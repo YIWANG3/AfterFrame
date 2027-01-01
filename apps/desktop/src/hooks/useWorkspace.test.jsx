@@ -451,6 +451,17 @@ const reveal = async (...ids) => {
   return result;
 };
 
+it("is at another place with an agent's photos, and not before they are in the grid", async () => {
+  const place = workspace.gridPlace;
+  const first = hold("browseImages");
+  act(() => { void workspace.revealAssets(["photo-390"]); });
+  await settle();
+  expect(workspace.gridPlace).toBe(place);
+  await first.release();
+  expect(workspace.selectedAssetId).toBe("photo-390");
+  expect(workspace.gridPlace.id).not.toBe(place.id);
+});
+
 it("keeps an agent's photo past the first page when a refresh was waiting for it", async () => {
   await act(async () => {
     const shown = workspace.revealAssets(["photo-1"]);
@@ -715,6 +726,158 @@ describe("searching", () => {
     await answer(5, { pictures: "unused" });
     await compared();
     expect(questions).toHaveLength(6);
+  });
+
+  it("reads as far as the grid went and keeps the photo picked when the same is answered again, and begins another text at its first page", async () => {
+    const library = Array.from({ length: 500 }, (_, i) => ({ asset_id: `p${i}`, stem: `p${i}` }));
+    let first = [];
+    api.browseImages.mockImplementation(async (options) => {
+      browses.push(options);
+      return [...first, ...library].slice(options.offset, options.offset + options.limit);
+    });
+    const ids = library.map(({ asset_id: id }) => id);
+    await type("sea");
+    await answer(0, { ids });
+    await act(() => workspace.loadMoreBrowser());
+    expect(cards()).toBe(360);
+    act(() => workspace.setSelectedAssetId("p300"));
+    const place = workspace.gridPlace;
+    first = [{ asset_id: "new", stem: "new" }];
+    act(() => { window.dispatchEvent(new Event("semantic:changed")); });
+    await settle();
+    await answer(1, { ids: ["new", ...ids] });
+    expect(browses.at(-1)).toMatchObject({ offset: 0, limit: 360 });
+    expect(workspace).toMatchObject({ selectedAssetId: "p300", gridPlace: { id: place.id, answer: place.answer + 1 } });
+    expect(workspace.filteredItems[0].asset_id).toBe("new");
+
+    await type("noon");
+    await answer(2, { ids });
+    expect(browses.at(-1)).toMatchObject({ offset: 0, limit: 180 });
+    expect(workspace.selectedAssetId).toBe("new");
+    expect(workspace.gridPlace.id).not.toBe(place.id);
+  });
+
+  describe("where the photo picked went further on than the grid goes", () => {
+    const ids = Array.from({ length: 500 }, (_, i) => `p${i}`);
+    let order;
+    let place;
+    // Searched, with the first page in the grid and p80 picked. Then p80 is the 261st.
+    beforeEach(async () => {
+      order = ids;
+      api.browseImages.mockImplementation(async (options) => {
+        browses.push(options);
+        return order.slice(options.offset, options.offset + options.limit).map((id) => ({ asset_id: id, stem: id }));
+      });
+      vi.spyOn(api, "locateImageAsset").mockImplementation(async ({ assetId }) => ({ index: order.includes(assetId) ? order.indexOf(assetId) : null }));
+      await type("sea");
+      await answer(0, { ids });
+      act(() => workspace.setSelectedAssetId("p80"));
+      place = workspace.gridPlace;
+      const others = ids.filter((id) => id !== "p80");
+      order = ["new", ...others.slice(0, 259), "p80", ...others.slice(259)];
+    });
+    const answerAgain = async () => {
+      act(() => { window.dispatchEvent(new Event("semantic:changed")); });
+      await settle();
+      await answer(1, { ids: order });
+    };
+
+    it("reads on to its page, and no further", async () => {
+      await answerAgain();
+      expect(api.locateImageAsset).toHaveBeenCalledWith(expect.objectContaining({ assetId: "p80", sort: "relevance", search: expect.objectContaining({ ids: order }) }));
+      expect(browses.slice(-2)).toMatchObject([{ offset: 0, limit: 180 }, { offset: 180, limit: 180 }]);
+      expect(cards()).toBe(360);
+      expect(workspace).toMatchObject({ selectedAssetId: "p80", gridPlace: { id: place.id }, browserHasMore: true, browserLoading: false });
+      await act(() => workspace.loadMoreBrowser());
+      expect(browses.at(-1)).toMatchObject({ offset: 360 });
+      expect(cards()).toBe(501);
+    });
+
+    it.each([
+      ["it is in none of them", () => { order = order.filter((id) => id !== "p80"); }],
+      ["it is too far on", () => { api.locateImageAsset.mockResolvedValue({ index: 180 + 12 * 180 }); }],
+      ["nobody can tell", () => { api.locateImageAsset.mockRejectedValue(new Error("busy")); }],
+    ])("begins at the first one where %s", async (_, change) => {
+      change();
+      await answerAgain();
+      expect(cards()).toBe(180);
+      expect(workspace).toMatchObject({ selectedAssetId: "new", browserLoading: false });
+      expect(workspace.gridPlace.id).not.toBe(place.id);
+    });
+
+    it("begins at the first one where it takes too long to tell", async () => {
+      api.locateImageAsset.mockImplementation(() => new Promise(() => {}));
+      await answerAgain();
+      expect(workspace).toMatchObject({ selectedAssetId: "p80", browserLoading: true });
+      await settle(2000);
+      expect(workspace).toMatchObject({ selectedAssetId: "new", browserLoading: false });
+    });
+
+    it("leaves it at that where another text is searched meanwhile", async () => {
+      const located = hold("locateImageAsset");
+      await answerAgain();
+      order = ["x", "y"];
+      await type("noon");
+      await answer(2, { ids: order });
+      expect(workspace).toMatchObject({ selectedAssetId: "x", browserLoading: false });
+      const read = browses.length;
+      await located.release();
+      expect(browses).toHaveLength(read);
+      expect(cards()).toBe(2);
+      expect(workspace.selectedAssetId).toBe("x");
+    });
+  });
+
+  it("begins at the first photo where the same is answered without the one picked", async () => {
+    await type("sea");
+    await answer(0, { ids: ["b", "a"] });
+    act(() => workspace.setSelectedAssetId("a"));
+    const place = workspace.gridPlace;
+    api.browseImages.mockImplementation(async () => [{ asset_id: "c", stem: "sea" }, { asset_id: "b", stem: "sea" }]);
+    act(() => { window.dispatchEvent(new Event("semantic:changed")); });
+    await settle();
+    await answer(1, { ids: ["c", "b"] });
+    expect(workspace.selectedAssetId).toBe("c");
+    expect(workspace.gridPlace.id).not.toBe(place.id);
+  });
+
+  it("stays in place through a full refresh, and begins at the first photo where the one picked is gone", async () => {
+    const details = vi.spyOn(api, "getAssetDetailById").mockImplementation(async (id) => ({ asset_id: id }));
+    act(() => workspace.setSelectedAssetId("a"));
+    await settle();
+    details.mockClear();
+    const place = workspace.gridPlace;
+    await act(() => workspace.refreshAll({ inPlace: true }));
+    expect(workspace).toMatchObject({ selectedAssetId: "a", gridPlace: place });
+    expect(details.mock.calls).toEqual([["a"]]); // read again, whatever its row says
+    api.browseImages.mockImplementation(async () => [{ asset_id: "c" }, { asset_id: "b" }]);
+    await act(() => workspace.refreshAll({ inPlace: true }));
+    expect(workspace.selectedAssetId).toBe("c");
+    expect(workspace.gridPlace.id).not.toBe(place.id);
+  });
+
+  it("is at no place while the box narrows what is loaded", async () => {
+    const place = workspace.gridPlace;
+    await type("sky", 0);
+    expect(cards()).toBe(1);
+    expect(workspace.gridPlace).toBeNull();
+    await type("", 0);
+    expect(cards()).toBe(2);
+    expect(workspace.gridPlace).toBe(place);
+  });
+
+  it("keeps the last photo of the library picked when others come in ahead of it", async () => {
+    const library = Array.from({ length: 200 }, (_, i) => ({ asset_id: `p${i}`, stem: `p${i}` }));
+    let first = [];
+    api.browseImages.mockImplementation(async (options) => [...first, ...library].slice(options.offset, options.offset + options.limit));
+    await act(() => workspace.refreshAll());
+    await act(() => workspace.loadMoreBrowser());
+    expect(cards()).toBe(200);
+    act(() => workspace.setSelectedAssetId("p199"));
+    first = [{ asset_id: "new", stem: "new" }];
+    await act(() => workspace.refreshAll({ preserveView: true }));
+    expect(workspace.selectedAssetId).toBe("p199");
+    expect(cards()).toBe(201);
   });
 
   it("trusts the photos of a question put in other words", async () => {
@@ -1516,4 +1679,96 @@ describe("searching", () => {
     expect(browses[0].search.filters).toEqual([{ rating_min: 4 }]);
     expect(questions).toHaveLength(1);
   });
+});
+
+describe("the selected photo's details", () => {
+  let asked;
+  beforeEach(() => {
+    asked = vi.spyOn(api, "getAssetDetailById").mockImplementation(async (assetId) => ({ asset_id: assetId }));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  const select = (assetId) => act(async () => workspace.setSelectedAssetId(assetId));
+  const readOf = (assetId) => asked.mock.calls.filter(([id]) => id === assetId).length;
+
+  it("are read again when they couldn't be, for as long as it is selected", async () => {
+    await select("photo-7");
+    expect(workspace.detail).toEqual({ asset_id: "photo-7" });
+    asked.mockRejectedValue(new Error("sidecar timed out"));
+    await select("photo-8");
+    await settle(5000);
+    expect(readOf("photo-8")).toBe(2);
+    await select("photo-9");
+    asked.mockImplementation(async (assetId) => ({ asset_id: assetId }));
+    await settle(5000);
+    expect(workspace.detail).toEqual({ asset_id: "photo-9" });
+    await settle(60_000);
+    expect([readOf("photo-8"), readOf("photo-9")]).toEqual([2, 2]);
+  });
+
+  it("are not asked for over and over of a photo the catalog doesn't have", async () => {
+    asked.mockRejectedValue(new Error("unknown export asset: photo-8"));
+    await select("photo-8");
+    await settle(60_000);
+    expect(readOf("photo-8")).toBe(1);
+  });
+
+  it("are not said to be the view's, which was read", async () => {
+    asked.mockRejectedValue(new Error("sidecar timed out"));
+    library = 3;
+    act(() => workspace.setFilters({ rating: 1 }));
+    await settle(1000);
+    expect(workspace.selectedAssetId).toBe("photo-3");
+    expect(pushToast).not.toHaveBeenCalled();
+  });
+
+  it("are those of the photo selected by then, when they are to be read again", async () => {
+    await select("photo-7");
+    const { reloadDetail } = workspace;
+    await select("photo-8");
+    await act(async () => { await reloadDetail(); });
+    expect(workspace.detail).toEqual({ asset_id: "photo-8" });
+  });
+
+  it("are not asked for of the library that is being opened, and again if it can't be", async () => {
+    asked.mockRejectedValue(new Error("sidecar timed out"));
+    await select("photo-8");
+    let fail;
+    api.switchCatalog = vi.fn()
+      .mockImplementationOnce(() => new Promise((resolve, reject) => { fail = reject; }))
+      .mockRejectedValue(new Error("busy opening another"));
+    let switching;
+    act(() => { switching = workspace.switchCatalog("/other.afcatalog").catch(() => "failed"); });
+    await settle(60_000);
+    expect(await act(() => workspace.switchCatalog("/third.afcatalog").catch(() => "busy"))).toBe("busy");
+    await settle();
+    expect(readOf("photo-8")).toBe(1);
+    fail(new Error("can't be opened"));
+    expect(await act(() => switching)).toBe("failed");
+    await settle();
+    expect(readOf("photo-8")).toBe(2);
+    delete api.switchCatalog;
+  });
+
+  it("don't come once nothing is selected any more", async () => {
+    const answer = hold("getAssetDetailById");
+    await select("photo-7");
+    await select(null);
+    await answer.release();
+    expect(workspace.detail).toBe(null);
+  });
+});
+
+it("a version picked in the Inspector leaves a view it no longer belongs to, and the selection, when it is flagged", async () => {
+  let gone = null;
+  vi.spyOn(api, "browseImages").mockImplementation(async () => ["a", "b"].filter((id) => id !== gone).map((id) => ({ asset_id: id, app_flag: 1 })));
+  api.setAssetFlag = vi.fn(async () => { gone = "b"; });
+  act(() => workspace.setFilters({ flag: ["pick"] }));
+  await settle(1000);
+  await act(() => workspace.revealAsset("b"));
+  await settle();
+  expect(workspace.selectedAssetId).toBe("b");
+  await act(() => workspace.setAssetFlag(["b"], "reject"));
+  await settle(1000);
+  expect(workspace.filteredItems.map(({ asset_id: id }) => id)).toEqual(["a"]);
+  expect(workspace.selectedAssetId).toBe(null);
 });

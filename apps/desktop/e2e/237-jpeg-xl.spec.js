@@ -1,8 +1,9 @@
-// JPEG XL (issue #780). macOS decodes it from macOS 14 on, and neither Chromium
-// nor Pillow does: there a .jxl imports with its camera, gets a preview, opens
-// in the lightbox (on the GPU, or as a JPEG where that can't draw it), in the
-// editor and exports, in its own colours and upright. Anywhere else an import
-// says that it left the file out, as it does of any type it can't read.
+// JPEG XL (issue #780). Neither Chromium nor Pillow decodes it. macOS does from
+// macOS 14 on, and on Windows the FFmpeg the app brings: there a .jxl imports
+// with its camera, gets a preview, opens in the lightbox (on the GPU, or as a
+// JPEG where that can't draw it), in the editor and exports, in its own colours
+// and upright. On an older Mac an import says that it left the file out, as it
+// does of any type it can't read.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -73,7 +74,7 @@ async function onScreen(app, window, [width, height]) {
 
 for (const lightboxGpu of [true, false]) {
   test(`a JPEG XL imports, opens and exports (${lightboxGpu ? "on the GPU where there is one" : "without the GPU"})`, async () => {
-    test.skip(lacks("jxl"), "macOS decodes JPEG XL from version 14 on");
+    test.skip(lacks("jxl"), "nothing decodes JPEG XL on macOS 12 and 13");
     test.setTimeout(120_000);
     const { app, window, mcpPort, userDataDir } = await launchApp({ testName: "jpeg-xl", lightboxGpu });
     try {

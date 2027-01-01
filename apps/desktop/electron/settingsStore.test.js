@@ -5,7 +5,7 @@ const path = require("node:path");
 const test = require("node:test");
 
 const { removeUnfinished } = require("./atomicReplace");
-const { createSettingsStore, finishWrites, writeJsonAtomic } = require("./settingsStore");
+const { changeList, createSettingsStore, finishWrites, writeJsonAtomic } = require("./settingsStore");
 
 async function withStore(run) {
   const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-settings-"));
@@ -328,6 +328,44 @@ test("who only looks at the app's settings while they can't be read sees what th
     held.release();
     await fs.promises.rm(appSettingsPath);
     assert.deepEqual(store.readAppSettings(), {});
+  });
+});
+
+test("a list kept in a file is changed one change at a time, and one that fails stops none", async (t) => {
+  await withStore(async ({ root }) => {
+    const file = path.join(root, "list.json");
+    const saved = '{"version":1,  "list":["a"]}';
+    const add = (name) => changeList(file, (saved) => ({ ...saved, list: [...(saved?.list ?? []), name] }));
+    const onDisk = async () => JSON.parse(await fs.promises.readFile(file, "utf-8"));
+    await put(file, saved);
+
+    let held = refuseReads(t, [file], "EBUSY");
+    await assert.rejects(add("b"), { code: "EBUSY" });
+    assert.equal(await fs.promises.readFile(file, "utf-8"), saved);
+    held.release();
+
+    const answers = await Promise.allSettled([
+      add("c"),
+      changeList(file, () => { throw new Error("no change"); }),
+      add("d"),
+      changeList(file, async () => ({ list: [] })),
+      add("e"),
+    ]);
+    assert.deepEqual(answers.map(({ status }) => status), ["fulfilled", "rejected", "fulfilled", "rejected", "fulfilled"]);
+    assert.deepEqual(await onDisk(), { version: 1, list: ["a", "c", "d", "e"] });
+
+    // At a quit those that wait are made, as the settings' are.
+    held = refuseReads(t, [file], "EBUSY");
+    const waiting = Promise.allSettled([add("f"), add("g")]);
+    while (!held.refused) await new Promise((resolve) => { setTimeout(resolve, 5); });
+    held.release();
+    finishWrites();
+    assert.deepEqual(await onDisk(), { version: 1, list: ["a", "c", "d", "e", "f", "g"] });
+    await waiting; // no quit here: made again
+
+    await fs.promises.rm(file);
+    await add("h");
+    assert.deepEqual(await onDisk(), { list: ["h"] });
   });
 });
 

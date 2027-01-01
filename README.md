@@ -17,7 +17,7 @@ AfterFrame is built for photographers who work with thousands of exported images
 Download the latest version from [Releases](../../releases):
 
 - **Mac:** `-arm64.dmg` for Apple Silicon on macOS 14 or later. On macOS 12 or 13, or on an Intel Mac, take `-macOS12-arm64.dmg` (Apple Silicon) or `-macOS12-Intel.dmg` (Intel): the same app without People & Pets, Scene Depth and Stickers, which need macOS 14, and without search by what photos show. Signed with an Apple Developer ID. If a build isn't notarized yet, macOS may warn on first launch — right-click the app and choose **Open**, or allow it under System Settings → Privacy & Security.
-- **Windows:** the `-setup.exe`. Windows 10 or 11, 64-bit. The installer isn't signed yet: when Windows says "Windows protected your PC", click **More info**, then **Run anyway**. Stickers, People & Pets and Scene Depth are in the macOS app only for now, and a LUT does not go on a RAW on Windows yet.
+- **Windows:** the `-setup.exe`. Windows 10 or 11, 64-bit. The installer isn't signed yet: when Windows says "Windows protected your PC", click **More info**, then **Run anyway**. Stickers and People & Pets are in the macOS app only for now, and a LUT does not go on a RAW on Windows yet.
 - **Updates:** AfterFrame checks for new versions and installs them itself, in Settings → About → Software Update. Versions before 0.5.29 can't, so update those once by hand.
 
 ![AfterFrame — Browse & Inspect](docs/assets/en/library.webp)
@@ -57,7 +57,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - **A RAW+JPG shot is one photo**: a camera's RAW and JPG of one shot, side by side in a folder, show as one photo badged JPG+RAW, and a rating, flag or tag applies to both files. Settings → Library shows them as two again, per catalog
 - **Missing originals as a filter**: photos whose files were moved or deleted show under the Missing files filter (Add filter → Library), in All Assets or any collection, folder or smart collection, to relink them all from a folder (by file name, and only where the content matches) or remove them from the library
 - **A moved photo keeps its record**: import a file you moved or renamed in Finder, or let a synced folder find it, and the photo you already had follows it there, with its rating, tags, collections and versions, instead of a second photo being added
-- Photos, RAW and video in the formats photographers actually shoot — JPEG, HEIF (`.heic` / `.hif`), TIFF, PSD, JPEG XL (on macOS 14 and later), 38 RAW types, AVCHD and the usual containers; the full list is in Settings → Library → Supported formats, and an import tells you which files it skipped. Anything the viewer can't decode itself is rendered on demand, so it shows at full resolution everywhere
+- Photos, RAW and video in the formats photographers actually shoot — JPEG, HEIF (`.heic` / `.hif`), TIFF, PSD, JPEG XL (on Windows, and on macOS 14 and later), 38 RAW types, AVCHD and the usual containers; the full list is in Settings → Library → Supported formats, and an import tells you which files it skipped. Anything the viewer can't decode itself is rendered on demand, so it shows at full resolution everywhere
 - Unified background-activity dock: imports, previews, annotation, and AI jobs all report progress in one place, and all but AI Repaint and AI Handwriting can be cancelled
 - **Room on the disk**: imports and background jobs pause when the catalog's drive is nearly full and go on once space is freed, and saves and exports check the destination first. Settings → Library → Cache & storage shows what a catalog takes on disk
 - **Local models**: Settings → Photo Analysis lists what your computer works out about the photos by itself, each with its progress, its switch and its model in one row. People, text in photos and scene depth come with the app; cats and dogs (about 40 MB) and what photos show (1.54 GB) are optional downloads, or can be imported from files fetched elsewhere. Models are shared by every catalog
@@ -161,7 +161,7 @@ And around the search box:
 
 - **Overlay layers** — under Shape in the bar at the bottom: stackable solid/gradient washes that dim the photo for readable titles. They are normal layers: reorder them against text and stickers, add several, and they are drawn into the file when you save
 
-- **Depth-aware Text** — on-device CoreML depth inference (Depth Anything V2) lets text sit behind subjects in the scene, iPhone-wallpaper style. Bring your own model via the model picker; preference is persisted
+- **Depth-aware Text** — on-device depth inference (Depth Anything V2, with Core ML on a Mac and ONNX Runtime on Windows) lets text sit behind subjects in the scene, iPhone-wallpaper style. On a Mac you can bring your own model via the model picker; preference is persisted
 
 ![Depth-aware Text](docs/assets/en/editor-text-depth.webp)
 

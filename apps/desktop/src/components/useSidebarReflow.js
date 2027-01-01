@@ -3,10 +3,10 @@
 // widths put it. The cards are written to directly, a frame at a time; the
 // layout React holds stays the old one until the motion rests.
 import { useEffect, useEffectEvent, useRef } from "react";
+import { heightOf } from "./galleryLayout";
 import { sidebarSlide } from "./sidebarSlide";
 
 const mix = (hidden, shown, open) => hidden + (shown - hidden) * open;
-const heightOf = (entry) => entry.height ?? entry.imgHeight;
 
 // `measure(top)` takes the pane's width again, with the scroll position to
 // rest at. `layoutAt(gained)` lays the grid out for either end.

@@ -20,6 +20,7 @@ app settings are the default and do not need a repeated label:
 | General | Language | Global | OS display language until a choice is saved in app `settings.json` |
 | General | Theme and panel widths | Global | renderer `localStorage` |
 | First launch | Setup in progress or complete | Global | renderer `localStorage` (`afterframe.pref.setup.complete`) |
+| First launch | The offer to analyze a new user's first import: waiting, due or answered | Global | renderer `localStorage` (`afterframe.pref.setup.analysis`) |
 | Keyboard Shortcuts | Rebound keys (overrides of `shared/shortcuts.mjs`'s defaults; the native menu's accelerators follow) | Global | `shortcuts` in app `settings.json` (web: `afterframe.shortcuts` in `localStorage`); in `.afsettings` under General |
 | Keyboard Shortcuts | Tag shortcuts for selected photos and the lightbox (desktop) | Current Catalog | `tag_shortcuts` in `app_settings` in `.afcatalog/catalog.sqlite3` |
 | AI Annotation | Provider list, active provider, languages, limits and prompts | Global | app `settings.json` |
@@ -49,8 +50,9 @@ partway through resumes setup on next launch.
 The completion flag applies across app versions. Profiles with settings from
 an earlier version skip setup even if their last catalog is offline.
 
-Choosing the sample library during setup starts a short tour. It highlights
-a photo, the rating stars and the Edit action as the user tries them.
+Choosing the sample library during setup starts a short tour of six steps:
+view, rate, edit, search, make a collection, and create a library of one's own.
+A chalk ring goes round what each is about.
 The tour can be replayed from the sample banner and ends when the user
 leaves that library. Tour progress stays in memory.
 

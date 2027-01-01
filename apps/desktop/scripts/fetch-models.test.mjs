@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { MODELS, MODELS_RELEASE, archiveName } from "./bundled-models.mjs";
+import { MODELS, MODELS_RELEASE, archiveName, bundledFor } from "./bundled-models.mjs";
 import { installModel } from "./fetch-models.mjs";
 import { fileSha256 } from "./lib/download.mjs";
 
@@ -28,7 +28,8 @@ test("every bundled model is pinned and comes from the models release first", ()
     assert.match(model.sha256, hex64);
     assert.match(model.dirHash, hex64);
     assert.ok(Number.isInteger(model.bytes) && model.bytes > 0);
-    assert.match(model.target, /^[A-Za-z0-9]+\.mlpackage$/);
+    assert.match(model.target, model.platform === "win32" ? /^[A-Za-z0-9]+\.onnx$/ : /^[A-Za-z0-9]+\.mlpackage$/);
+    assert.ok(["darwin", "win32"].includes(model.platform));
     assert.ok(model.license && model.missing);
   }
   for (const key of ["id", "target"]) {
@@ -47,16 +48,25 @@ test("every bundled model is pinned and comes from the models release first", ()
 
 test("only basic Core ML models enter macOS packages even after fetching test models", () => {
   const filters = require("../package.json").build.mac.extraResources.find((entry) => entry.to === "native").filter;
-  const basics = MODELS.filter((model) => !model.onDemand);
+  const basics = bundledFor("darwin");
   assert.deepEqual(basics.map((model) => model.id), ["face", "depth"]);
   assert.deepEqual(filters, ["bin/**/*", ...basics.map((model) => model.target + "/**/*")]);
 });
 
-test("release verification rejects stray optional weights", (t) => {
-  const dir = scratch(t);
-  fs.mkdirSync(path.join(dir, BUNDLED_DINOV2_SMALL.model_path));
+test("the Windows package has its depth model and no Core ML one", () => {
+  const filters = require("../package.json").build.win.extraResources.find((entry) => entry.to === "native").filter;
+  assert.deepEqual(bundledFor("win32").map((model) => model.id), ["depth-onnx"]);
+  assert.deepEqual(filters, ["ffmpeg/**/*", ...bundledFor("win32").map((model) => model.target)]);
+});
+
+test("release verification rejects stray optional weights, and another platform's", (t) => {
   const script = fileURLToPath(new URL("./fetch-models.mjs", import.meta.url));
-  assert.throws(() => execFileSync(process.execPath, [script, "--verify", dir], { stdio: "pipe" }), /Unexpected optional model/);
+  const other = bundledFor(process.platform === "win32" ? "darwin" : "win32")[0];
+  for (const stray of [BUNDLED_DINOV2_SMALL.model_path, other.target]) {
+    const dir = scratch(t);
+    fs.mkdirSync(path.join(dir, stray));
+    assert.throws(() => execFileSync(process.execPath, [script, "--verify", dir], { stdio: "pipe" }), new RegExp(`Unexpected model: ${stray}`));
+  }
 });
 
 // A tiny model package and its archive, as the release would hold them.
@@ -113,6 +123,30 @@ test("installModel falls back when the release fails, caches the archive under i
   await installModel(model, { nativeDir, fetch });
   assert.equal(calls.length, 2, "an altered copy is replaced from the cached archive");
   assert.equal((await pathDigest(path.join(nativeDir, "Fake.mlpackage"))).sha256, model.dirHash);
+});
+
+test("installModel puts a model that is one file in place as it is", async (t) => {
+  const dir = scratch(t);
+  const nativeDir = path.join(dir, "native");
+  const file = path.join(dir, "Fake.onnx");
+  fs.writeFileSync(file, "weights");
+  const { fetch, calls } = fakeFetch(file);
+  const model = {
+    id: "fake",
+    url: "https://release.test/models/Fake-1.onnx",
+    sha256: await fileSha256(file),
+    bytes: fs.statSync(file).size,
+    target: "Fake.onnx",
+    dirHash: (await pathDigest(file)).sha256,
+  };
+  await installModel(model, { nativeDir, fetch });
+  assert.equal(fs.readFileSync(path.join(nativeDir, "Fake.onnx"), "utf8"), "weights");
+  assert.deepEqual(fs.readdirSync(nativeDir).sort(), [".cache", "Fake.onnx"], "no staging left behind");
+
+  fs.writeFileSync(path.join(nativeDir, "Fake.onnx"), "altered");
+  await installModel(model, { nativeDir, fetch });
+  assert.equal(fs.readFileSync(path.join(nativeDir, "Fake.onnx"), "utf8"), "weights");
+  assert.equal(calls.length, 1, "from the cached copy");
 });
 
 test("installModel tries the fallback when the release serves other bytes", async (t) => {

@@ -419,7 +419,7 @@ test("a picture chosen for the artboard is the library's from then on, whatever 
   assert.equal(await call("pick-layer-image"), null);
 });
 
-test("a JPEG XL can be chosen where the computer decodes it, on macOS 14 and later", async (t) => {
+test("a JPEG XL can be chosen where the computer decodes it: on Windows, and on macOS 14 and later", async (t) => {
   const release = t.mock.method(os, "release", () => "23.0.0");
   const offered = async (platform, version) => {
     release.mock.mockImplementation(() => version);
@@ -430,7 +430,7 @@ test("a JPEG XL can be chosen where the computer decodes it, on macOS 14 and lat
   const all = ["png", "jpg", "jpeg", "webp", "heic", "heif", "hif", "tif", "tiff", "avif", "gif"];
   assert.deepEqual(await offered("darwin", "23.0.0"), [...all, "jxl"]);
   assert.deepEqual(await offered("darwin", "22.6.0"), all);
-  assert.deepEqual(await offered("win32", "10.0.26100"), all);
+  assert.deepEqual(await offered("win32", "10.0.26100"), [...all, "jxl"]);
 });
 
 test("a picture chosen is what media:// shows of a HEIC; one that can't be read has a name and no path", async (t) => {

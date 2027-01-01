@@ -87,23 +87,16 @@
     "subtitleWeb": "Photos will be added to the catalog"
   },
   "setup": {
+    "title": "Start with one photo.",
+    "subtitle": "Your files stay where they are. Nothing is moved or uploaded.",
     "language": "Language / 语言",
     "languages": {
       "en": "English",
       "zh-CN": "简体中文"
     },
     "skip": "Skip for now",
-    "hint": "You can change these choices later in Settings.",
     "hd": "HD previews on import",
-    "hdHint": "Offline previews up to 2000 px, about 0.5–1\u00a0MB each.",
-    "photos": {
-      "title": "Sample photos",
-      "previous": "Previous photo",
-      "next": "Next photo",
-      "pause": "Pause slideshow",
-      "play": "Play slideshow"
-    },
-    "sampleHint": "Take a quick tour to try viewing, rating and editing sample photos.",
+    "hdHint": "Offline previews up to 2000 px, about 0.5–1 MB each.",
     "readFailed": "Couldn’t load the preview setting. You can check it in Settings.",
     "saveFailed": "Couldn’t save that change. Please try again.",
     "catalogFailed": "Couldn’t open the catalog. Check the folder and try again."
@@ -111,8 +104,8 @@
   "welcome": {
     "setup": "First-time setup",
     "title": "Welcome to AfterFrame",
-    "subtitle": "Create a catalog to start organizing your photos, or open one you already have.",
-    "explainer": "A catalog is a single .afcatalog folder that indexes your photos. Your original files stay where they are; nothing is moved or uploaded.",
+    "none": "No catalog open yet.",
+    "noneHint": "Create one, or open one you already have.",
     "create": "New Catalog",
     "open": "Open Existing…",
     "sample": "Browse Sample Library",
@@ -122,25 +115,60 @@
   },
   "tour": {
     "title": "Quick tour",
-    "sample": "You’re browsing the sample library.",
     "view": {
       "title": "View a photo",
-      "hint": "Double-click a photo. Use the arrow keys to browse and Esc to return."
+      "hint": "Double-click to enlarge. Arrow keys to browse, Esc to return."
     },
     "rate": {
       "title": "Rate a favorite",
-      "hint": "Select a photo and click a star in the details panel on the right.",
-      "withKey": "Select a photo. Click a star or press {{key}} to give it five stars."
+      "hint": "Select a photo and click a star in the details on the right.",
+      "withKey": "Click a star, or press {{key}} for five stars."
     },
     "edit": {
       "title": "Try an edit",
-      "hint": "Right-click a photo and choose Edit. Use Save As to keep a copy.",
-      "withKey": "Right-click a photo and choose Edit, or press {{key}}. Use Save As to keep a copy."
+      "hint": "Right-click a photo and choose Edit. Save As keeps the original.",
+      "withKey": "Right-click a photo and choose Edit, or press {{key}}. Save As keeps the original."
+    },
+    "search": {
+      "title": "Search",
+      "hint": "Try typing “five stars” or “Canon”."
+    },
+    "collect": {
+      "title": "Make a collection",
+      "hint": "Click + for a new collection, then drag photos in."
+    },
+    "own": {
+      "title": "Your own photos",
+      "hint": "Create your own library here, then drag photos in."
     },
     "skip": "Skip tour",
     "back": "Previous tip",
     "next": "Next",
-    "done": "Done"
+    "stay": "Keep looking"
+  },
+  "analysisOffer": {
+    "title": "Analyze these photos?",
+    "hint": "Choose which to run. Photos you import later are analyzed too. Recognition runs on this computer, and no photos are uploaded.",
+    "people": "Recognize people",
+    "peopleHint": "Groups photos of the same person",
+    "text": "Read text in photos",
+    "textHint": "Find photos by words on signs and menus",
+    "scene": "Recognize what’s in the picture",
+    "sceneHint": "Search “sunset by the sea” to find it",
+    "sceneDownload": "Search “sunset by the sea” to find it. Downloads a model first, {{size}}",
+    "ai": "AI tags and captions",
+    "aiHint": "Uses your own AI account. Previews are sent to it",
+    "account": "Set Up Account…",
+    "later": "Not Now",
+    "start": "Start",
+    "startDownload": "Download Model and Start",
+    "busy": "Another recognition is still at work. Start again when it’s done.",
+    "failed": "Couldn’t start the analysis. Please try again.",
+    "downloading": "Downloading the recognition model",
+    "downloadingHint": "Analysis starts when it’s done.",
+    "progress": "Show Progress",
+    "downloadFailed": "The recognition model didn’t finish downloading",
+    "downloadFailedHint": "You can go on with it in Settings."
   },
   "sample": {
     "banner": "You're browsing the sample library. Feel free to rate, edit, and create collections.",

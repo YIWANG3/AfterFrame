@@ -10,7 +10,7 @@ const readline = require("node:readline");
 const { spawnSafely } = require("../spawnSafely");
 const { devPython, devPythonLaunch } = require("./devPython");
 const { canYieldToBrowsing } = require("./jobArgv");
-const { LANES, laneOf } = require("./lanes");
+const { LANES, laneOf, placeInLane } = require("./lanes");
 
 // Every sidecar process: UTF-8 on its pipes whatever the system code page
 // (Windows pipes default to the ANSI one, cp1252 or GBK, and Chinese text
@@ -100,7 +100,8 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
   // lane runs below normal priority; it and the sources lane go away when
   // they have been idle a while.
   //
-  // Requests wait here, not in the process's stdin, and go one at a time: a
+  // Requests wait here, not in the process's stdin, and go one at a time, in
+  // the order they came but for a photo's details (placeInLane): a
   // command's time limit counts from when it starts, not from when it was
   // queued, and a command past its limit restarts its lane's process while the
   // requests behind it carry on in the new one. A process that dies on its own
@@ -270,22 +271,24 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
     const name = laneOf(command);
     const state = ensureLane(name);
     if (!state) return null;
-    return new Promise((resolve, reject) => {
-      const entry = {
-        id: state.nextId++, command, resolve, reject, timer: null,
-        timeoutMs: timeoutMs ?? state.config.timeoutMs, queuedAt: Date.now(), startedAt: 0,
-      };
-      // Opt-in per-command trace (E2E runs set it): how long the caller
-      // waited in all, of which how long the command itself ran.
-      entry.trace = process.env.AFTERFRAME_SIDECAR_TRACE === "1"
-        ? (outcome) => {
-          const at = Date.now();
-          console.log(`[sidecar:resident] ${outcome} ${command[0]} in ${at - entry.queuedAt}ms (${name}, ran ${at - entry.startedAt}ms, queued: ${state.queue.length})`);
-        }
-        : () => {};
-      state.queue.push(entry);
-      pump(state);
-    });
+    const same = state.config.joins
+      && state.queue.find((waiting) => JSON.stringify(waiting.command) === JSON.stringify(command));
+    if (same) return same;
+    const entry = {
+      id: state.nextId++, command, ...Promise.withResolvers(), timer: null,
+      timeoutMs: timeoutMs ?? state.config.timeoutMs, queuedAt: Date.now(), startedAt: 0,
+    };
+    // Opt-in per-command trace (E2E runs set it): how long the caller
+    // waited in all, of which how long the command itself ran.
+    entry.trace = process.env.AFTERFRAME_SIDECAR_TRACE === "1"
+      ? (outcome) => {
+        const at = Date.now();
+        console.log(`[sidecar:resident] ${outcome} ${command[0]} in ${at - entry.queuedAt}ms (${name}, ran ${at - entry.startedAt}ms, queued: ${state.queue.length})`);
+      }
+      : () => {};
+    state.queue.splice(placeInLane(command, state.queue.map((waiting) => waiting.command)), 0, entry);
+    pump(state);
+    return entry;
   }
 
   async function callSidecarAsync(command, timeoutMs) {
@@ -301,10 +304,10 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
       }
     };
     if (pausedCatalogs.has(issuedCatalogPath)) throw new Error("catalog reset in progress");
-    const residentPromise = callSidecarResident(command, timeoutMs);
-    if (residentPromise) {
+    const entry = callSidecarResident(command, timeoutMs);
+    if (entry) {
       try {
-        const result = await residentPromise;
+        const result = await entry.promise;
         assertCurrentCatalog();
         return result;
       } catch (err) {
@@ -317,7 +320,9 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
     }
     assertCurrentCatalog();
     const lane = laneOf(command);
-    const result = await callSidecarOneShot(command, timeoutMs ?? laneConfig[lane].timeoutMs, { background: lane === "background" });
+    const oneShot = () => callSidecarOneShot(command, timeoutMs ?? laneConfig[lane].timeoutMs, { background: !!laneConfig[lane].belowNormal });
+    // Those who shared the request share this too.
+    const result = await (entry ? entry.oneShot ??= oneShot() : oneShot());
     assertCurrentCatalog();
     return result;
   }

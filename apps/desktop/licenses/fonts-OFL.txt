@@ -33,6 +33,14 @@ src/assets/fonts/afterframe-wordmark.woff)
   NanumMyeongjo, Naver NanumMyeongjo, NanumBrush, Naver NanumBrush, NanumPen,
   Naver NanumPen.
 
+Newsreader and Noto Serif SC (basic Latin, and the Chinese characters of the
+onboarding's titles only, renamed "AfterFrame Title";
+src/assets/fonts/onboarding, made by scripts/onboarding-fonts.py)
+  Copyright 2020 The Newsreader Project Authors
+  https://github.com/productiontype/Newsreader
+  Copyright 2017-2024 Adobe (http://www.adobe.com/)
+  https://github.com/notofonts/noto-cjk
+
 Noto Sans SC is loaded from the Google Fonts CDN at runtime (not bundled);
 it is likewise licensed under the SIL OFL 1.1.
 

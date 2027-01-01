@@ -75,7 +75,7 @@ export function createTestHooks() {
     },
 
     // A depth field of the test's own (loadTestDepth) stands in for the depth engine, so a
-    // build without one (Windows, the macOS 12 builds) draws the depth it was given, as a
+    // build without one (the macOS 12 builds) draws the depth it was given, as a
     // build with one does; until the editor closes (testApi.js, installEditor).
     setDepthEngine(on) {
       depthEngine = !!on;
