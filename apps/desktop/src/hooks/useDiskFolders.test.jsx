@@ -18,8 +18,8 @@ function Host(props) {
   hook = useDiskFolders({ workspaceRef: { current: {} }, ...props });
   return null;
 }
-const show = (catalogKey, refreshKey) => act(async () => root.render(<Host catalogKey={catalogKey} refreshKey={refreshKey} />));
-const answer = (path) => act(async () => answers.shift()({ folders: [{ path, parent: null, name: path }] }));
+const show = (refreshKey) => act(async () => root.render(<Host refreshKey={refreshKey} />));
+const answer = (catalogPath, path) => act(async () => answers.shift()({ catalogPath, folders: [{ path, parent: null, name: path }] }));
 const shown = () => [hook.catalogKey, hook.folders.map(({ path }) => path)];
 
 beforeEach(() => {
@@ -38,22 +38,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("is the last library's until the new one's tree is here", async () => {
-  await show("/a.afcatalog", 1);
-  await answer("/photos/a");
+it("is the last library's until the new one's tree is here, whenever it was asked for", async () => {
+  await show(1);
+  expect(shown()).toEqual([null, []]);
+  await answer("/a.afcatalog", "/photos/a");
+  await show(2);
   expect(shown()).toEqual(["/a.afcatalog", ["/photos/a"]]);
-  await show("/b.afcatalog", 2);
-  expect(shown()).toEqual(["/a.afcatalog", ["/photos/a"]]);
-  await answer("/photos/b");
-  expect(shown()).toEqual(["/b.afcatalog", ["/photos/b"]]);
-});
-
-it("is the new library's also when what was begun in the last one asks for it", async () => {
-  await show("/a.afcatalog", 1);
-  await answer("/photos/a");
-  const { refresh } = hook;
-  await show("/b.afcatalog", 1);
-  await act(async () => { void refresh(); });
-  await answer("/photos/b");
+  await answer("/b.afcatalog", "/photos/b");
   expect(shown()).toEqual(["/b.afcatalog", ["/photos/b"]]);
 });

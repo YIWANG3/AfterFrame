@@ -196,7 +196,11 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
 
   // Folders on disk (docs/collections-and-folders-design.md §5): the tree,
   // and a moved one located. Locate asks where it went unless `folder` says.
-  ipcMain.handle("workspace:list-folders", withCatalog(getCatalogState, { folders: [] }, () => commands.listFolders()));
+  // The tree says which library it is of: another can be open when it comes.
+  ipcMain.handle("workspace:list-folders", withCatalog(getCatalogState, { folders: [] }, async () => {
+    const { currentCatalogPath: catalogPath } = getCatalogState();
+    return { ...(await commands.listFolders()), catalogPath };
+  }));
   ipcMain.handle("workspace:locate-folder", withCatalog(getCatalogState, null, async (_event, options) => {
     const opts = options || {};
     if (!opts.old) return null;

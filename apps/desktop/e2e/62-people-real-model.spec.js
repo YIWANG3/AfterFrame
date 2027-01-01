@@ -149,8 +149,9 @@ test.describe("people recognition with the bundled face model", () => {
     await collectCoverage(ctx.app);
     await ctx.app.close();
     ctx = { ...ctx, ...(await launchApp({ testName: "people-real", peopleModel: "real", reuseUserDataDir: ctx.userDataDir, keepCatalog: true, env: WORKERS_ENV })) };
-    // On the people, where it was left.
-    await expect(ctx.window.getByRole("heading", { name: "People & Pets", exact: true })).toBeVisible({ timeout: 15_000 });
+    // On the person's photos, where it was left.
+    await expect(ctx.window.getByTestId("gallery-title")).toHaveText("林夕", { timeout: 15_000 });
+    await expect(cards()).toHaveCount(groups.linxi.photos.length);
     await openPeople();
     const tile = ctx.window.locator(`[data-person-group="${groups.linxi.id}"]`);
     await expect(tile.getByRole("button", { name: "林夕", exact: true })).toBeVisible({ timeout: 10_000 });

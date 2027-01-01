@@ -219,6 +219,59 @@ test.describe("in a library of photos", () => {
     await expect(toasts()).toHaveCount(0);
   });
 
+  test("the folders of the last library, there until the new one's come, are not the new one's", async () => {
+    await entry(/^All Assets/).click();
+    await revealDiskFolder(w(), dirs.lima);
+    await expect(folderRow(dirs.south)).toHaveCount(0);
+    await collectCoverage(ctx.app);
+    await ctx.app.close();
+    // Another library of the same folders, and one to change to in the menu.
+    const first = ctx.catalogDir;
+    const second = path.join(root, "Second.afcatalog");
+    fs.cpSync(first, second, { recursive: true });
+    const settings = path.join(ctx.userDataDir, "afterframe", "settings.json");
+    const kept = fs.existsSync(settings) ? JSON.parse(fs.readFileSync(settings, "utf8")) : {};
+    fs.mkdirSync(path.dirname(settings), { recursive: true });
+    fs.writeFileSync(settings, JSON.stringify({ ...kept, catalogHistory: [{ path: first }, { path: second }] }));
+    ctx = await launchApp({ reuseUserDataDir: ctx.userDataDir, keepCatalog: true });
+    await atAllAssets(total);
+    await expect(folderRow(dirs.lima)).toBeVisible();
+
+    // The trees come when the test lets them, as from a slow disk.
+    await ctx.app.evaluate(({ ipcMain }) => {
+      const channel = "workspace:list-folders";
+      const own = ipcMain._invokeHandlers.get(channel);
+      const held = new Promise((resolve) => { globalThis.letTreesCome = resolve; });
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, async (...args) => { const tree = await own(...args); await held; return tree; });
+    });
+    const change = (to) => ctx.app.evaluate(({ Menu }, target) => {
+      const file = Menu.getApplicationMenu().items.find((item) => item.label === "File");
+      file.submenu.items.find((item) => item.label === "Open Recent").submenu.items.find((item) => item.label === target).click();
+    }, to);
+    await change(second);
+    await expect(w().getByRole("button", { name: /^Second \d+ assets/ })).toBeVisible({ timeout: 15_000 });
+    await atAllAssets(total);
+    // Closed in the tree of the first library; opened as a place in the second.
+    await toggle(dirs.year);
+    await expect(folderRow(dirs.lima)).toHaveCount(0);
+    await cards().first().waitFor();
+    const south = await w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1000 })
+      .then((rows) => rows.find((row) => row.stem === "south-1").asset_id));
+    await w().locator(`[data-gallery-item='true'][data-asset-id='${south}']`).click();
+    await w().getByTestId("inspector-folder").click();
+    await expect(title()).toHaveText("South");
+    await expect(folderRow(dirs.lima)).toHaveCount(0);
+    await ctx.app.evaluate(() => globalThis.letTreesCome());
+    await expect(folderRow(dirs.south)).toBeVisible({ timeout: 15_000 });
+
+    // And the first one is as it was left.
+    await change(first);
+    await atAllAssets(total);
+    await expect(folderRow(dirs.lima)).toHaveCount(0, { timeout: 15_000 });
+    await expect(folderRow(dirs.year)).toBeVisible();
+  });
+
   test("another library starts on its own place, and this one is still on its own", async () => {
     await entry(/^Trips/).click();
     await expect(title()).toHaveText("Trips");

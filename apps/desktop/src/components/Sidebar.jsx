@@ -976,7 +976,8 @@ export default function Sidebar({
             watchedDirs={diskFolders.watchedDirs}
             catalogKey={diskFolders.catalogKey}
             wentBack={wentBack}
-            activePath={featureViewMode || peopleMode || discoverMode || foldersMode || tagsMode || statsMode ? null : activeFolderPath}
+            // The place is one of the library on screen, which the tree may not be of yet.
+            activePath={diskFolders.catalogKey !== catalogKey || featureViewMode || peopleMode || discoverMode || foldersMode || tagsMode || statsMode ? null : activeFolderPath}
             onOpen={(path) => onOpenDiskFolder?.(path)}
             actions={diskFolders}
             dropActive={diskDrop}
