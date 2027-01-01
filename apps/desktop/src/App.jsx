@@ -26,6 +26,7 @@ import useSelection from "./hooks/useSelection";
 import useAgentBridge from "./hooks/useAgentBridge";
 import useAssetActions from "./hooks/useAssetActions";
 import useEditedFrom from "./hooks/useEditedFrom";
+import useShownDetail from "./hooks/useShownDetail";
 import usePickList from "./hooks/usePickList";
 import useRawLinks from "./hooks/useRawLinks";
 import useCatalogCatchUp from "./hooks/useCatalogCatchUp";
@@ -1987,11 +1988,19 @@ export default function App() {
     setProofMode(false);
     setLightboxOpen(false);
   };
-  // The selected photo's details: the grid's right pane, and the lightbox's.
-  const editedFrom = useEditedFrom(workspace.detail);
+  // The details of the photo shown: the grid's right pane, and the lightbox's.
+  const shownInLightbox = show ? show.items[show.index] : currentItems[Math.max(lightboxIndex, 0)];
+  const shownDetail = useShownDetail(workspace.detail, {
+    assetId: lightboxOpen ? shownInLightbox?.asset_id : workspace.selectedAssetId,
+    row: lightboxOpen ? shownInLightbox : itemById.get(workspace.selectedAssetId),
+    isBesidePicture: lightboxOpen,
+  });
+  const editedFrom = useEditedFrom(shownDetail);
   const inspectorProps = {
     onRequestAnnotation: runAnnotation,
-    detail: workspace.detail,
+    // Behind the lightbox the pane waits: what it asks of each photo (the look-alikes) would be
+    // asked of those paged past.
+    detail: lightboxOpen ? workspace.detail : shownDetail,
     // The gallery's row, not the detail: the player compares the two.
     onAudition: (assetId) => {
       const item = itemById.get(assetId);
@@ -2005,7 +2014,7 @@ export default function App() {
     } : undefined,
     onRatingChange: applyRating,
     onFlagChange: (flag) => applyFlag(flag),
-    onDescriptionChange: (text) => workspace.setAssetDescription([workspace.detail?.asset_id], text),
+    onDescriptionChange: (assetId, text) => workspace.setAssetDescription([assetId], text),
     onAnnotated: () => workspace.reloadDetail?.(),
     onReadText: canReadText ? recognizeText : undefined,
     onRemoveText: removeLocalText,
@@ -2602,6 +2611,7 @@ export default function App() {
         info={featureView ? null : (
           <Inspector
             {...inspectorProps}
+            detail={shownDetail}
             variant="lightbox"
             onTagFilter={(tag) => { closeLightbox(); inspectorProps.onTagFilter(tag); }}
             onJumpToLocation={compact ? undefined : (assetId) => { closeLightbox(); mapDrawer.jumpToAssetLocation(assetId); }}

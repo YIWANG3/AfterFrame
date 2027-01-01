@@ -1517,3 +1517,75 @@ describe("searching", () => {
     expect(questions).toHaveLength(1);
   });
 });
+
+describe("the selected photo's details", () => {
+  let asked;
+  beforeEach(() => {
+    asked = vi.spyOn(api, "getAssetDetailById").mockImplementation(async (assetId) => ({ asset_id: assetId }));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  const select = (assetId) => act(async () => workspace.setSelectedAssetId(assetId));
+  const readOf = (assetId) => asked.mock.calls.filter(([id]) => id === assetId).length;
+
+  it("are read again when they couldn't be, for as long as it is selected", async () => {
+    await select("photo-7");
+    expect(workspace.detail).toEqual({ asset_id: "photo-7" });
+    asked.mockRejectedValue(new Error("sidecar timed out"));
+    await select("photo-8");
+    await settle(5000);
+    expect(readOf("photo-8")).toBe(2);
+    await select("photo-9");
+    asked.mockImplementation(async (assetId) => ({ asset_id: assetId }));
+    await settle(5000);
+    expect(workspace.detail).toEqual({ asset_id: "photo-9" });
+    await settle(60_000);
+    expect([readOf("photo-8"), readOf("photo-9")]).toEqual([2, 2]);
+  });
+
+  it("are not asked for over and over of a photo the catalog doesn't have", async () => {
+    asked.mockRejectedValue(new Error("unknown export asset: photo-8"));
+    await select("photo-8");
+    await settle(60_000);
+    expect(readOf("photo-8")).toBe(1);
+  });
+
+  it("are not said to be the view's, which was read", async () => {
+    asked.mockRejectedValue(new Error("sidecar timed out"));
+    library = 3;
+    act(() => workspace.setFilters({ rating: 1 }));
+    await settle(1000);
+    expect(workspace.selectedAssetId).toBe("photo-3");
+    expect(pushToast).not.toHaveBeenCalled();
+  });
+
+  it("are those of the photo selected by then, when they are to be read again", async () => {
+    await select("photo-7");
+    const { reloadDetail } = workspace;
+    await select("photo-8");
+    await act(async () => { await reloadDetail(); });
+    expect(workspace.detail).toEqual({ asset_id: "photo-8" });
+  });
+
+  it("don't come once nothing is selected any more", async () => {
+    const answer = hold("getAssetDetailById");
+    await select("photo-7");
+    await select(null);
+    await answer.release();
+    expect(workspace.detail).toBe(null);
+  });
+});
+
+it("a version picked in the Inspector leaves a view it no longer belongs to, and the selection, when it is flagged", async () => {
+  let gone = null;
+  vi.spyOn(api, "browseImages").mockImplementation(async () => ["a", "b"].filter((id) => id !== gone).map((id) => ({ asset_id: id, app_flag: 1 })));
+  api.setAssetFlag = vi.fn(async () => { gone = "b"; });
+  act(() => workspace.setFilters({ flag: ["pick"] }));
+  await settle(1000);
+  await act(() => workspace.revealAsset("b"));
+  await settle();
+  expect(workspace.selectedAssetId).toBe("b");
+  await act(() => workspace.setAssetFlag(["b"], "reject"));
+  await settle(1000);
+  expect(workspace.filteredItems.map(({ asset_id: id }) => id)).toEqual(["a"]);
+  expect(workspace.selectedAssetId).toBe(null);
+});

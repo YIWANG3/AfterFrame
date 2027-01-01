@@ -383,6 +383,49 @@ test("a click's detail does not wait behind the grid's check of the originals in
   transport.stopResident();
 });
 
+test("the photo looked at is read next, whatever reads wait, and no earlier than a write before it", async () => {
+  const { transport, children } = laneHarness();
+  const calls = [["browse-images"], ["set-asset-flag"], ["browse-images"], ["asset-detail", "--asset-id", "a"], ["facet-values"], ["asset-detail", "--asset-id", "b"]]
+    .map((command) => transport.callAsync(command));
+  const [interactive] = children;
+  for (let i = 0; i < calls.length; i += 1) {
+    await tick();
+    interactive.answer(interactive.requests[i].id, String(i));
+  }
+  // Each has its own answer, in the order they were read.
+  assert.deepEqual(interactive.requests.map(({ argv }) => argv.at(-1)), ["browse-images", "set-asset-flag", "b", "a", "browse-images", "facet-values"]);
+  assert.deepEqual(await Promise.all(calls), ["0", "1", "4", "3", "5", "2"]);
+  transport.stopResident();
+});
+
+test("a library's places are worked out beside browsing, and once more for all who ask meanwhile", async () => {
+  const { transport, children, lowered } = laneHarness();
+  const ask = () => transport.callAsync(["discover-collections"]);
+  const first = ask();
+  await tick();
+  const later = [ask(), ask(), ask()];
+  const detail = transport.callAsync(["asset-detail", "--asset-id", "a"]);
+  await tick();
+  const [discover, interactive] = children;
+  assert.deepEqual(lowered, [[discover.pid, os.constants.priority.PRIORITY_BELOW_NORMAL]]);
+  interactive.answer(interactive.requests[0].id, "detail");
+  assert.equal(await detail, "detail", "answered while the places are worked out");
+  discover.answer(discover.requests[0].id, "before");
+  assert.equal(await first, "before");
+  await tick();
+  discover.answer(discover.requests[1].id, "after");
+  assert.deepEqual(await Promise.all(later), ["after", "after", "after"]);
+  assert.equal(discover.requests.length, 2);
+  // Browsing's requests are each answered by themselves: what is asked for again is read again.
+  const pages = [1, 2, 3].map(() => transport.callAsync(["browse-images"]));
+  for (const i of [1, 2, 3]) {
+    await tick();
+    interactive.answer(interactive.requests[i].id, String(i));
+  }
+  assert.deepEqual(await Promise.all(pages), ["1", "2", "3"]);
+  transport.stopResident();
+});
+
 test("the folder list does not wait behind the Missing view's check of the library", async () => {
   const { transport, children } = laneHarness();
   const sweep = transport.callAsync(["verify-assets", "--scope", "all"]);

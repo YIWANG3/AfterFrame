@@ -15,7 +15,7 @@ import { adoptLegacyPref, bool, intIn, oneOf, readPref, writePref } from "../uti
 import { isEmptyValue,
   DEFAULT_SCOPE, LIBRARY_SORTS, appendPage, folderBase, chooseSelectionAfterReload, detailIsStale, editScopeFromRules, filterItemsByQuery, facetScopeOf, hasRefinement, isNarrowedScope, rulesDirty,
   rulesFromScope, scopeFromRules, scopeKeyOf, searchScopeOf, rejectedFilters, showsRejected, sortOutsideFolder,
-  scopeShowsMissingOnly, shouldResetScopeForReveal, stillInCatalog,
+  isUnknownAsset, scopeShowsMissingOnly, shouldResetScopeForReveal, stillInCatalog,
   readGalleryRows, unchangedGalleryRows,
   GOES_BY, NO_SEARCH, RELEVANCE, searchFor, foundFor, isAnswered, isSameChoice, isSearch, questionKey, questionOf, sortOf,
 } from "./workspaceLogic";
@@ -28,7 +28,7 @@ const FIND_PATIENCE_MS = 1500;
 const NO_CHANGES = Object.fromEntries(["words", "pictures", "photos", "again", ...Object.keys(GOES_BY)].map((what) => [what, 0]));
 // How long the sidebar counts wait after a rating for the next one.
 const SUMMARY_REFRESH_DELAY_MS = 250;
-// How long the grid waits to try a view again that failed twice.
+// How long the grid waits to try a view again that failed twice, and the Inspector a photo's details.
 const RETRY_READ_MS = 5000;
 
 // The library sort is remembered (utils/prefs.js): the app opens, and a
@@ -131,6 +131,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   const selectedAssetIdRef = useRef(null);
   const relatedNavigationRef = useRef(0);
   const detailRequestRef = useRef(0);
+  const [detailRetries, setDetailRetries] = useState(0);
   const [revealAssetRequest, setRevealAssetRequest] = useState(null);
   // Inspector relationships may point outside the active search/filter page.
   // Keep that explicit selection authoritative while background browse
@@ -327,7 +328,13 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   };
   mutationsBridgeRef.current = {
     t, pushToast, itemsRef, detailRef, setItems, setDetail, scopeRef,
-    refreshBrowse: (ids) => refreshBrowse(ids),
+    refreshBrowse: (ids) => {
+      // A version picked in the Inspector, once it is among the rows, leaves the view with what was
+      // written to it, and the selection, as any other photo does.
+      const selected = selectedAssetIdRef.current;
+      if (ids.includes(selected) && itemsRef.current.some(({ asset_id: id }) => id === selected)) relatedSelectionRef.current = false;
+      return refreshBrowse(ids);
+    },
     writing,
     takeOut, refreshShownDetail,
     // Rows that were asked for before a photo was written to, and are still
@@ -703,10 +710,20 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       void sourceCheckQueueRef.current.askDetail(null);
       return;
     }
+    const isWanted = () => requestId === detailRequestRef.current;
     const startedAt = Date.now();
-    const payload = await api.getAssetDetailById(assetId);
+    let payload;
+    try {
+      payload = await api.getAssetDetailById(assetId);
+    } catch (error) {
+      console.warn(`[detail] ${assetId} can't be read:`, error?.message || error);
+      // Read again for as long as it is the photo shown. One that isn't in the catalog any more
+      // goes from the grid too.
+      if (!isUnknownAsset(error)) setTimeout(() => { if (isWanted()) setDetailRetries((count) => count + 1); }, RETRY_READ_MS);
+      return;
+    }
     if (Date.now() - startedAt > 1000) console.warn(`[detail] ${assetId} took ${Date.now() - startedAt}ms`);
-    if (requestId === detailRequestRef.current) {
+    if (isWanted()) {
       setDetail(detailWithSeenSource(sourcePresenceRef.current, payload));
       void sourceCheckQueueRef.current.askDetail(payload);
     }
@@ -1689,14 +1706,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    if (!selectedAssetId) {
-      setDetail(null);
-      void sourceCheckQueueRef.current.askDetail(null);
-      return;
-    }
-    void loadDetail(selectedAssetId);
-  }, [selectedAssetId]);
+  useEffect(() => { void loadDetail(selectedAssetId); }, [selectedAssetId, detailRetries]);
 
   // Menu actions: registered ONCE, dispatched through a ref so the handler
   // always sees fresh closures. The old deps-array registration both leaked
@@ -1802,7 +1812,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     summary,
     filteredItems,
     detail,
-    reloadDetail: () => loadDetail(selectedAssetId),
+    // Of the photo selected by then: what asks for it may have begun at the one before.
+    reloadDetail: () => loadDetail(selectedAssetIdRef.current),
     refreshShownDetail,
     checkSources,
     noteShown,
