@@ -161,6 +161,7 @@ People Worker --model … --pet-model …：人脸 + 动物检测、裁框、Cor
   - `FaceEmbedding-arcface-r100-b51b655.mlpackage.tar.gz`，110,376,172 字节，`3644ff110ba03a082515d3a9fa22dbc8c1eb66054bb6bbbc0e84eb62b4771f2b`。和 Hugging Face 上的逐字节相同；来源是 ONNX Model Zoo 的 `arcfaceresnet100-8.onnx`，Apache-2.0。
   - `DepthAnythingV2SmallF16-c0c84db5.mlpackage.tar.gz`，45,821,437 字节，`c0c84db536218b3103c9dafdec4bf0e8d26da86cc758bb85bc2b96056035aea8`。Apple 的 `apple/coreml-depth-anything-v2-small` 原样打包，可复现（条目排序、时间清零、不记属主），解开和仓库里的逐文件相同。
   - `PetEmbedding-dinov2-small-846f00a0.mlpackage.tar.gz`，40,076,226 字节，`846f00a00b5f5ca5ffe8a01886bb37a9732d23b8d836842953cb4a04b19a73cd`。从 Meta 的 `facebook/dinov2-small`（版本 `ed25f3a`）用 `scripts/models/convert-pet-model.py` 转换，Apache-2.0；只在这个 release 上，没有备用地址。
+  - 人脸模型后来换成了自己转换的包（`FaceEmbedding-arcface-r100-da001f48.mlpackage.tar.gz`），见 [people-recognition-design.md](people-recognition-design.md) 4.1 节；上面那个旧文件留在 release 上，旧版本还能重新打包。
   - 代码：`fetch-models.mjs`、深度模型移出 git、`peopleModel.js` 换地址在 #324（已合并）；宠物模型的那一行在 `feat/pet-recognition`，锁定值在 `petModel.js`。下载地址是 `https://github.com/YIWANG3/AfterFrame/releases/download/models/<文件名>`。
 - **顺序**：这是一个独立的 PR（从 main 开分支），在宠物识别阶段 1 之前做；宠物模型的文件等阶段 1 转换脚本进仓库后再传。落地时同步改 [people-recognition-design.md](people-recognition-design.md) 4.1 节里模型来源的描述，以及 `peopleModel.js` 顶部的注释。
 

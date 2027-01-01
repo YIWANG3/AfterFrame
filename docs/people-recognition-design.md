@@ -84,12 +84,14 @@ sidecar job runner 是人物任务的唯一状态来源：它创建 `people_inde
 ### 4.1 内置模型
 
 - **位置：** `Contents/Resources/native/FaceEmbedding.mlpackage`，和深度模型放在一起。版本、SHA-256 和许可证都写在 `apps/desktop/electron/peopleModel.js` 里。
-- **来源：** ONNX Model Zoo 的 `arcfaceresnet100-8.onnx`（Apache-2.0）转成的 Core ML 包。压缩包放在 AfterFrame 自己仓库的 GitHub Release `models` 上（`FaceEmbedding-arcface-r100-b51b655.mlpackage.tar.gz`），和原先 Hugging Face 上 RuiSumida/ArcFace-R100-CoreML 那个压缩包逐字节相同；Hugging Face 留作备用地址。这个 release 是预发布，不会变成 latest；上面的文件只增不改，换模型就传一个新文件。
+- **来源：** ONNX Model Zoo 的 `arcfaceresnet100-8.onnx`（Apache-2.0），用 `scripts/models/convert-face-model.py` 转成 Core ML 包。压缩包放在 AfterFrame 自己仓库的 GitHub Release `models` 上（`FaceEmbedding-arcface-r100-da001f48.mlpackage.tar.gz`），没有备用地址。这个 release 是预发布，不会变成 latest；上面的文件只增不改，换模型就传一个新文件。
+- **0.6.3 及以前的包：** 用的是别人转换的同一份权重（Hugging Face 上的 RuiSumida/ArcFace-R100-CoreML）。那次转换把网络里 50 个 PReLU 各拆成了一串取掩码、按下标取值再写回的操作，所以很慢。重新转换后每个 PReLU 就是一个操作。按 Core ML 自己的安排（M3 Pro，`MLComputePlan`），旧包的 1164 个操作里有 1116 个在 GPU 上跑，新包的 260 个里有 252 个在神经网络引擎上跑。在 M3 Pro 上算一张脸从 127 毫秒降到 3.5 毫秒，用真正的扫描任务（3 个 worker）扫 90 张家庭相册照片、167 张脸，从约 10 秒降到 2.4 秒，快约 4 倍；照片像素越大，读图占的时间越多，快的倍数就越小。
 - **构建：** `npm run fetch:models`（`apps/desktop/scripts/fetch-models.mjs`，模型表在 `scripts/bundled-models.mjs`，深度和宠物模型也在这张表里）下载锁定版本的压缩包，校验压缩包的 SHA-256 和解包后的目录哈希，再用 People Worker 自检一次，然后放到 `native/`，由 electron-builder 打进 App。`dist:mac`、`dist:mac:release` 和 `scripts/dist-mac-build.sh`（macOS 14 的版本）都会先运行这一步，`npm run dev` 运行时失败也不会中断。`scripts/release.sh` 会按目录哈希检查打包后的 App 里的每个模型。
 - **运行：** 用户没有选择其他模型时，内置模型就是当前模型；它不能被移除，也不写进设置。
 - **编译：** `.mlpackage` 要先编译才能加载。主进程给每个模型算一个固定位置（`userData/people-compiled-models/<key>.mlmodelc`，key 取模型的真实路径、修改时间和 App 版本，`electron/ipc/compiledModelCache.js`，和深度模型共用），经 sidecar 传给 worker 的 `--compiled-model` / `--pet-compiled-model`。一次扫描的几个 worker 同时启动时，拿到锁的那个编译，先放到旁边的临时名再改名到位，其余的等它编完直接加载；以后的扫描都不再编译。换了模型、需要重新编译时，不再使用的编译副本会被删掉。没有传这个参数时（设置里自检一个模型），worker 退出时删掉自己编的那份。
 - **系统要求：** 模型是 Core ML 规范版本 8 的 ML Program，需要 macOS 14 或更高版本。People Worker 从 macOS 12 起就能运行，但在 macOS 12–13 上加载不了这个模型，所以那里不提供内置模型，人物页和设置会说明需要 macOS 14；用户仍可以选择兼容的旧格式模型。
-- **兼容 0.5.5 的下载：** 内置模型和 0.5.5 下载的是同一个文件，key 相同（`arcface-r100-coreml@b51b655@743cae41246e637e`），所以已经建好的人物索引继续有效。0.5.5 下载到 `people-models/` 的那份副本在启动时删除，释放约 125 MB 空间。暂停中的人物任务恢复时，会改用内置模型的当前路径。
+- **换包不重扫：** 图库里的人脸按模型的 id 和 version（`arcface-r100-coreml`、`b51b655`）存放，只和同一个 id、version 的人脸比较。所以这两个值代表的是特征，不是文件：同一份权重重新转换，两个值都不改，已经建好的人物索引继续有效，新照片和旧照片里的人脸照常比较。已命名和隐藏的人，扫描从来不动；没命名的人每次扫描都重新分组，所以卡着阈值的脸可能换组。前提是新旧两个包对同一张脸算出的特征几乎相同。这次在两组公开照片的 1228 张脸上比过：余弦相似度中位数 0.99997，最低 0.9985（低于 0.999 的有 2 张）。其中一本 1088 张脸的家庭相册，用现在的分组参数分别分组，都是 65 组，60 组完全相同，另外 5 组差在卡着阈值的几张脸上；成对准确率都是 99.6%，召回率旧包 75.2%、新包 75.7%。一半照片用旧特征、一半用新特征时（随机分了三次）是 64 或 65 组。换成别的权重就必须改 version。
+- **认得以前的包：** 换了文件，manifest hash 就变了，设置里的 key（`<id>@<version>@<hash 前 16 位>`）和没做完的任务里记的还是旧的。以前的 hash 列在 `peopleModel.js` 的 `EARLIER_MANIFEST_HASHES` 里，遇到它们都当作现在的内置模型：设置里选的还是内置模型，暂停中的任务恢复时改用现在的包和它的路径，0.5.5 下载到 `people-models/` 的那份副本（约 125 MB）在启动时删除。
 - **更新：** 模型跟着 App 版本走，换模型就是发新版本。原先设计的“自动下载已批准的模型更新”（原 4.2）不再需要，已删除。
 
 用户仍然可以在设置中选择其他兼容模型（4.4），走原来的验证和复制流程。
