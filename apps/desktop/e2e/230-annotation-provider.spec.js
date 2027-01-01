@@ -111,6 +111,109 @@ test("testing a new draft writes nothing, cancel discards it, and one save survi
   expect(await matches(activeProviderId, "first-draft")).toBe(true);
 });
 
+test("a new provider starts with a model its service still has", async () => {
+  await openSettings();
+  await button("Add new provider").click();
+  for (const [type, model] of [
+    ["anthropic", "claude-sonnet-5-6"], ["openai", "gpt-6-luna"], ["google", "gemini-3.5-flash-lite"],
+  ]) {
+    await editor.getByLabel("Type").selectOption(type);
+    await expect(editor.getByLabel("Model"), type).toHaveValue(model);
+  }
+});
+
+test("the list of Claude models keeps the one in the settings and leaves out those shut down", async () => {
+  const answerWith = (models) => ctx.app.evaluate(({ ipcMain }, ids) => {
+    ipcMain.removeHandler("workspace:list-annotation-models");
+    ipcMain.handle("workspace:list-annotation-models", () => ({ ok: true, models: ids.map((id) => ({ id, label: id })) }));
+  }, models);
+  await answerWith(["claude-fable-5-2", "claude-sonnet-5-6", "claude-opus-4-5-20251101", "claude-haiku-4-5-20251001"]);
+  await openSettings();
+  await button("Add new provider").click();
+  const model = editor.getByLabel("Model");
+  const list = editor.getByTitle("Fetch model list from endpoint");
+  // By its short name, and listed by the dated one.
+  await model.fill("claude-haiku-4-5");
+  await list.click();
+  await expect(model.locator("option")).toHaveText(["claude-fable-5-2", "claude-sonnet-5-6", "claude-haiku-4-5-20251001"]);
+  await expect(model).toHaveValue("claude-haiku-4-5");
+  await button("Cancel").click();
+
+  // Also where it is typed while the list is on its way.
+  await ctx.app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("workspace:list-annotation-models");
+    ipcMain.handle("workspace:list-annotation-models", () => new Promise((resolve) => { globalThis.answerModels = resolve; }));
+  });
+  await button("Add new provider").click();
+  await list.click();
+  await expect.poll(() => ctx.app.evaluate(() => !!globalThis.answerModels)).toBe(true);
+  await model.fill("claude-haiku-4-5");
+  await ctx.app.evaluate(() => globalThis.answerModels({
+    ok: true, models: ["claude-sonnet-5-6", "claude-haiku-4-5-20251001"].map((id) => ({ id, label: id })),
+  }));
+  await expect(model.locator("option")).toHaveCount(2);
+  await expect(model).toHaveValue("claude-haiku-4-5");
+  await button("Cancel").click();
+
+  // And the other way round: the built-in list, without an answer, has the short one.
+  await answerWith(["claude-sonnet-5-6", "claude-haiku-4-5", "claude-opus-5-6"]);
+  await button("Add new provider").click();
+  await model.fill("claude-haiku-4-5-20251001");
+  await list.click();
+  await expect(model.locator("option")).toHaveCount(3);
+  await expect(model).toHaveValue("claude-haiku-4-5-20251001");
+  await button("Cancel").click();
+
+  // A service of the user's own may have both, as two models, and the old ones.
+  await answerWith(["claude-sonnet-4-5", "claude-haiku-4-5", "claude-haiku-4-5-20251001"]);
+  await button("Add new provider").click();
+  await editor.getByLabel("Type").selectOption("openai_compatible");
+  await model.fill("claude-haiku-4-5");
+  await list.click();
+  await expect(model.locator("option")).toHaveText(["claude-sonnet-4-5", "claude-haiku-4-5", "claude-haiku-4-5-20251001"]);
+  await model.selectOption("claude-haiku-4-5-20251001");
+  await expect(model).toHaveValue("claude-haiku-4-5-20251001");
+  await button("Cancel").click();
+
+  // One that was shut down: the one in its place.
+  await answerWith(["claude-fable-5-2", "claude-sonnet-5-6", "claude-opus-5-6"]);
+  await button("Add new provider").click();
+  await model.fill("claude-opus-4-5");
+  await list.click();
+  await expect(model).toHaveValue("claude-opus-5-6");
+  await button("Cancel").click();
+
+  // One it doesn't have: the default, not the first of them.
+  await button("Add new provider").click();
+  await model.fill("claude-of-my-own");
+  await list.click();
+  await expect(model).toHaveValue("claude-sonnet-5-6");
+});
+
+test("choosing the saved model again keeps the name it was saved by", async () => {
+  await ctx.app.evaluate(({ ipcMain }) => {
+    const models = ["claude-sonnet-5-6", "claude-haiku-4-5-20251001"].map((id) => ({ id, label: id }));
+    ipcMain.removeHandler("workspace:list-annotation-models");
+    ipcMain.handle("workspace:list-annotation-models", () => ({ ok: true, models }));
+  });
+  await page.evaluate(async () => {
+    await window.mediaWorkspace.saveAnnotationSettings({ provider: "anthropic", model: "claude-haiku-4-5" });
+    await window.mediaWorkspace.setAnnotationKey("anthropic", "first-draft");
+  });
+  await openSettings();
+  await button("Edit").click();
+  await button("Fetch model list from endpoint").click();
+  const model = editor.getByLabel("Model");
+  await expect(model.locator("option")).toHaveCount(2);
+  await model.selectOption("claude-sonnet-5-6");
+  await expect(model).toHaveValue("claude-sonnet-5-6");
+  await model.selectOption({ label: "claude-haiku-4-5-20251001" });
+  await expect(model).toHaveValue("claude-haiku-4-5");
+  await save.click();
+  await expect(editor).toHaveCount(0);
+  expect((await settings()).providers[0].model).toBe("claude-haiku-4-5");
+});
+
 test("edits keep, replace or explicitly clear the legacy key only on save", async () => {
   await page.evaluate(async () => {
     await window.mediaWorkspace.saveAnnotationSettings({ provider: "anthropic", maxTags: 7 });

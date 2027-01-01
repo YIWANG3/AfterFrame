@@ -14,7 +14,7 @@ import api from "../../api";
 import LibraryAnnotation from "./LibraryAnnotation";
 import {
   ANNOTATION_KEY_REQUIRED, DEFAULT_HOST_URL, DEFAULT_MODEL, PROVIDER_TYPE_LABEL,
-  activeAnnotationProvider, annotationSettings, requiresAnnotationKey,
+  activeAnnotationProvider, annotationSettings, currentModel, requiresAnnotationKey,
 } from "../../../shared/annotationProviders.mjs";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -75,6 +75,21 @@ function newProviderTemplate(type = "anthropic") {
 function notifySettingsChanged(settings) {
   const hasProvider = !!activeAnnotationProvider(settings);
   window.dispatchEvent(new CustomEvent("annotation-settings:changed", { detail: { hasProvider, settings } }));
+}
+
+// Two names for one model: Anthropic lists it by the one, and the other may be
+// saved. The one saved stays. Other services' names are their own.
+const HAIKU = ["claude-haiku-4-5", "claude-haiku-4-5-20251001"];
+function withSavedName(models, { type, model }) {
+  if (type !== "anthropic" || !HAIKU.includes(model) || models.some(({ id }) => id === model)) return models;
+  return models.map((m) => HAIKU.includes(m.id) ? { ...m, id: model } : m);
+}
+
+// The draft's model where the list has it, else the one to start with.
+function listedModel(models, draft) {
+  if (withSavedName(models, draft).some(({ id }) => id === draft.model)) return draft.model;
+  return (models.find(({ id }) => id === currentModel(draft))
+    || models.find((m) => m.preferred || m.id === DEFAULT_MODEL[draft.type]) || models[0]).id;
 }
 
 // Apply bridge replies in the order of the user's changes. One failed
@@ -520,10 +535,11 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
       const result = await api.listAnnotationModels(probe);
       if (version !== modelVersion.current) return;
       if (result?.ok && Array.isArray(result.models)) {
-        setFetchedModels(result.models);
-        if (result.models.length > 0 && !result.models.some((m) => m.id === draft.model)) {
-          update({ model: (result.models.find((m) => m.preferred) || result.models[0]).id });
-        }
+        // One about to be shut down is listed until then, but saving it gives the one in its place.
+        const models = result.models.filter((m) => currentModel({ ...draft, model: m.id }) === m.id);
+        setFetchedModels(models);
+        // By the model as it is now: another may have been typed meanwhile.
+        if (models.length > 0) setDraft((d) => ({ ...d, model: listedModel(models, d) }));
       } else {
         setFetchModelsError(result?.reason === "elsewhere" ? sentElsewhere(result)
           : chatgptErrorMessage(t, result?.code) || result?.error || t("annotation.fetchModelsFailed"));
@@ -714,7 +730,8 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
             aria-label={t("annotation.model")}
             value={draft.model || ""}
             onChange={(v) => update({ model: v })}
-            options={fetchedModels.map((m) => ({ value: m.id, label: m.label }))}
+            options={withSavedName(fetchedModels, HAIKU.includes(draft.model) ? draft : { ...draft, model: initial.model })
+              .map((m) => ({ value: m.id, label: m.label }))}
           />
         ) : (
           <TextInput

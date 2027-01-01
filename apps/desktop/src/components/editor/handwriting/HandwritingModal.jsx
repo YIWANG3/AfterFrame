@@ -20,7 +20,7 @@ import {
   isCjkText,
   aspectForText,
   normalizeHandwritingText,
-  TEXT_IMAGE_DEFAULT_MODELS,
+  recommendedModels,
   TEXT_IMAGE_CAPABLE_TYPES,
 } from "./styles";
 import { dedupeModels } from "../../../utils/aiModels";
@@ -184,9 +184,10 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
   }, [providerId, providerType]);
 
   const remembered = modelByProvider[providerId];
-  const listed = remembered
-    && (remembered === provider?.model || modelsByProvider?.[providerId]?.some((m) => m.id === remembered));
-  const model = listed ? remembered : TEXT_IMAGE_DEFAULT_MODELS[providerType] || "";
+  const recommended = recommendedModels(providerType, modelsByProvider?.[providerId]);
+  const offered = remembered && (remembered === provider?.model || recommended.includes(remembered)
+    || modelsByProvider?.[providerId]?.some((m) => m.id === remembered));
+  const model = offered ? remembered : recommended[0] || "";
 
   function chooseModel(id) {
     setModelByProvider((current) => ({ ...current, [providerId]: id }));
@@ -194,11 +195,9 @@ export default function HandwritingModal({ words = "", onAdd, onClose }) {
 
   const modelOptions = useMemo(() => {
     const cached = modelsByProvider?.[providerId] || [];
-    const fallback = TEXT_IMAGE_DEFAULT_MODELS[providerType];
     const ids = new Set(cached.map((m) => m.id));
-    const merged = [...cached];
-    if (fallback && !ids.has(fallback)) merged.unshift({ id: fallback, name: fallback });
-    const options = dedupeModels(merged);
+    const others = recommendedModels(providerType, cached).filter((id) => !ids.has(id));
+    const options = dedupeModels([...others.map((id) => ({ id, name: id })), ...cached]);
     const typed = provider?.model;
     return !typed || options.some((m) => m.id === typed) ? options : [...options, { id: typed, name: typed }];
   }, [modelsByProvider, providerId, providerType, provider?.model]);

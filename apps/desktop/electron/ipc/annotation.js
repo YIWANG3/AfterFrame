@@ -5,7 +5,7 @@
 // through the account in ../chatgptAccount.js, one per app.
 
 const jobArgv = require("../sidecar/jobArgv");
-const { createAnnotationImport } = require("../annotationImport");
+const { createAnnotationImport, withoutRetiredModels } = require("../annotationImport");
 const { annotationRecipient } = require("../../shared/annotationRecipient.mjs");
 const { createChatgptAccount } = require("../chatgptAccount");
 const { withCatalog, catalogRequired, jobStatusHandler } = require("./guard");
@@ -123,10 +123,11 @@ function register({
   });
 
   ipcMain.handle("workspace:update-annotation-provider", async (_event, change) => {
-    const next = await updateAppSettings((current) => {
+    const next = await updateAppSettings((saved) => {
+      const current = withoutRetiredModels(saved);
       const { settings, id, apiKey } = applyAnnotationProvider(current.aiAnnotation, change,
         (key) => !!current.aiProviders?.[tokenNamespace(key)]?.token);
-      if (apiKey === null) return { ...current, aiAnnotation: settings };
+      if (apiKey === null) return withoutRetiredModels({ ...current, aiAnnotation: settings }, current);
       const aiProviders = { ...current.aiProviders };
       const namespace = tokenNamespace(id);
       if (apiKey) {
@@ -140,7 +141,7 @@ function register({
       } else {
         delete aiProviders[namespace];
       }
-      return { ...current, aiAnnotation: settings, aiProviders };
+      return withoutRetiredModels({ ...current, aiAnnotation: settings, aiProviders }, current);
     });
     return next.aiAnnotation;
   });
@@ -488,7 +489,7 @@ function register({
   });
   ipcMain.handle("workspace:chatgpt-sign-out", async () => ({ ok: true, ...(await chatgpt.signOut()) }));
 
-  return { startAnnotationTask, hasProvider, importGrant: imports.grant };
+  return { startAnnotationTask, hasProvider, importGrant: imports.grant, replaceRetiredModels: imports.replaceRetiredModels };
 }
 
 module.exports = { register };

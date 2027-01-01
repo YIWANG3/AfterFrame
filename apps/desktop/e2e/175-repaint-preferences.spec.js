@@ -295,8 +295,18 @@ test("a compatible service is asked for its models once it is added, and takes o
     // Handwriting has it too, and a choice of its own. In a list saved by an older version, its name can be another model's.
     await w.evaluate(async () => {
       const { providers } = await window.mediaWorkspace.getAiPreferences();
-      const { id } = providers.find(({ name }) => name === "Typed");
-      await window.mediaWorkspace.updateAiPreferences({ kind: "models", id, models: [{ id: "z-image", name: "my/own-model" }] });
+      const lists = {
+        Typed: [{ id: "z-image", name: "my/own-model" }],
+        Listed: [{ id: "flux-2-pro", name: "flux-2-pro" }, { id: "gpt-image-2", name: "GPT Image 2" }],
+      };
+      for (const { id, name } of providers) {
+        await window.mediaWorkspace.updateAiPreferences({ kind: "models", id, models: lists[name] });
+      }
+      // As one brought along by a settings transfer, which has no lists.
+      await window.mediaWorkspace.updateAiPreferences({ kind: "add", provider: { id: "p_unlisted", type: "openai_compatible", name: "Unlisted" } });
+      // The list can also be from an address it had before.
+      await window.mediaWorkspace.updateAiPreferences({ kind: "add", provider: { id: "p_moved", type: "openai_compatible", name: "Moved" } });
+      await window.mediaWorkspace.updateAiPreferences({ kind: "models", id: "p_moved", models: [{ id: "flux-2-pro", name: "flux-2-pro" }] });
     });
     await openPhoto(w);
     await insertText(w);
@@ -304,9 +314,22 @@ test("a compatible service is asked for its models once it is added, and takes o
     const provided = w.getByTestId("handwriting-provider-select");
     await provided.selectOption({ label: "Typed" });
     const written = w.getByRole("combobox").filter({ has: w.locator('option[value="my/own-model"]') });
-    await expect(written).toHaveValue("gpt-image-2");
+    await expect(written).toHaveValue("gpt-image-2.6-sunburst");
     await written.selectOption({ value: "my/own-model" }); // a string would match the other's name
     await expect(written).toHaveValue("my/own-model");
+    // A service that only has the model before the one Handwriting starts with keeps it.
+    await provided.selectOption({ label: "Listed" });
+    await expect(w.getByRole("combobox").filter({ has: w.locator('option[value="gpt-image-2"]') })).toHaveValue("gpt-image-2");
+    await expect(w.locator('option[value="gpt-image-2.6-sunburst"]')).toHaveCount(0);
+    // While its list isn't known, either can be picked.
+    await provided.selectOption({ label: "Unlisted" });
+    const either = w.getByRole("combobox").filter({ has: w.locator('option[value="gpt-image-2"]') });
+    await expect(either.locator("option")).toHaveText(["gpt-image-2.6-sunburst", "gpt-image-2"]);
+    await expect(either).toHaveValue("gpt-image-2.6-sunburst");
+    await either.selectOption("gpt-image-2");
+    await expect(either).toHaveValue("gpt-image-2");
+    await provided.selectOption({ label: "Moved" });
+    await expect(either.locator("option")).toHaveText(["gpt-image-2.6-sunburst", "gpt-image-2", "flux-2-pro"]);
   } finally {
     provider.close();
     await closeApp(app, userDataDir);
