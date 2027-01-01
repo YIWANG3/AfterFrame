@@ -20,10 +20,11 @@
 - **什么时候检查**：启动一分钟后一次，之后每天一次。设置里「自动检查更新」可以关（默认开，存在 app 设置的 `updates.autoCheck`）。自己发起的检查失败会显示出来；app 自己做的检查失败（比如没联网）不显示。最新的 release 里还没有这个包的文件（Windows 安装包比 Mac 晚传几十分钟）算作「已是最新」。
 - **下载**：要用户点。Apple 芯片的包有 400 MB 左右。下载后 electron-updater 校验 sha512；blockmap 让下一次更新只下变了的部分（第一次总是全量）。
 - **安装**：下载完 Squirrel.Mac 马上解包、核对签名，退出时替换；点「重启以更新」就立刻替换并重新打开。有后台任务在跑时这个按钮先不能点，因为任务是独立进程，替换 app 时它们还在用旧包里的文件。
+- **程序坞图标（macOS）**：Dock 存着一份 app 图标，只有用户从程序坞点开 app 时才看图标有没有换；「重启以更新」由 Squirrel 打开新版，不经过这一步，所以换了 logo 以后程序坞里还是旧的（0.6.3 就是这样）。新版第一次运行时 app 自己把包里的图标设给程序坞（`electron/dockIcon.js`），上次运行的版本记在 userData 的 `afterframe/dock-icon.json`。只在这一次运行里有效：Dock 存的那份没有变，退出以后程序坞可能又显示旧图标，等下次从程序坞点开才换掉。之后的运行不再设，macOS 26 的深色、透明、着色图标照常由系统画。
 - **装不了的情况**：app 在 DMG 里直接运行，或者在「下载」里被 macOS 隔离运行（App Translocation），所在文件夹不可写，Squirrel 换不了。这时照样检查，但按钮换成「去 GitHub 下载」，并提示移到「应用程序」。
 - **隐私**：electron-updater 默认每次请求都带一个存在 userData 里的随机 id（`x-user-staging-id`，给分批推送用，我们不用）。这里换成全零的固定值，请求里没有能识别这台设备的东西。隐私页（`site/privacy*.html` 第 03 节）写了检查更新。
 
-代码：`apps/desktop/electron/updater.js`（状态机、IPC、定时）、`src/components/settings/AboutSettings.jsx`、`src/hooks/useUpdateNotice.js`（app 自己发现新版本时提示一次）。
+代码：`apps/desktop/electron/updater.js`（状态机、IPC、定时）、`src/components/settings/AboutSettings.jsx`、`src/hooks/useUpdateNotice.js`（app 自己发现新版本时提示一次）、`electron/dockIcon.js`（更新后的程序坞图标）。
 
 ## 发版
 
@@ -35,6 +36,7 @@
 
 - 单测：`electron/updater.test.js`（假的 electron-updater，覆盖状态、错误归类、定时、装不了的位置）。
 - e2e：`e2e/104-auto-update.spec.js`。测试进程里起一个本地更新源，`AFTERFRAME_UPDATE_FEED` 指过去，开发版 app 走真的 electron-updater：检查、提示条、菜单、失败重试、开关、下载和 sha512 校验。Squirrel.Mac 那一步用桩：它从 electron-updater 的本地代理把 zip 取走、报告就绪、记下安装调用，但不替换 app（要签名的 app，而且会换掉跑测试的 Electron）。Windows 上跳过下载那条：NSIS 在 app 关闭时会运行下载的安装包。
+- 程序坞图标：单测 `electron/dockIcon.test.js`；e2e `e2e/259-dock-icon-after-update.spec.js` 让开发版 app 打开这个功能（`AFTERFRAME_DOCK_ICON` 指到一个 .icns），查哪几次运行设了图标。程序坞画出来的样子测不到，靠下面的手动一步。
 - `AFTERFRAME_UPDATE_FEED`（可选再加 `AFTERFRAME_UPDATE_CHANNEL`）让任何一个 app 改从这个地址检查更新，下载缓存放到 userData 里的 `update-feed/`。`AFTERFRAME_UPDATE_CHECK_DELAY_MS` 改第一次自动检查的等待时间。e2e 下（设了 `AFTERFRAME_USER_DATA`）没有更新源的打包版不会自己去查 GitHub。
 
 ### 发版前手动验一次
@@ -56,3 +58,4 @@
    ```
 
 5. 设置 ▸ 关于 ▸ 立即检查 → 下载 → 重启以更新。app 应当自己重新打开，关于页显示新版本号。macOS 12 的包要再加 `AFTERFRAME_UPDATE_CHANNEL=macos12-arm64`（或 `macos12-intel`），更新源目录换成 `release/<构建名>`。
+6. 看程序坞（macOS）。两个包的图标不同才看得出来：第 2 步打包前把 `apps/desktop/build/icon.icns` 也临时换成另一张（不提交），第 4 步之前把装好的 app 留在程序坞里，并从程序坞点开过一次，让 Dock 记住它的图标。第 5 步里 app 自己重新打开后，程序坞应当马上是新图标。退出后记下程序坞显示的是哪一张（可能又是旧的），再从程序坞点开，应当是新的。

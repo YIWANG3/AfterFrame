@@ -86,6 +86,7 @@ const { loadDevEnv } = require("./devEnv");
 const clipboardIpc = require("./ipc/clipboard");
 const { createUpdater } = require("./updater");
 const { removeLeftoverCompiledModels } = require("./compiledModelLeftovers");
+const { showIconOfNewVersion } = require("./dockIcon");
 
 // Test isolation: when AFTERFRAME_USER_DATA is set, redirect userData to that
 // directory so E2E tests get a clean catalog/settings/sticker library per run.
@@ -556,6 +557,8 @@ app.on("open-file", (event, filePath) => {
 
 app.whenReady().then(async () => {
   if (!isFirstInstance) return;
+  // After an update the Dock can still draw the version before — see ./dockIcon.js.
+  void showIconOfNewVersion({ app, nativeImage });
   // Baseline allowlist entries that don't depend on the catalog. The whole
   // userData dir is app-owned (settings, sticker library, depth-cache …) —
   // allowing only the afterframe/ subdir broke depth-field loading.
