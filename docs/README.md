@@ -32,7 +32,7 @@
 | [mcp-parity-plan.md](mcp-parity-plan.md) | Phase 1–2 已实现（17→34 tools）；Phase 3–4 未开始 |
 | [liquid-glass-redesign.md](liquid-glass-redesign.md) | 视觉重构的调研、原型与定调；材质规则是现行约束 |
 | [local-models-plan.md](local-models-plan.md) | 本地小模型与开源库的扩展规划（不做修图、不碰 1 GB 以上）：A 近似重复/相似照片第一步已实现（feat/similar-images），挑片、OCR、视频场景、语义搜索、离线标签待做 |
-| [lut-plan.md](lut-plan.md) | 套 LUT 的编辑器工具：P1（只做 Mac）已随 0.5.11 发布（#190），2026-11-02 迁成 `features/lut/`；P2 未开始 |
+| [lut-plan.md](lut-plan.md) | 套 LUT 的编辑器工具：P1 已随 0.5.11 发布（#190，当时只有 Mac），2026-11-02 迁成 `features/lut/`，2026-12-31 起 Windows 上也有（RAW 除外）；P2 未开始 |
 | [windows-support-plan.md](windows-support-plan.md) | Windows 现状审计、共享/分平台架构与路线；开发机见 `scripts/windows/setup-dev.ps1`。阶段 1、2 已合并，0.5.10 起发布 Windows 安装包（未签名）；签名、真机验收和阶段 3 未做 |
 | [foundation-refactor-plan.md](foundation-refactor-plan.md) | Phase 1–3 与补充修复已完成（2026-07-13/14）；Phase 4 的验收条件其实已满足（`window.mediaWorkspace` 只剩 `src/api` 和 `web-main.jsx`），文内没回填；Phase 5 未开始，Phase 6 由 [refactor-plan.md](refactor-plan.md) 接手 |
 | [refactor-plan.md](refactor-plan.md) | 分部分重构（2026-12-30 起）：一件事只留一份实现，行为不变；次序、规矩、怎么请 GPT 审。第 0–3 部分已合并，现在按 [重复功能清单](review/2026-12-30-重复功能清单.md) 合并重复的，然后是第 4–6 部分 |

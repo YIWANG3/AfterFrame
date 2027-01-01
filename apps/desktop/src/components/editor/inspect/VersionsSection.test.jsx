@@ -77,7 +77,7 @@ describe("the photo's versions", () => {
   });
 
   it("one that is not ready says what it is in place of its size, in a word of both languages", () => {
-    const states = ["preparing", "changed", ...AWAY];
+    const states = ["preparing", "changed", "lut", ...AWAY];
     for (const state of states) {
       expect(reads(opened({ rows: [ORIGINAL, { ...REPAINT, state }] }).use("s2"))[1], state).toBe(`image.versions.state.${state}`);
     }
