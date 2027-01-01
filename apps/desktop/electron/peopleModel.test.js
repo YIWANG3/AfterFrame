@@ -5,7 +5,9 @@ const os = require("node:os");
 const path = require("node:path");
 
 const {
+  BUNDLED_ARCFACE_R100,
   BUNDLED_MODEL_KEY,
+  EARLIER_BUNDLED_MODEL_KEYS,
   bundledModelPath,
   canLoadBundledModel,
   isBundledModel,
@@ -13,6 +15,10 @@ const {
   pathDigest,
 } = require("./peopleModel");
 const peopleIpc = require("./ipc/people");
+
+// The package bundled up to 0.6.3, which 0.5.5 downloaded.
+const EARLIER_HASH = "743cae41246e637e62e67224211bafd71f2b297dcc696523ed8b4aeaa7613d6c";
+const EARLIER_KEY = "arcface-r100-coreml@b51b655@743cae41246e637e";
 
 function tempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-people-model-"));
@@ -85,13 +91,13 @@ function registerPeople(t, { settings = {}, prepare, bundled = true, jobs = {}, 
 
 // What 0.5.5 stored after "Download ArcFace R100".
 function downloadedRecord(userData) {
-  const modelPath = path.join(userData, "people-models", BUNDLED_MODEL_KEY, "FaceEmbedding.mlpackage");
+  const modelPath = path.join(userData, "people-models", EARLIER_KEY, "FaceEmbedding.mlpackage");
   fakeModel(modelPath);
   return {
     id: "arcface-r100-coreml",
     version: "b51b655",
     source: "official",
-    manifestHash: "743cae41246e637e62e67224211bafd71f2b297dcc696523ed8b4aeaa7613d6c",
+    manifestHash: EARLIER_HASH,
     modelPath,
   };
 }
@@ -101,8 +107,15 @@ async function waitFor(condition) {
   assert.ok(condition());
 }
 
-test("the bundled model's key is the one 0.5.5 recorded for its download", () => {
-  assert.equal(BUNDLED_MODEL_KEY, "arcface-r100-coreml@b51b655@743cae41246e637e");
+// Every library's faces are filed under this id and version. Changing either
+// makes the next scan read every photo again and leaves the people already
+// named without new photos.
+test("the bundled model keeps the id and version faces are filed under", () => {
+  assert.equal(BUNDLED_ARCFACE_R100.id, "arcface-r100-coreml");
+  assert.equal(BUNDLED_ARCFACE_R100.version, "b51b655");
+  assert.equal(BUNDLED_MODEL_KEY, `arcface-r100-coreml@b51b655@${BUNDLED_ARCFACE_R100.manifest_hash.slice(0, 16)}`);
+  assert.deepEqual(EARLIER_BUNDLED_MODEL_KEYS, [EARLIER_KEY]);
+  assert.notEqual(BUNDLED_MODEL_KEY, EARLIER_KEY);
   assert.equal(modelKey("custom", "1", "0123456789abcdef0123"), "custom@1@0123456789abcdef");
 });
 
@@ -122,9 +135,10 @@ test("the bundled model lives in Resources/native when packaged and in native/ i
   );
 });
 
-test("only the exact id, version and hash count as the bundled model", () => {
-  const bundled = { modelId: "arcface-r100-coreml", modelVersion: "b51b655", manifestHash: "743cae41246e637e62e67224211bafd71f2b297dcc696523ed8b4aeaa7613d6c" };
+test("only the exact id, version and hash of a package that was bundled count as the bundled model", () => {
+  const bundled = { modelId: "arcface-r100-coreml", modelVersion: "b51b655", manifestHash: BUNDLED_ARCFACE_R100.manifest_hash };
   assert.equal(isBundledModel(bundled), true);
+  assert.equal(isBundledModel({ ...bundled, manifestHash: EARLIER_HASH }), true);
   assert.equal(isBundledModel({ ...bundled, modelVersion: "1" }), false);
   assert.equal(isBundledModel({ ...bundled, manifestHash: "743cae41246e637e" }), false);
 });
@@ -202,13 +216,12 @@ test("0.5.5's downloaded copy is replaced by the bundled model and deleted", asy
   const people = registerPeople(t, {
     prepare: (userData) => {
       download = downloadedRecord(userData);
-      return { peopleRecognition: { activeModelKey: BUNDLED_MODEL_KEY, autoIndexOnImport: true, models: { [BUNDLED_MODEL_KEY]: download } } };
+      return { peopleRecognition: { activeModelKey: EARLIER_KEY, autoIndexOnImport: true, models: { [EARLIER_KEY]: download } } };
     },
   });
   assert.equal(people.state().activeModel.source, "bundled");
   await waitFor(() => !fs.existsSync(path.dirname(download.modelPath)));
   await waitFor(() => Object.keys(people.settings().peopleRecognition.models).length === 0);
-  assert.equal(people.settings().peopleRecognition.activeModelKey, BUNDLED_MODEL_KEY);
   assert.equal(people.settings().peopleRecognition.autoIndexOnImport, true);
   assert.equal(people.state().activeModelKey, BUNDLED_MODEL_KEY);
 });
@@ -219,7 +232,7 @@ test("without the bundled model, 0.5.5's download is kept and used", async (t) =
     bundled: false,
     prepare: (userData) => {
       download = downloadedRecord(userData);
-      return { peopleRecognition: { activeModelKey: BUNDLED_MODEL_KEY, models: { [BUNDLED_MODEL_KEY]: download } } };
+      return { peopleRecognition: { activeModelKey: EARLIER_KEY, models: { [EARLIER_KEY]: download } } };
     },
   });
   await new Promise((resolve) => setTimeout(resolve, 50));
@@ -227,7 +240,17 @@ test("without the bundled model, 0.5.5's download is kept and used", async (t) =
   assert.equal(people.state().activeModel.source, "official");
 });
 
-test("a paused task started on 0.5.5's download resumes on the bundled model", async (t) => {
+test("choosing the bundled model in an earlier version still means the bundled model", (t) => {
+  const custom = fakeModel(path.join(tempDir(t), "Custom.mlpackage"));
+  const people = registerPeople(t, {
+    settings: { peopleRecognition: { activeModelKey: EARLIER_KEY, models: { "custom@1@abc": { id: "custom", version: "1", modelPath: custom } } } },
+  });
+  const state = people.state();
+  assert.equal(state.activeModelKey, BUNDLED_MODEL_KEY);
+  assert.deepEqual(state.models.map((model) => model.key), [BUNDLED_MODEL_KEY, "custom@1@abc"]);
+});
+
+test("a task paused on an earlier package of the bundled model resumes on the one there is now", async (t) => {
   const job = {
     job_id: "j1",
     job_type: "people_index",
@@ -235,7 +258,7 @@ test("a paused task started on 0.5.5's download resumes on the bundled model", a
     payload: {
       model_id: "arcface-r100-coreml",
       model_version: "b51b655",
-      manifest_hash: "743cae41246e637e62e67224211bafd71f2b297dcc696523ed8b4aeaa7613d6c",
+      manifest_hash: EARLIER_HASH,
       model_path: "/Users/someone/Library/Application Support/afterframe/people-models/x/FaceEmbedding.mlpackage",
     },
   };
@@ -243,6 +266,7 @@ test("a paused task started on 0.5.5's download resumes on the bundled model", a
   await people.api.resumePeopleIndexJob("j1");
   const [argv] = people.launched;
   assert.equal(argv[argv.indexOf("--model-path") + 1], people.modelPath);
+  assert.equal(argv[argv.indexOf("--manifest-hash") + 1], BUNDLED_ARCFACE_R100.manifest_hash);
 });
 
 function pausedJob(id, payload = {}) {
@@ -253,7 +277,7 @@ function pausedJob(id, payload = {}) {
     payload: {
       model_id: "arcface-r100-coreml",
       model_version: "b51b655",
-      manifest_hash: "743cae41246e637e62e67224211bafd71f2b297dcc696523ed8b4aeaa7613d6c",
+      manifest_hash: EARLIER_HASH,
       ...payload,
     },
   };

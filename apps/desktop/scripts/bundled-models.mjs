@@ -42,15 +42,15 @@ const DESKTOP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 export const MODELS_RELEASE = "https://github.com/YIWANG3/AfterFrame/releases/download/models";
 
 export const MODELS = Object.freeze([
-  // ArcFace R100 for people recognition, converted to Core ML from the ONNX
-  // Model Zoo's arcfaceresnet100-8.onnx (Apache-2.0). Its pins live in
-  // electron/peopleModel.js, because the app keys face indexes by them. The
-  // archive is byte for byte the one on Hugging Face, which stays as the
-  // fallback.
+  // ArcFace R100 for people recognition: the ONNX Model Zoo's
+  // arcfaceresnet100-8.onnx (Apache-2.0), converted by
+  // scripts/models/convert-face-model.py at the repository root. Its pins live
+  // in electron/peopleModel.js, with what the app needs to know about the
+  // packages shipped before. Only on the models release: there is no other
+  // copy to fall back to.
   {
     id: "face",
     url: FACE.archive_url,
-    fallbackUrls: ["https://huggingface.co/RuiSumida/ArcFace-R100-CoreML/resolve/b51b655da6b4acc72bfdbfdcd316b3cf4f698e4e/FaceEmbedding.mlpackage.tar.gz"],
     sha256: FACE.archive_sha256,
     bytes: FACE.archive_bytes,
     license: FACE.license,

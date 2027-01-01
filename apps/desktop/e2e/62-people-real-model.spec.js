@@ -14,6 +14,10 @@
 // it into the temporary directory and leave the copy there, 125 MB a worker
 // and three workers a scan; now the first compiles it into the app's folder
 // and every later one loads that.
+//
+// The package has been converted anew since the people fixture was scanned,
+// with the same id and version: what it makes of a face has to go on matching
+// what libraries hold already.
 
 const { test, expect } = require("@playwright/test");
 const { execFile, execFileSync, spawn } = require("node:child_process");
@@ -22,7 +26,7 @@ const os = require("node:os");
 const path = require("node:path");
 const readline = require("node:readline");
 const sharp = require("sharp");
-const { launchApp, closeApp, collectCoverage, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, collectCoverage, galleryCards, byImagePath, importThroughToolbar } = require("./helpers/app");
 const { sqlite } = require("./helpers/sqlite");
 
 const MODEL = path.resolve(__dirname, "..", "native", "FaceEmbedding.mlpackage", "Manifest.json");
@@ -187,6 +191,87 @@ test.describe("people recognition with the bundled face model", () => {
     const candidates = await ctx.window.evaluate(() => window.mediaWorkspace.listPeopleGroups());
     const grouped = await Promise.all(candidates.map(async (group) => (await photosOf(group.group_id)).map(nameOf).sort()));
     expect(grouped).toContainEqual([...groups.chenmo.photos].sort());
+  });
+});
+
+test.describe("a library scanned with the face model package shipped up to 0.6.3", () => {
+  test.skip(process.platform !== "darwin" || !fs.existsSync(MODEL), "needs the bundled face model (npm run fetch:models) on macOS");
+
+  // pathDigest() of that package, whose faces the people fixture holds: Lin Xi
+  // named with 5, and Chen Mo's 4 that nobody has named.
+  const EARLIER_HASH = "743cae41246e637e62e67224211bafd71f2b297dcc696523ed8b4aeaa7613d6c";
+
+  let ctx, dir;
+  test.afterEach(async () => {
+    if (ctx) await closeApp(ctx.app, ctx.userDataDir);
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    ctx = dir = null;
+  });
+
+  test("keeps its people after the update, and a new photo joins the person it shows", async () => {
+    test.setTimeout(180_000);
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-people-new-")));
+    const added = path.join(dir, "chenmo_new.jpg");
+    await sharp(path.join(PEOPLE_IMAGES, "chenmo_solo_00.jpg")).flop().resize({ width: 600 }).jpeg({ quality: 90 }).toFile(added);
+
+    ctx = await launchApp({
+      testName: "people-earlier-package",
+      catalogFixture: "people",
+      peopleModel: "real",
+      env: WORKERS_ENV,
+      prepareCatalog: (catalogDir) => {
+        // As the scan records them now; the fixture is older than that.
+        const stats = fs.readdirSync(PEOPLE_IMAGES).map((name) => {
+          const { size, mtimeMs } = fs.statSync(path.join(PEOPLE_IMAGES, name));
+          return `UPDATE people_asset_index SET file_size = ${size}, file_mtime = ${mtimeMs / 1000}
+            WHERE asset_id IN (SELECT asset_id FROM assets WHERE canonical_path LIKE '%/${name}');`;
+        });
+        sqlite(path.join(catalogDir, "catalog.sqlite3"), `${stats.join("\n")}
+          UPDATE face_models SET manifest_hash = '${EARLIER_HASH}';`);
+        // The built-in model picked in Settings, under the key it had then.
+        const settings = path.join(path.dirname(catalogDir), "afterframe", "settings.json");
+        fs.mkdirSync(path.dirname(settings), { recursive: true });
+        fs.writeFileSync(settings, JSON.stringify({
+          peopleRecognition: { activeModelKey: `arcface-r100-coreml@b51b655@${EARLIER_HASH.slice(0, 16)}`, models: {} },
+        }));
+      },
+    });
+    const { window } = ctx;
+    await expect(galleryCards(window)).toHaveCount(8, { timeout: 15_000 });
+    const db = path.join(ctx.catalogDir, "catalog.sqlite3");
+    const facesOfFixture = () => sqlite(db, `SELECT face_id FROM asset_faces JOIN assets USING (asset_id)
+      WHERE canonical_path != '${added}' ORDER BY face_id`).split("\n");
+    const groups = () => window.evaluate(() => window.mediaWorkspace.listPeopleGroups()
+      .then((listed) => listed.map((group) => [group.name || null, group.face_count])));
+    const before = { groups: await groups(), faces: facesOfFixture() };
+    expect(before.groups.sort()).toEqual([["Lin Xi", 5], [null, 4]].sort());
+
+    const settings = await window.evaluate(() => window.mediaWorkspace.getPeopleSettings());
+    expect(settings.activeModel).toMatchObject({ source: "bundled", id: "arcface-r100-coreml", version: "b51b655", available: true });
+    expect(settings.activeModel.manifestHash).not.toBe(EARLIER_HASH);
+    expect(settings.models).toHaveLength(1);
+
+    await importThroughToolbar(ctx.app, window, [dir]);
+    await expect(window.locator(`[data-gallery-item='true']${byImagePath(added)}`)).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => window.evaluate(() => window.mediaWorkspace.getImportStatus().then((s) => !!s?.running)), { timeout: 30_000 }).toBe(false);
+
+    await window.getByRole("navigation").getByRole("button", { name: "People & Pets", exact: true }).click();
+    await window.getByRole("button", { name: "Scan", exact: true }).first().click();
+    await expect.poll(() => window.evaluate(() => window.mediaWorkspace.getPeopleIndexStatus().then((s) => s?.status)), {
+      timeout: 120_000, intervals: [500],
+    }).toBe("succeeded");
+    const { result } = await window.evaluate(() => window.mediaWorkspace.getPeopleIndexStatus());
+
+    // Only the new photo was read; the library's own faces are the same rows.
+    expect(result).toMatchObject({ analyzed: 1, skipped: 8, faces: 1, failed: 0 });
+    expect(facesOfFixture()).toEqual(before.faces);
+    // Her name stays on the same five, and the new face is with his other four.
+    expect((await groups()).sort()).toEqual([["Lin Xi", 5], [null, 5]].sort());
+    await window.getByRole("button", { name: "Refresh" }).first().click();
+    await expect(window.getByRole("button", { name: "Lin Xi", exact: true })).toBeVisible({ timeout: 10_000 });
+    expect(sqlite(db, `SELECT count(*) FROM person_group_faces JOIN asset_faces USING (face_id) JOIN assets USING (asset_id)
+      WHERE canonical_path = '${added}'`)).toBe("1");
+    expect(sqlite(db, "SELECT manifest_hash FROM face_models")).toBe(settings.activeModel.manifestHash);
   });
 });
 

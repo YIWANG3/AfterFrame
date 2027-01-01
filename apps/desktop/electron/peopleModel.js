@@ -5,10 +5,11 @@
 // the depth model. Like every bundled model it isn't committed: at build time
 // scripts/fetch-models.mjs downloads it from AfterFrame's own `models` release
 // on GitHub (scripts/bundled-models.mjs), checks it and puts it in native/,
-// and electron-builder copies the allowlisted packages into the app. The archive on
-// the release is byte for byte the one on Hugging Face (now the fallback), so
-// archive_sha256 and manifest_hash, and with them BUNDLED_MODEL_KEY and every
-// face index built so far, are the same as before.
+// and electron-builder copies the allowlisted packages into the app.
+//
+// Up to 0.6.3 the package was someone else's conversion of the same weights,
+// much slower for how it spelled out one kind of layer. This one is made by
+// scripts/models/convert-face-model.py at the repository root.
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -17,20 +18,22 @@ const path = require("node:path");
 
 const BUNDLED_ARCFACE_R100 = Object.freeze({
   id: "arcface-r100-coreml",
+  // Faces in a catalog are filed under id and version, and only compared with
+  // faces filed under the same. So these two name the embeddings, not the
+  // file: another conversion of the same weights keeps both, or every library
+  // would have to be scanned again.
   version: "b51b655",
   name: "ArcFace R100 · Core ML",
   kind: "arcface",
   license: "Apache-2.0",
-  license_url: "https://huggingface.co/RuiSumida/ArcFace-R100-CoreML",
-  archive_url: "https://github.com/YIWANG3/AfterFrame/releases/download/models/FaceEmbedding-arcface-r100-b51b655.mlpackage.tar.gz",
-  archive_sha256: "3644ff110ba03a082515d3a9fa22dbc8c1eb66054bb6bbbc0e84eb62b4771f2b",
-  archive_bytes: 110376172,
+  license_url: "https://github.com/onnx/models/tree/main/validated/vision/body_analysis/arcface",
+  archive_url: "https://github.com/YIWANG3/AfterFrame/releases/download/models/FaceEmbedding-arcface-r100-da001f48.mlpackage.tar.gz",
+  archive_sha256: "da001f48b5f4ffa27feed55d81e4e0d303fdc9a55229055ba59dc4cbf75ac7e1",
+  archive_bytes: 110111481,
   model_path: "FaceEmbedding.mlpackage",
-  // pathDigest() of the unpacked package. 0.5.5 recorded the same hash for its
-  // downloaded copy, so the bundled model gets the same key and face indexes
-  // built with the download stay valid.
-  manifest_hash: "743cae41246e637e62e67224211bafd71f2b297dcc696523ed8b4aeaa7613d6c",
-  size_bytes: 130796743,
+  // pathDigest() of the unpacked package.
+  manifest_hash: "fbda8b7fc1069380a346e99776a51dca3e543bf9762a355659be4e05ed65cd16",
+  size_bytes: 130583500,
   embedding_dimensions: 512,
   input_name: "faceImage",
   output_name: "embedding",
@@ -38,6 +41,12 @@ const BUNDLED_ARCFACE_R100 = Object.freeze({
   // macOS can't load it, though people-worker itself runs from macOS 12.
   min_macos: 14,
 });
+
+// pathDigest() of the packages that were this model before, with the same id
+// and version. Settings and unfinished tasks still name them.
+const EARLIER_MANIFEST_HASHES = Object.freeze([
+  "743cae41246e637e62e67224211bafd71f2b297dcc696523ed8b4aeaa7613d6c", // 0.5.5's download, bundled from 0.5.7 to 0.6.3
+]);
 
 // os.release() is the Darwin version: 23 = macOS 14, 24 = macOS 15, 25 = macOS 26.
 const MIN_DARWIN_MAJOR = 23;
@@ -47,6 +56,9 @@ const BUNDLED_MODEL_KEY = modelKey(
   BUNDLED_ARCFACE_R100.version,
   BUNDLED_ARCFACE_R100.manifest_hash,
 );
+
+const EARLIER_BUNDLED_MODEL_KEYS = Object.freeze(EARLIER_MANIFEST_HASHES.map((hash) => (
+  modelKey(BUNDLED_ARCFACE_R100.id, BUNDLED_ARCFACE_R100.version, hash))));
 
 function modelKey(id, version, manifestHash) {
   return `${id}@${version}@${String(manifestHash).slice(0, 16)}`;
@@ -85,10 +97,11 @@ function bundledRecord(modelPath) {
   };
 }
 
+// Whether this names the bundled model, in the package shipped now or an earlier one.
 function isBundledModel({ modelId, modelVersion, manifestHash }) {
   return modelId === BUNDLED_ARCFACE_R100.id
     && modelVersion === BUNDLED_ARCFACE_R100.version
-    && manifestHash === BUNDLED_ARCFACE_R100.manifest_hash;
+    && [BUNDLED_ARCFACE_R100.manifest_hash, ...EARLIER_MANIFEST_HASHES].includes(manifestHash);
 }
 
 async function pathDigest(targetPath) {
@@ -128,6 +141,7 @@ async function pathDigest(targetPath) {
 module.exports = {
   BUNDLED_ARCFACE_R100,
   BUNDLED_MODEL_KEY,
+  EARLIER_BUNDLED_MODEL_KEYS,
   modelKey,
   bundledModelPath,
   bundledRecord,
