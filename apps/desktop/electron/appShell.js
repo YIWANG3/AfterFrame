@@ -85,6 +85,9 @@ function createAppShell({
       show: true,
       webPreferences: {
         preload: preloadPath,
+        // The system's own give at the end of a list, under two fingers on a
+        // trackpad; only the Mac has it. index.css says which panes.
+        scrollBounce: platform === "darwin",
       },
     });
     // The window only ever shows the app. A file drop the page didn't take

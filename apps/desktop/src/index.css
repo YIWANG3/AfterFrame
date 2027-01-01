@@ -1368,6 +1368,12 @@ html.electron .discover-drag-region { pointer-events: auto; -webkit-app-region: 
 .pocket-list > button[data-over="true"] span span { color: rgb(var(--accent-ink)); }
 @media (prefers-reduced-motion: reduce) { .pockets, .pocket-panel, .pocket, .pocket > *, .pocket > .pocket-cover { transition: none; } }
 
+/* The Mac's bounce at the end of a pane (scrollBounce, electron/appShell.js): a
+   pane keeps a scroll that goes past its end, or the page around it, which
+   doesn't scroll, would take it and nothing would move. Only what fills its
+   pane: at the end of a list inside one, the pane scrolls on. */
+html.platform-darwin .overflow-y-auto:is(.flex-1, .h-full):not(.overflow-y-auto *) { overscroll-behavior-y: contain; }
+
 /* ───────── Windows 窗口外壳(html.platform-win32,见 electron/windowChrome.js) ─────────
    不透明窗口 + 36px 自绘标题条;原生最小化 / 最大化(含贴靠布局)/ 关闭按钮由 titleBarOverlay 画在标题条右端。
    上面这些 macOS 规则(26px 圆角裁剪、透明底、给红绿灯让位的 44px / 88px)在这里一一撤回;Windows 11 自己会给窗口画圆角 */

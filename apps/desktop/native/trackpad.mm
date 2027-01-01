@@ -7,8 +7,10 @@
 //     "ended" as they lift, "cancelled", "rested" once the momentum that may
 //     follow has run out, and "wheel" at the first turn of a mouse wheel after
 //     a swipe. natural: the content follows the fingers (System Settings).
-//   post({ phase, momentum }) → puts a trackpad's scroll event in the app's
-//     queue, on no window. For tests, which have no fingers.
+//   post({ phase, momentum, window, x, y, deltaY }) → puts a trackpad's scroll
+//     event in the app's queue: on no window, or at x, y from the top left of
+//     the content of one (its getNativeWindowHandle()), deltaY points down the
+//     page. For tests, which have no fingers.
 #import <AppKit/AppKit.h>
 #include <node_api.h>
 
@@ -91,12 +93,36 @@ int64_t integer(napi_env env, napi_value object, const char *name) {
   return out;
 }
 
+// The view of the window a test scrolls in, or nil.
+NSView *viewOf(napi_env env, napi_value object) {
+  napi_value handle;
+  bool isBuffer = false;
+  void *data = nullptr;
+  size_t length = 0;
+  if (napi_get_named_property(env, object, "window", &handle) != napi_ok
+    || napi_is_buffer(env, handle, &isBuffer) != napi_ok || !isBuffer
+    || napi_get_buffer_info(env, handle, &data, &length) != napi_ok || length != sizeof(void *)) return nil;
+  return (__bridge NSView *)*static_cast<void **>(data);
+}
+
+// The field of a CGEvent that an NSEvent made of it has its window's number from.
+constexpr CGEventField kWindowNumberField = static_cast<CGEventField>(51);
+
 napi_value post(napi_env env, napi_callback_info info) {
   @autoreleasepool {
     size_t argc = 1;
     napi_value argv[1], result;
     napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
-    CGEventRef scroll = CGEventCreateScrollWheelEvent2(nullptr, kCGScrollEventUnitPixel, 1, 0, 0, 0);
+    NSView *view = argc ? viewOf(env, argv[0]) : nil;
+    // Down the page is up for the event.
+    const int32_t delta = view ? static_cast<int32_t>(-integer(env, argv[0], "deltaY")) : 0;
+    CGEventRef scroll = CGEventCreateScrollWheelEvent2(nullptr, kCGScrollEventUnitPixel, 1, delta, 0, 0);
+    if (view && scroll) {
+      const NSPoint inView = NSMakePoint(integer(env, argv[0], "x"), NSHeight(view.bounds) - integer(env, argv[0], "y"));
+      const NSPoint onScreen = [view.window convertPointToScreen:[view convertPoint:inView toView:nil]];
+      CGEventSetLocation(scroll, CGPointMake(onScreen.x, NSMaxY(NSScreen.screens.firstObject.frame) - onScreen.y));
+      CGEventSetIntegerValueField(scroll, kWindowNumberField, view.window.windowNumber);
+    }
     if (argc && scroll) {
       CGEventSetIntegerValueField(scroll, kCGScrollWheelEventScrollPhase, integer(env, argv[0], "phase"));
       CGEventSetIntegerValueField(scroll, kCGScrollWheelEventMomentumPhase, integer(env, argv[0], "momentum"));
