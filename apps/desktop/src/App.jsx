@@ -26,6 +26,7 @@ import useSelection from "./hooks/useSelection";
 import useAgentBridge from "./hooks/useAgentBridge";
 import useAssetActions from "./hooks/useAssetActions";
 import useEditedFrom from "./hooks/useEditedFrom";
+import useShownDetail from "./hooks/useShownDetail";
 import usePickList from "./hooks/usePickList";
 import useRawLinks from "./hooks/useRawLinks";
 import useCatalogCatchUp from "./hooks/useCatalogCatchUp";
@@ -706,8 +707,13 @@ export default function App() {
   // routes through onMenuAction). The native menu items send IPC actions so
   // ⌘A / Delete / Copy can be resolved against the live React selection.
 
+  // The photo the lightbox still shows while the one picked is not among its rows
+  // (shownInLightboxRef), or null: what is done meanwhile is done to the photo on screen.
+  const stillShownId = () => (lightboxOpen && !featureView && !show && selectedIndex < 0 ? shownInLightbox?.asset_id ?? null : null);
+
   // The multi-selection, else the primary one.
   const targetAssetIds = () => {
+    if (stillShownId()) return [stillShownId()];
     if (selectedIds.length) return selectedIds;
     if (workspace.selectedAssetId) return [workspace.selectedAssetId];
     return [];
@@ -724,7 +730,7 @@ export default function App() {
   // lightbox the photo on screen, not the others selected behind it; else the
   // selection. (A RAW pair is one item; a merged RAW+JPG pair copies both
   // files.)
-  const shownTargetIds = () => (lightboxOpen && workspace.selectedAssetId ? [workspace.selectedAssetId] : targetAssetIds());
+  const shownTargetIds = () => (lightboxOpen && workspace.selectedAssetId ? [stillShownId() ?? workspace.selectedAssetId] : targetAssetIds());
 
   // The gallery panel stays mounted behind the lightbox. Its text should
   // never win Copy after opening a different view or stepping to a new photo.
@@ -1258,13 +1264,6 @@ export default function App() {
     setLightboxOpen(true);
   }
 
-  // What a rating or flag key acts on: the selection, else the photo shown.
-  function keyTargets() {
-    return selectedAssetIds.length
-      ? selectedAssetIds
-      : [workspace.selectedAssetId].filter((id) => id != null);
-  }
-
   // Shift held with a rating or flag key: on to the next photo once it's set
   // (Lightroom's "set and advance"). One photo at a time only.
   function advanceAfter(targetIds) {
@@ -1273,8 +1272,9 @@ export default function App() {
     if (selectedIndex >= 0 && selectedIndex < currentItems.length - 1) selectByIndex(selectedIndex + 1);
   }
 
-  function applyRating(nextRating, { advance = false } = {}) {
-    const targetIds = keyTargets();
+  // A rating or flag key acts on the selection, else the photo shown.
+  function applyRating(nextRating, { advance = false, ids = null } = {}) {
+    const targetIds = ids?.length ? ids : targetAssetIds();
     if (!targetIds.length) return;
     const saved = workspace.setAssetRating(targetIds, nextRating);
     if (advance) advanceAfter(targetIds);
@@ -1283,7 +1283,7 @@ export default function App() {
 
   // flag: "pick" | "reject" | "none" (P / X / U).
   function applyFlag(flag, { advance = false, ids = null } = {}) {
-    const targetIds = ids?.length ? ids : keyTargets();
+    const targetIds = ids?.length ? ids : targetAssetIds();
     if (!targetIds.length) return;
     void workspace.setAssetFlag(targetIds, flag);
     if (advance) advanceAfter(targetIds);
@@ -1802,7 +1802,7 @@ export default function App() {
         return true;
       }
       case "folder.addToTarget": {
-        const ids = keyTargets();
+        const ids = targetAssetIds();
         if (!ids.length) return false;
         void addToTargetFolder(ids, { advance });
         return true;
@@ -1987,11 +1987,21 @@ export default function App() {
     setProofMode(false);
     setLightboxOpen(false);
   };
-  // The selected photo's details: the grid's right pane, and the lightbox's.
-  const editedFrom = useEditedFrom(workspace.detail);
+  // The details of the photo shown: the grid's right pane, and the lightbox's.
+  const shownInLightbox = show ? show.items[show.index] : currentItems[Math.max(lightboxIndex, 0)];
+  const shownDetail = useShownDetail(workspace.detail, {
+    assetId: lightboxOpen ? shownInLightbox?.asset_id : workspace.selectedAssetId,
+    row: lightboxOpen ? shownInLightbox : itemById.get(workspace.selectedAssetId),
+    isBesidePicture: lightboxOpen,
+  });
+  const editedFrom = useEditedFrom(shownDetail);
+  // The photo before, where its details are still there: what is pressed beside it is for it.
+  const besideIds = shownDetail && shownDetail.asset_id !== workspace.selectedAssetId ? [shownDetail.asset_id] : null;
   const inspectorProps = {
     onRequestAnnotation: runAnnotation,
-    detail: workspace.detail,
+    // Behind the lightbox the pane waits: what it asks of each photo (the look-alikes) would be
+    // asked of those paged past.
+    detail: lightboxOpen ? workspace.detail : shownDetail,
     // The gallery's row, not the detail: the player compares the two.
     onAudition: (assetId) => {
       const item = itemById.get(assetId);
@@ -2003,9 +2013,9 @@ export default function App() {
       clearPeopleGroupFilter();
       workspace.openFolder(path);
     } : undefined,
-    onRatingChange: applyRating,
-    onFlagChange: (flag) => applyFlag(flag),
-    onDescriptionChange: (text) => workspace.setAssetDescription([workspace.detail?.asset_id], text),
+    onRatingChange: (rating) => applyRating(rating, { ids: besideIds }),
+    onFlagChange: (flag) => applyFlag(flag, { ids: besideIds }),
+    onDescriptionChange: (assetId, text) => workspace.setAssetDescription([assetId], text),
     onAnnotated: () => workspace.reloadDetail?.(),
     onReadText: canReadText ? recognizeText : undefined,
     onRemoveText: removeLocalText,
@@ -2603,6 +2613,7 @@ export default function App() {
         info={featureView ? null : (
           <Inspector
             {...inspectorProps}
+            detail={shownDetail}
             variant="lightbox"
             onTagFilter={(tag) => { closeLightbox(); inspectorProps.onTagFilter(tag); }}
             onJumpToLocation={compact ? undefined : (assetId) => { closeLightbox(); mapDrawer.jumpToAssetLocation(assetId); }}

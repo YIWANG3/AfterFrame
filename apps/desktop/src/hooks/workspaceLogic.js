@@ -607,9 +607,11 @@ export async function stillInCatalog(assetId, getAssetDetailById) {
   try {
     return Boolean(await getAssetDetailById(assetId));
   } catch (err) {
-    return !/unknown export asset/i.test(String(err?.message));
+    return !isUnknownAsset(err);
   }
 }
+
+export const isUnknownAsset = (error) => /unknown export asset/i.test(String(error?.message));
 
 // After a reload that kept the selection: is the Inspector's copy of the
 // photo out of date? The browse row is read fresh each time, and its file

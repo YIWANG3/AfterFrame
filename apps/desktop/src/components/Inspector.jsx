@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import api from "../api";
 import { useTranslation } from "react-i18next";
 import { Star, AlertTriangle, Link2, UserRoundX, UserRoundPen, Images, Flag, MapPinOff, Pencil, ScanSearch, Unlink, RefreshCw } from "lucide-react";
@@ -20,7 +20,7 @@ import NamePersonPopover from "./NamePersonPopover";
 import PersonPickerPopover from "./PersonPickerPopover";
 import EditedFrom from "./inspector/EditedFrom";
 import { DetailRow, Section } from "./inspector/InspectorPrimitives";
-import { Button } from "../ui";
+import { Button, cx } from "../ui";
 import { folderName } from "./diskFolderTree";
 
 function StarRating({ value = 0, onChange }) {
@@ -275,9 +275,18 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
   }
 
   const lightbox = variant === "lightbox";
+  // "Edited from …" keeps its place until it is known whether this photo has one too: the pane
+  // doesn't go up and down again with each edit paged to.
+  const editedFromRef = useRef(null);
+  const editedFromHeight = useRef("0px");
+  useLayoutEffect(() => {
+    if (!detail?.partial) editedFromHeight.current = editedFromRef.current ? getComputedStyle(editedFromRef.current).height : "0px";
+  });
 
-  if (!detail) {
-    if (lightbox) return <aside className="h-full" data-inspector-variant="lightbox" />;
+  // A photo picked that isn't among the rows yet has only its ID until its details are read.
+  const isBlank = detail?.partial && !detail.image_path;
+  if (!detail || isBlank) {
+    if (lightbox || isBlank) return <aside className={cx("h-full", !lightbox && "bg-chrome")} data-inspector-variant={variant} aria-busy={isBlank || undefined} />;
     return (
       <aside className="flex h-full items-center justify-center overflow-y-auto bg-chrome px-4">
         <div className="text-center">
@@ -287,6 +296,13 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
     );
   }
 
+  // `partial`: what the grid's row knows, until the details are read (hooks/useShownDetail.js).
+  // The rest is left empty or out, not said to be none; a row of the contact sheet (`indexed`)
+  // has little.
+  const { partial } = detail;
+  const isIndexed = partial && detail.indexed;
+  const unknown = isIndexed ? "" : t("unknown");
+  const none = isIndexed ? "" : "—";
   const missing = detail.exists_on_disk === false;
   const previewPath = detail.image_preview_path || detail.raw_preview_path;
   const imageMeta = detail.image_metadata || {};
@@ -295,8 +311,8 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
   const formatValue = (detail.image_path || "").split(".").pop()?.toUpperCase() || t("unknown");
   // As the photo shows (an upright shot is stored as landscape pixels).
   const shown = displaySize(detail);
-  const dimensions = shown.width && shown.height ? `${shown.width} × ${shown.height}` : t("unknown");
-  const fileSize = formatBytes(imageMeta.file_size || imageMeta.size_bytes) || t("unknown");
+  const dimensions = shown.width && shown.height ? `${shown.width} × ${shown.height}` : unknown;
+  const fileSize = formatBytes(imageMeta.file_size || imageMeta.size_bytes) || unknown;
 
   // The catalog's rating only. Import already seeded it from the stars the
   // file carries; falling back to those here brought them back on a clear.
@@ -397,10 +413,11 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
   const descriptionSection = (
     <DescriptionSection
       assetId={detail.asset_id}
+      isKnown={!isIndexed}
       description={detail.description}
       source={detail.description_source}
       aiCaption={detail.ai_caption}
-      onSave={(text) => onDescriptionChange?.(text)}
+      onSave={(text) => onDescriptionChange?.(detail.asset_id, text)}
     />
   );
 
@@ -418,7 +435,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
       onJumpToLocation={onJumpToLocation}
       onLocationChanged={onLocationChanged}
       onSetLocation={onSetLocation}
-      setByHand={detail.location?.source === "manual"}
+      setByHand={partial || detail.location?.source === "manual"}
       onAnnotated={onAnnotated}
       pushToast={pushToast}
     />
@@ -513,7 +530,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
           </span>
         ) : (
           <span className="inline-flex max-w-full items-start justify-end gap-1.5">
-            {t("notLinked")}
+            {isIndexed ? null : t("notLinked")}
             {rawLinks && detail.raw_ruled_out ? (
               <button
                 type="button"
@@ -560,8 +577,8 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
 
   const cameraSection = !isVideo && !isAudio ? (
     <Section title={t("sections.camera")}>
-      <DetailRow label={t("rows.camera")}>{rawMeta.camera_model || imageMeta.camera_model || "—"}</DetailRow>
-      <DetailRow label={t("rows.lens")}>{rawMeta.lens_model || imageMeta.lens_model || "—"}</DetailRow>
+      <DetailRow label={t("rows.camera")}>{rawMeta.camera_model || imageMeta.camera_model || none}</DetailRow>
+      <DetailRow label={t("rows.lens")}>{rawMeta.lens_model || imageMeta.lens_model || none}</DetailRow>
     </Section>
   ) : null;
 
@@ -578,13 +595,15 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
     <Section title={t("sections.dates")}>
       <DetailRow label={t("rows.imported")}><span data-testid="inspector-imported">{formatTimestamp(detail.imported_at || imageMeta.imported_at, { zoneless: "utc" })}</span></DetailRow>
       {!isAudio && <DetailRow label={t("rows.captured")}><span data-testid="inspector-captured">{formatTimestamp(rawMeta.capture_time || imageMeta.capture_time)}</span></DetailRow>}
-      <DetailRow label={t("rows.modified")}><span data-testid="inspector-modified">{formatTimestamp(imageMeta.modified_time || detail.updated_at, { zoneless: "utc" })}</span></DetailRow>
+      <DetailRow label={t("rows.modified")}><span data-testid="inspector-modified">{formatTimestamp(imageMeta.modified_time || detail.modified_time || detail.updated_at, { zoneless: "utc" })}</span></DetailRow>
     </Section>
   );
 
   // Where the photo is: put there by hand, or by its camera's GPS. An AI's guess
   // is in the analysis' own section, with the actions that go with it.
-  const source = detail.location ? detail.location.source : gps ? "exif" : null;
+  // A row has the camera's GPS, and doesn't say whether the user has put the photo elsewhere.
+  const source = partial ? null : detail.location ? detail.location.source : gps ? "exif" : null;
+  const hasPlaceToCome = partial && gps;
   const placed = source === "manual" ? placeLabel(detail.location.place, i18n.language) : null;
   const canSetLocation = onSetLocation && !isAudio;
   const jump = (label, title) => (
@@ -610,7 +629,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
       <Icon className="h-3 w-3" />
     </button>
   );
-  const locationSection = source === "ai" || (!source && !canSetLocation) ? null : (
+  const locationSection = source === "ai" || (!source && !canSetLocation && !hasPlaceToCome) ? null : (
     <Section title={t("sections.location")}>
       {source ? (
         <>
@@ -625,16 +644,23 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
             </span>
           </DetailRow>
         </>
+      ) : hasPlaceToCome ? (
+        <>
+          <DetailRow label={t("rows.gps")} />
+          <DetailRow label={t("rows.locationSource")} />
+        </>
       ) : (
         <DetailRow label={t("rows.place")}>
-          <button
-            type="button"
-            onClick={() => onSetLocation([detail.asset_id])}
-            className="cursor-pointer text-right text-muted2 transition-colors hover:text-text"
-            data-testid="inspector-set-location"
-          >
-            {t("setLocation")}
-          </button>
+          {partial ? null : (
+            <button
+              type="button"
+              onClick={() => onSetLocation([detail.asset_id])}
+              className="cursor-pointer text-right text-muted2 transition-colors hover:text-text"
+              data-testid="inspector-set-location"
+            >
+              {t("setLocation")}
+            </button>
+          )}
         </DetailRow>
       )}
     </Section>
@@ -644,6 +670,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
     <aside
       className={`flex h-full flex-col overflow-hidden border-l ${lightbox ? "border-transparent" : "border-border/40 bg-chrome"}`}
       data-inspector-variant={variant}
+      aria-busy={partial || undefined}
       onClickCapture={ignoreSelectionClick}
     >
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
@@ -684,7 +711,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
                 {formatValue}
               </span>
             </div>
-            <PaletteStrip colors={detail.colors} onPick={onColorFilter} />
+            {partial ? <div className="mb-4 h-8" /> : <PaletteStrip colors={detail.colors} onPick={onColorFilter} />}
           </>
         )}
 
@@ -714,17 +741,19 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
             </div>
           ) : null}
 
-          {editedFrom ? (
-            <EditedFrom
-              key={detail.asset_id}
-              source={detail.edit_source}
-              state={editedFrom}
-              relinking={relinking}
-              onSelect={onSelectAsset}
-              onEdit={(options) => onEdit(detail, options)}
-              onRelink={handleRelink}
-            />
-          ) : null}
+          {editedFrom?.assetId === detail.asset_id ? (
+            <div ref={editedFromRef} className="flow-root">
+              <EditedFrom
+                key={detail.asset_id}
+                source={detail.edit_source}
+                state={editedFrom}
+                relinking={relinking}
+                onSelect={onSelectAsset}
+                onEdit={(options) => onEdit(detail, options)}
+                onRelink={handleRelink}
+              />
+            </div>
+          ) : partial ? <div style={{ height: editedFromHeight.current }} /> : null}
 
           {lightbox ? (
             <>
@@ -752,13 +781,13 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
                 </div>
               ) : null}
 
-              {!isAudio && <SimilarStrip assetId={detail.asset_id} onSelect={onSelectAsset} />}
+              {!isAudio && !partial && <SimilarStrip assetId={detail.asset_id} onSelect={onSelectAsset} />}
 
               {peopleSection}
               {propertiesSection}
               {descriptionSection}
               {tagsSection}
-              {detail.asset_type === "image" && (onReadText || detail.local_ocr) && (
+              {detail.asset_type === "image" && !partial && (onReadText || detail.local_ocr) && (
                 <LocalTextSection detail={detail} onRead={onReadText} onClear={onRemoveText} busy={readingText} pushToast={pushToast} />
               )}
               {!isAudio && annotationsSection}
