@@ -24,6 +24,9 @@ const { REAL_IMAGE_PATHS } = require("./fixtures/make-real-images");
 const { isCompletePng, readPngText } = require("../electron/ipc/pngText");
 const { devPython } = require("../electron/sidecar/transport");
 
+// Its cache keeps the files it read open, and Windows deletes no open file.
+sharp.cache(false);
+
 // SF skyline at dusk — a real photo with a genuine foreground→background depth
 // gradient, so the model produces a meaningful depth map (a flat synthetic
 // gradient gave the inference nothing real to estimate).
