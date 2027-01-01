@@ -1,0 +1,204 @@
+// The sliders in the filter bar's panels (the share of a colour, ISO, aperture,
+// focal length) are followed by a drag all the way: the panel is opened from a
+// chip that can itself be dragged along the bar, and the chip leaves the drag
+// alone. The thumb and its number move at once; the gallery is asked when the
+// drag stops or ends, not for every value passed. Closing the panel keeps the
+// last value, and nothing changes after it is closed.
+
+const path = require("node:path");
+const { test, expect } = require("@playwright/test");
+const { launchApp, closeApp, callToolOk, galleryCards, showFacet } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
+
+// One app across the file; each test starts from a cleared bar.
+test.describe.configure({ mode: "serial" });
+
+const PHOTOS = 13;
+const BLUE = "#395aa3";
+let ctx;
+const w = () => ctx.window;
+const bar = () => w().locator("[data-filter-bar]");
+const chip = (id) => bar().locator(`[data-facet-chip="${id}"]`);
+const panel = () => w().locator("[data-popover-panel]");
+const number = () => panel().getByRole("spinbutton").first();
+const chipOrder = () => bar().locator("[data-facet-chip]").evaluateAll((all) => all.map((el) => el.dataset.facetChip));
+// The n-th photo is 5n % blue, and was taken at ISO 100n.
+const withShare = (percent) => Array.from({ length: PHOTOS }, (_, i) => 5 * (i + 1)).filter((share) => share >= percent).length;
+const withIso = (least) => Array.from({ length: PHOTOS }, (_, i) => 100 * (i + 1)).filter((iso) => iso >= least).length;
+
+// How often the gallery and the options' counts were asked for.
+const asked = () => ctx.app.evaluate(() => globalThis.__asked);
+const askedAnew = () => ctx.app.evaluate(() => { globalThis.__asked = { browse: 0, facets: 0 }; });
+const settled = () => expect(bar()).toHaveAttribute("data-facets-ready", "true");
+
+// Presses the thumb and takes it to `to` of the track (0 to 1) without a stop.
+// The button stays down.
+async function dragTo(slider, to, moves = 24) {
+  const { x, y, width, height } = await slider.boundingBox();
+  const from = await slider.evaluate((el) => (el.value - el.min) / (el.max - el.min));
+  const at = (part) => x + 8 + (width - 16) * part;
+  await w().mouse.move(at(from), y + height / 2);
+  await w().mouse.down();
+  await w().mouse.move(at(to), y + height / 2, { steps: moves });
+}
+
+async function openColour() {
+  await chip("color").getByRole("button").click();
+  await w().locator("[data-color-hex-input]").fill(BLUE);
+  await w().locator("[data-color-hex-input]").press("Enter");
+  await expect(galleryCards(w())).toHaveCount(PHOTOS);
+  await settled();
+  return w().getByTestId("color-share");
+}
+
+test.beforeAll(async () => {
+  ctx = await launchApp({
+    testName: "filter-slider-drag",
+    prepareCatalog(catalogDir) {
+      sqlite(path.join(catalogDir, "catalog.sqlite3"), `
+        CREATE TEMP TABLE blue AS SELECT hex, l, a, b FROM asset_colors WHERE hex = '${BLUE}';
+        CREATE TEMP TABLE photos AS SELECT asset_id, ROW_NUMBER() OVER (ORDER BY stem) AS n FROM assets WHERE asset_type = 'image';
+        DELETE FROM asset_colors;
+        INSERT INTO asset_colors (asset_id, rank, hex, share, l, a, b) SELECT asset_id, 0, hex, n * 0.05, l, a, b FROM photos, blue;
+        UPDATE assets SET metadata_json = json_set(metadata_json, '$.iso', 100 * (SELECT n FROM photos WHERE photos.asset_id = assets.asset_id))
+          WHERE asset_id IN (SELECT asset_id FROM photos);`);
+    },
+  });
+  await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
+  await ctx.app.evaluate(({ ipcMain }) => {
+    globalThis.__asked = { browse: 0, facets: 0 };
+    for (const [channel, name] of [["workspace:browse", "browse"], ["workspace:facet-values", "facets"]]) {
+      const own = ipcMain._invokeHandlers.get(channel);
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, (...args) => {
+        globalThis.__asked[name] += 1;
+        return own(...args);
+      });
+    }
+  });
+  await showFacet(w(), "iso");
+  await showFacet(w(), "color");
+});
+
+test.afterAll(async () => {
+  if (ctx) await closeApp(ctx.app, ctx.userDataDir);
+});
+
+test.afterEach(async () => {
+  await w().mouse.up();
+  if (await panel().count()) await w().keyboard.press("Escape");
+  const clear = bar().getByRole("button", { name: /^Clear/ });
+  if (await clear.count()) await clear.click();
+  await expect(clear).toHaveCount(0);
+  await settled();
+});
+
+test("the share of a colour follows a drag to its end, and the gallery is asked a few times, not for every value", async () => {
+  const slider = await openColour();
+  const order = await chipOrder();
+  await askedAnew();
+  await dragTo(slider, 0.5);
+  const reached = Number(await slider.inputValue());
+  expect(reached).toBeGreaterThanOrEqual(40);
+  expect(reached).toBeLessThanOrEqual(50);
+  await expect(number()).toHaveValue(String(reached));
+  await w().mouse.up();
+
+  await expect(chip("color")).toContainText(`≥${reached}%`);
+  await expect(galleryCards(w())).toHaveCount(withShare(reached));
+  await settled();
+  expect(await slider.inputValue()).toBe(String(reached));
+  // Once; more only where a busy machine stalls in the middle of the drag.
+  expect((await asked()).browse).toBeLessThanOrEqual(4);
+  expect((await asked()).facets).toBeLessThanOrEqual(4);
+  // The chip whose panel this is has not been moved along the bar.
+  expect(await chipOrder()).toEqual(order);
+});
+
+test("so does ISO, whose photos show where the drag stops, the button still down", async () => {
+  await chip("iso").getByRole("button").click();
+  const slider = panel().locator("input[type=range]").first();
+  const order = await chipOrder();
+  await askedAnew();
+  await dragTo(slider, 0.6);
+  const reached = Number(await slider.inputValue());
+  expect(reached).toBeGreaterThanOrEqual(700);
+  expect(reached).toBeLessThanOrEqual(900);
+  await expect(galleryCards(w())).toHaveCount(withIso(reached));
+  expect((await asked()).browse).toBeLessThanOrEqual(4);
+
+  // And on from there.
+  const box = await slider.boundingBox();
+  await w().mouse.move(box.x + 8 + (box.width - 16) * 0.3, box.y + box.height / 2, { steps: 12 });
+  const back = Number(await slider.inputValue());
+  expect(back).toBeLessThan(reached);
+  await w().mouse.up();
+  await expect(galleryCards(w())).toHaveCount(withIso(back));
+  await settled();
+  expect((await asked()).browse).toBeLessThanOrEqual(8);
+  expect(await chipOrder()).toEqual(order);
+});
+
+test("Escape in the middle of a drag closes the panel on the last value, and letting go changes nothing", async () => {
+  const slider = await openColour();
+  await dragTo(slider, 0.4);
+  const reached = Number(await slider.inputValue());
+  await w().keyboard.press("Escape");
+  await expect(panel()).toHaveCount(0);
+  await expect(chip("color")).toContainText(`≥${reached}%`);
+  await expect(galleryCards(w())).toHaveCount(withShare(reached));
+  await settled();
+  await askedAnew();
+  const { x, y } = await galleryCards(w()).first().boundingBox();
+  await w().mouse.move(x + 20, y + 20, { steps: 4 });
+  await w().mouse.up();
+  await w().waitForTimeout(400); // longer than the slider waits for a stop
+  expect(await asked()).toEqual({ browse: 0, facets: 0 });
+  await expect(chip("color")).toContainText(`≥${reached}%`);
+});
+
+test("a number typed, dragged or stepped with the keys counts too, also when the panel is closed at once", async () => {
+  const slider = await openColour();
+  await number().click();
+  await number().fill("33");
+  await bar().click({ position: { x: 2, y: 2 } }); // outside the panel
+  await expect(panel()).toHaveCount(0);
+  await expect(chip("color")).toContainText("≥33%");
+  await expect(galleryCards(w())).toHaveCount(withShare(33));
+
+  await chip("color").getByRole("button").click();
+  await slider.focus();
+  await w().keyboard.press("ArrowRight");
+  await w().keyboard.press("ArrowRight");
+  await expect(number()).toHaveValue("35");
+  await w().keyboard.press("ArrowRight");
+  await w().keyboard.press("Escape");
+  await expect(chip("color")).toContainText("≥36%");
+  await expect(galleryCards(w())).toHaveCount(withShare(36));
+
+  // One step for each pixel.
+  await chip("color").getByRole("button").click();
+  const { x, y, width, height } = await number().boundingBox();
+  await w().mouse.move(x + width / 2, y + height / 2);
+  await w().mouse.down();
+  await w().mouse.move(x + width / 2 + 10, y + height / 2, { steps: 10 });
+  await w().mouse.up();
+  await expect(number()).toHaveValue("46");
+  await expect(galleryCards(w())).toHaveCount(withShare(46));
+});
+
+test("a filter taken off while its slider is held stays off when the slider is let go of", async () => {
+  // An agent shows the user a photo that the range leaves out: the view is cleared for it.
+  const [asset] = await w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", filters: { iso_max: 100 }, limit: 1 }));
+  await chip("iso").getByRole("button").click();
+  const slider = panel().locator("input[type=range]").first();
+  await dragTo(slider, 0.6);
+  await expect(galleryCards(w())).toHaveCount(withIso(Number(await slider.inputValue())));
+  await callToolOk(ctx.mcpPort, "show_in_app", { asset_ids: [asset.asset_id] });
+  await expect(galleryCards(w()).and(w().locator(`[data-asset-id="${asset.asset_id}"]`))).toBeVisible();
+  await expect(slider).toHaveValue("100");
+  await w().mouse.up();
+  await w().waitForTimeout(400); // longer than the slider waits for a stop
+  await expect(slider).toHaveValue("100");
+  await expect(bar().getByRole("button", { name: /^Clear/ })).toHaveCount(0);
+});

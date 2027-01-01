@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import Popover, { EmptyNote } from "./Popover";
 import { Button, cx, SliderRow } from "../../ui";
 import { setOrDelete, fmtNum } from "./filterValues";
+import useFilterDraft from "./useFilterDraft";
 
 // Whether the photos in view spread over a range the sliders can cover: some
 // value, and more than one.
@@ -18,40 +19,41 @@ export const rangeOffers = (bounds) => {
 // collection's ISO rule over photos all shot at one ISO), the chip offers
 // only Reset, so what narrows the grid can be seen and undone.
 // Ticked on the bar but idle, it opens on `emptyNote` alone.
-export default function RangePopover({ label, bounds, step, minKey, maxKey, filters, onChange, prefix = "", suffix = "", decimals = 0, emptyNote }) {
+// `place`, `isAnswered`: useFilterDraft.
+export default function RangePopover({ label, bounds, step, minKey, maxKey, filters, onChange, prefix = "", suffix = "", decimals = 0, emptyNote, place, isAnswered }) {
   const { t } = useTranslation("nav");
-  const active = filters[minKey] != null || filters[maxKey] != null;
+  const { shown, hold, settle, write } = useFilterDraft({ filters, onChange, keys: [minKey, maxKey], place, isAnswered });
+  const active = shown[minKey] != null || shown[maxKey] != null;
   const spread = rangeOffers(bounds);
   const lo = Number(bounds?.min);
   const hi = Number(bounds?.max);
-  const vMin = filters[minKey] ?? lo;
-  const vMax = filters[maxKey] ?? hi;
+  const endsOf = (of) => [of[minKey] ?? lo, of[maxKey] ?? hi];
+  const [vMin, vMax] = endsOf(shown);
   const disp = (v) => (Number.isFinite(Number(v)) ? `${prefix}${fmtNum(v, decimals)}${suffix}` : "…");
   const summary = `${label} ${disp(vMin)}–${disp(vMax)}`;
 
-  function emit(nmin, nmax) {
-    let next = setOrDelete(filters, minKey, nmin <= lo ? undefined : nmin);
-    next = setOrDelete(next, maxKey, nmax >= hi ? undefined : nmax);
-    onChange(next);
-  }
+  const move = (ends) => hold((current) => {
+    const [nmin, nmax] = ends(...endsOf(current));
+    return { [minKey]: nmin <= lo ? undefined : nmin, [maxKey]: nmax >= hi ? undefined : nmax };
+  });
 
   return (
-    <Popover label={label} active={active} summary={summary} width={260}>
+    <Popover label={label} active={active} summary={summary} width={260} onClose={settle}>
       {!spread && !active && <EmptyNote>{emptyNote}</EmptyNote>}
       {spread && <div className="flex flex-col gap-2.5">
         <SliderRow compact label={t("filter.min")} labelClassName="w-7 shrink-0 uppercase tracking-wider" inputClassName="w-14"
           min={lo} max={hi} step={step} value={vMin} prefix={prefix} suffix={suffix} decimals={decimals}
-          onChange={(v) => emit(Math.min(v, vMax), vMax)} />
+          onChange={(v) => move((_, max) => [Math.min(v, max), max])} onCommit={settle} />
         <SliderRow compact label={t("filter.max")} labelClassName="w-7 shrink-0 uppercase tracking-wider" inputClassName="w-14"
           min={lo} max={hi} step={step} value={vMax} prefix={prefix} suffix={suffix} decimals={decimals}
-          onChange={(v) => emit(vMin, Math.max(v, vMin))} />
+          onChange={(v) => move((min) => [min, Math.max(v, min)])} onCommit={settle} />
       </div>}
       {active && (
         <Button
           variant="ghost"
           size="xs"
           className={cx("w-full", spread && "mt-2")}
-          onClick={() => onChange(setOrDelete(setOrDelete(filters, minKey, undefined), maxKey, undefined))}
+          onClick={() => write(setOrDelete(setOrDelete(shown, minKey, undefined), maxKey, undefined))}
         >
           {t("filter.reset")}
         </Button>

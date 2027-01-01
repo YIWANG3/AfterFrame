@@ -1,0 +1,172 @@
+// What a filter's slider shows while it is moved, and when it becomes the filter.
+import { act, createElement, StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import useFilterDraft, { PAUSE_MS, UNANSWERED_PAUSE_MS } from "./useFilterDraft";
+
+const KEYS = ["color", "color_share_min"];
+const red = { color: "#e53935" };
+
+describe("a slider of the filter bar", () => {
+  let root, draft, view, written;
+  const Panel = (props) => {
+    draft = useFilterDraft({ ...props, keys: KEYS });
+    return null;
+  };
+  // The gallery as App has it: whoever changes its filters, the panel is drawn with the new ones.
+  function show(patch) {
+    view = { ...view, ...patch };
+    act(() => root.render(createElement(StrictMode, null, createElement(Panel, view))));
+  }
+  const onChange = (filters) => {
+    written.push(filters);
+    show({ filters });
+  };
+  const moveTo = (share) => act(() => draft.hold(() => ({ color_share_min: share || undefined })));
+  const settle = () => act(() => draft.settle());
+  const wait = (ms) => act(() => vi.advanceTimersByTime(ms));
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    const events = { addEventListener() {}, removeEventListener() {} };
+    const document = { ...events, nodeType: 9 };
+    vi.stubGlobal("window", { ...events, document, HTMLIFrameElement: class {} });
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    root = createRoot({ ...events, nodeType: 1, nodeName: "DIV", tagName: "DIV", ownerDocument: document });
+    written = [];
+    view = { onChange, place: "all" };
+    show({ filters: red });
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("is followed at once, and is the filter once it is let go of", () => {
+    for (const share of [0.1, 0.2, 0.3]) {
+      moveTo(share);
+      expect(draft.shown).toEqual({ ...red, color_share_min: share });
+      wait(PAUSE_MS - 1);
+    }
+    expect(written).toEqual([]);
+    settle();
+    expect(written).toEqual([{ ...red, color_share_min: 0.3 }]);
+    wait(10_000);
+    expect(written).toHaveLength(1);
+  });
+
+  it("becomes the filter where it stops, button down or not, and goes on from there", () => {
+    moveTo(0.1);
+    wait(PAUSE_MS);
+    expect(written).toEqual([{ ...red, color_share_min: 0.1 }]);
+    moveTo(0.2);
+    expect(draft.shown.color_share_min).toBe(0.2);
+    settle();
+    expect(written.map((filters) => filters.color_share_min)).toEqual([0.1, 0.2]);
+  });
+
+  it("does not ask again while the gallery has not answered, but for letting go of it", () => {
+    show({ isAnswered: false });
+    moveTo(0.1);
+    wait(PAUSE_MS * 2);
+    moveTo(0.2);
+    wait(PAUSE_MS * 2);
+    expect(written).toEqual([]);
+    settle();
+    expect(written).toEqual([{ ...red, color_share_min: 0.2 }]);
+  });
+
+  it("asks once the gallery has answered, and after a while also without an answer", () => {
+    show({ isAnswered: false });
+    moveTo(0.1);
+    wait(PAUSE_MS * 2);
+    show({ isAnswered: true });
+    wait(PAUSE_MS);
+    expect(written).toEqual([{ ...red, color_share_min: 0.1 }]);
+    show({ isAnswered: false });
+    moveTo(0.2);
+    wait(UNANSWERED_PAUSE_MS);
+    expect(written).toHaveLength(2);
+  });
+
+  it("moved out and back changes nothing", () => {
+    moveTo(0.4);
+    moveTo(0);
+    settle();
+    moveTo(0);
+    wait(10_000);
+    expect(written).toEqual([]);
+    expect(draft.shown).toEqual(red);
+  });
+
+  it("changed and let go of before it is drawn, as a number that is left: the last one counts", () => {
+    act(() => {
+      draft.hold(() => ({ color_share_min: 0.9 }));
+      draft.settle();
+    });
+    expect(written).toEqual([{ ...red, color_share_min: 0.9 }]);
+  });
+
+  it("gives way to whoever changes the same condition meanwhile", () => {
+    moveTo(0.5);
+    show({ filters: { color: "#1e88e5" } }); // another colour
+    expect(draft.shown).toEqual({ color: "#1e88e5" });
+    settle();
+    wait(10_000);
+    expect(written).toEqual([]);
+
+    moveTo(0.5);
+    show({ filters: {} }); // taken off the bar
+    show({ filters: { color: "#1e88e5" } }); // and asked for again: what was held is gone for good
+    expect(draft.shown).toEqual({ color: "#1e88e5" });
+    wait(10_000);
+    expect(written).toEqual([]);
+  });
+
+  it("keeps what else is filtered by meanwhile", () => {
+    moveTo(0.5);
+    show({ filters: { ...red, rating_min: 3 } });
+    expect(draft.shown).toEqual({ ...red, rating_min: 3, color_share_min: 0.5 });
+    settle();
+    expect(written).toEqual([{ ...red, rating_min: 3, color_share_min: 0.5 }]);
+  });
+
+  it("does not follow to another view, even to one with the same filters", () => {
+    moveTo(0.5);
+    show({ place: "a collection" });
+    expect(draft.shown).toEqual(red);
+    wait(10_000);
+    expect(written).toEqual([]);
+  });
+
+  it("is gone with its panel", () => {
+    moveTo(0.5);
+    act(() => root.render(null));
+    wait(10_000);
+    expect(written).toEqual([]);
+  });
+
+  it("another change in the panel takes it along, and is the only one", () => {
+    moveTo(0.5);
+    act(() => draft.write({ ...draft.shown, color_tolerance: "loose" }));
+    wait(10_000);
+    expect(written).toEqual([{ ...red, color_share_min: 0.5, color_tolerance: "loose" }]);
+
+    moveTo(0.6);
+    act(() => draft.write({}));
+    wait(10_000);
+    expect(written).toHaveLength(2);
+    expect(draft.shown).toEqual({});
+  });
+
+  it("dragged by a number, which keeps what it was given as the button went down, goes by what is there now", () => {
+    const given = draft;
+    show({ filters: { ...red, rating_min: 3, color_share_min: 0.2 } });
+    let seen;
+    act(() => given.hold((current) => { seen = current; return { color_share_min: 0.3 }; }));
+    expect(seen).toEqual({ ...red, rating_min: 3, color_share_min: 0.2 });
+    act(() => given.settle());
+    expect(written).toEqual([{ ...red, rating_min: 3, color_share_min: 0.3 }]);
+  });
+});

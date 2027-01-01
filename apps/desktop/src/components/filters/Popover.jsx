@@ -20,13 +20,18 @@ export const FACET_ITEM = "facet-item inline-flex h-5 items-center gap-1 rounded
 
 // Shared popover shell. The panel is portaled to <body> and fixed-positioned
 // under the trigger, so it can't be clipped or covered by sibling panels
-// (e.g. the Inspector) regardless of stacking context.
-export default function Popover({ label, active, summary, children, width = 220, excluded = false }) {
+// (e.g. the Inspector) regardless of stacking context. `onClose`: the user is
+// closing it, and what it shows is still there.
+export default function Popover({ label, active, summary, children, width = 220, excluded = false, onClose }) {
   const [open, setOpen] = useState(false);
   const Marker = excluded ? CircleMinus : Check;
   const btnRef = useRef(null);
   const panelRef = useRef(null);
   const [pos, setPos] = useState({ left: 0, top: 0 });
+  const close = () => {
+    onClose?.();
+    setOpen(false);
+  };
 
   // Below the chip when the list fits there; otherwise above it, or pinned to
   // the window's bottom edge. A chip low on the screen (a group in the
@@ -54,7 +59,7 @@ export default function Popover({ label, active, summary, children, width = 220,
     return () => observer?.disconnect();
   }, [open, width]);
 
-  useDismiss([btnRef, panelRef], () => setOpen(false), { enabled: open });
+  useDismiss([btnRef, panelRef], close, { enabled: open });
 
   return (
     <>
@@ -63,7 +68,7 @@ export default function Popover({ label, active, summary, children, width = 220,
         type="button"
         aria-expanded={open}
         data-filter-active={active ? "true" : undefined}
-        onClick={() => setOpen((c) => !c)}
+        onClick={() => (open ? close() : setOpen(true))}
         data-excluded={excluded ? "true" : undefined}
         className={[
           FACET_PILL,
@@ -82,7 +87,7 @@ export default function Popover({ label, active, summary, children, width = 220,
           className="motion-popover fixed rounded-lg border border-border/60 bg-chrome p-2 shadow-overlay"
           style={{ ...pos, width: width === "auto" ? undefined : width, zIndex: Z.popover }}
         >
-          {typeof children === "function" ? children(() => setOpen(false)) : children}
+          {typeof children === "function" ? children(close) : children}
         </div>,
         document.body,
       )}

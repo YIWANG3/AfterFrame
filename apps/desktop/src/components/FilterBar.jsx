@@ -192,6 +192,13 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
     focal: t("filter.focal"), date: t("filter.date"), rating: t("filter.rating"), flag: t("filter.flag"), orientation: t("filter.orientation.label"),
   })[id];
 
+  // For the panels with a slider (filters/useFilterDraft.js): where the view is,
+  // whatever it is narrowed by, and whether its last change has been answered.
+  const drafting = {
+    place: JSON.stringify({ ...facetScope, search: undefined, filters: undefined }),
+    isAnswered: facetsReady,
+  };
+
   const scrollRef = useRef(null);
   // The user's own chips can be dragged along the main bar to reorder them;
   // the ones there only because they are filtering cannot.
@@ -323,7 +330,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
       );
       case "text": return <TextContainsPopover filters={f} onChange={onChange} />;
       // Colours come from the catch-up job that runs on open.
-      case "color": return <ColorPopover filters={f} onChange={onChange} emptyNote={emptyNote("color")} />;
+      case "color": return <ColorPopover filters={f} onChange={onChange} emptyNote={emptyNote("color")} {...drafting} />;
       // Has an AI annotation or not: two rows, both ticked is no condition.
       case "annotated": return (
         <ListPopover
@@ -381,9 +388,9 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
           onSelect={(v) => onChange(setFacet("in_collection", "in_collection", v))}
         />
       );
-      case "iso": return <RangePopover label={t("filter.iso")} bounds={facetValues?.iso} step={50} minKey="iso_min" maxKey="iso_max" filters={f} onChange={onChange} emptyNote={emptyNote("iso")} />;
-      case "aperture": return <RangePopover label={t("filter.aperture")} bounds={facetValues?.aperture} step={0.1} minKey="aperture_min" maxKey="aperture_max" filters={f} onChange={onChange} prefix="ƒ/" decimals={1} emptyNote={emptyNote("aperture")} />;
-      case "focal": return <RangePopover label={t("filter.focal")} bounds={facetValues?.focal} step={1} minKey="focal_min" maxKey="focal_max" filters={f} onChange={onChange} suffix="mm" emptyNote={emptyNote("focal")} />;
+      case "iso": return <RangePopover label={t("filter.iso")} bounds={facetValues?.iso} step={50} minKey="iso_min" maxKey="iso_max" filters={f} onChange={onChange} emptyNote={emptyNote("iso")} {...drafting} />;
+      case "aperture": return <RangePopover label={t("filter.aperture")} bounds={facetValues?.aperture} step={0.1} minKey="aperture_min" maxKey="aperture_max" filters={f} onChange={onChange} prefix="ƒ/" decimals={1} emptyNote={emptyNote("aperture")} {...drafting} />;
+      case "focal": return <RangePopover label={t("filter.focal")} bounds={facetValues?.focal} step={1} minKey="focal_min" maxKey="focal_max" filters={f} onChange={onChange} suffix="mm" emptyNote={emptyNote("focal")} {...drafting} />;
       case "date": return <DateRangePopover captureRange={facetValues?.capture_time} filters={f} onChange={onChange} />;
       case "rating": return <RatingFilter filters={f} onChange={onChange} />;
       case "flag": return <FlagFilter filters={f} onChange={onChange} />;

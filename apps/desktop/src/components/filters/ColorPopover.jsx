@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import Popover, { ACTION_CHIP, EmptyNote } from "./Popover";
 import { setOrDelete, toList, fromList } from "./filterValues";
+import useFilterDraft from "./useFilterDraft";
 import { SliderRow, TextInput } from "../../ui";
 
 // The colour filter takes any colour. This grid is the shortcut: the hue
@@ -19,18 +20,22 @@ const isHex = (value) => /^#?[0-9a-fA-F]{6}$/.test(String(value || "").trim());
 
 const normalizeHex = (value) => `#${String(value).trim().replace(/^#/, "").toLowerCase()}`;
 
-export default function ColorPopover({ filters, onChange, emptyNote }) {
+// `place`, `isAnswered`: useFilterDraft.
+export default function ColorPopover({ filters, onChange, emptyNote, place, isAnswered }) {
   const { t } = useTranslation("nav");
-  const picked = toList(filters.color).map(normalizeHex);
-  const tolerance = filters.color_tolerance || "normal";
+  // The share is of the colours picked: it goes when they do.
+  const { shown, hold, settle, write } = useFilterDraft({ filters, onChange, keys: ["color", "color_share_min"], place, isAnswered });
+  const picked = toList(shown.color).map(normalizeHex);
+  const tolerance = shown.color_tolerance || "normal";
   // How much of the picture the colour covers at least, in percent; 0 is any
   // dominant swatch, as it is without the condition.
-  const least = Math.round((Number(filters.color_share_min) || 0) * 100);
+  const least = Math.round((Number(shown.color_share_min) || 0) * 100);
   const [draft, setDraft] = useState("");
-  const set = (colors, { tolerance: nextTolerance = tolerance, least: nextLeast = least } = {}) => {
-    let next = setOrDelete(filters, "color", fromList(colors));
+  const shareOf = (percent) => (percent > 0 ? percent / 100 : undefined);
+  const set = (colors, nextTolerance = tolerance) => {
+    let next = setOrDelete(shown, "color", fromList(colors));
     next = setOrDelete(next, "color_tolerance", colors.length && nextTolerance !== "normal" ? nextTolerance : undefined);
-    onChange(setOrDelete(next, "color_share_min", colors.length && nextLeast > 0 ? nextLeast / 100 : undefined));
+    write(setOrDelete(next, "color_share_min", colors.length ? shareOf(least) : undefined));
   };
   const toggle = (hex) => set(picked.includes(hex) ? picked.filter((c) => c !== hex) : [...picked, hex]);
   const summary = picked.length ? (
@@ -41,7 +46,7 @@ export default function ColorPopover({ filters, onChange, emptyNote }) {
     </span>
   ) : undefined;
   return (
-    <Popover label={t("filter.color")} active={picked.length > 0} summary={summary} width={236}>
+    <Popover label={t("filter.color")} active={picked.length > 0} summary={summary} width={236} onClose={settle}>
       <EmptyNote>{emptyNote}</EmptyNote>
       <div className="grid grid-cols-8 gap-1" data-color-presets="true">
         {COLOR_PRESETS.map((hex) => {
@@ -99,7 +104,7 @@ export default function ColorPopover({ filters, onChange, emptyNote }) {
           <button
             key={level}
             type="button"
-            onClick={() => picked.length && set(picked, { tolerance: level })}
+            onClick={() => picked.length && set(picked, level)}
             className={[
               "h-5 flex-1 rounded-full text-[10px] transition-colors",
               tolerance === level ? "bg-[var(--fill-3)] text-text" : "text-muted2 hover:text-text",
@@ -111,8 +116,8 @@ export default function ColorPopover({ filters, onChange, emptyNote }) {
       </div>
       {picked.length > 0 && (
         <SliderRow layout="stacked" className="mt-2.5" label={t("filter.colorShare")} ariaLabel={t("filter.colorShare")}
-          min={0} max={90} step={5} inputMax={100} value={least} suffix="%" testId="color-share"
-          onChange={(value) => set(picked, { least: value })} />
+          min={0} max={90} inputMax={100} value={least} suffix="%" testId="color-share"
+          onChange={(percent) => hold(() => ({ color_share_min: shareOf(percent) }))} onCommit={settle} />
       )}
     </Popover>
   );
