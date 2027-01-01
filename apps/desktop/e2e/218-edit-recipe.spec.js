@@ -904,7 +904,7 @@ test("what was saved with the depth cleared is in front of the photo when it is 
   await closeEditor(ctx.window);
 });
 
-test("what was saved behind the subject has the depth made for it as it is opened again", async () => {
+test("what was saved behind the subject, here or on another kind of computer, has the depth made for it as it is opened again", async () => {
   test.skip(lacks("depth"), "this build has no scene depth");
   test.setTimeout(240_000);
   await openPhoto("reef.jpg");
@@ -915,13 +915,21 @@ test("what was saved behind the subject has the depth made for it as it is opene
   await depthMake().click();
   await expect(depthMake()).toHaveText("Regenerate", { timeout: 90_000 });
   await saveAs("reef-post.jpg");
-  expect((await rowOf(inDir("reef-post.jpg"))).recipe.render.maskKeys).not.toBeNull();
+  const row = await rowOf(inDir("reef-post.jpg"));
+  const modelOf = ({ recipe: { render: { maskKeys } } }) => Object.values(maskKeys).map(({ modelKey }) => modelKey);
+  const [model] = modelOf(row);
+  expect(model).toMatch(process.platform === "darwin" ? /mlpackage/ : /onnx/);
   await closeEditor(ctx.window);
-  // Nothing of it is kept on this computer.
+  // As a Mac saved it for Windows, or Windows for a Mac: by the other one's model, and
+  // nothing of its depth is kept on this computer.
+  const other = model.replace(/mlpackage|onnx/, (kind) => (kind === "onnx" ? "mlpackage" : "onnx"));
+  sqlite(path.join(ctx.catalogDir, "catalog.sqlite3"), `UPDATE asset_links SET recipe_json = replace(recipe_json, '${model}', '${other}') WHERE parent_asset_id = '${row.id}';`);
+  expect(modelOf(await rowOf(inDir("reef-post.jpg")))).toEqual([other]);
   fs.rmSync(path.join(ctx.userDataDir, "depth-cache"), { recursive: true, force: true });
 
   await press("reef-post.jpg");
   await saveAs("reef-again.jpg"); // waits for it
+  expect(modelOf(await rowOf(inDir("reef-again.jpg")))).toEqual([model]);
   await openDepth();
   await expect(depthMake()).toHaveText("Regenerate");
   expect(bytesOf("reef-again.jpg").equals(bytesOf("reef-post.jpg"))).toBe(true);
