@@ -974,7 +974,12 @@ export default function App() {
   useEffect(() => {
     if (catalogPath) void noticeRawPairs();
   }, [catalogPath]);
-  const refreshAfterRawPairs = useEffectEvent(() => workspace.refreshAll({ preserveView: true, recheckSources: true }));
+  // Photos were given another file, or were paired with one: as Refresh, in the same place.
+  async function redrawInPlace() {
+    await workspace.refreshAll({ preserveView: true, recheckSources: true });
+    await workspace.reloadDetail?.();
+  }
+  const refreshAfterRawPairs = useEffectEvent(() => redrawInPlace());
   useEffect(() => {
     const onChanged = () => refreshAfterRawPairs();
     window.addEventListener(RAW_PAIRS_CHANGED, onChanged);
@@ -2006,8 +2011,8 @@ export default function App() {
     onRemoveText: removeLocalText,
     readingText: !!textJob,
     onSelectAsset: selectRelatedAsset,
-    onRelinked: () => workspace.refreshAll({ preserveView: true, recheckSources: true }),
-    onRawSourceChanged: () => workspace.refreshAll({ preserveView: true, recheckSources: true }),
+    onRelinked: redrawInPlace,
+    onRawSourceChanged: redrawInPlace,
     rawLinks,
     onOpenPersonGroup: openPersonGroup,
     onPeopleChanged: () => workspace.reloadDetail?.(),

@@ -210,7 +210,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   const loadedScopeRef = useRef(null);
   // That scope, its answer with it, for as long as its photos are in the grid: also while
   // another is read. Null in a grid that was cleared. And which place that is, by number: it
-  // moves where the grid is to begin at its top, and not for a read that keeps the view.
+  // moves with the photos of another, and not for a read that keeps the view.
   const shownScopeRef = useRef(null);
   const [gridPlace, setGridPlace] = useState(0);
   function showsScope(next, { keepsView = false } = {}) {
@@ -909,14 +909,18 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       } else {
         // An appended page cannot satisfy pending changes on earlier pages.
         setItems(rows);
-        showsScope(target, { keepsView: preserveView });
         pendingChangesRef.current = new Set();
         pendingShapesRef.current = false;
         const activeSelectedId = selectedAssetIdRef.current;
+        // A search answered again without the photo selected begins at its first one. Not under
+        // the editor, which keeps that photo.
+        const keepsView = preserveView && !(answeredAgain && activeSelectedId && !relatedSelectionRef.current && !editorOpenRef?.current
+          && !payload.some((item) => item.asset_id === activeSelectedId));
+        showsScope(target, { keepsView });
         // The pin (relatedSelectionRef) is cleared by the next ordinary gallery
         // selection through setSelectedAssetId above.
         const choose = (inEditor) => chooseSelectionAfterReload({
-          payload, activeSelectedId, relatedPinned: relatedSelectionRef.current, preserveView, inEditor,
+          payload, activeSelectedId, relatedPinned: relatedSelectionRef.current, preserveView: keepsView, inEditor,
         });
         let nextSelectedId = choose(false);
         if (activeSelectedId && !nextSelectedId && editorOpenRef?.current) {
@@ -1115,7 +1119,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // `indexed`: they are every row, as the contact sheet has them.
   function installLoadedScope(next, { keepRows = false, rows = null, offset = 0, indexed = false } = {}) {
     loadedScopeRef.current = scopeKeyOf(next);
-    showsScope({ ...DEFAULT_SCOPE, ...next }, { keepsView: true });
+    if (rows) showsScope({ ...DEFAULT_SCOPE, ...next });
     if (!keepRows) setIndexedScope(indexed ? next : null);
     noteLoadedBrowse(loadedScopeRef.current, next.query.trim(), () => rows, offset);
     setTypedQuery(next.query);
@@ -1324,6 +1328,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       readRef.current.shown = read;
       const rows = appendPage([], collected);
       noteLoadedBrowse(scopeKeyOf(target), target.query.trim(), () => rows, offset);
+      showsScope(target);
       setItems(rows);
       setBrowserOffset(offset);
       if (!lastPageFull) pageRequestRef.current = 0;
@@ -1926,7 +1931,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     catalogOpening,
     browserLoadingMore,
     browserHasMore,
-    gridPlace,
+    gridPlace: projecting ? null : gridPlace,
     loadMoreBrowser,
     revealAssets,
     lastAgentChange,

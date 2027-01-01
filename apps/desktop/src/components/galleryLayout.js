@@ -37,28 +37,30 @@ export function anchorOf(positions, { scroll, viewportHeight, wanted = [] }) {
   return anchor;
 }
 
-// How far photos that came in ahead of the ones on screen pushed those down, which is what to
-// scroll by for them to stay where they are. 0 where there are fewer ahead than before (some
-// were deleted) or as many. Most of the ones on screen go the same number of places on; one that
-// doesn't was given another place itself (its stars, in the order of stars), and is no anchor.
-export function pushedDown(before, after, { scroll, viewportHeight, wanted }) {
+// What stays at its height where the photos of a place changed: { id, by }, the one the eye is on
+// and how far it is down from where it was, which is what to scroll by. Photos that came in ahead
+// push it down, and one that got another shape can take its row with it. Null where none of those
+// on screen is still in its order: photos were deleted ahead of them, or they were given another
+// place themselves (their stars, in the order of stars).
+export function keptCard(before, after, { scroll, viewportHeight, wanted }) {
   const were = new Map();
   before.forEach((entry, index) => {
     const top = entry.top - scroll;
     if (top + heightOf(entry) >= 0 && top <= viewportHeight) were.set(entry.item.asset_id, { entry, index });
   });
-  const alike = new Map(); // by how many places on
+  const isAsBefore = ({ entry, index }) => after[index]?.item.asset_id === entry.item.asset_id && after[index].top === entry.top;
+  if ([...were.values()].every(isAsBefore)) return null;
+  const known = new Set(before.map((entry) => entry.item.asset_id));
+  const now = new Map();
+  let came = 0; // new ones so far
   after.forEach((entry, index) => {
-    const was = were.get(entry.item.asset_id);
-    if (!was) return;
-    const by = index - was.index;
-    if (!alike.has(by)) alike.set(by, []);
-    alike.get(by).push({ ...was, now: entry });
+    const id = entry.item.asset_id;
+    if (!known.has(id)) { came += 1; return; }
+    const on = were.has(id) ? index - were.get(id).index : -1;
+    if (on >= 0 && on <= came) now.set(were.get(id).entry, entry);
   });
-  const [by, most] = [...alike].reduce((a, b) => (b[1].length > a[1].length ? b : a), [0, []]);
-  if (by <= 0) return 0;
-  const anchor = anchorOf(most.map(({ entry }) => entry), { scroll, viewportHeight, wanted });
-  return most.find(({ entry }) => entry === anchor).now.top - anchor.top;
+  const anchor = anchorOf([...now.keys()], { scroll, viewportHeight, wanted });
+  return anchor && { id: anchor.item.asset_id, by: now.get(anchor).top - anchor.top };
 }
 
 function columnsFor(width, thumbSize, gap) {

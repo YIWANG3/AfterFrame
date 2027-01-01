@@ -144,7 +144,7 @@ export const isSameChoice = (one, other) => Object.keys({ ...one, ...other }).ev
 // library changed, and the same was asked again by itself. Not its first answer, which the
 // user waits for, nor the weaker matches, which they ask for.
 export const isAnsweredAgain = (shown, now) => !!shown && isSameChoice(shown, now) && isAnswered(shown) && isAnswered(now)
-  && shown.found.showWeaker === now.found.showWeaker;
+  && shown.found.showWeaker === now.found.showWeaker && scopeKeyOf(shown) !== scopeKeyOf(now);
 
 // The sorts that mean something anywhere. "Most recently added" only means
 // something inside a folder.

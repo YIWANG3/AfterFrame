@@ -451,6 +451,17 @@ const reveal = async (...ids) => {
   return result;
 };
 
+it("is at another place with an agent's photos, and not before they are in the grid", async () => {
+  const place = workspace.gridPlace;
+  const first = hold("browseImages");
+  act(() => { void workspace.revealAssets(["photo-390"]); });
+  await settle();
+  expect(workspace.gridPlace).toBe(place);
+  await first.release();
+  expect(workspace.selectedAssetId).toBe("photo-390");
+  expect(workspace.gridPlace).not.toBe(place);
+});
+
 it("keeps an agent's photo past the first page when a refresh was waiting for it", async () => {
   await act(async () => {
     const shown = workspace.revealAssets(["photo-1"]);
@@ -744,6 +755,29 @@ describe("searching", () => {
     expect(browses.at(-1)).toMatchObject({ offset: 0, limit: 180 });
     expect(workspace.selectedAssetId).toBe("new");
     expect(workspace.gridPlace).not.toBe(place);
+  });
+
+  it("begins at the first photo where the same is answered without the one picked", async () => {
+    await type("sea");
+    await answer(0, { ids: ["b", "a"] });
+    act(() => workspace.setSelectedAssetId("a"));
+    const place = workspace.gridPlace;
+    api.browseImages.mockImplementation(async () => [{ asset_id: "c", stem: "sea" }, { asset_id: "b", stem: "sea" }]);
+    act(() => { window.dispatchEvent(new Event("semantic:changed")); });
+    await settle();
+    await answer(1, { ids: ["c", "b"] });
+    expect(workspace.selectedAssetId).toBe("c");
+    expect(workspace.gridPlace).not.toBe(place);
+  });
+
+  it("is at no place while the box narrows what is loaded", async () => {
+    const place = workspace.gridPlace;
+    await type("sky", 0);
+    expect(cards()).toBe(1);
+    expect(workspace.gridPlace).toBeNull();
+    await type("", 0);
+    expect(cards()).toBe(2);
+    expect(workspace.gridPlace).toBe(place);
   });
 
   it("keeps the last photo of the library picked when others come in ahead of it", async () => {

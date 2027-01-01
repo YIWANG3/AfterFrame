@@ -5,6 +5,7 @@
 // a search that was answered again with the new photo in it, the grid went back to its first
 // page: to the top, with the first photo selected.
 
+const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const {
@@ -49,9 +50,10 @@ test.describe("the gallery under the editor and the collage", () => {
   // Down past the first page, which is all the grid reads of a place it goes to.
   async function goDeep() {
     await expect.poll(async () => {
-      await scroller().evaluate((grid) => { grid.scrollTop = grid.scrollHeight * 0.8; });
+      await scroller().evaluate((grid) => { grid.scrollTop = grid.scrollHeight; });
       return Number(await scroller().getAttribute("data-count"));
     }, { timeout: 30_000 }).toBeGreaterThanOrEqual(3 * PAGE);
+    await scroller().evaluate((grid) => { grid.scrollTop = grid.scrollHeight * 0.7; });
     await settled();
   }
   async function settled() {
@@ -86,8 +88,8 @@ test.describe("the gallery under the editor and the collage", () => {
     }, id);
     await act();
     if (pushed) {
-      await expect.poll(async () => (await shown()).find((card) => card.id === id)?.left ?? "gone",
-        { message: "the new photo has come in ahead", timeout: 20_000 }).not.toBe(left);
+      await expect.poll(async () => Math.abs(((await shown()).find((card) => card.id === id)?.left ?? left) - left),
+        { message: "the new photo has come in ahead", timeout: 20_000 }).toBeGreaterThan(1);
     }
     await settled();
     const tops = await w().evaluate(() => { window.__seen.on = false; return [...window.__seen.tops]; });
@@ -108,6 +110,21 @@ test.describe("the gallery under the editor and the collage", () => {
     await w().evaluate((to) => window.__afterframeTest.saveAs(to), file);
     await expect(toast(path.basename(file))).toBeVisible({ timeout: 30_000 });
     return file;
+  }
+  // Saved over its own file, until that is another one and the button has nothing left to save.
+  async function overwrite(id) {
+    const { image_path: file } = await w().evaluate((assetId) => window.mediaWorkspace.getAssetDetailById(assetId), id);
+    const before = fs.statSync(file).mtimeMs;
+    const button = editor().getByRole("button", { name: "Overwrite", exact: true });
+    await button.click();
+    await w().locator("[data-layer='confirm']").getByRole("button", { name: "Overwrite", exact: true }).click();
+    await expect.poll(() => fs.statSync(file).mtimeMs, { timeout: 30_000 }).not.toBe(before);
+    await expect(button).toBeDisabled({ timeout: 30_000 });
+  }
+  const shapeOf = (id) => cardOf(id).evaluate((card) => parseFloat(card.style.getPropertyValue("--img-w")) / parseFloat(card.style.getPropertyValue("--img-h")));
+  async function layout(mode) {
+    await w().getByTestId("display-mode-trigger").click();
+    await w().getByTestId(`display-mode-${mode}`).click();
   }
   const idOf = async (file) => (await w().evaluate((at) => window.mediaWorkspace.getAssetDetail(at), file)).asset_id;
 
@@ -157,9 +174,7 @@ test.describe("the gallery under the editor and the collage", () => {
     await staysPut(card, async () => {
       await edit(card.id);
       await w().evaluate(() => window.__afterframeTest.addTextLayer("over"));
-      await editor().getByRole("button", { name: "Overwrite", exact: true }).click();
-      await w().locator("[data-layer='confirm']").getByRole("button", { name: "Overwrite", exact: true }).click();
-      await expect(w().getByTestId("toast-card")).toBeVisible({ timeout: 30_000 });
+      await overwrite(card.id);
       await closeEditor(w());
     }, { pushed: false });
   });
@@ -169,8 +184,7 @@ test.describe("the gallery under the editor and the collage", () => {
       test.setTimeout(90_000);
       // The Layout button is hidden in a toolbar of 640 px or less: give it room.
       await atWindowSize(ctx, [1440, 900], async () => {
-        await w().getByTestId("display-mode-trigger").click();
-        await w().getByTestId(`display-mode-${mode}`).click();
+        await layout(mode);
         await goDeep();
         const card = await endOfRow();
         expect((await order()).indexOf(card.id)).toBeGreaterThan(PAGE);
@@ -185,10 +199,7 @@ test.describe("the gallery under the editor and the collage", () => {
 
   test("so do a new version of the photo, and a repaint that is done once the editor is closed", async () => {
     test.setTimeout(120_000);
-    await atWindowSize(ctx, [1440, 900], async () => {
-      await w().getByTestId("display-mode-trigger").click();
-      await w().getByTestId("display-mode-grid").click();
-    });
+    await atWindowSize(ctx, [1440, 900], () => layout("grid"));
     await goDeep();
     const versioned = await endOfRow();
     await staysPut(versioned, async () => {
@@ -214,6 +225,27 @@ test.describe("the gallery under the editor and the collage", () => {
     });
   });
 
+  // After the layouts above: it has a row of its own there from now on, which takes up what comes in
+  // ahead of it.
+  test("a photo overwritten in another shape, which its row has no room for, stays at its height", async () => {
+    test.setTimeout(90_000);
+    await atWindowSize(ctx, [1440, 900], async () => {
+      await layout("justified");
+      await goDeep();
+      const card = await endOfRow();
+      const before = await shapeOf(card.id);
+      await staysPut(card, async () => {
+        await edit(card.id);
+        await w().evaluate(() => window.__afterframeTest.loadRecipe({ geometry: { crop: { x: 0, y: 0.4, w: 1, h: 0.2 } } }));
+        await w().evaluate(() => window.__afterframeTest.waitForRender());
+        await overwrite(card.id);
+        await closeEditor(w());
+      });
+      expect(await shapeOf(card.id)).toBeGreaterThan(4 * before);
+      await layout("grid");
+    });
+  });
+
   test("a collage leaves the grid where it is, with the same photos selected", async () => {
     test.setTimeout(90_000);
     await goDeep();
@@ -224,14 +256,40 @@ test.describe("the gallery under the editor and the collage", () => {
     expect(await selected()).toEqual([other.id, card.id].sort());
   });
 
-  test("also of the last photos of the library", async () => {
-    test.setTimeout(90_000);
+  // At the end of all there is; how many photos that is.
+  async function goToTheEnd() {
     const count = (await order()).length;
     await expect.poll(async () => {
       await scroller().evaluate((grid) => { grid.scrollTop = grid.scrollHeight; });
       return Number(await scroller().getAttribute("data-count"));
     }, { timeout: 30_000 }).toBe(count);
     await settled();
+    return count;
+  }
+
+  test("at the end of the library too, where new photos add a row below", async () => {
+    test.setTimeout(120_000);
+    await goToTheEnd();
+    const height = () => scroller().evaluate((grid) => grid.scrollHeight);
+    const before = await height();
+    // The first of its row stays in it until the row is filled by new ones, and by then the last
+    // row of the library was full once.
+    const cards = await shown();
+    const first = Math.min(...cards.map(({ left }) => left));
+    const columns = new Set(cards.map(({ left }) => Math.round(left))).size;
+    const card = cards.find(({ left }) => left - first < 2);
+    await staysPut(card, async () => {
+      await edit(card.id);
+      for (let i = 1; i < columns; i += 1) await saveAs();
+      await escapeEditor(w());
+      await expect.poll(async () => Number(await scroller().getAttribute("data-count"))).toBe((await order()).length);
+    });
+    console.log(`[e2e 260] ${columns} columns, the grid grew by ${await height() - before} px`);
+  });
+
+  test("the last photo of the library stays selected after a collage of it", async () => {
+    test.setTimeout(90_000);
+    const count = await goToTheEnd();
     const ids = (await shown()).slice(-2).map(({ id }) => id).reverse();
     await collage(ids);
     await expect.poll(async () => Number(await scroller().getAttribute("data-count")), { timeout: 20_000 }).toBe(count + 1);
@@ -241,14 +299,17 @@ test.describe("the gallery under the editor and the collage", () => {
     expect((await shown()).map(({ id }) => id)).toEqual(expect.arrayContaining(ids));
   });
 
-  test("RAW and JPG pairs put together or taken apart leave it there too", async () => {
+  test("RAW and JPG pairs put together or taken apart leave it there too, and are seen in the Inspector", async () => {
     await goDeep();
     const card = await endOfRow();
     await cardOf(card.id).click();
     await expect.poll(primary).toBe(card.id);
     await staysPut(card, async () => {
+      // Something else of the photo changes without the window being told, which shows that it
+      // has read the photo again.
+      await w().evaluate((id) => window.mediaWorkspace.setAssetRating([id], 4), card.id);
       await w().evaluate(() => window.dispatchEvent(new Event("afterframe:raw-pairs-changed")));
-      await w().waitForTimeout(1500);
+      await expect(w().getByTestId("inspector-rating")).toHaveAttribute("data-value", "4");
     }, { pushed: false });
   });
 

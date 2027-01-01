@@ -1,11 +1,12 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { keyOwner } from "../ui/layers";
-import { anchorOf, heightOf, pushedDown } from "./galleryLayout";
+import { anchorOf, heightOf, keptCard } from "./galleryLayout";
+import { sidebarSlide } from "./sidebarSlide";
 
 // All layouts share a scroll origin. Keep the pinch target, selected photo
 // or nearest visible row at the same height as its neighbours reflow: at
 // another size, and as photos come in ahead of them. `items` is what is laid
-// out, `place` which place they are of: in another the grid begins at its top.
+// out, `place` which place they are of, null for what typing leaves of it.
 export function useGalleryZoom({ containerRef, contentRef, layout, items, place, thumbSize, displayMode, onZoom,
   scrollTop, setScrollTop, headerHeight, viewportHeight, selectedAssetId, hit, getContentPoint }) {
   const pinch = useRef({ at: 0, delta: 0 });
@@ -35,6 +36,13 @@ export function useGalleryZoom({ containerRef, contentRef, layout, items, place,
   useLayoutEffect(() => {
     const node = containerRef.current;
     const old = previous.current;
+    // A picture saved, an import: what is on screen stays there. At the top
+    // of the gallery that is its top, with the new photos. While the sidebar
+    // moves, its motion has the cards and the scroll (useSidebarReflow).
+    const kept = node && layout?.positions.length && old && old.items !== items && place != null && old.place === place
+      && node.scrollTop > 0 && !sidebarSlide.moving()
+      ? keptCard(old.layout.positions, layout.positions, { scroll: node.scrollTop - headerHeight, viewportHeight, wanted: [selectedAssetId] })
+      : null;
     if (!node || !layout?.positions.length) { previous.current = null; return; }
     if (old && (old.size !== thumbSize || old.pitch !== layout.pitch || old.mode !== displayMode)) {
       const boxes = new Map();
@@ -57,21 +65,16 @@ export function useGalleryZoom({ containerRef, contentRef, layout, items, place,
         setScrollTop(node.scrollTop);
       }
       setFlight(matchMedia("(prefers-reduced-motion: reduce)").matches ? null : { boxes, time: performance.now(), cards: !layout.pitch });
-    } else if (old?.atEnd && layout.positions.length > old.layout.positions.length
+    } else if (old?.atEnd && kept?.id !== selectedAssetId && layout.positions.length > old.layout.positions.length
       && layout.positions.at(-1).item.asset_id === old.layout.positions.at(-1).item.asset_id) {
       // New imports inserted above the last row. Stay at the end only if
-      // the user was already there and the last photo hasn't changed.
+      // the user was already there and the last photo hasn't changed. Not
+      // with the selected photo on screen, which stays where it is.
       node.scrollTop = node.scrollHeight;
       setScrollTop(node.scrollTop);
-    } else if (old && old.items !== items && old.place === place && node.scrollTop > 0) {
-      // A picture saved, an import: what is on screen stays there. At the top
-      // of the gallery that is its top, with the new photos.
-      const by = pushedDown(old.layout.positions, layout.positions,
-        { scroll: node.scrollTop - headerHeight, viewportHeight, wanted: [selectedAssetId] });
-      if (by) {
-        node.scrollTop += by;
-        setScrollTop(node.scrollTop);
-      }
+    } else if (kept?.by) {
+      node.scrollTop += kept.by;
+      setScrollTop(node.scrollTop);
     }
     // PreviewImage mounts its img lazily, after this layout effect. Keep
     // the mounted cards and look up their images when zoom actually starts.

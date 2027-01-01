@@ -488,7 +488,8 @@ describe("isAnsweredAgain", () => {
   it("is the same search with other photos in it", () => {
     expect(isAnsweredAgain(answered(["a"]), answered(["b", "a"]))).toBe(true);
   });
-  it("is not its first answer, nor one to nothing on screen", () => {
+  it("is not the same answer, nor its first, nor one to nothing on screen", () => {
+    expect(isAnsweredAgain(answered(["a"]), answered(["a"]))).toBe(false);
     expect(isAnsweredAgain(asked, answered(["a"]))).toBe(false);
     expect(isAnsweredAgain(null, answered(["a"]))).toBe(false);
   });
