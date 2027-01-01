@@ -17,6 +17,57 @@ export const GRID_ASPECT_RATIO = 4 / 3;
 export const TILE_ASPECT_RATIO = 3 / 4;
 export const VIEW_PADDING = 8;
 
+// The height a position has on screen, without its caption.
+export const heightOf = (entry) => entry.height ?? entry.imgHeight;
+
+// The position the eye is on, which a change of the grid leaves where it is: the first of
+// `wanted` (asset ids) that is on screen, else the one nearest the middle. `scroll` is how far
+// the content is up, `viewportHeight` what is seen of it.
+export function anchorOf(positions, { scroll, viewportHeight, wanted = [] }) {
+  let anchor = null;
+  let closest = Infinity;
+  for (const entry of positions) {
+    const top = entry.top - scroll;
+    const height = heightOf(entry);
+    if (top + height < 0 || top > viewportHeight) continue;
+    const rank = wanted.indexOf(entry.item.asset_id);
+    const distance = rank < 0 ? Math.abs(top + height / 2 - viewportHeight / 2) : rank - wanted.length;
+    if (distance < closest) { anchor = entry; closest = distance; }
+  }
+  return anchor;
+}
+
+// What stays at its height where the photos of a place changed: { id, by }, the one the eye is on
+// and how far it is down from where it was, which is what to scroll by. Photos that came in ahead
+// push it down, and one that got another shape can take its row with it. Null where none of those
+// on screen is still in its order: photos were deleted ahead of them, or they were given another
+// place themselves (their stars, in the order of stars). `reordered`: whatever place each has now
+// is the search's doing, which answered again, and none of it the user's.
+export function keptCard(before, after, { scroll, viewportHeight, wanted, reordered = false }) {
+  const were = new Map();
+  before.forEach((entry, index) => {
+    const top = entry.top - scroll;
+    if (top + heightOf(entry) >= 0 && top <= viewportHeight) were.set(entry.item.asset_id, { entry, index });
+  });
+  const isAsBefore = ({ entry, index }) => after[index]?.item.asset_id === entry.item.asset_id && after[index].top === entry.top;
+  if ([...were.values()].every(isAsBefore)) return null;
+  const known = new Set(reordered ? null : before.map((entry) => entry.item.asset_id));
+  const now = new Map();
+  let came = 0; // new ones so far
+  after.forEach((entry, index) => {
+    const id = entry.item.asset_id;
+    const was = were.get(id);
+    if (!was) {
+      if (!known.has(id)) came += 1;
+      return;
+    }
+    const on = index - was.index;
+    if (reordered || (on >= 0 && on <= came)) now.set(was.entry, entry);
+  });
+  const anchor = anchorOf([...now.keys()], { scroll, viewportHeight, wanted });
+  return anchor && { id: anchor.item.asset_id, by: now.get(anchor).top - anchor.top };
+}
+
 function columnsFor(width, thumbSize, gap) {
   return Math.max(1, Math.floor((width + gap) / (thumbSize + gap)));
 }

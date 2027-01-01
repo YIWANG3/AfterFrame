@@ -17,12 +17,14 @@ import { isEmptyValue,
   rulesFromScope, scopeFromRules, scopeKeyOf, searchScopeOf, rejectedFilters, showsRejected, sortOutsideFolder,
   scopeShowsMissingOnly, shouldResetScopeForReveal, stillInCatalog,
   readGalleryRows, unchangedGalleryRows,
-  GOES_BY, NO_SEARCH, RELEVANCE, searchFor, foundFor, isAnswered, isSameChoice, isSearch, questionKey, questionOf, sortOf,
+  GOES_BY, NO_SEARCH, RELEVANCE, searchFor, foundFor, isAnswered, isAnsweredAgain, isSameChoice, isSearch, questionKey, questionOf, sortOf,
 } from "./workspaceLogic";
 import { listText, pickedAssetIds } from "../utils/pickList";
 import { closeQuestion } from "../components/confirm";
 
 const PAGE_SIZE = 180;
+const MAX_PAGES = 12; // as far as a photo is looked for, and read up to
+const READ_ON_MS = 2000; // as long as the grid waits for the page of the photo picked
 // How long the grid waits for a search before it shows the words' photos alone.
 const FIND_PATIENCE_MS = 1500;
 const NO_CHANGES = Object.fromEntries(["words", "pictures", "photos", "again", ...Object.keys(GOES_BY)].map((what) => [what, 0]));
@@ -208,6 +210,18 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // rendered scope against it; a reveal that loads a scope itself sets it
   // first so the effect does not browse the same destination again.
   const loadedScopeRef = useRef(null);
+  // That scope, its answer with it, for as long as its photos are in the grid: also while
+  // another is read. Null in a grid that was cleared. And which place that is: `id` is another
+  // with the photos of another, and not for a read that keeps the view; `answer` counts a
+  // search's answers there, each of which may put the same photos in another order.
+  const shownScopeRef = useRef(null);
+  const [gridPlace, setGridPlace] = useState({ id: 0, answer: 0 });
+  function showsScope(next, { keepsView = false } = {}) {
+    const shown = shownScopeRef.current;
+    if (!keepsView || !shown || !isSameChoice(shown, next)) setGridPlace(({ id }) => ({ id: id + 1, answer: 0 }));
+    else if (isAnsweredAgain(shown, next)) setGridPlace(({ id, answer }) => ({ id, answer: answer + 1 }));
+    shownScopeRef.current = next;
+  }
   // The reads of that scope's photos, from the first on: `wanted`, the last
   // one there was a reason for; `shown`, the one the grid has; `request`, its
   // number while it is out; `words`, which of the library's `changes` it
@@ -594,6 +608,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     }
     const isLoaded = scopeKey === loadedScopeRef.current;
     if (isLoaded) {
+      shownScopeRef.current = scope;
       // The same photos asked for in other words: "cat", then "find cat".
       const loaded = loadedRowsRef.current;
       const query = scope.query.trim();
@@ -606,7 +621,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     if (reveal && !dense) reveal.dense = false;
     if (reveal && reveal.dense === dense && reveal.holds()) return;
     if (!isLoaded) {
-      void loadBrowser({ scope });
+      // The same search with the photos in it that came since is no other place.
+      void loadBrowser({ scope, inPlace: isAnsweredAgain(shownScopeRef.current, scope) });
       return;
     }
     // All there was may be loaded, and a refresh that began before the zoom
@@ -797,7 +813,42 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     return browseViewRef.current(options);
   }
 
-  async function browseView({ scope: target, append = false, preserveView = false, changedIds = null, reshaped = false }) {
+  const asQuery = (s) => ({
+    status: s.status, collectionId: s.collectionId, includeDescendants: s.collectionId ? s.includeDescendants !== false : undefined,
+    ...searchScopeOf(s), sort: sortOf(s), filters: s.filters,
+  });
+
+  // The rows after the first `served` of `target`, to the end of the page the photo picked is on
+  // now: a search that answered again may have put it further on than the grid goes. Null where it
+  // isn't among them, or can't be told in time.
+  async function readOnToPicked(target, browse, { rows, served, isCurrent }) {
+    const assetId = selectedAssetIdRef.current;
+    const isPicked = (row) => row.asset_id === assetId;
+    if (!assetId || relatedSelectionRef.current || target.similarTo || rows.some(isPicked)) return null;
+    const find = async () => {
+      const { index } = await api.locateImageAsset({ assetId, ...asQuery(target) });
+      if (index == null || index < served || index >= served + MAX_PAGES * PAGE_SIZE || !isCurrent()) return null;
+      const limit = Math.ceil((index + 1) / PAGE_SIZE) * PAGE_SIZE - served;
+      const further = await readGalleryRows((read) => browse({ ...read, offset: served }), {
+        limit, pageSize: PAGE_SIZE, expanded: false, dense: false, previous: null, isCurrent,
+      });
+      return further?.rows.some(isPicked) ? { ...further, hasMore: further.served === limit } : null;
+    };
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(resolve, READ_ON_MS, null); });
+    try {
+      return await Promise.race([find(), late]);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // `preserveView`: a refresh nobody asked for, which keeps the scroll and the photo picked, or
+  // none where that one is gone. `inPlace`: a full one, which keeps them too but begins at the
+  // first photo where the one picked is gone.
+  async function browseView({ scope: target, append = false, preserveView = false, inPlace = false, changedIds = null, reshaped = false }) {
     if (append && (browserLoadingMore || browserLoading || !browserHasMore)) return;
     const requestId = browserRequestIdRef.current + 1;
     browserRequestIdRef.current = requestId;
@@ -822,7 +873,10 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     try {
       const nextOffset = append ? browserOffset : 0;
       // As far as it reaches, also if that was only just loaded (loadedRowsRef).
-      const pageLimit = preserveView ? Math.max(PAGE_SIZE, browserOffset, loadedRowsRef.current?.offset ?? 0) : PAGE_SIZE;
+      // Where that is the end, the photos that came since have rows of their own: they would push the
+      // last ones out, and with them the one selected.
+      const reach = Math.max(browserOffset, loadedRowsRef.current?.offset ?? 0);
+      const pageLimit = preserveView || inPlace ? Math.max(PAGE_SIZE, browserHasMore ? reach : reach + PAGE_SIZE) : PAGE_SIZE;
       const { search, base } = searchScopeOf(target);
       const activeFilters = target.filters && Object.keys(target.filters).length ? target.filters : undefined;
       const options = { offset: nextOffset, search, sort: sortOf(target) || undefined, filters: activeFilters, packedIndex: true };
@@ -834,9 +888,11 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
           ...options, status: target.status, base, similarTo: target.similarTo || undefined, ...read,
         });
       const key = scopeKeyOf(target);
-      const refresh = preserveView && key === loadedScopeRef.current && !append;
-      const expanding = refresh && dense && indexedKey !== key && browserHasMore;
-      const expanded = !append && (dense || (refresh && indexedKey === key));
+      const answeredAgain = isAnsweredAgain(shownScopeRef.current, target);
+      const refresh = (preserveView || inPlace) && !append && (key === loadedScopeRef.current || answeredAgain);
+      const isIndexed = indexedKey === key || (answeredAgain && indexedKey === scopeKeyOf(shownScopeRef.current));
+      const expanding = refresh && dense && !isIndexed && browserHasMore;
+      const expanded = !append && (dense || (refresh && isIndexed));
       pageRequestRef.current = expanded ? 0 : requestId;
       // Imports add IDs. Targeted writes also invalidate the supplied IDs.
       // When the writer cannot name the rows it changed, reload metadata.
@@ -863,8 +919,16 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
         console.log("[browse] person filter result", requestId, isCurrent() && result ? result.served : "superseded");
       }
       if (!isCurrent() || !result) return;
-      const { served, complete } = result;
-      let payload = result.rows;
+      let { served, complete, rows: payload } = result;
+      let more = !expanded && served === (append ? PAGE_SIZE : pageLimit);
+      const further = inPlace && more ? await readOnToPicked(target, browse, { rows: payload, served, isCurrent }) : null;
+      if (!isCurrent()) return;
+      if (further) {
+        served += further.served;
+        complete = [...complete, ...further.complete];
+        payload = [...payload, ...further.rows];
+        more = further.hasMore;
+      }
       if (expanding && changes) {
         // A write can arrive before or during the first index read. Only
         // unchanged cards can safely replace the fresh rows.
@@ -885,7 +949,6 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       seedAnnotations(complete);
       seedTags(complete);
       setBrowserOffset(nextOffset + served);
-      const more = !expanded && served === (append ? PAGE_SIZE : pageLimit);
       if (!more) pageRequestRef.current = 0;
       setBrowserHasMore(more);
       if (append) {
@@ -899,9 +962,10 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
         // The pin (relatedSelectionRef) is cleared by the next ordinary gallery
         // selection through setSelectedAssetId above.
         const choose = (inEditor) => chooseSelectionAfterReload({
-          payload, activeSelectedId, relatedPinned: relatedSelectionRef.current, preserveView, inEditor,
+          payload, activeSelectedId, relatedPinned: relatedSelectionRef.current, preserveView: preserveView || (inPlace && !activeSelectedId), inEditor,
         });
         let nextSelectedId = choose(false);
+        showsScope(target, { keepsView: preserveView || (inPlace && (nextSelectedId || null) === (activeSelectedId || null)) });
         if (activeSelectedId && !nextSelectedId && editorOpenRef?.current) {
           // Out of this view, or out of the catalog?
           const inCatalog = await stillInCatalog(activeSelectedId, api.getAssetDetailById);
@@ -1098,6 +1162,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // `indexed`: they are every row, as the contact sheet has them.
   function installLoadedScope(next, { keepRows = false, rows = null, offset = 0, indexed = false } = {}) {
     loadedScopeRef.current = scopeKeyOf(next);
+    if (rows) showsScope({ ...DEFAULT_SCOPE, ...next });
     if (!keepRows) setIndexedScope(indexed ? next : null);
     noteLoadedBrowse(loadedScopeRef.current, next.query.trim(), () => rows, offset);
     setTypedQuery(next.query);
@@ -1151,10 +1216,6 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
         startScope = await answered(startScope);
         if (!isCurrent()) { log("superseded after find"); return; }
       }
-      const asQuery = (s) => ({
-        status: s.status, collectionId: s.collectionId, includeDescendants: s.collectionId ? s.includeDescendants !== false : undefined,
-        ...searchScopeOf(s), sort: sortOf(s), filters: s.filters,
-      });
       // The whole library, in the current order ("added to folder" has no
       // meaning outside a folder).
       const allAssets = { ...DEFAULT_SCOPE, sort: sortOutsideFolder(startScope.sort) };
@@ -1263,7 +1324,6 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     setBrowserLoading(true);
     setBrowserLoadingMore(false);
     try {
-      const MAX_PAGES = 12; // bounded: scans at most MAX_PAGES * PAGE_SIZE assets
       let collected = [];
       let complete = collected; // those of them that came with everything in them
       const found = [];
@@ -1306,6 +1366,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       readRef.current.shown = read;
       const rows = appendPage([], collected);
       noteLoadedBrowse(scopeKeyOf(target), target.query.trim(), () => rows, offset);
+      showsScope(target);
       setItems(rows);
       setBrowserOffset(offset);
       if (!lastPageFull) pageRequestRef.current = 0;
@@ -1451,6 +1512,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       // The grid no longer shows what was loaded: whatever place this ends on,
       // including the one just left, has to be browsed.
       loadedScopeRef.current = null;
+      shownScopeRef.current = null;
       setNavigation((count) => count + 1);
     }
     setTypedQuery(full.query);
@@ -1587,7 +1649,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // one before it, so there is no "force": a refresh always refetches.
   // `recheckSources`: with preserveView, ask about the originals in view
   // again all the same (the end of Verify Files, which keeps the place).
-  async function refreshAll({ preserveView = false, browse = true, scope: explicitScope = null, recheckSources = false, changedIds = null, reshaped = false } = {}) {
+  // `inPlace`: as Refresh, and the grid stays where it is (browseView).
+  async function refreshAll({ preserveView = false, inPlace = false, browse = true, scope: explicitScope = null, recheckSources = false, changedIds = null, reshaped = false } = {}) {
     // A reveal in flight (show_in_app, a related photo) is loading the place
     // it shows. Browsing now would supersede it and leave its selection
     // undone, while the agent was told the photo is shown (an import's
@@ -1606,7 +1669,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     // Issue the browse first: it is the answer the user is waiting for, and
     // the sidecar is serial.
     if (browse) changed("photos");
-    const browsing = browse ? loadBrowser({ scope: target, preserveView: preserveView || afterReveal, changedIds, reshaped }) : Promise.resolve();
+    const browsing = browse ? loadBrowser({ scope: target, preserveView: preserveView || afterReveal, inPlace, changedIds, reshaped }) : Promise.resolve();
     const [nextInfo, nextSummary, nextRoots] = await Promise.all([
       api.getInfo(),
       api.getSummary(),
@@ -1907,6 +1970,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     catalogOpening,
     browserLoadingMore,
     browserHasMore,
+    gridPlace: projecting ? null : gridPlace,
     loadMoreBrowser,
     revealAssets,
     lastAgentChange,
