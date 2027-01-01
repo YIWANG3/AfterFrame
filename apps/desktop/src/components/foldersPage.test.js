@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   FOLDER_PAGE_SORTS,
   coverLayout,
+  coversAcross,
   folderFilterCount,
   folderPhotoCount,
   formatMonthRange,
@@ -145,6 +146,13 @@ describe("selectRange", () => {
 describe("labels", () => {
   it("lays the cover mosaic out by preview count", () => {
     expect([0, 1, 2, 3, 4, 9].map(coverLayout)).toEqual([0, 1, 2, 3, 4, 4]);
+  });
+
+  it("covers several folders with a photo from each, and no photo twice", () => {
+    const folders = [["a", "b"], ["a", "c"], [], ["a", "c"], ["d"], ["e"], ["f"]].map((paths) => ({ cover_preview_paths: paths }));
+    expect(coversAcross(folders)).toEqual(["a", "c", "d", "e"]);
+    expect(coversAcross(folders.slice(0, 4))).toEqual(["a", "c"]);
+    expect(coversAcross([{}, { cover_preview_paths: [] }])).toEqual([]);
   });
 
   it("reads a capture time as EXIF writes it, too", () => {

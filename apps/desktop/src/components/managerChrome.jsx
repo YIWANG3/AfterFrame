@@ -27,14 +27,18 @@ export function ManagerEmptyState({ icon: Icon, title, hint, action = null, test
   );
 }
 
+// Smaller in a card squeezed by a narrow window (cqi: .pocket is a container).
+const MORE = "text-[length:clamp(10px,14cqi,15px)] font-medium tabular-nums";
+
 // Up to four of the newest photos, 1 whole / 2 halves / 3 one tall + two
-// stacked / 4 a 2×2; the icon when there are none.
-export function CoverMosaic({ paths, className = "", icon: Icon = Album }) {
+// stacked / 4 a 2×2; the icon when there are none. `more` ("+8") is written
+// over the last of them, for a card that stands for more than it shows.
+export function CoverMosaic({ paths, className = "", icon: Icon = Album, more = null }) {
   const n = coverLayout(paths?.length);
   if (!n) {
     return (
       <div className={cx("flex items-center justify-center bg-[var(--fill-2)] text-muted2", className)}>
-        <Icon className="h-6 w-6 stroke-[1.5]" />
+        {more ? <span className={MORE}>{more}</span> : <Icon className="h-6 w-6 stroke-[1.5]" />}
       </div>
     );
   }
@@ -42,16 +46,26 @@ export function CoverMosaic({ paths, className = "", icon: Icon = Album }) {
   const grid = n === 1 ? "grid-cols-1" : n === 2 ? "grid-cols-2" : "grid-cols-2 grid-rows-2";
   return (
     <div data-cover-count={n} className={cx("grid gap-px bg-[var(--pane)]", grid, className)}>
-      {shown.map((path, index) => (
-        <img
-          key={`${index}:${path}`}
-          src={localFileUrl(path)}
-          alt=""
-          draggable={false}
-          loading="lazy"
-          className={cx("h-full w-full min-h-0 object-cover", n === 3 && index === 0 ? "row-span-2" : "")}
-        />
-      ))}
+      {shown.map((path, index) => {
+        const key = `${index}:${path}`;
+        const photo = (
+          <img
+            key={key}
+            src={localFileUrl(path)}
+            alt=""
+            draggable={false}
+            loading="lazy"
+            className={cx("h-full w-full min-h-0 object-cover", n === 3 && index === 0 ? "row-span-2" : "")}
+          />
+        );
+        if (!more || index < n - 1) return photo;
+        return (
+          <div key={key} className="relative min-h-0 min-w-0">
+            {photo}
+            <span className={cx("absolute inset-0 flex items-center justify-center bg-black/55 text-white", MORE)}>{more}</span>
+          </div>
+        );
+      })}
     </div>
   );
 }
