@@ -128,6 +128,60 @@ test("the pointer at a bar or an arrow brings the bars out; back on the photo th
   await hidden();
 });
 
+// A move can come after the bars were told to hide or to come out and before
+// that is drawn. A busy machine does this now and then; these two tests make it
+// happen every time, with moves sent from inside the page.
+test("the pointer back at a bar just as the bars go keeps them out", async () => {
+  const f = await frame();
+  const atHeader = [f.left + f.width / 2, f.top + 12];
+  await w().mouse.move(...atHeader);
+  await shown();
+  await viewport().evaluate((el, [clientX, clientY]) => {
+    const { setTimeout } = window;
+    window.__backAtBar = new Promise((resolve) => {
+      window.setTimeout = (fn, ms, ...rest) => {
+        // CONTROLS_HIDE_DELAY_MS in Lightbox.jsx.
+        if (ms !== 500) return setTimeout(fn, ms, ...rest);
+        window.setTimeout = setTimeout;
+        return setTimeout(() => {
+          fn(...rest);
+          el.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse", clientX, clientY }));
+          resolve();
+        }, ms);
+      };
+    });
+  }, atHeader);
+  await toCenter();
+  await w().evaluate(() => window.__backAtBar);
+  await nextFrame();
+  await shown();
+  await expect(header()).toHaveCSS("opacity", "1");
+
+  await w().mouse.move(...atHeader);
+  await toCenter();
+  await hidden();
+});
+
+test("the pointer off a bar before the bars are out still sends them away", async () => {
+  await expect(header()).toHaveCSS("opacity", "0");
+  const f = await frame();
+  const x = f.left + f.width / 2;
+  await viewport().evaluate((el, points) => {
+    const cameOut = new Promise((resolve) => {
+      new MutationObserver((_, observer) => {
+        observer.disconnect();
+        resolve();
+      }).observe(el.closest("[data-layer='lightbox']"), { attributeFilter: ["data-lightbox-controls-hidden"] });
+    });
+    for (const [clientX, clientY] of points) {
+      el.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse", clientX, clientY }));
+    }
+    return cameOut;
+  }, [[x, f.top + 12], [x, f.top + f.height / 2]]);
+  await hidden();
+  await expect(header()).toHaveCSS("opacity", "0");
+});
+
 test("the arrow keys page while the bars are hidden", async () => {
   const first = (await headerTitle().textContent()).trim();
   await w().keyboard.press("ArrowRight");
