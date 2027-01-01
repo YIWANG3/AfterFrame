@@ -23,6 +23,10 @@ test("a render belongs to one version of one file", () => {
   assert.equal(cacheName("/p/a.RAF", { size: 10, mtimeMs: 1 }), name);
   assert.notEqual(cacheName("/p/a.RAF", { size: 10, mtimeMs: 2 }), name);
   assert.notEqual(cacheName("/p/b.RAF", { size: 10, mtimeMs: 1 }), name);
+  // Made another way: Windows' renders since the camera's tones, while a Mac's keep their names.
+  const before = cacheName("/p/a.RAF", { size: 10, mtimeMs: 1 }, 1);
+  assert.equal(before, "d2527142ee90dddeb8812acc.jpg");
+  assert.equal(name === before, process.platform !== "win32");
 });
 
 test("a render remembers its renderer, and pruning drops the note with it", () => {

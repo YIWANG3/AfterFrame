@@ -101,7 +101,7 @@ Eagle 的做法（什么都收）和我们（白名单 + 静默）是两个极�
 
 - `RAW_EXTENSION_FORMATS` 只认 13 种，Inspector 和筛选栏里其余 25 种只能显示扩展名。
 - 三种"是不是 RAW"的判法要收成一种（第 4 节）。
-- Windows 只有 LibRaw 一条路，颜色与 Mac 的 Image I/O 不同，这是 windows-support-plan §7 已知的决定，不在本文范围。
+- Windows 只有 LibRaw 一条路，套相机的平均明暗曲线、整张亮度照内嵌 JPEG 调（`raw_tone.py`），颜色与 Mac 的 Image I/O 不完全一样，这是 windows-support-plan §7 已知的决定，不在本文范围。
 - `.braw / .r3d`（视频 RAW）继续不收，注释里已经写明。
 
 ### 3.3 视频

@@ -270,10 +270,11 @@ def render_raw_full(source: Path, target: Path) -> str:
     more, which on some cameras is a fraction of the sensor (a Fuji GFX embeds
     4000×3000 of 11648×8735), so an untouched save came out at a tenth of the
     pixels. This is made only when the editor opens such a RAW; the camera's
-    own look is not kept. On macOS, Image I/O (the Photos rendering, with the
-    RAW's EXIF and orientation tag); otherwise, or when it fails or comes out
-    black, a full LibRaw decode in a child process. Written beside the target,
-    then renamed in. Returns which renderer made it."""
+    own look is not kept, but about its brightness on Windows (raw_tone.py). On
+    macOS, Image I/O (the Photos rendering, with the RAW's EXIF and orientation
+    tag); otherwise, or when it fails or comes out black, a full LibRaw decode in
+    a child process. Written beside the target, then renamed in. Returns which
+    renderer made it."""
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(f".{target.stem}.{os.getpid()}.partial.jpg")
     try:

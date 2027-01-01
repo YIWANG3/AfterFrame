@@ -24,18 +24,17 @@ const fs = require("node:fs");
 const path = require("node:path");
 const sharp = require("sharp");
 const { kindOf, needsBrowserTranscode } = require("../../shared/formats.mjs");
-const { readRenderer } = require("../rawEditSource");
+const { RAW_RENDER_VERSION, readRenderer } = require("../rawEditSource");
 
 // Part of the keys of pictures we make and keep in a cache: those are keyed by
 // the original's version, which says nothing about a change in how they are
-// made. Raise the one whose maker changes what it writes, and the cache's own
-// file name with it: both caches name their files by the original alone, so the
-// old render would go on being served, under the new key.
+// made. Raise the one whose maker changes what it writes. Its cache names the
+// files, and the old render would go on being served if the name stayed.
 //   transcode   media/protocol.js sipsToJpeg, the sidecar's transcode_to_jpeg;
-//               named by createTranscoder
-//   raw-render  the sidecar's render_raw_full; named by rawEditSource's cacheName
+//               named by createTranscoder by the original alone: change that too
+//   raw-render  the sidecar's render_raw_full; named by rawEditSource's cacheName,
+//               which has its version in the name
 const TRANSCODER_VERSION = 1;
-const RAW_RENDER_VERSION = 1;
 
 // A version of one file, or null when it is not on disk.
 async function fileIdentity(file) {

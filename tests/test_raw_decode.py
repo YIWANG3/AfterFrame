@@ -184,6 +184,19 @@ class LibRawTest(unittest.TestCase):
         self.assertGreater(top[0], top[2])
         self.assertGreater(bottom[2], bottom[0])
 
+    def test_a_crop_wider_than_the_picture_keeps_the_size_the_catalog_has(self) -> None:
+        # A Sony A700's RAWs say 4272 pixels, and have 4256.
+        raw = _FakeRaw(lambda: SimpleNamespace(format=None), 92, 72)
+        raw.sizes = SimpleNamespace(**vars(raw.sizes), **dict.fromkeys(("crop_left_margin", "left_margin", "crop_top_margin", "top_margin"), 0))
+        raw.sizes.crop_width, raw.sizes.crop_height = 96, 76
+        raw.postprocess = lambda output_bps, **_: np.full((72, 92, 3), 2 ** (output_bps - 2), np.uint16 if output_bps == 16 else np.uint8)
+        for windows in (True, False):
+            with patch("rawpy.imread", return_value=raw), patch.object(raw_decode, "IS_WINDOWS", windows):
+                self.assertEqual(raw_decode.raw_info(self.root / "a.dng"), raw_decode.RawInfo(96, 76, 1))
+                raw_decode.decode(self.root / "a.dng", self.root / "a.jpg", 512, full=True)
+            with Image.open(self.root / "a.jpg") as image:
+                self.assertEqual(image.size, (96, 76))
+
     def test_a_decode_that_fails_or_hangs_costs_only_that_preview(self) -> None:
         not_raw = self.root / "notes.dng"
         not_raw.write_bytes(b"not a raw file")

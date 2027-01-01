@@ -7,7 +7,8 @@
 // HD falls short of the RAW's own size, the sidecar renders the RAW at full
 // size (Image I/O on macOS, LibRaw otherwise), once, into a small cache in
 // userData. The camera's own look (film simulations and the like) is not kept:
-// a deliberate trade, since editing RAWs here is meant to be occasional.
+// a deliberate trade, since editing RAWs here is meant to be occasional. Its
+// tones are, on Windows, where LibRaw's own are dark and grey (raw_tone.py).
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -33,9 +34,15 @@ function fullRenderNeeded(hdSize, rawSize) {
   return hdLong < rawLong * 0.98;
 }
 
-// A render belongs to one version of one file.
-function cacheName(rawPath, stat) {
-  const key = crypto.createHash("sha1").update(`${rawPath}|${stat.size}|${stat.mtimeMs}`).digest("hex");
+// Raised when the sidecar's render_raw_full changes what it writes, so that a
+// render from before is made again. 2: on Windows it has a camera's tones
+// (raw_tone.py); macOS' renders are Apple's, as they were.
+const RAW_RENDER_VERSION = process.platform === "win32" ? 2 : 1;
+
+// A render belongs to one version of one file, and to how it was made.
+function cacheName(rawPath, stat, version = RAW_RENDER_VERSION) {
+  const made = version > 1 ? `|${version}` : "";
+  const key = crypto.createHash("sha1").update(`${rawPath}|${stat.size}|${stat.mtimeMs}${made}`).digest("hex");
   return `${key.slice(0, 24)}.jpg`;
 }
 
@@ -210,4 +217,4 @@ function createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir, si
   return { rawEditSource, editSourceFor };
 }
 
-module.exports = { CACHE_GRACE_MS, cacheName, createRawEditSource, fullRenderNeeded, pruneCache, readRenderer, writeRenderer };
+module.exports = { CACHE_GRACE_MS, RAW_RENDER_VERSION, cacheName, createRawEditSource, fullRenderNeeded, pruneCache, readRenderer, writeRenderer };

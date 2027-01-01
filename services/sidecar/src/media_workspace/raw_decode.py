@@ -30,14 +30,15 @@ from typing import Any
 
 from PIL import Image
 
-from .platform_tools import is_frozen
+from .platform_tools import IS_WINDOWS, is_frozen
 from .processes import no_window
 
 # LibRaw's `flip` as the EXIF orientation the previews carry.
 _FLIP_TO_ORIENTATION = {0: 1, 3: 3, 5: 8, 6: 6}
 # A half-size decode skips demosaicing and has a quarter of the pixels. It's
 # used when it still covers the size asked for, and above this long edge in
-# any case: still ≥ 4000 px, and a 100 MP file peaks at 0.5 GB, not 1.4.
+# any case: still ≥ 4000 px, and a 100 MP file peaks at 0.6 GB, not 1.5 (on
+# Windows, with 16 bits for the tones, at 0.7 and not 2.3).
 _HALF_SIZE_FROM = 8000
 DECODE_TIMEOUT_SECONDS = 120
 
@@ -208,10 +209,18 @@ def decode(path: Path, target: Path, long_edge: int, full: bool = False) -> None
     """Decode the RAW to an sRGB JPEG at most `long_edge` px, cropped to the
     camera's image, unrotated with the orientation as the EXIF tag like every
     other preview. `full`: never at half size, whatever the cost — the
-    editor's full-size picture of the RAW, not a preview. In-process: call it
-    through decode_in_child."""
+    editor's full-size picture of the RAW, not a preview. On Windows, where
+    this is how RAWs are shown, it has a camera's tones (raw_tone.py). On macOS
+    they are shown by Image I/O, and by this only where that fails. In-process:
+    call it through decode_in_child."""
     import rawpy
 
+    shown = None
+    if IS_WINDOWS:
+        try:
+            shown = embedded_preview(path)
+        except Exception:  # a bitmap of a kind Pillow has no name for
+            pass
     with rawpy.imread(str(path)) as raw:
         sizes = raw.sizes
         info = _info(sizes)
@@ -220,16 +229,24 @@ def decode(path: Path, target: Path, long_edge: int, full: bool = False) -> None
             half_size=half,
             use_camera_wb=True,  # rawpy defaults to daylight
             no_auto_bright=True,
-            gamma=(2.4, 12.92),  # sRGB's curve, not BT.709's
-            output_bps=8,
+            gamma=(1, 1) if IS_WINDOWS else (2.4, 12.92),  # linear, or sRGB's curve, not BT.709's
+            output_bps=16 if IS_WINDOWS else 8,
             user_flip=0,  # pixels as stored; the orientation goes in the EXIF tag
         )
-    image = Image.fromarray(rgb)
+    box = None
     if sizes.crop_width and sizes.crop_height:
         scale = 2 if half else 1
         left = max(0, sizes.crop_left_margin - sizes.left_margin) // scale
         top = max(0, sizes.crop_top_margin - sizes.top_margin) // scale
-        image = image.crop((left, top, left + sizes.crop_width // scale, top + sizes.crop_height // scale))
+        box = (left, top, left + sizes.crop_width // scale, top + sizes.crop_height // scale)
+    if IS_WINDOWS:
+        from . import raw_tone
+
+        inside = (slice(box[1], box[3]), slice(box[0], box[2])) if box else ...
+        rgb = raw_tone.toned(rgb, raw_tone.curve_like(rgb[inside], shown.data if shown else None))
+    image = Image.fromarray(rgb)
+    if box:
+        image = image.crop(box)
     image.thumbnail((long_edge, long_edge), Image.Resampling.LANCZOS)
     exif = Image.Exif()
     if info.orientation != 1:
