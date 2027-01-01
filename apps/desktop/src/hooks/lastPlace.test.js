@@ -42,6 +42,13 @@ describe("where the user is", () => {
     expect(at(narrowed)).toBeNull();
   });
 
+  it("is not the person picked in the filter bar, nor one left out", () => {
+    const filters = { person_group: "p1" };
+    expect(at({ filters, status: "rated" })).toEqual({ status: "rated" });
+    expect(at({ filters: { ...filters, exclude: ["person_group"] } }, { personGroup: "p1" })).toBeNull();
+    expect(at({ filters: { person_group: "p2" } }, { personGroup: "p1" })).toBeNull();
+  });
+
   it("is not told of a view that nothing opens again", () => {
     expect(at({ similarTo: "a1" })).toBeUndefined();
     expect(at({ reference: {} })).toBeUndefined();
@@ -98,7 +105,7 @@ describe("what is kept", () => {
 });
 
 describe("whether it is there still", () => {
-  const collections = [{ collection_id: "c1", kind: "manual" }, { collection_id: "s1", kind: "smart", rules: {} }];
+  const collections = [{ collection_id: "c1", kind: "manual" }, { collection_id: "s1", kind: "smart", rules: {} }, { collection_id: "s2", kind: "smart", rules: null }];
   const find = (place) => findPlace(place, async () => collections);
 
   it("finds a collection of its kind", async () => {
@@ -106,6 +113,9 @@ describe("whether it is there still", () => {
     expect(await find({ smart: "s1" })).toBe(collections[1]);
     expect(await find({ collection: "gone" })).toBeNull();
     expect(await find({ smart: "c1" })).toBeNull();
+    expect(await find({ collection: "s1" })).toBeNull();
+    // Its last condition went with the tag it was about.
+    expect(await find({ smart: "s2" })).toBeNull();
   });
 
   it("finds a person", async () => {

@@ -316,7 +316,7 @@ export default function App() {
   const [showFilters, setShowFilters] = useState(false);
   // The manager page's tab (FoldersView): smart, collections or folders.
   const [managerTab, setManagerTab] = useState(start.place?.tab ?? "collections");
-  useLastPlace({ workspace, viewMode, managerTab, personGroup: peopleGroup?.group_id });
+  useLastPlace({ workspace, viewMode, managerTab, personGroup: peopleGroup?.inFilterBar ? null : peopleGroup?.group_id });
   const workspaceSplitRef = useRef(null);
   const mapDrawer = useMapDrawer({
     workspaceRef,
@@ -2348,7 +2348,7 @@ export default function App() {
                   searching={!!workspace.query.trim()}
                   onClear={workspace.clearRefinement}
                   personGroup={peopleGroup}
-                  onPersonGroup={setPeopleGroup}
+                  onPersonGroup={(group) => setPeopleGroup(group && { ...group, inFilterBar: true })}
                   facetScope={workspace.facetScope}
                   folders={manualFolders}
                   onEditGroups={() => setFilterGroupsOpen(true)}

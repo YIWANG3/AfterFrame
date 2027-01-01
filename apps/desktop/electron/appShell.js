@@ -68,6 +68,7 @@ function createAppShell({
     }
     const paths = pendingExternalImports.slice();
     pendingExternalImports = [];
+    sentInThisLoad = true;
     win.webContents.send("workspace:external-import", paths);
   }
   function queueExternalImport(filePath) {
@@ -77,7 +78,10 @@ function createAppShell({
     externalImportFlushTimer = setTimeout(flushExternalImports, 50);
   }
 
-  const hasExternalImports = () => pendingExternalImports.length > 0;
+  // Whether this page load comes with files, which the page may ask before or
+  // after they were sent to it.
+  let sentInThisLoad = false;
+  const hasExternalImports = () => pendingExternalImports.length > 0 || sentInThisLoad;
 
   function createWindow() {
     // Tahoe 皮肤(macOS):去掉系统标题栏,红绿灯落进侧栏面板;Windows:原生窗口按钮盖在自绘标题条上。见 windowChrome.js
@@ -104,7 +108,7 @@ function createAppShell({
         window.focus();
       }
     }
-    if (placement) trackWindow(window, placement.save, { platform });
+    if (placement) trackWindow(window, placement.save, { platform, wanted: left?.wanted });
     // The window only ever shows the app. A file drop the page didn't take
     // gets Blink's default: every dropped file opens in a new tab, which here
     // is a new BrowserWindow each (one 68-photo drop left 68 image windows),
@@ -130,6 +134,9 @@ function createAppShell({
     });
     window.webContents.on("preload-error", (_event, preloadPath_, error) => {
       console.error(`[renderer:preload-error] ${preloadPath_}`, error);
+    });
+    window.webContents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
+      if (isMainFrame && !isSameDocument) sentInThisLoad = false;
     });
     // A launch with files (a dock drop that starts the app, or on Windows the
     // files it was opened with) queues them before the page has loaded. Flush

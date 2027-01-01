@@ -31,16 +31,19 @@ async function restart(options = {}) {
   await ctx.app.close();
   ctx = await launchApp({ reuseUserDataDir: ctx.userDataDir, keepCatalog: true, ...options });
 }
+// The photos the grid has: a small window draws fewer cards.
+const holds = (count) => expect(w().getByTestId("gallery-scroll")).toHaveAttribute("data-count", String(count), { timeout: 15_000 });
 // All Assets, with every photo of it.
 async function atAllAssets(count) {
   await expect(title()).toHaveText("All Assets", { timeout: 15_000 });
-  await expect(cards()).toHaveCount(count, { timeout: 15_000 });
+  await holds(count);
 }
 
 test.describe("in a library of photos", () => {
   let dirs;
   let total;
   let tripIds;
+  let best;
 
   test.beforeAll(async () => {
     test.setTimeout(120_000);
@@ -64,6 +67,7 @@ test.describe("in a library of photos", () => {
     const { collection_id: trips } = await callToolOk(ctx.mcpPort, "manage_collections", { action: "create", name: "Trips" });
     await callToolOk(ctx.mcpPort, "manage_collections", { action: "add_items", collection_id: trips, asset_ids: tripIds });
     await callToolOk(ctx.mcpPort, "manage_collections", { action: "create", name: "Best", rules: { rating_min: 4 } });
+    best = (await w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1000, filters: { rating_min: 4 } }))).length;
     await expect(entry(/^Trips/)).toBeVisible({ timeout: 15_000 });
   });
 
@@ -79,12 +83,12 @@ test.describe("in a library of photos", () => {
   test("a collection, without the search it was narrowed by", async () => {
     await entry(/^Trips/).click();
     await expect(title()).toHaveText("Trips");
-    await expect(cards()).toHaveCount(2);
+    await holds(2);
     await w().getByTestId("search-box").locator("input").first().fill("nothing-is-called-this");
     await expect(cards()).toHaveCount(0);
     await restart();
     await expect(title()).toHaveText("Trips", { timeout: 15_000 });
-    await expect(cards()).toHaveCount(2, { timeout: 15_000 });
+    await holds(2);
     await expect(w().getByTestId("search-box").locator("input").first()).toHaveValue("");
     await expect(toasts()).toHaveCount(0);
   });
@@ -102,7 +106,7 @@ test.describe("in a library of photos", () => {
     });
     await w().reload();
     await expect(title()).toHaveText("Trips", { timeout: 15_000 });
-    await expect(cards()).toHaveCount(2, { timeout: 15_000 });
+    await holds(2);
     const seen = await w().evaluate(() => window.seenOnTheWay);
     expect(seen.filter((entryOf) => !/^(Trips)?:[0-2]$/.test(entryOf)), seen.join(" → ")).toEqual([]);
   });
@@ -112,22 +116,30 @@ test.describe("in a library of photos", () => {
     await expect(title()).toHaveText("Best");
     await restart();
     await expect(title()).toHaveText("Best", { timeout: 15_000 });
-    await expect(cards()).toHaveCount(2, { timeout: 15_000 });
+    await holds(best);
     await entry(/^Rated/).click();
     await expect(title()).toHaveText("Rated");
+    const rated = (await w().evaluate(() => window.mediaWorkspace.browseImages({ status: "rated", limit: 1000 }))).length;
+    await holds(rated);
     await restart();
     await expect(title()).toHaveText("Rated", { timeout: 15_000 });
-    await expect(cards()).toHaveCount(2, { timeout: 15_000 });
+    await holds(rated);
   });
 
   test("a page", async () => {
-    for (const name of ["Tags", "Discover"]) {
+    for (const [name, heading] of [["Tags", "Tags"], ["Discover", "Pinned"]]) {
       await entry(name).click();
-      await expect(w().getByRole("heading", { name, exact: true }).first()).toBeVisible();
+      await expect(w().getByRole("heading", { name: heading, exact: true }).first()).toBeVisible();
       await restart();
-      await expect(w().getByRole("heading", { name, exact: true }).first()).toBeVisible({ timeout: 15_000 });
+      await expect(w().getByRole("heading", { name: heading, exact: true }).first()).toBeVisible({ timeout: 15_000 });
       await expect(title()).toHaveCount(0);
     }
+    // The page of collections and folders, on the tab it was on.
+    await w().getByTestId("sidebar-more-collections").click();
+    await w().getByTestId("sidebar-manage-folders").click();
+    await w().getByTestId("manager-tab-folders").click();
+    await restart();
+    await expect(w().getByTestId("manager-tab-folders")).toHaveAttribute("aria-selected", "true", { timeout: 15_000 });
     // And out of it, to a gallery that is read for the first time.
     await entry(/^All Assets/).click();
     await atAllAssets(total);
@@ -157,15 +169,25 @@ test.describe("in a library of photos", () => {
   test("a folder on disk, in a tree left closed above it", async () => {
     await folderRow(dirs.kyoto).click();
     await expect(title()).toHaveText("Kyoto");
-    await expect(cards()).toHaveCount(3);
+    await holds(3);
     await toggle(dirs.japan);
     await expect(folderRow(dirs.kyoto)).toHaveCount(0);
     await restart();
     await expect(title()).toHaveText("Kyoto", { timeout: 15_000 });
-    await expect(cards()).toHaveCount(3, { timeout: 15_000 });
+    await holds(3);
     await expect(folderRow(dirs.japan)).toBeVisible();
     await expect(folderRow(dirs.kyoto)).toHaveCount(0);
-    // Opened by the user, its row is brought into view, as ever.
+    // Left for a search of the library and come back to, its row is brought
+    // into view, as ever. And so it is opened from a photo's details.
+    const box = w().getByTestId("search-box").locator("input").first();
+    await box.fill("lima-1");
+    await w().getByRole("button", { name: "Search All Assets" }).first().click();
+    await expect(title()).toHaveText("All Assets");
+    await w().getByRole("button", { name: "Back to previous search" }).click();
+    await expect(title()).toHaveText("Kyoto");
+    await expect(folderRow(dirs.kyoto)).toBeVisible();
+    await toggle(dirs.japan);
+    await expect(folderRow(dirs.kyoto)).toHaveCount(0);
     await entry(/^All Assets/).click();
     await atAllAssets(total);
     await cards().first().waitFor();
@@ -207,7 +229,7 @@ test.describe("in a library of photos", () => {
     await expect(w().getByRole("heading", { name: "Tags", exact: true }).first()).toBeVisible();
     await restart();
     await expect(title()).toHaveText("Trips", { timeout: 15_000 });
-    await expect(cards()).toHaveCount(2, { timeout: 15_000 });
+    await holds(2);
   });
 
   test("a start with a photo to open is on All Assets, where it comes in", async () => {
@@ -236,10 +258,9 @@ test.describe("a person", () => {
     await w().getByRole("button", { name: "Open Lin Xi in the library" }).click();
     await w().getByRole("button", { name: "View photos" }).click();
     await expect(title()).toHaveText("Lin Xi");
-    await expect(cards().first()).toBeVisible();
-    const photos = await cards().count();
+    await holds(5);
     await restart({ catalogFixture: "people" });
     await expect(title()).toHaveText("Lin Xi", { timeout: 15_000 });
-    await expect(cards()).toHaveCount(photos, { timeout: 15_000 });
+    await holds(5);
   });
 });

@@ -1778,6 +1778,7 @@ describe("a start that goes back to where the user was", () => {
   const COLLECTIONS = [
     { collection_id: "trips", kind: "manual", name: "Trips" },
     { collection_id: "best", kind: "smart", name: "Best", rules: { status: "all", search: "", filters: { rating_min: 4 } } },
+    { collection_id: "bare", kind: "smart", name: "Its tag was deleted", rules: null },
   ];
   const FOLDER = "/Photos/2026";
   const browsed = [];
@@ -1833,7 +1834,7 @@ describe("a start that goes back to where the user was", () => {
   });
 
   it("opens All Assets, without a word, when it is gone", async () => {
-    for (const place of [{ collection: "gone" }, { smart: "gone" }, { person: "gone" }]) {
+    for (const place of [{ collection: "gone" }, { smart: "gone" }, { smart: "bare" }, { person: "gone" }]) {
       await startAt(place);
       await settle();
       expect(gridReads()).toEqual(["all"]);

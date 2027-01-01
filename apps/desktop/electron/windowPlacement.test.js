@@ -31,7 +31,9 @@ test("a display that is gone: on the main one, in its middle, as large as it was
 });
 
 test("larger than the display there is now, it fills it", () => {
-  assert.deepEqual(open(at(1700, 100, 1900, 1100), { displays: [laptop] }).bounds, laptop.workArea);
+  const filled = open(at(1700, 100, 1900, 1100), { displays: [laptop] });
+  assert.deepEqual(filled.bounds, laptop.workArea);
+  assert.deepEqual(filled.wanted, { width: 1900, height: 1100 });
   // In one direction too: a tall one from a display turned on its side.
   assert.deepEqual(open(at(100, 100, 1100, 1300), { displays: [laptop] }).bounds, laptop.workArea);
 });
@@ -90,6 +92,19 @@ test("a window nobody touched is not kept: the built-in size, or the larger one 
   window.emit("move");
   window.emit("close");
   assert.deepEqual(saved, []);
+});
+
+test("the size that had no room stays kept while the window is only moved, until it is made another size", () => {
+  const saved = [];
+  const window = fakeWindow(laptop.workArea);
+  trackWindow(window, (placement) => saved.push(placement), { platform: "darwin", wanted: { width: 1900, height: 1100 } });
+  window.change({ bounds: { ...laptop.workArea, x: 120 } }, "move");
+  window.emit("close");
+  assert.deepEqual(saved, [{ x: 120, y: 25, width: 1900, height: 1100, maximized: false }]);
+  window.change({ bounds: at(120, 25, 1300, 800) });
+  window.change({ bounds: at(0, 25, 1300, 800) }, "move");
+  window.emit("close");
+  assert.deepEqual(saved.at(-1), { ...at(0, 25, 1300, 800), maximized: false });
 });
 
 test("full screen and the Dock are not kept: it opens as it was before", () => {

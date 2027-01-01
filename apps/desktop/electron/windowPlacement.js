@@ -35,6 +35,7 @@ function overlap(a, b) {
 // The bounds to open at on the displays there are now: where the window was,
 // wholly on the display most of it was on. Larger than that display, it fills
 // it. On none of them (a display unplugged since), it is centred on the main one.
+// `wanted` is then the size it had, for the day there is room for it again.
 // Null: nothing kept, the window opens as it always did.
 function placeWindow(saved, { displays = [], primary = displays[0], platform = process.platform } = {}) {
   const was = checkedPlacement(saved);
@@ -44,7 +45,7 @@ function placeWindow(saved, { displays = [], primary = displays[0], platform = p
   const { workArea } = held || primary;
   const border = platform === "win32" ? WIN_BORDER : 0;
   if (was.width > workArea.width + 2 * border || was.height > workArea.height + border) {
-    return { bounds: { ...workArea }, workArea, maximized: was.maximized };
+    return { bounds: { ...workArea }, workArea, maximized: was.maximized, wanted: { width: was.width, height: was.height } };
   }
   const width = Math.max(was.width, Math.min(MIN_SIZE.width, workArea.width));
   const height = Math.max(was.height, Math.min(MIN_SIZE.height, workArea.height));
@@ -63,8 +64,10 @@ function placeWindow(saved, { displays = [], primary = displays[0], platform = p
 }
 
 // Keeps where the user leaves `window`. `save` gets it a moment after the
-// last change, and at once when the window closes.
-function trackWindow(window, save, { platform = process.platform } = {}) {
+// last change, and at once when the window closes. `wanted` (placeWindow): the
+// size kept for a window that fills a screen too small for it, until the user
+// makes it another size; moving it is no such thing.
+function trackWindow(window, save, { platform = process.platform, wanted = null } = {}) {
   // Null while there is nothing to keep: in full screen or the Dock the
   // window is as it was before. A maximized one is kept with the size it goes
   // back to; on the Mac a zoomed window is just a large one.
@@ -73,20 +76,22 @@ function trackWindow(window, save, { platform = process.platform } = {}) {
     const maximized = platform !== "darwin" && window.isMaximized();
     return { ...(maximized ? window.getNormalBounds() : window.getBounds()), maximized };
   };
-  // As it opened. On a display too small for it that is not how the user left
-  // it: what is kept stays until they change it.
-  let known = read();
+  const opened = read();
+  let known = opened;
+  let size = wanted;
   let changed = false;
   let timer = null;
   const keep = () => {
     clearTimeout(timer);
-    if (changed) save(known);
+    if (changed) save({ ...known, ...size });
     changed = false;
   };
   const onChange = () => {
     const now = read();
     if (!now || samePlacement(now, known)) return;
     known = now;
+    // A move between screens of another scale can round a side.
+    if (size && opened && ["width", "height"].some((side) => Math.abs(now[side] - opened[side]) > 1)) size = null;
     changed = true;
     clearTimeout(timer);
     timer = setTimeout(keep, SAVE_AFTER_MS);

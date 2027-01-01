@@ -41,11 +41,12 @@ export default function DiskFolders({ catalogKey, folders, watchedDirs, activePa
   // around the folder this start went back to the tree is as it was left.
   const shownRef = useRef(null);
   useEffect(() => {
-    if (!activePath) shownRef.current = null;
+    const last = shownRef.current;
+    if (!activePath && last) shownRef.current = { path: null, above: [] };
     if (!activePath || !folders?.some(({ path }) => path === activePath)) return;
     const above = ancestorsOf(folders, activePath);
-    const last = shownRef.current;
-    const known = last?.path === activePath ? last.above : wentBack ? above : [];
+    // The first folder on screen, in `last`'s absence.
+    const known = last ? (last.path === activePath ? last.above : []) : wentBack ? above : [];
     shownRef.current = { path: activePath, above };
     const fresh = above.filter((path) => !known.includes(path));
     if (fresh.length) setExpandedList((current) => [...new Set([...current, ...fresh])]);

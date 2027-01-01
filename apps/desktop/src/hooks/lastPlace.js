@@ -11,7 +11,7 @@
 import api from "../api";
 import manifests from "../../features/manifests.mjs";
 import { clearPref, readPref, writePref } from "../utils/prefs";
-import { folderBase } from "./workspaceLogic";
+import { folderBase, scopeFromRules } from "./workspaceLogic";
 
 const PLACE_PREF = "place:";
 const MANAGER_TABS = ["collections", "smart", "folders"];
@@ -48,7 +48,8 @@ export function readStart() {
 
 // Where the user is. Null: All Assets. Undefined: in a view nothing opens
 // again (photos similar to one, or to a picture searched by); the place they
-// came from stays the last one.
+// came from stays the last one. `personGroup`: the person opened, as against
+// one picked in the filter bar, which is a filter like any other.
 export function placeOf({ viewMode, managerTab, scope, personGroup }) {
   if (viewMode === "folders") return { view: viewMode, tab: managerTab };
   if (viewMode !== "assets") return { view: viewMode };
@@ -56,7 +57,8 @@ export function placeOf({ viewMode, managerTab, scope, personGroup }) {
   if (scope.collectionId) return { collection: scope.collectionId };
   if (scope.folderPath) return { folder: scope.folderPath };
   if (scope.smartCollectionId) return { smart: scope.smartCollectionId };
-  if (personGroup) return { person: personGroup };
+  const { person_group: person, exclude = [] } = scope.filters;
+  if (personGroup && person === personGroup && !exclude.includes("person_group")) return { person };
   return scope.status === "all" ? null : { status: scope.status };
 }
 
@@ -73,8 +75,9 @@ export async function findPlace(place, loadCollections) {
   try {
     if (place.collection || place.smart) {
       const id = place.collection || place.smart;
-      const kind = place.smart ? "smart" : "manual";
-      return (await loadCollections()).find((entry) => entry.collection_id === id && entry.kind === kind) || null;
+      const found = (await loadCollections()).find((entry) => entry.collection_id === id);
+      // One that lost its last condition, with the tag it was about, opens nothing.
+      return (place.smart ? scopeFromRules(found) : found?.kind === "manual") ? found : null;
     }
     if (place.person) {
       return (await api.listPeopleGroups()).find((group) => group.group_id === place.person) || null;
