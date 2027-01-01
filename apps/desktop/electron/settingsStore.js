@@ -18,10 +18,10 @@ function readJsonObject(filePath) {
 const lastWrites = new Map(); // file → its last write { value, over }, until that is over
 
 // One file's writes go in the order they were asked for: one that has to try again would else
-// put what it has over what a later one wrote meanwhile.
-function writeJsonAtomic(filePath, value) {
+// put what it has over what a later one wrote meanwhile. `makeFolder`: where there is none yet.
+function writeJsonAtomic(filePath, value, { makeFolder = true } = {}) {
   const file = path.resolve(filePath);
-  const write = (lastWrites.get(file)?.over || Promise.resolve()).then(() => replaceJson(file, value));
+  const write = (lastWrites.get(file)?.over || Promise.resolve()).then(() => replaceJson(file, value, makeFolder));
   const last = {
     value,
     over: write.catch(() => {}).finally(() => { if (lastWrites.get(file) === last) lastWrites.delete(file); }),
@@ -48,13 +48,13 @@ const changes = new Set(); // { file, make }: asked for and not made yet, in tha
 // The settings in a file with a change made to them, written whole. Where they are there and can't
 // be read, also after a few tries, the change fails: made to {} it would leave nothing else of them.
 // `turn`: after the change before it. `make` answers at once, for a quit meanwhile.
-async function changeJson(filePath, turn, make) {
+async function changeJson(filePath, turn, make, options) {
   const change = { file: path.resolve(filePath), make: (read) => make(asObject(read)) };
   changes.add(change);
   try {
     await turn;
     const next = change.make(await retryInUse(() => readJson(change.file)));
-    const written = writeJsonAtomic(change.file, next);
+    const written = writeJsonAtomic(change.file, next, options);
     changes.delete(change); // the write's from here on
     await written;
     return next;
@@ -86,8 +86,8 @@ const temporaryPathFor = (file) => path.join(
   `.${path.basename(file)}.${process.pid}.${crypto.randomUUID()}.tmp`,
 );
 
-async function replaceJson(filePath, value) {
-  await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+async function replaceJson(filePath, value, makeFolder) {
+  if (makeFolder) await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
   const temporaryPath = temporaryPathFor(filePath);
   let handle = null;
   unfinished.add(temporaryPath);
@@ -176,8 +176,9 @@ function createSettingsStore({ getAppSettingsPath, logger = console }) {
       return Promise.reject(new Error("Open a catalog before changing catalog settings."));
     }
     const previous = catalogWriteQueues.get(targetCatalog) || Promise.resolve();
+    // A library moved away, or its drive unplugged, while it is open is not made anew where it was.
     const run = changeJson(catalogSettingsPath(targetCatalog), previous,
-      (current) => ({ version: 1, ...current, ...assertSettingsObject(mutateFn(current)) }));
+      (current) => ({ version: 1, ...current, ...assertSettingsObject(mutateFn(current)) }), { makeFolder: false });
     const settled = run.catch((error) => {
       logger.error?.("[catalog-settings] write failed:", error?.message || error);
     }).finally(() => {

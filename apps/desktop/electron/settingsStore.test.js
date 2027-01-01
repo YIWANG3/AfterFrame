@@ -54,6 +54,7 @@ test("catalog writes are isolated by catalog and preserve the version envelope",
   await withStore(async ({ root, store }) => {
     const firstCatalog = path.join(root, "one.afcatalog");
     const secondCatalog = path.join(root, "two.afcatalog");
+    for (const folder of [firstCatalog, secondCatalog]) fs.mkdirSync(folder);
     await Promise.all([
       store.updateCatalogSettings(firstCatalog, (current) => ({
         integrations: { ...(current.integrations || {}), watchedDirs: ["/one"] },
@@ -164,6 +165,7 @@ function refuseReads(t, files, code, times = Infinity) {
 // The app's settings and a library's, each with its file and how it is changed.
 const bothSettings = ({ root, appSettingsPath, store }) => {
   const catalog = path.join(root, "one.afcatalog");
+  fs.mkdirSync(catalog, { recursive: true });
   return [
     { file: appSettingsPath, update: store.updateAppSettings, read: store.readAppSettings },
     {
@@ -220,32 +222,66 @@ for (const code of ["EBUSY", "EPERM"]) {
 }
 
 test("a change that waits at a quit, for its file to be read or for the one before it, is made then, once", async (t) => {
-  const more = (current) => ({ ...current, changes: (current.changes || 0) + 1 });
   await withStore(async (made) => {
     for (const { file, update } of bothSettings(made)) {
+      let asked = [];
+      const add = (name) => (current) => {
+        asked.push(name);
+        return { ...current, changes: [...(current.changes || []), name] };
+      };
+      // As main.js does on will-quit.
+      const quit = () => {
+        removeUnfinished();
+        finishWrites();
+        const names = fs.readdirSync(path.dirname(file));
+        return { asked: [...asked], names };
+      };
       const written = async () => JSON.parse(await fs.promises.readFile(file, "utf-8"));
       await put(file, SAVED);
       const held = refuseReads(t, [file], "EBUSY");
-      let changing = Promise.allSettled([update(more), update(more)]);
+      let changing = Promise.allSettled([update(add("first")), update(add("second"))]);
       while (!held.refused) await new Promise((resolve) => { setTimeout(resolve, 5); });
-      finishWrites();
+      assert.deepEqual(quit(), { asked: [], names: ["settings.json"] });
       assert.equal(await fs.promises.readFile(file, "utf-8"), SAVED, "still not to be read: left as it is");
       held.release();
-      finishWrites();
-      assert.deepEqual(await written(), { ...JSON.parse(SAVED), changes: 2 });
+      assert.deepEqual(quit(), { asked: ["first", "second"], names: ["settings.json"] });
+      assert.deepEqual(await written(), { ...JSON.parse(SAVED), changes: ["first", "second"] });
       await changing; // no quit here: made again
       t.mock.restoreAll();
 
       // The first is being written, the second waits for it.
       await put(file, SAVED);
+      asked = [];
       const refused = refuseRenames(t, 2);
-      changing = Promise.allSettled([update(more), update(more)]);
+      changing = Promise.allSettled([update(add("first")), update(add("second"))]);
       while (!refused.length) await new Promise((resolve) => { setTimeout(resolve, 5); });
-      finishWrites();
-      assert.deepEqual(await written(), { ...JSON.parse(SAVED), changes: 2 });
+      assert.deepEqual(asked, ["first"]);
+      assert.deepEqual(quit(), { asked: ["first", "second"], names: ["settings.json"] });
+      assert.deepEqual(await written(), { ...JSON.parse(SAVED), changes: ["first", "second"] });
       await changing;
       t.mock.restoreAll();
     }
+  });
+});
+
+test("a library that went away is not made anew by a change to its settings, nor by one that waited", async (t) => {
+  await withStore(async (made) => {
+    const [, { file, update, read }] = bothSettings(made);
+    const folder = path.dirname(file);
+    const change = (name) => assert.rejects(update((current) => ({ ...current, [name]: true })), { code: "ENOENT" });
+    await put(file, SAVED);
+    const held = refuseReads(t, [file], "EBUSY", 1);
+    const changing = Promise.all([change("first"), change("second")]);
+    while (!held.refused) await new Promise((resolve) => { setImmediate(resolve); });
+    await fs.promises.rename(folder, `${folder}-away`);
+    await changing;
+    await change("third");
+    assert.equal(fs.existsSync(folder), false);
+
+    await fs.promises.rename(`${folder}-away`, folder);
+    assert.deepEqual(read(), JSON.parse(SAVED));
+    await update((current) => ({ ...current, locale: "en" }));
+    assert.deepEqual(read(), { ...JSON.parse(SAVED), locale: "en" });
   });
 });
 
