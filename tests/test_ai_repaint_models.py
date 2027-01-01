@@ -44,7 +44,7 @@ class GeminiListingTest(unittest.TestCase):
                 for model, name, methods in LISTING
             ]}).encode())
 
-        with mock.patch.object(ai_repaint, "urlopen", answer):
+        with mock.patch.object(ai_repaint, "ask_provider", answer):
             models = ai_repaint.list_provider_models("nanobanana", "k")
         self.assertEqual(models, [
             {"id": "gemini-3-pro-image", "name": "Nano Banana Pro"},  # the default

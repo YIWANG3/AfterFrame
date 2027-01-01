@@ -1,8 +1,8 @@
 """A connection that breaks off while a provider's answer comes in. The request
 is sent once, as each one can cost money; the picture it leads to, where the
-answer has a link to it, is fetched again. `urlopen` is stood in for, and what
-it gives is http.client's own response, so that one that is cut off fails as a
-real one does."""
+answer has a link to it, is fetched again. `ask_provider` and `urlopen` are
+stood in for, and what they give is http.client's own response, so that one that
+is cut off fails as a real one does."""
 from __future__ import annotations
 
 import base64
@@ -54,7 +54,7 @@ def _json(answer: object, **cut: int) -> HTTPResponse:
 
 
 class _Provider:
-    """In place of `urlopen`: each request gets the next of `answers`, made or raised."""
+    """In place of both: each request gets the next of `answers`, made or raised."""
 
     def __init__(self, *answers: HTTPResponse | Exception) -> None:
         self.answers = list(answers)
@@ -94,7 +94,7 @@ class TransferCase(unittest.TestCase):
     def through(self, provider: _Provider) -> None:
         """Every request from here on goes to `provider`, and no pause is waited for."""
         clock = mock.Mock(sleep=self.sleep, monotonic=lambda: self.now, time=lambda: self.today)
-        for name, stand_in in (("urlopen", provider), ("time", clock)):
+        for name, stand_in in (("ask_provider", provider), ("urlopen", provider), ("time", clock)):
             patcher = mock.patch.object(ai_repaint, name, stand_in)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -320,10 +320,15 @@ class AnswerCutOffTest(TransferCase):
         self.assertEqual(self.out.read_bytes(), self.picture)
 
     def test_a_link_is_not_in_the_traceback_either(self) -> None:
-        self.through(_Provider(InvalidURL("URL can't contain control characters. '/a picture?signature=s'")))
-        with self.assertRaises(RuntimeError) as raised:
-            ai_repaint._download_picture("Ark", LINK)
-        self.assertNotIn("signature", "".join(traceback.format_exception(raised.exception)))
+        for refusal in (
+            InvalidURL("URL can't contain control characters. '/a picture?signature=s'"),
+            HTTPError("app://a?signature=s", 302, "Found - Redirection to url 'app://a?signature=s' is not allowed", Message(), None),
+        ):
+            with self.subTest(refusal=refusal):
+                self.through(_Provider(refusal))
+                with self.assertRaises(RuntimeError) as raised:
+                    ai_repaint._download_picture("Ark", LINK)
+                self.assertNotIn("signature", "".join(traceback.format_exception(raised.exception)))
 
     def test_a_request_that_was_never_sent_whole_says_nothing_of_a_charge(self) -> None:
         provider = _Provider(URLError(TimeoutError("The write operation timed out")))

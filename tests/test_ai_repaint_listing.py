@@ -23,7 +23,7 @@ from media_workspace import ai_repaint, cli
 
 
 def _listed(provider: str, answer: dict, base_url: str | None = None) -> list[dict[str, str]]:
-    with mock.patch.object(ai_repaint, "urlopen", lambda _request, timeout: io.BytesIO(json.dumps(answer).encode())):
+    with mock.patch.object(ai_repaint, "ask_provider", lambda _request, timeout: io.BytesIO(json.dumps(answer).encode())):
         return ai_repaint.list_provider_models(provider, "k", base_url)
 
 
@@ -88,9 +88,9 @@ class ListingTest(unittest.TestCase):
             ("ark", TimeoutError("timed out"), {"reason": "offline", "status": None}),
             ("openai", IncompleteRead(b""), {"reason": "offline", "status": None}),
         ):
-            with self.subTest(provider, error=error), mock.patch.object(ai_repaint, "urlopen", side_effect=error):
+            with self.subTest(provider, error=error), mock.patch.object(ai_repaint, "ask_provider", side_effect=error):
                 self.assertEqual(self._said(provider), {"error": why})
-        with mock.patch.object(ai_repaint, "urlopen", lambda _request, timeout: io.BytesIO(b"<html>")):
+        with mock.patch.object(ai_repaint, "ask_provider", lambda _request, timeout: io.BytesIO(b"<html>")):
             self.assertEqual(self._said("openai"), {"error": {"reason": "noList", "status": None}})
 
     def test_why_a_listing_failed_is_said_without_the_key(self) -> None:
@@ -106,7 +106,7 @@ class ListingTest(unittest.TestCase):
             ("openai", ["a list"]), ("openai_compatible", {"data": ["flux"]}), ("ark", {"data": 1}),
         ):
             response = io.BytesIO(json.dumps(answer).encode())
-            with self.subTest(provider, answer=answer), mock.patch.object(ai_repaint, "urlopen", return_value=response):
+            with self.subTest(provider, answer=answer), mock.patch.object(ai_repaint, "ask_provider", return_value=response):
                 self.assertEqual(self._said(provider), {"error": {"reason": "noList", "status": None}})
 
     def test_a_model_without_a_name_is_left_out(self) -> None:

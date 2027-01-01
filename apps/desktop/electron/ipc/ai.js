@@ -39,7 +39,7 @@ function register({
     return fs.existsSync(filePath) ? filePath : null;
   });
 
-  // → the models, or { error: { reason, status } }: why there are none (cli.py's _why_unlisted).
+  // → the models, or { error: { reason, status, address } }: why there are none (cli.py's _why_unlisted).
   ipcMain.handle("workspace:list-ai-models", async (_event, providerId, providerType) => {
     const instanceId = String(providerId || "");
     const typeKey = String(providerType || "nanobanana");

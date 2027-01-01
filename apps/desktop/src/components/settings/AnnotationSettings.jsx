@@ -490,6 +490,8 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
     baseUrl: draft.baseUrl || null,
   };
 
+  const sentElsewhere = ({ address }) => t("annotation.sentElsewhere", { address });
+
   async function handleTest() {
     if (!api.has("testAnnotationConnection")) {
       setTestState({ ok: false, error: t("annotation.restartHandlers") });
@@ -523,7 +525,8 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
           update({ model: (result.models.find((m) => m.preferred) || result.models[0]).id });
         }
       } else {
-        setFetchModelsError(chatgptErrorMessage(t, result?.code) || result?.error || t("annotation.fetchModelsFailed"));
+        setFetchModelsError(result?.reason === "elsewhere" ? sentElsewhere(result)
+          : chatgptErrorMessage(t, result?.code) || result?.error || t("annotation.fetchModelsFailed"));
       }
     } catch {
       if (version === modelVersion.current) setFetchModelsError(t("annotation.fetchModelsFailed"));
@@ -691,7 +694,9 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
             ) : (
               <span className="inline-flex max-w-[400px] items-center gap-1 text-[11px] text-error">
                 <AlertCircle className="h-3 w-3 shrink-0" />
-                <span className="truncate" title={testState.error}>{testState.error}</span>
+                {testState.reason === "elsewhere"
+                  ? <span>{sentElsewhere(testState)}</span>
+                  : <span className="truncate" title={testState.error}>{testState.error}</span>}
               </span>
             )
           )}

@@ -14,6 +14,7 @@
     "noKey": "没有密钥",
     "key": "密钥无效（{{status}}）",
     "refused": "服务商返回错误（{{status}}）",
+    "elsewhere": "服务商要把请求转到 {{address}}，没有发过去",
     "offline": "连不上服务商",
     "noList": "返回的内容不是模型列表",
     "none": "服务商没有给出图片模型",
