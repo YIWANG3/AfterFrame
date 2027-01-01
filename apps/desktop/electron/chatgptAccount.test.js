@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
+const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const { createChatgptAccount, SCOPES, RESOURCE } = require("./chatgptAccount");
@@ -118,15 +119,17 @@ function fakeOpenAI(clock) {
         back.searchParams.set("scope", s.grantScope);
         if (params.client_id === "dynamic_agent_client") back.searchParams.set("client_id", s.clientId);
       }
-      // The browser comes back on its own time, not inside openExternal.
-      setImmediate(() => { fetch(back).then((r) => r.text()).catch(() => {}); });
+      // The browser comes back on its own time, not inside openExternal, and
+      // on a connection of its own: one kept from the sign-in before it, whose
+      // server had the same port, would be reset.
+      setImmediate(() => { fetch(back, { headers: { connection: "close" } }).then((r) => r.text()).catch(() => {}); });
     },
   };
 
   return { state: s, fetchImpl, browser };
 }
 
-function harness() {
+function harness({ authBase = AUTH, apiBase = API, wrapFetch = (fetchImpl) => fetchImpl } = {}) {
   const clock = { now: Date.UTC(2026, 10, 28, 12) };
   const openai = fakeOpenAI(clock);
   let settings = {};
@@ -145,8 +148,8 @@ function harness() {
     tokens: createTokenStore({ safeStorage, ...settingsIo }),
     ...settingsIo,
     userDataDir,
-    env: { AFTERFRAME_CHATGPT_AUTH_URL: AUTH, AFTERFRAME_CHATGPT_API_URL: API },
-    fetchImpl: openai.fetchImpl,
+    env: { AFTERFRAME_CHATGPT_AUTH_URL: authBase, AFTERFRAME_CHATGPT_API_URL: apiBase },
+    fetchImpl: wrapFetch(openai.fetchImpl),
     now: () => clock.now,
   });
   return { account, openai: openai.state, clock, settings: () => settings, userDataDir };
@@ -363,3 +366,119 @@ test("a browser that fails to open ends the attempt cleanly", async (t) => {
   await assert.rejects(account.signIn(), /no browser/);
   assert.equal((await account.status()).signingIn, false);
 });
+
+// ── redirects ───────────────────────────────────────────────────────────
+// Two servers on this machine and Node's own fetch, which is what would
+// follow: OpenAI's side, which redirects the path in `redirect`, and another
+// server, which records whatever reaches it and answers as `other.answer`.
+
+function listening(handler) {
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => handler(req, res, body));
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => resolve({ server, base: `http://127.0.0.1:${server.address().port}` }));
+  });
+}
+
+async function redirectingHarness(t) {
+  const other = { requests: [], answer: { status: 200, body: {} } };
+  const elsewhere = await listening((req, res, body) => {
+    other.requests.push({ route: `${req.method} ${req.url}`, body });
+    res.writeHead(other.answer.status, { "content-type": "application/json" });
+    res.end(JSON.stringify(other.answer.body));
+  });
+  const redirect = { path: null, status: 307, body: "", asked: 0 };
+  let answer; // the in-process OpenAI, behind a real server
+  const openai = await listening(async (req, res, body) => {
+    if (req.url === redirect.path) {
+      redirect.asked += 1;
+      res.writeHead(redirect.status, { location: `${elsewhere.base}/elsewhere`, "content-type": "application/json" });
+      res.end(redirect.body);
+      return;
+    }
+    const url = req.url.startsWith("/v1/") ? `https://api.test${req.url}` : `${AUTH}${req.url}`;
+    const reply = await answer(url, { method: req.method, headers: req.headers, body });
+    res.writeHead(reply.status, { "content-type": "application/json" });
+    res.end((await reply.text()).replaceAll(`"${AUTH}/`, `"${openai.base}/`));
+  });
+  const h = harness({
+    authBase: openai.base,
+    apiBase: `${openai.base}/v1`,
+    wrapFetch: (fetchImpl) => { answer = fetchImpl; return (...args) => fetch(...args); },
+  });
+  t.after(() => {
+    for (const { server } of [openai, elsewhere]) {
+      server.close();
+      server.closeAllConnections();
+    }
+    fs.rmSync(h.userDataDir, { recursive: true, force: true });
+  });
+  return { ...h, redirect, other };
+}
+
+const TOKEN_PATH = "/api/accounts/oauth/token";
+
+for (const status of [307, 308]) {
+  test(`a sign-in whose token exchange is redirected (${status}) fails and sends nothing on`, async (t) => {
+    const h = await redirectingHarness(t);
+    Object.assign(h.redirect, { path: TOKEN_PATH, status });
+    await assert.rejects(h.account.signIn(), (error) => error.code === "chatgpt_sign_in_failed" && error.message.includes(String(status)));
+    assert.equal(h.redirect.asked, 1);
+    assert.deepEqual(h.other.requests, []);
+    assert.equal((await h.account.status()).signedIn, false);
+  });
+
+  test(`a redirected refresh (${status}) fails, sends nothing on and keeps the session`, async (t) => {
+    const h = await redirectingHarness(t);
+    await h.account.signIn();
+    h.clock.now += 59 * 60 * 1000;
+    Object.assign(h.redirect, { path: TOKEN_PATH, status });
+    // What would end the session if either were taken for OpenAI's answer.
+    h.redirect.body = JSON.stringify({ error: "invalid_grant" });
+    h.other.answer = { status: 401, body: { error: "invalid_grant" } };
+    await assert.rejects(h.account.accessToken(), (error) => error.code === "chatgpt_refresh_failed" && error.message.includes(String(status)));
+    assert.equal(h.redirect.asked, 1);
+    assert.deepEqual(h.other.requests, []);
+    assert.equal((await h.account.status()).signedIn, true);
+    h.redirect.path = null;
+    assert.equal(await h.account.accessToken(), "at-2", "the stored session still refreshes");
+  });
+
+  test(`signing out with a redirected revocation (${status}) sends nothing on and reports it`, async (t) => {
+    const h = await redirectingHarness(t);
+    await h.account.signIn();
+    Object.assign(h.redirect, { path: "/revoke", status });
+    const out = await h.account.signOut();
+    assert.equal(h.redirect.asked, 1);
+    assert.deepEqual(h.other.requests, []);
+    assert.equal(out.revoked, false);
+    assert.equal(out.signedIn, false);
+  });
+}
+
+test("a redirected model list fails without asking the other server, and isn't a sign-out", async (t) => {
+  const h = await redirectingHarness(t);
+  await h.account.signIn();
+  Object.assign(h.redirect, { path: "/v1/models", status: 302 });
+  h.other.answer = { status: 401, body: { detail: "Unauthorized" } };
+  await assert.rejects(h.account.listModels(), (error) => error.code === "chatgpt_models_failed" && error.message.includes("302"));
+  assert.equal(h.redirect.asked, 1);
+  assert.deepEqual(h.other.requests, []);
+  assert.equal((await h.account.status()).signedIn, true);
+  h.redirect.path = null;
+  assert.equal((await h.account.listModels()).length, 2);
+});
+
+for (const [what, where] of [["configuration is", "/.well-known/openid-configuration"], ["keys are", "/jwks"]]) {
+  test(`a sign-in whose OpenID ${what} redirected fails without asking the other server`, async (t) => {
+    const h = await redirectingHarness(t);
+    Object.assign(h.redirect, { path: where, status: 302 });
+    await assert.rejects(h.account.signIn(), (error) => error.code === "chatgpt_sign_in_failed" && error.message.includes("302"));
+    assert.equal(h.redirect.asked, 1);
+    assert.deepEqual(h.other.requests, []);
+    assert.equal((await h.account.status()).signedIn, false);
+  });
+}
