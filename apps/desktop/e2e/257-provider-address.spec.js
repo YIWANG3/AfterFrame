@@ -27,7 +27,7 @@ test("a provider that passes requests on is not followed to another address, and
     if (req.url === "/moved") models(res);
     else res.writeHead(302, { location: leadsTo ? `${leadsTo}${req.url}?signature=s3cret` : "/moved" }).end();
   });
-  const { app, window: w, userDataDir } = await launchApp({ testName: "provider-address", env: { no_proxy: "*" } });
+  const { app, window: w, userDataDir } = await launchApp({ testName: "provider-address", env: { no_proxy: "*", NO_PROXY: "*" } });
   try {
     await expect(galleryCards(w).first()).toBeVisible({ timeout: 15_000 });
     await addRepaintProvider(w, { baseUrl: `${service.origin}/v1` });
