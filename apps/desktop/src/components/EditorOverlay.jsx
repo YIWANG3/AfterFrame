@@ -821,7 +821,7 @@ export default function EditorOverlay({
   });
   const {
     saving, choosing, executeSaveRef, offersOverwrite, canOverwrite, overwriteReason, hasChanges, handleSaveAs, handleOverwrite, handleSave,
-    handleNewVersion, isMakingVersion, isBusy: isSaving, failures: saveFailures, letGoOfWrites, whyNotTo, ready: saveReady, takeEdit, usingPicture, writeSlices,
+    handleNewVersion, isMakingVersion, isBusy: isSaving, failures: saveFailures, letGoOfWrites, whyNotTo, ready: saveReady, takeEdit, usingPicture, whileWriting, writeSlices,
   } = useEditorSave({
     preset,
     output, outputPath,
@@ -863,7 +863,7 @@ export default function EditorOverlay({
   });
 
   const splitExport = useSplitExport({
-    preset, keepsBoth: opened.inSplit, originPath, original, ready: saveReady, whyNotTo, usingPicture, writeSlices, isMakingVersion, buildSave: takeEdit,
+    preset, keepsBoth: opened.inSplit, originPath, original, ready: saveReady, whyNotTo, usingPicture, whileWriting, writeSlices, isMakingVersion, buildSave: takeEdit,
     getWindows: () => splitToolRef.current.windows,
     pushToast, t,
     // No path: App refreshes the gallery; the split hook raises its own toast.
@@ -1127,7 +1127,7 @@ export default function EditorOverlay({
     open, layer: editorLayer, rootRef: editorRootRef, mode, onUndo: handleUndo, onRedo: handleRedo,
     saves: { handleSave, handleSaveAs, offersOverwrite },
     onExportPanels: splitCanExport ? () => void splitExportRef.current?.() : null,
-    layers: { selectedIds, isLocked: layersLocked, onAction: layerMenuAction, onCopy: copySelection },
+    layers: { selectedIds, isLocked: layersLocked || !isInHistory, onAction: layerMenuAction, onCopy: copySelection },
     stage: { isMovable: inWindow, moved: picking.stageSelection.moved, rect: screenOutputRect, gestures: layerGestures },
     onDone: () => card.back(),
   });
@@ -1390,6 +1390,7 @@ export default function EditorOverlay({
 
         <LayersPanel
           shown={layersShown}
+          isReady={isInHistory}
           doc={editBegun ? edit.doc : null}
           layout={editLayout}
           selectedIds={selectedIds}
@@ -1431,6 +1432,8 @@ export default function EditorOverlay({
           panel={panel}
           page={page}
           cardRef={panelRef}
+          // What was changed before would go with the blank edit there is until then.
+          isReady={isInHistory}
           canOpen={editBegun}
           lockedHint={lockedHint}
           unfit={isLutUnfit ? { lut: t("rail.noLutOnRaw") } : undefined}

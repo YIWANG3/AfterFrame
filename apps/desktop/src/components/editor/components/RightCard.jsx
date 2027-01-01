@@ -23,6 +23,7 @@ const lackingPages = () => Object.fromEntries(editorToolFeatures.filter(({ cap }
  * @param {object} props
  *   panel: panelShown's (useRightCard), what is open, or null; page: useRightCard's
  *   cardRef: the card's element
+ *   isReady: the edit of the photo is there to be changed: until then nothing in the panel is
  *   canOpen, lockedHint, unfit, isRepainting, onOpen(key): PhotoRail's
  *   onClose(button): the panel that is open closed
  *   actions: what the row of its name has beside that, or null
@@ -31,7 +32,7 @@ const lackingPages = () => Object.fromEntries(editorToolFeatures.filter(({ cap }
  *   children: the panel that is open, but for that, or nothing
  *   t: the editor's
  */
-export default function RightCard({ panel, page, cardRef, canOpen, lockedHint, unfit, isRepainting, onOpen, onClose, actions, repaint, children, t }) {
+export default function RightCard({ panel, page, cardRef, isReady, canOpen, lockedHint, unfit, isRepainting, onOpen, onClose, actions, repaint, children, t }) {
   // The row over a page, and over Crop and Split. Outside what the page loads by itself.
   const header = TITLES[panel] && (
     // The repaint's foot is its own, with what makes one.
@@ -59,7 +60,7 @@ export default function RightCard({ panel, page, cardRef, canOpen, lockedHint, u
         {/* The panel's root says which it is (data-editor-panel): a column of the card's
             height. AI Repaint, below, has one of its own. */}
         {children && (
-          <div className="flex h-full flex-col" data-editor-panel={panel}>
+          <div className="flex h-full flex-col" data-editor-panel={panel} inert={!isReady}>
             {header}
             {children}
             {(page === "cutout" || page === "stickers") && <PanelFooter onDone={onClose} />}

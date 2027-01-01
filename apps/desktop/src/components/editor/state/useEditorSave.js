@@ -579,7 +579,7 @@ export function useEditorSave({
      *  is drawn with has come: true; false when that photo is not open any more, or it
      *  took too long, which is said with `message`. */
     ready: (on = original.stay, message) => ready(on, { message }),
-    takeEdit, usingPicture,
+    takeEdit, usingPicture, whileWriting,
     /** The slices of `edit` (takeEdit's) written as Save As reads the photo
      *  (saveDocument's target.slices): its result. */
     writeSlices: (edit, slices, options) => whileWriting({ edit, paths: slices.savePaths }, async () => {

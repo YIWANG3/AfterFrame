@@ -103,6 +103,7 @@ function zoneUnder(row, event) {
 /**
  * @param {object} props
  *   shown: open, or collapsed to its button
+ *   isReady: the edit of the photo is there to be changed: until then no row is
  *   doc, layout: the edit's; selectedIds, onSelectionChange(next | (prev) => next): the
  *     editor's one selection (useLayerSelection)
  *   onPick(next | (prev) => next): what the user picks here (a row clicked, ⇧ or ⌘ clicked,
@@ -128,7 +129,7 @@ function zoneUnder(row, event) {
  *     row has an item for that too. Null: it has none
  */
 export default function LayersPanel({
-  shown, doc, layout, selectedIds, onSelectionChange, onPick, t, depth = false, photoThumb = null, frozen = false,
+  shown, isReady = true, doc, layout, selectedIds, onSelectionChange, onPick, t, depth = false, photoThumb = null, frozen = false,
   onHover, onShow, onLock, onOpen, onCollapse, onRename, onMove, allows, onAction, canPaste, canCopy, actionsOf, newVersion = null,
 }) {
   const listRef = useRef(null);
@@ -379,6 +380,7 @@ export default function LayersPanel({
       <div
         ref={listRef}
         role="tree"
+        inert={!isReady}
         aria-label={t("layers.title")}
         aria-multiselectable="true"
         className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2"

@@ -72,14 +72,14 @@ export function splitPanelSet(originPath, outputDir, subfolder, count, preset = 
 /**
  * @param {object} options
  *   originPath: the source's own file (useOpening.js, filesOf); original: useHeldOriginal's
- *   ready(on, message), whyNotTo(path, files), usingPicture(save, work), writeSlices(save, slices),
- *     isMakingVersion: useEditorSave's
+ *   ready(on, message), whyNotTo(path, files), usingPicture(save, work), whileWriting(write, work),
+ *     writeSlices(save, slices), isMakingVersion: useEditorSave's
  *   buildSave(): the edit as it is, to be written later (useEditorSave's takeEdit)
  *   getWindows(): the panels there are now
  *   keepsBoth: the panels are made again of one that was saved, beside its set
  */
 export function useSplitExport({
-  originPath, original, ready, whyNotTo, usingPicture, writeSlices, isMakingVersion, buildSave, getWindows,
+  originPath, original, ready, whyNotTo, usingPicture, whileWriting, writeSlices, isMakingVersion, buildSave, getWindows,
   pushToast, t, onSaveComplete, joinFolder, preset = null, keepsBoth = false,
 }) {
   const [choosing, setChoosing] = useState(false);
@@ -129,13 +129,16 @@ export function useSplitExport({
       const claimed = await claimExportSet({ ...set, preset, keepsBoth, t });
       if (!claimed) return null;
       const savePaths = claimed.paths;
-      for (const path of claimed.output.replace ?? []) {
-        const why = await whyNotTo(path, save.files);
-        if (why) throw new Error(why);
-      }
-      setProgress({ done: 0, total: count });
-      const made = await writeSlices(save, { savePaths, onProgress: (done) => setProgress({ done, total: count }) }, {
-        ...exportOptions(preset, true), ...claimed.output,
+      // From the Replace on: they are written also where the editor is closed meanwhile.
+      const made = await whileWriting({ edit: save, paths: savePaths }, async () => {
+        for (const path of claimed.output.replace ?? []) {
+          const why = await whyNotTo(path, save.files);
+          if (why) throw new Error(why);
+        }
+        setProgress({ done: 0, total: count });
+        return writeSlices(save, { savePaths, onProgress: (done) => setProgress({ done, total: count }) }, {
+          ...exportOptions(preset, true), ...claimed.output,
+        });
       });
       const files = made.files.map(({ path, width, height, index }) => ({ path, width, height, index }));
       // Which way it went, its files, and where each panel is on the artboard it was cut from.

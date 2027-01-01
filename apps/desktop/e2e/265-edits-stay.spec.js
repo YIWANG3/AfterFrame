@@ -175,6 +175,36 @@ test("an edit is as it was left, with all its steps, and is saved the same", asy
   expect((await rendered()).leaves.map(({ text }) => text)).toEqual(["a boat"]);
 });
 
+// What is done to the blank edit there is until then would go with it.
+test("nothing is changed of it until it is back", async () => {
+  await openEditorOn(ctx.window, await row("pier.jpg"), "crop");
+  await cropped();
+  const left = await editNow();
+  const collapsed = editor().getByTestId("layers-panel-open"); // as in a small window
+  if (await collapsed.count()) await collapsed.click();
+  await goTo("boat.jpg");
+  await ctx.window.evaluate(() => {
+    const { decode } = HTMLImageElement.prototype;
+    const held = new Promise((resolve) => { window.__showPictures = resolve; });
+    HTMLImageElement.prototype.decode = async function late() {
+      await held;
+      return decode.call(this);
+    };
+    void held.then(() => { HTMLImageElement.prototype.decode = decode; });
+  });
+  const parts = [editor().locator("[data-editor-panel='photo']"), editor().getByRole("tree", { includeHidden: true })];
+  try {
+    await showInEditor("pier.jpg");
+    await expect(editor().locator(".editor-header-title")).toContainText("pier.jpg");
+    for (const part of parts) await expect(part).toHaveAttribute("inert");
+  } finally {
+    await ctx.window.evaluate(() => window.__showPictures());
+  }
+  await isOn("pier.jpg");
+  for (const part of parts) await expect(part).not.toHaveAttribute("inert");
+  expect(await editNow()).toEqual(left);
+});
+
 test("one that was written over goes on from the photo as it was", async () => {
   const { asset_id: id } = await row("gull.jpg");
   await openEditorOn(ctx.window, await row("gull.jpg"), "crop");
@@ -669,6 +699,37 @@ test("an edit that was undone while the photo is written over is asked about whe
   await rendered();
   await expect(edited()).toHaveCount(0); // that is what was written
   await closeButton().click();
+  await expect(editor()).toHaveCount(0);
+});
+
+test("so is one whose slices are written over", async () => {
+  await openEditorOn(ctx.window, await row("pier.jpg"), "split");
+  await call("addTextLayer", "first");
+  await rendered();
+  const to = inDir("slices");
+  fs.mkdirSync(to);
+  const exported = () => call("exportSplit", to, false);
+  const count = (await exported()).length;
+  await expect(edited()).toHaveCount(0);
+  await call("addTextLayer", "second");
+  await rendered();
+  await holdWrites("workspace:is-same-file");
+  const again = exported();
+  await question().getByRole("button", { name: "Replace", exact: true }).click();
+  await expect.poll(writesAsked).toBeGreaterThan(0);
+  await call("undo");
+  await rendered();
+  await expect(edited()).toHaveCount(0);
+  await closeButton().click();
+  await expect(question()).toContainText("Saving 1 photo…");
+  await question().getByRole("button", { name: "Don’t Wait" }).click();
+  await expect(question()).toContainText("“pier.jpg” isn’t saved");
+  await cancel();
+  await letWrite();
+  expect((await again).length).toBe(count);
+  await expect(edited()).toHaveCount(1);
+  await closeButton().click();
+  await answer("discard");
   await expect(editor()).toHaveCount(0);
 });
 

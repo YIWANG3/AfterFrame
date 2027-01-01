@@ -64,7 +64,7 @@ function mount(patch = {}) {
     return {
       original,
       ...useSplitExport({
-        originPath: PHOTO, original, ready: (...args) => ready(...args), whyNotTo: async () => null, usingPicture: (_edit, work) => work, writeSlices: (...args) => writeSlices(...args),
+        originPath: PHOTO, original, ready: (...args) => ready(...args), whyNotTo: async () => null, usingPicture: (_edit, work) => work, whileWriting: (_write, work) => work(), writeSlices: (...args) => writeSlices(...args),
         buildSave: () => {
           edits.push(edit);
           return edit;
@@ -99,7 +99,14 @@ describe("a split export", () => {
     expect(await mount({ whyNotTo }).result.exportSplit({ outputDir: "/out", subfolder: false })).toBe(null);
     expect([toasts, writeSlices.mock.calls]).toEqual([[expect.objectContaining({ title: "split.failed", message: "in use" })], []]);
     whyNotTo.mockResolvedValue(null);
-    expect(await mount({ whyNotTo }).result.exportSplit({ outputDir: "/out", subfolder: false })).toHaveLength(2);
+    const writes = [];
+    const whileWriting = vi.fn(async (write, work) => {
+      writes.push([write.paths, whyNotTo.mock.calls.length]);
+      return work();
+    });
+    whyNotTo.mockClear();
+    expect(await mount({ whyNotTo, whileWriting }).result.exportSplit({ outputDir: "/out", subfolder: false })).toHaveLength(2);
+    expect(writes).toEqual([[["/out/a_split_01.jpg", used], 0]]); // from the Replace on
   });
 
   // With the editor's own save around it, which knows of the photo that is open.
@@ -121,7 +128,7 @@ describe("a split export", () => {
           sourceFiles: () => files[host.props.owner], // the history's, which goes on with the next photo
         });
         return useSplitExport({
-          originPath, original, ready: save.ready, whyNotTo: save.whyNotTo, usingPicture: save.usingPicture, writeSlices: save.writeSlices,
+          originPath, original, ready: save.ready, whyNotTo: save.whyNotTo, usingPicture: save.usingPicture, whileWriting: save.whileWriting, writeSlices: save.writeSlices,
           buildSave: save.takeEdit, getWindows: () => WINDOWS, t, pushToast: (toast) => toasts.push(toast),
         });
       }, { owner: "a" });
@@ -202,7 +209,7 @@ describe("a split export", () => {
     const host = effectHost(({ owner, buildSave }) => {
       const original = useHeldOriginal(owner);
       return useSplitExport({
-        originPath: PHOTO, original, ready: (...args) => ready(...args), whyNotTo: async () => null, usingPicture: (_edit, work) => work, writeSlices: (...args) => writeSlices(...args),
+        originPath: PHOTO, original, ready: (...args) => ready(...args), whyNotTo: async () => null, usingPicture: (_edit, work) => work, whileWriting: (_write, work) => work(), writeSlices: (...args) => writeSlices(...args),
         buildSave, getWindows: () => WINDOWS, t,
       });
     }, { owner: "a", buildSave: () => preview });
