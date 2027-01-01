@@ -13,6 +13,7 @@ from ..source_presence import gone, probe, probe_all, verify_all
 from .assets import name_after_path
 from .browse import count_summary_views
 from .edit_recipes import keep_recipes_of
+from .files import asset_id_at, is_in_library
 from .locations import delete_asset_location
 from .raw_links import UNLINKED
 from .raw_pairs import files_of, hidden_raw_ids
@@ -238,11 +239,14 @@ def relink_asset(
         "UPDATE assets SET canonical_path = ?, exists_on_disk = 1, updated_at = CURRENT_TIMESTAMP WHERE asset_id = ?",
         (new_str, asset_id),
     )
-    # asset_files.path is UNIQUE; rewrite the row that pointed at the old path.
+    # asset_files.path is UNIQUE; rewrite the row that pointed at the old path,
+    # or drop it: the record can have the new one already (a copy of it that a
+    # RAW source read).
     connection.execute(
-        "UPDATE asset_files SET path = ? WHERE asset_id = ? AND path = ?",
+        "UPDATE OR IGNORE asset_files SET path = ? WHERE asset_id = ? AND path = ?",
         (new_str, asset_id, old_path),
     )
+    connection.execute("DELETE FROM asset_files WHERE asset_id = ? AND path = ? AND path != ?", (asset_id, old_path, new_str))
     # The gallery reads image_path from the registry, not assets.canonical_path,
     # so the registry's path (its PRIMARY KEY) has to move too. Imported RAWs
     # and videos ride the registry like photos do, so this is any type's.
@@ -291,9 +295,14 @@ def claim_moved_original(
     file name. A copy (old file still there) is not a move: it stays a new
     record. Nor is a file on a drive that isn't connected gone (#518): a NAS
     photo whose share is down keeps its record when a copy of it is imported.
+    A RAW source can have read the file at its new place first: the record it
+    made there goes (source_twins.give_back).
     Returns the claimed asset_id, or None."""
+    from .source_twins import give_back
+
     new_str = str(path)
-    if connection.execute("SELECT 1 FROM asset_files WHERE path = ?", (new_str,)).fetchone():
+    known = asset_id_at(connection, new_str)
+    if known is not None and is_in_library(connection, new_str):
         return None
     # Many records of the same bytes (a folder of identical placeholders, a
     # library of copies) say nothing about which one moved, and checking each
@@ -315,6 +324,10 @@ def claim_moved_original(
     if len(moved) != 1:
         return None
     asset_id = str(moved[0]["asset_id"])
+    if known is not None:
+        if known == asset_id:
+            return None
+        give_back(connection, known, {new_str: asset_id})
     outcome = relink_asset(connection, asset_id, path, commit=False)
     return asset_id if outcome["status"] == "relinked" else None
 

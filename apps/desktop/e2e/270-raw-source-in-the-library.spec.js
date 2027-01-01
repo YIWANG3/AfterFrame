@@ -62,11 +62,12 @@ test.describe("a folder that is both imported and a RAW source", () => {
     for (const name of SHOWN) await expect(card(name)).toBeVisible();
     expect(Object.keys(await photos()).sort()).toEqual(SHOWN);
     // The RAWs are in the library too, two of them shown with their JPGs; and
-    // the app has compared all six files with one another, without being asked.
+    // the app has compared all six files with one another, without being asked
+    // (12345 is the hash the seed gives the second records).
     expect(catalog("SELECT COUNT(*) FROM raw_pairs WHERE state = 'paired'")).toBe("2");
     expect(catalog("SELECT COUNT(*) FROM image_lookup_registry")).toBe("6");
     await expect.poll(() => catalog(
-      "SELECT COUNT(*) FROM image_lookup_registry JOIN asset_visual ON asset_id = image_asset_id WHERE phash IS NOT NULL",
+      "SELECT COUNT(*) FROM image_lookup_registry JOIN asset_visual ON asset_id = image_asset_id WHERE phash != 12345",
     ), { timeout: 60_000 }).toBe("6");
     expect((await tool("list_lookalikes", {})).group_count).toBe(0);
     await expect(w().getByRole("button", { name: /^Look-alikes/ })).toHaveCount(0);

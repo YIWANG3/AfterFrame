@@ -77,7 +77,10 @@ class DuplicateRawsTest(unittest.TestCase):
         self.assertEqual(index_raw_file(self.connection, self.copy).image_asset_id, first)
 
     def _legacy_shared_catalog(self) -> str:
-        with patch("media_workspace.reverse_lookup.stable_asset_id", _content_only_id):
+        with (
+            patch("media_workspace.reverse_lookup.stable_asset_id", _content_only_id),
+            patch("media_workspace.db.assets._unused_id", lambda _connection, asset_id, *_file: asset_id),
+        ):
             index_raw_file(self.connection, self.original)
             shared = index_raw_file(self.connection, self.copy).image_asset_id
         self._write_previews(shared)

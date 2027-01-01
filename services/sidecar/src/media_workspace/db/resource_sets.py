@@ -11,8 +11,10 @@ from hashlib import sha1
 from pathlib import Path
 from uuid import uuid4
 
+from .. import formats
 from .core import _file_id, _json, _preview_cache_key
 from .edit_recipes import _named, known_originals
+from .raw_links import TWINS_SQL
 
 
 def link_id(parent_asset_id: str, child_asset_id: str, relation_type: str) -> str:
@@ -322,6 +324,9 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
 
     For each duplicate group, the first entry keeps the original asset record;
     additional entries get a new asset record with a path-aware stable ID.
+
+    Not the record a RAW source made of a photo that has one: it is
+    source_twins' to put right, or was left as it is.
     """
     from ..metadata import stable_asset_id
     from .assets import name_after_path
@@ -334,8 +339,11 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
     """).fetchall()
 
     split_count = 0
+    twins = {str(row["twin_id"]) for row in connection.execute(TWINS_SQL)} if dupes else set()
     for dupe in dupes:
         old_id = str(dupe["image_asset_id"])
+        if old_id in twins:
+            continue
         entries = connection.execute("""
             SELECT image_path, raw_asset_id, match_status, score,
                    resolver_version, feature_vector_json, candidate_json, confirmed_at
@@ -453,12 +461,15 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
 
 
 def remove_raw_from_resource_sets(connection: sqlite3.Connection, commit: bool = True) -> int:
-    """Remove raw assets from resource sets — raw linkage is via registry, not sets."""
-    removed = connection.execute("""
-        DELETE FROM resource_set_items
-        WHERE asset_id IN (SELECT asset_id FROM assets WHERE asset_type = 'raw')
-    """).rowcount
+    """Remove raw assets from resource sets — raw linkage is via registry, not sets.
+    Not a JPG a RAW source left typed 'raw': it is a photo (source_twins)."""
+    raws = [(row["asset_id"],) for row in connection.execute(
+        "SELECT items.asset_id, assets.canonical_path FROM resource_set_items AS items "
+        "JOIN assets ON assets.asset_id = items.asset_id WHERE assets.asset_type = 'raw'"
+    ) if formats.kind_of(Path(row["canonical_path"])) != "image"]
+    removed = len(raws)
     if removed:
+        connection.executemany("DELETE FROM resource_set_items WHERE asset_id = ?", raws)
         connection.execute("UPDATE resource_sets SET raw_asset_id = NULL WHERE raw_asset_id IS NOT NULL")
         # Clean up empty sets
         connection.execute("""

@@ -46,7 +46,7 @@ for path in sys.argv[2:]:
     )
     db.execute(
         "INSERT INTO asset_visual (asset_id, phash, hash_version, embedding, embedding_model) "
-        "SELECT ?, phash, hash_version, embedding, embedding_model FROM asset_visual WHERE asset_id = ?", (twin, photo["asset_id"]),
+        "SELECT ?, 12345, hash_version, embedding, embedding_model FROM asset_visual WHERE asset_id = ?", (twin, photo["asset_id"]),
     )
     raw = db.execute("SELECT raw_asset_id FROM raw_pairs WHERE image_asset_id = ?", (photo["asset_id"],)).fetchone()
     if raw is not None:

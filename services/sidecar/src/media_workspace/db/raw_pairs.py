@@ -124,13 +124,12 @@ def set_mode(connection: sqlite3.Connection, mode: str, *, commit: bool = True) 
 # ── finding pairs ───────────────────────────────────────────────────────────
 
 def _side(row: sqlite3.Row) -> str | None:
-    """'raw', 'cover' or None for a photo that is neither."""
-    if row["asset_type"] == "raw":
-        return "raw"
+    """'raw', 'cover' or None for a photo that is neither. A JPG a RAW source
+    left typed 'raw' is none of the RAWs (source_twins)."""
     fmt = formats.format_for(str(row["canonical_path"]))
-    if row["asset_type"] == "image" and fmt is not None and fmt.family in COVER_FAMILIES:
+    if fmt is not None and fmt.family in COVER_FAMILIES:
         return "cover"
-    return None
+    return "raw" if row["asset_type"] == "raw" else None
 
 
 def _capture(value: object) -> datetime | None:

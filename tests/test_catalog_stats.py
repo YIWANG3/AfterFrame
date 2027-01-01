@@ -8,7 +8,7 @@ from pathlib import Path
 
 from media_workspace.camera_names import camera_label, crop_factor
 from media_workspace.db import connect, init_db, upsert_image_asset, upsert_registry
-from media_workspace.db.core import INIT_STAMP, _init_stamp
+from media_workspace.db.core import INIT_STAMP, _init_stamp, _is_current
 from media_workspace.db.stats import TIMELINE_MONTHS, catalog_stats
 from media_workspace.models import ImageCandidate, MatchDecision
 
@@ -176,7 +176,7 @@ class CatalogStatsTests(unittest.TestCase):
         init_db(self.connection)
 
         self.assertEqual(integrity(), "ok")
-        self.assertEqual(self.connection.execute("PRAGMA user_version").fetchone()[0], INIT_STAMP)
+        self.assertTrue(_is_current(self.connection))
         found = self.connection.execute(
             "SELECT asset_id FROM assets INDEXED BY idx_assets_meta_lens WHERE meta_lens_model = ? ORDER BY asset_id",
             (lens,),

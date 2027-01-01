@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from ..models import ImageCandidate, MatchDecision, RawMetadata
+from ..source_presence import probe
 from .collection_scope import members_subquery, scope_collection_ids
 from .core import RESOLVER_VERSION, _file_id, _json, _preview_cache_key
 from .files import asset_id_at, canonical_path_of, is_in_library
@@ -149,6 +150,7 @@ def _upsert_asset_row(
         INSERT INTO asset_files (file_id, asset_id, path, role)
         VALUES (?, ?, ?, 'primary')
         ON CONFLICT(path) DO UPDATE SET
+            file_id = excluded.file_id,
             asset_id = excluded.asset_id,
             role = excluded.role
         """,
@@ -179,20 +181,23 @@ def _record_to_import(connection: sqlite3.Connection, path: str) -> str | None:
     A RAW source keeps the same bytes as one record, wherever they are; a
     photo of the library is one file. So a file that shares its record with
     others, and isn't shown as it yet, gets one of its own, and the shared
-    one stays theirs."""
+    one stays theirs. One that was renamed is known by its old name too."""
     asset_id = asset_id_at(connection, path)
     if asset_id is None or is_in_library(connection, path):
         return asset_id
     others = [str(row[0]) for row in connection.execute(
         "SELECT path FROM asset_files WHERE asset_id = ? AND path != ? ORDER BY path", (asset_id, path),
     )]
+    states = probe(others)
+    others = [other for other in others if states[other][0] != "missing"]
     if not others:
         return asset_id
     if canonical_path_of(connection, asset_id) == path:
         connection.execute("UPDATE assets SET canonical_path = ? WHERE asset_id = ?", (others[0], asset_id))
-        connection.execute("DELETE FROM raw_metadata_cache WHERE path = ? AND raw_asset_id != ?", (others[0], asset_id))
+    if connection.execute("SELECT 1 FROM raw_metadata_cache WHERE raw_asset_id = ? AND path = ?", (asset_id, path)).fetchone() is not None:
+        connection.execute("DELETE FROM raw_metadata_cache WHERE path = ?", (others[0],))
         connection.execute("UPDATE raw_metadata_cache SET path = ? WHERE raw_asset_id = ?", (others[0], asset_id))
-        name_after_path(connection, asset_id, others[0])
+    name_after_path(connection, asset_id, str(canonical_path_of(connection, asset_id)))
     return None
 
 
@@ -201,20 +206,21 @@ def _source_record(connection: sqlite3.Connection, metadata: RawMetadata) -> tup
     photo's. The scan leaves a photo's as it is: the import read all there is
     in the file, the scan only what matching needs. The same bytes are one
     record to a source, wherever they are, but a copy of a photo of the
-    library isn't that photo: it has a record of its own."""
+    library isn't that photo: such copies have another one, all of them."""
+    from ..metadata import stable_asset_id
+
     path = str(metadata.path)
     known = asset_id_at(connection, path)
-    if known is None:
-        if not _shown_as(connection, metadata.asset_id):
-            return metadata.asset_id, False
-    else:
+    if known is not None:
         shown = _shown_as(connection, known)
         if not shown or is_in_library(connection, path):
             kind = connection.execute("SELECT asset_type FROM assets WHERE asset_id = ?", (known,)).fetchone()[0]
             return known, shown or kind != "raw"
-    from ..metadata import stable_asset_id
-
-    return _unused_id(connection, stable_asset_id("raw", metadata.fingerprint, path), metadata.fingerprint, path), False
+    asset_id, times = metadata.asset_id, 0
+    while _shown_as(connection, asset_id):
+        times += 1
+        asset_id = stable_asset_id("raw", metadata.fingerprint, f"copy#{times}")
+    return asset_id, False
 
 
 def _unused_id(connection: sqlite3.Connection, asset_id: str, fingerprint: str, path: str) -> str:

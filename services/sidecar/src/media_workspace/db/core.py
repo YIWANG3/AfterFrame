@@ -213,15 +213,16 @@ def _copy_database(source: Path, target: Path) -> None:
         _remove_database(partial)
 
 
-REPAIR_BACKUP = "{}.before-raw-source-repair.bak"
+def _repair_backup(connection: sqlite3.Connection) -> Path:
+    source = Path(connection.execute("PRAGMA database_list").fetchone()[2])
+    return source.with_name(f"{source.name}.before-raw-source-repair.bak")
 
 
 def backup_before_repair(connection: sqlite3.Connection) -> None:
     """Copy the catalog database next to itself before source_twins changes
-    it. Called before anything is written. The latest copy is kept, until a
-    schema upgrade makes a newer one (_prune_schema_backups)."""
-    source = Path(connection.execute("PRAGMA database_list").fetchone()[2])
-    _copy_database(source, source.with_name(REPAIR_BACKUP.format(source.name)))
+    it. Called before anything is written. The latest copy is kept until the
+    next schema upgrade has made its own, and has held (init_db)."""
+    _copy_database(Path(connection.execute("PRAGMA database_list").fetchone()[2]), _repair_backup(connection))
 
 
 def _remove_database(path: Path) -> None:
@@ -256,12 +257,7 @@ def _prune_schema_backups(connection: sqlite3.Connection) -> list[Path]:
             backups.append((int(match.group(1)), path))
     backups.sort(reverse=True)
     deleted: list[Path] = []
-    gone = [path for _version, path in backups[SCHEMA_BACKUPS_KEPT:]]
-    repaired = source.with_name(REPAIR_BACKUP.format(source.name))
-    with suppress(OSError):
-        if backups and backups[0][1].stat().st_mtime > repaired.stat().st_mtime:
-            gone.append(repaired)
-    for path in gone:
+    for _version, path in backups[SCHEMA_BACKUPS_KEPT:]:
         try:
             for file in (path, path.with_name(f"{path.name}-wal"), path.with_name(f"{path.name}-shm")):
                 file.unlink(missing_ok=True)
@@ -280,7 +276,7 @@ def init_db(connection: sqlite3.Connection) -> None:
 
     connection.execute("BEGIN IMMEDIATE")
     try:
-        _backup_before_migration(connection)
+        upgrade = _backup_before_migration(connection)
         tables = {
             row["name"]
             for row in connection.execute(
@@ -321,6 +317,9 @@ def init_db(connection: sqlite3.Connection) -> None:
         raise
     # Only once the upgrade has held: a failed one keeps every way back.
     _prune_schema_backups(connection)
+    if upgrade is not None:
+        with suppress(OSError):
+            _repair_backup(connection).unlink(missing_ok=True)
 
 
 def _reindex_computed_indexes(connection: sqlite3.Connection) -> list[str]:
