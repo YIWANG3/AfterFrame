@@ -1,13 +1,15 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { renameWithRetry, unfinished } = require("./atomicReplace");
+const { renameWithRetry, retryInUse, unfinished } = require("./atomicReplace");
 
+const asObject = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
+
+// For who only looks: {} also where the file can't be read. A change starts from readToChange().
 function readJsonObject(filePath) {
   if (!filePath) return {};
   try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, "utf-8"));
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    return asObject(JSON.parse(fs.readFileSync(filePath, "utf-8")));
   } catch {
     return {};
   }
@@ -40,6 +42,10 @@ function readJson(filePath) {
     return null;
   }
 }
+
+// The settings a change is made to, and written whole with it. Where they are there and can't be
+// read, also after a few tries, the change fails: made to {} it would leave nothing else of them.
+const readToChange = async (filePath) => asObject(await retryInUse(() => readJson(filePath)));
 
 // Quitting, after removeUnfinished(): what still waits is written here and now, or not at all.
 function finishWrites() {
@@ -99,15 +105,30 @@ function createSettingsStore({ getAppSettingsPath, logger = console }) {
   let appWriteQueue = Promise.resolve();
   const catalogWriteQueues = new Map();
 
+  // What the file last said, for while it can't be read: a list that is read here, added to and
+  // saved (the LUT folders, the shortcuts) would else lose what was in it.
+  let lastText = "{}";
+
   function readAppSettings() {
-    return readJsonObject(getAppSettingsPath());
+    const file = getAppSettingsPath();
+    try {
+      lastText = fs.readFileSync(file, "utf-8");
+    } catch (error) {
+      if (error.code === "ENOENT") lastText = "{}";
+    }
+    try {
+      return asObject(JSON.parse(lastText));
+    } catch {
+      return {};
+    }
   }
 
   function updateAppSettings(mutateFn) {
     const run = appWriteQueue.then(async () => {
-      const current = readAppSettings();
+      const current = await readToChange(getAppSettingsPath());
       const next = assertSettingsObject(await mutateFn(current));
       await writeJsonAtomic(getAppSettingsPath(), next);
+      lastText = textOf(next);
       return next;
     });
     appWriteQueue = run.catch((error) => {
@@ -138,7 +159,7 @@ function createSettingsStore({ getAppSettingsPath, logger = console }) {
     }
     const previous = catalogWriteQueues.get(targetCatalog) || Promise.resolve();
     const run = previous.then(async () => {
-      const current = readCatalogSettings(targetCatalog);
+      const current = await readToChange(catalogSettingsPath(targetCatalog));
       const mutation = assertSettingsObject(await mutateFn(current));
       const next = { version: 1, ...current, ...mutation };
       await writeJsonAtomic(catalogSettingsPath(targetCatalog), next);

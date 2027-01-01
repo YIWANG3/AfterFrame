@@ -146,6 +146,115 @@ test("quitting while a write tries again leaves the last that was asked for, and
   });
 });
 
+// Refuses to read `files` until released (or `times` times), as Windows does while another
+// program has them locked. Look at them with fs.promises meanwhile.
+function refuseReads(t, files, code, times = Infinity) {
+  const { readFileSync } = fs;
+  const held = { refused: 0, release: () => { times = 0; } };
+  t.mock.method(fs, "readFileSync", (file, ...rest) => {
+    if (files.includes(file) && held.refused < times) {
+      held.refused += 1;
+      throw Object.assign(new Error(`${code}: resource busy or locked, open '${file}'`), { code });
+    }
+    return readFileSync(file, ...rest);
+  });
+  return held;
+}
+
+// The app's settings and a library's, each with its file and how it is changed.
+const bothSettings = ({ root, appSettingsPath, store }) => {
+  const catalog = path.join(root, "one.afcatalog");
+  return [
+    { file: appSettingsPath, update: store.updateAppSettings, read: store.readAppSettings },
+    {
+      file: path.join(catalog, "settings.json"),
+      update: (change) => store.updateCatalogSettings(catalog, change),
+      read: () => store.readCatalogSettings(catalog),
+    },
+  ];
+};
+async function put(file, text) {
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  await fs.promises.writeFile(file, text);
+}
+// Not as the store writes it: written again, it would be other bytes.
+const SAVED = '{"version":1,  "theme":"dark","aiProviders":{"openai":{"token":"sealed"}}}';
+
+for (const code of ["EBUSY", "EPERM"]) {
+  test(`settings that can't be read for a moment (${code}) are changed all the same`, async (t) => {
+    await withStore(async (made) => {
+      for (const { file, update } of bothSettings(made)) {
+        await put(file, SAVED);
+        const held = refuseReads(t, [file], code, 1);
+        await update((current) => ({ ...current, locale: "en" }));
+        assert.equal(held.refused, 1);
+        assert.deepEqual(JSON.parse(await fs.promises.readFile(file, "utf-8")), { ...JSON.parse(SAVED), locale: "en" });
+        t.mock.restoreAll();
+      }
+      assert.deepEqual(made.errors, []);
+    });
+  });
+
+  test(`settings that can't be read (${code}) are left as they are, and the next change is made to all of them`, async (t) => {
+    await withStore(async (made) => {
+      const both = bothSettings(made);
+      for (const { file } of both) await put(file, SAVED);
+      const held = refuseReads(t, both.map(({ file }) => file), code);
+      await Promise.all(both.map(async ({ file, update }) => {
+        let asked = false;
+        await assert.rejects(update((current) => { asked = true; return { ...current, locale: "en" }; }), { code });
+        assert.equal(asked, false);
+        assert.equal(await fs.promises.readFile(file, "utf-8"), SAVED);
+        assert.deepEqual(await fs.promises.readdir(path.dirname(file)), ["settings.json"]);
+      }));
+      assert.equal(made.errors.length, 2);
+
+      held.release();
+      for (const { update, read } of both) {
+        await update((current) => ({ ...current, locale: "zh-CN" }));
+        assert.deepEqual(read(), { ...JSON.parse(SAVED), locale: "zh-CN" });
+      }
+      assert.equal(made.errors.length, 2);
+    });
+  });
+}
+
+test("settings that are not there yet, or are no JSON, start from nothing", async () => {
+  await withStore(async (made) => {
+    for (const { file, update, read } of bothSettings(made)) {
+      for (const text of [null, "", '{"theme":"da', "[1]"]) {
+        await fs.promises.rm(file, { force: true });
+        if (text !== null) await put(file, text);
+        assert.deepEqual(read(), {});
+        let from = null;
+        await update((current) => { from = { ...current }; return { ...current, version: 1, locale: "en" }; });
+        assert.deepEqual(from, {});
+        assert.deepEqual(read(), { version: 1, locale: "en" });
+      }
+    }
+    assert.deepEqual(made.errors, []);
+  });
+});
+
+test("who only looks at the app's settings while they can't be read sees what they last said", async (t) => {
+  await withStore(async ({ appSettingsPath, store }) => {
+    await put(appSettingsPath, SAVED);
+    let held = refuseReads(t, [appSettingsPath], "EBUSY");
+    assert.deepEqual(store.readAppSettings(), {}, "at the start: nothing is known, and nothing fails");
+    held.release();
+    assert.deepEqual(store.readAppSettings(), JSON.parse(SAVED));
+    await store.updateAppSettings((current) => ({ ...current, lutFolders: ["/one"] }));
+
+    t.mock.restoreAll();
+    held = refuseReads(t, [appSettingsPath], "EBUSY");
+    assert.deepEqual(store.readAppSettings(), { ...JSON.parse(SAVED), lutFolders: ["/one"] });
+    assert.equal(held.refused, 1);
+    held.release();
+    await fs.promises.rm(appSettingsPath);
+    assert.deepEqual(store.readAppSettings(), {});
+  });
+});
+
 // The same with a file that is really open, as an antivirus or the app's own read has it.
 test("on Windows a write goes through once the old file is let go of", { skip: process.platform !== "win32" }, async (t) => {
   await withStore(async ({ appSettingsPath, store }) => {
