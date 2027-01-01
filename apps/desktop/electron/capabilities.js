@@ -14,7 +14,8 @@
 // (`lutRaw`). Everything else does, a repaint or a new version of that RAW too.
 //
 // JPEG XL is decoded by macOS itself, from macOS 14 on, whichever build runs
-// there (services/sidecar/src/media_workspace/jxl_image.py).
+// there, and on Windows by the FFmpeg the app brings
+// (services/sidecar/src/media_workspace/jxl_image.py).
 //
 // On a Mac people and depth need macOS 14 (Core ML models), so the macOS 12
 // builds (mac-builds.cjs) leave their helpers out: a feature whose helper
@@ -40,7 +41,7 @@ function handWrittenCapabilities(platform, hasHelper, osRelease) {
     if (Number.parseInt(osRelease, 10) < MACOS_14) missing.push("jxl");
     return Object.fromEntries(missing.map((flag) => [flag, false]));
   }
-  return { ...(platform !== "win32" && { depth: false }), people: false, jxl: false, lutRaw: false };
+  return { ...(platform !== "win32" && { depth: false, jxl: false }), people: false, lutRaw: false };
 }
 
 function desktopCapabilities(platform, { hasHelper = () => true, osRelease = os.release() } = {}) {

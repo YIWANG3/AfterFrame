@@ -23,6 +23,10 @@
   Display P3 in a container, with the camera, date and ISO in its EXIF and the
   orientation 6 (600×900 upright: blue, red, yellow, green from the top left).
   `clear` is sRGB and goes from transparent at the top to opaque at the bottom.
+- hdr.jxl / moving.jxl (tests/test_jxl_image.py), 120×80, by the FFmpeg of the
+  Windows builds (libjxl, distance 1): four bands in PQ and BT.2020, which are
+  18 % grey, sRGB's 200, 40, 40, white at 203 cd/m² and white at 1000; and an
+  animation of a red frame and two blue ones.
 
 The HEIF-family files the spec imports (.HIF, .heif) are the HEIC fixture
 copied under those names at test time: the bytes are the same format.

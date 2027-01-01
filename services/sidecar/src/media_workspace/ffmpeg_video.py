@@ -33,7 +33,7 @@ from datetime import UTC, datetime
 from functools import cache
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from PIL import Image
 
@@ -87,12 +87,12 @@ def _tools() -> tuple[str, str]:
     return tools
 
 
-def _run(command: Sequence[str], timeout: float | None) -> bytes:
+def _run(command: Sequence[str], timeout: float | None, stdin: IO[bytes] | int = subprocess.DEVNULL) -> bytes:
     """stdout of `command`, which ends with the sidecar if the sidecar is
     killed (a timeout in Electron) instead of encoding on for nobody."""
     process = subprocess.Popen(
         list(command),
-        stdin=subprocess.DEVNULL,
+        stdin=stdin,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         **no_window(),
@@ -298,6 +298,25 @@ def _frame(ffmpeg: str, path: Path, seconds: float, target: Path, max_edge: int,
     target.parent.mkdir(parents=True, exist_ok=True)
     with Image.open(BytesIO(data)) as image:
         image.convert("RGB").save(target, "JPEG", quality=85)
+
+
+def still_png(file: IO[bytes], demuxers: str, chain: str, timeout: float) -> bytes:
+    """The picture in `file`, one on disk, or the first of an animation there,
+    as a PNG through the filters of `chain`. FFmpeg gets the open file and no
+    name: it takes one with a %d in it for a numbered series. Only `demuxers`
+    may read it: the file says it is one of theirs. At the first error FFmpeg
+    gives up; without -xerror it waits for the rest of a JPEG XL that is cut
+    short, and never ends. The PNG isn't compressed: that took longer than
+    decoding the picture."""
+    ffmpeg, _ffprobe = _tools()
+    os.lseek(file.fileno(), 0, os.SEEK_SET)
+    png = _run([
+        ffmpeg, "-v", "error", "-nostdin", "-xerror", "-protocol_whitelist", "fd", "-format_whitelist", demuxers, "-i", "fd:",
+        "-frames:v", "1", "-vf", chain, "-f", "image2pipe", "-c:v", "png", "-compression_level", "0", "-",
+    ], timeout, file)
+    if not png:
+        raise VideoToolError("no picture")
+    return png
 
 
 def probe(path: Path) -> dict[str, Any]:
