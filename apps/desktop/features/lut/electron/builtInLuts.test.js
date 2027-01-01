@@ -38,7 +38,7 @@ async function withLibrary(run) {
   try {
     const library = createLutLibrary({
       libraryDir: path.join(dir, "luts"), indexPath: path.join(dir, "luts-index.json"),
-      readFolders: () => [], writeFolders: async () => {}, logger: { warn() {} },
+      readFolders: () => [], changeFolders: async () => {}, logger: { warn() {} },
     });
     await run({ dir, library, builtIns: async () => (await library.list()).luts.filter(({ source }) => source === "builtin") });
   } finally {
@@ -102,7 +102,7 @@ test("one whose file is damaged is unreadable, not a file the user moved", (t) =
 
 test("one is read without a scan of the user's folders, which may be on a slow drive", async () => {
   const scan = () => assert.fail("scanned");
-  const library = createLutLibrary({ libraryDir: "/none", indexPath: "/none/index.json", readFolders: scan, writeFolders: async () => {} });
+  const library = createLutLibrary({ libraryDir: "/none", indexPath: "/none/index.json", readFolders: scan, changeFolders: async () => {} });
   assert.equal((await library.read("builtin:mono")).hash, SHIPPED.mono);
 });
 

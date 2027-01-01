@@ -9,18 +9,20 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
 
-// Windows refuses to rename over a file another process has open; that
-// passes in a moment.
-async function renameWithRetry(from, to, { attempts = 5, pauseMs = 100, rename = fs.promises.rename } = {}) {
+// Windows refuses to rename over a file another process has open, and to read one it has
+// locked; that passes in a moment.
+async function retryInUse(run, { attempts = 5, pauseMs = 100 } = {}) {
   for (let i = 1; ; i += 1) {
     try {
-      return await rename(from, to);
+      return await run();
     } catch (err) {
       if (i >= attempts || !["EPERM", "EBUSY", "EACCES"].includes(err.code)) throw err;
       await new Promise((resolve) => setTimeout(resolve, pauseMs * i));
     }
   }
 }
+
+const renameWithRetry = (from, to, { rename = fs.promises.rename, ...options } = {}) => retryInUse(() => rename(from, to), options);
 
 // A rename would go through where writing in place would not: a file marked
 // read-only or locked is left alone.
@@ -167,4 +169,4 @@ function removeUnfinished() {
   }
 }
 
-module.exports = { renameWithRetry, assertReplaceable, throughTemp, replaceFile, writeWhole, writeNew, writeOver, unfinished, removeUnfinished };
+module.exports = { retryInUse, renameWithRetry, assertReplaceable, throughTemp, replaceFile, writeWhole, writeNew, writeOver, unfinished, removeUnfinished };

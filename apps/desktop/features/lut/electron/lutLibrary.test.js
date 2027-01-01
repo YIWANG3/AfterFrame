@@ -25,7 +25,8 @@ function setup() {
     libraryDir: path.join(dir, "userData", "luts"),
     indexPath: path.join(dir, "userData", "luts-index.json"),
     readFolders: () => folders,
-    writeFolders: async (next) => {
+    changeFolders: async (change) => {
+      const next = change(folders);
       if (full) throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
       folders = next;
     },
@@ -146,6 +147,34 @@ test("an added folder is read in place, never copied; it reports unavailable onc
   } finally {
     cleanup();
   }
+});
+
+test("a change to the folders is made to the list as it is by then, not as it was read", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lut-library-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const [one, two, three] = ["one", "two", "three"].map((name) => path.join(dir, name));
+  for (const folder of [one, three]) fs.mkdirSync(folder);
+  let saved = [one, two];
+  const library = createLutLibrary({
+    libraryDir: path.join(dir, "luts"),
+    indexPath: path.join(dir, "index.json"),
+    readFolders: () => [one, two], // as before the changes: they are on their way to the file
+    changeFolders: async (change) => { saved = change(saved); },
+  });
+  await library.removeFolder(one);
+  await library.addFolder(three);
+  await library.removeFolder(two);
+  assert.deepEqual(saved, [three]);
+  assert.deepEqual(await library.addFolder(one), { ok: true, folder: one }, "left out, and back again");
+  assert.deepEqual(saved, [three, one]);
+
+  // As many as there can be, by then: no more, and who is told so can keep the one it was for.
+  saved = Array.from({ length: 19 }, (_, i) => path.join(dir, String(i)));
+  assert.equal((await library.addFolder(one)).ok, true);
+  assert.deepEqual(await library.addFolder(three), { error: "too_many_folders" });
+  assert.equal(saved.length, 20);
+  assert.equal(saved.includes(three), false);
+  assert.deepEqual(await library.addFolder(one), { ok: true, folder: one }, "there already");
 });
 
 test("a folder that could not be saved, or be left out, answers why", async () => {

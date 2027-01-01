@@ -77,8 +77,11 @@ function createTokenStore({ safeStorage, readAppSettings, updateAppSettings }) {
           Buffer.from(raw, "base64");
           safeStorage.decryptString(Buffer.from(raw, "base64"));
         } catch {
-          // Was plaintext — re-save encrypted
-          await setStoredProviderConfig(provider, { token: existing.token });
+          // Was plaintext — re-save encrypted, unless a new key has been saved since.
+          const encrypted = encryptProviderConfig({ token: existing.token });
+          await updateAppSettings((now) => (now.aiProviders?.[provider]?.token === raw
+            ? { ...now, aiProviders: { ...now.aiProviders, [provider]: encrypted } }
+            : now));
         }
       }
       return existing;
