@@ -13,7 +13,7 @@ const modelRequests = new Map();
 const checking = new Map();
 
 // `configured`: whether a provider has its key, by its id. `listing`: how its last listing goes, or
-// why it failed, by its id too: { busy }, or { reason, status } (ModelListNote.jsx).
+// why it failed, by its id too: { busy }, or { reason, status, address } (ModelListNote.jsx).
 function publish({ prefs = snapshot.prefs, configured, listing }) {
   if (!listeners.size) return;
   snapshot = {

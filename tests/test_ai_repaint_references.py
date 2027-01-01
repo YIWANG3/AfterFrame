@@ -334,7 +334,7 @@ class AnswerTest(unittest.TestCase):
             with self.subTest(body):
                 error = HTTPError("https://provider", 429, "Too Many Requests", Message(), io.BytesIO(body.encode()))
                 self.addCleanup(error.close)
-                with mock.patch.object(ai_repaint, "urlopen", side_effect=error), self.assertRaises(RuntimeError) as raised:
+                with mock.patch.object(ai_repaint, "ask_provider", side_effect=error), self.assertRaises(RuntimeError) as raised:
                     ai_repaint._post_image_api("OpenAI", "https://provider", data=b"", headers={})
                 self.assertEqual(str(raised.exception), f"OpenAI request failed: HTTP 429: {words}")
 

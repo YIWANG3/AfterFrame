@@ -248,6 +248,7 @@
     "testing": "正在测试…",
     "reachable": "可连接",
     "testFailed": "测试失败",
+    "sentElsewhere": "服务器把请求转到了 {{address}}，密钥没有发过去。如果这是服务现在的地址，请改填这个地址。",
     "emptyResponse": "Sidecar 返回了空响应。",
     "restartHandlers": "重启应用以加载新的 IPC 处理器。",
     "model": "模型",

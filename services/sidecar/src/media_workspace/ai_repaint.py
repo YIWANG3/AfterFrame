@@ -20,6 +20,8 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
+from .provider_http import ask_provider
+
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 OPENAI_API_BASE = "https://api.openai.com/v1"
 ARK_API_BASE = "https://ark.cn-beijing.volces.com/api/v3"
@@ -48,13 +50,13 @@ def _default_first(models: list[dict[str, str]], default: str) -> list[dict[str,
 
 def list_ark_models(api_key: str) -> list[dict[str, str]]:
     """Fetch Seedream image models from Ark's /models listing. Raises what
-    urlopen raises."""
+    ask_provider raises."""
     request = Request(
         url=f"{ARK_API_BASE}/models",
         headers={"Authorization": f"Bearer {api_key}"},
         method="GET",
     )
-    with urlopen(request, timeout=15) as response:
+    with ask_provider(request, timeout=15) as response:
         body = json.loads(response.read().decode("utf-8"))
 
     def snapshot_key(model_id: str) -> str:
@@ -117,15 +119,15 @@ def _takes_image_size(gemini_model: str) -> bool:
 
 
 def list_gemini_models(api_key: str) -> list[dict[str, str]]:
-    """Fetch Gemini models that support image generation. Raises what urlopen
-    raises."""
+    """Fetch Gemini models that support image generation. Raises what
+    ask_provider raises."""
     request = Request(
         # All of them: 50 come on a page unless more are asked for.
         url=f"{GEMINI_API_BASE}/models?pageSize=1000",
         headers={"x-goog-api-key": api_key},
         method="GET",
     )
-    with urlopen(request, timeout=15) as response:
+    with ask_provider(request, timeout=15) as response:
         body = json.loads(response.read().decode("utf-8"))
 
     # Google lists several ids under one displayName (e.g. gemini-3-pro-image
@@ -148,19 +150,20 @@ def list_gemini_models(api_key: str) -> list[dict[str, str]]:
 
 def fetch_openai_model_ids(api_key: str | None, base_url: str | None = None, *, timeout: float = 15) -> list[str]:
     """The model ids an OpenAI-style endpoint exposes (GET {base}/models with
-    a Bearer token), in the endpoint's order. Raises what urlopen raises."""
+    a Bearer token), in the endpoint's order. Raises what ask_provider
+    raises."""
     headers = {"User-Agent": "Framebase/1.0"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     request = Request(url=(base_url or OPENAI_API_BASE).rstrip("/") + "/models", headers=headers, method="GET")
-    with urlopen(request, timeout=timeout) as response:
+    with ask_provider(request, timeout=timeout) as response:
         body = json.loads(response.read().decode("utf-8"))
     ids = [entry.get("id") for entry in body.get("data") or []]
     return [model_id for model_id in ids if isinstance(model_id, str) and model_id.strip()]
 
 
 def list_openai_models(api_key: str) -> list[dict[str, str]]:
-    """Fetch OpenAI models that are image-related. Raises what urlopen raises."""
+    """Fetch OpenAI models that are image-related. Raises what ask_provider raises."""
     models = [{"id": mid, "name": mid} for mid in fetch_openai_model_ids(api_key) if _draws_pictures(mid)]
     return _default_first(models, DEFAULT_OPENAI_MODEL)
 
@@ -168,7 +171,7 @@ def list_openai_models(api_key: str) -> list[dict[str, str]]:
 def list_compatible_models(api_key: str, base_url: str) -> list[dict[str, str]]:
     """All that the service has: any maker's, under names of its own, and
     nothing in the answer says which draw pictures. Those that are known to are
-    first. Raises what urlopen raises."""
+    first. Raises what ask_provider raises."""
     makers = ("flux", "seedream", "dall-e", "stable-diffusion", "sdxl", "imagen", "kolors", "ideogram", "recraft", "jimeng_t2i", "jimeng_i2i")
 
     def is_known(model: str) -> bool:
@@ -309,7 +312,7 @@ def _said_in(body: str) -> str:
 
 
 # What a transfer that breaks off is raised as. While the request is still being
-# sent, `urlopen` makes a URLError of it; after that it comes as it is, and the
+# sent, `ask_provider` makes a URLError of it; after that it comes as it is, and the
 # last two are no OSError. Not all of HTTPException, which they come under: so
 # does InvalidURL, and nothing was sent then.
 _TRANSFER_ERRORS = (OSError, IncompleteRead, BadStatusLine)
@@ -343,7 +346,7 @@ def _post_image_api(provider_label: str, url: str, *, data: bytes, headers: dict
     Sent once, whatever becomes of it: each one can cost money."""
     request = Request(url=url, data=data, headers=headers, method="POST")
     try:
-        with urlopen(request, timeout=300) as response:
+        with ask_provider(request, timeout=300) as response:
             body = response.read()
         if body.lstrip()[:1] not in (b"{", b""):  # a page, where a base URL is wrong
             raise RuntimeError(f"{provider_label} request failed: the answer is not JSON.")

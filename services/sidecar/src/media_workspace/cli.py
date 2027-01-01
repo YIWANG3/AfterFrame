@@ -106,6 +106,7 @@ from .job_runner import (
 from .metadata import extract_image_candidate, iso_mtime
 from .preview_service import PreviewService
 from .processes import let_go_of_inherited_pipes
+from .provider_http import SentElsewhereError
 from .scanner import enrich_raw_assets, scan_raw_directory
 from .source_presence import is_local_path
 from .watched import changed_media, refresh_overwritten, refresh_paths, scan_new_media
@@ -1098,6 +1099,8 @@ def _cmd_annotation_list_models(args) -> int:
     try:
         models = _annotation.list_models(provider=args.provider, api_key=args.api_key, base_url=args.base_url)
         print(json.dumps({"ok": True, "models": models}, ensure_ascii=False))
+    except SentElsewhereError as e:
+        print(json.dumps(_annotation.sent_elsewhere(e), ensure_ascii=False))
     except Exception as e:  # noqa: BLE001
         print(json.dumps({"ok": False, "error": f"{type(e).__name__}: {e}"}, ensure_ascii=False))
     return 0
@@ -1178,6 +1181,8 @@ _MODEL_LIST_ENV_KEYS = {
 def _why_unlisted(error: Exception, provider: str) -> dict[str, Any]:
     """What the app says of it in its own words. Not Python's: of a header or
     an address that can't be sent they have all of it, the key with it."""
+    if isinstance(error, SentElsewhereError):
+        return {"reason": "elsewhere", "status": None, "address": error.address}
     status = error.code if isinstance(error, HTTPError) else None
     # Google says 400 of a wrong key.
     if status == 401 or (status == 400 and provider == "nanobanana"):

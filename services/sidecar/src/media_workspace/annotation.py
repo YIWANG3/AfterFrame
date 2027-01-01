@@ -60,6 +60,7 @@ from .db.tags import (  # noqa: F401 — the tag writes live in db/tags.py; re-e
 )
 from .file_types import is_raw_file
 from .imaging import register_heif
+from .provider_http import SentElsewhereError, ask_provider
 
 try:
     from PIL import Image, ImageOps  # noqa: F401 — needed for image preprocessing
@@ -256,6 +257,9 @@ def build_system_prompt(
 
 # ── Anthropic adapter ────────────────────────────────────────────────────────
 
+ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
+
+
 def call_anthropic(
     *,
     api_key: str,
@@ -277,7 +281,7 @@ def call_anthropic(
         "messages": [{"role": "user", "content": content}],
     }
     req = urllib.request.Request(
-        "https://api.anthropic.com/v1/messages",
+        ANTHROPIC_MESSAGES_URL,
         data=json.dumps(body).encode("utf-8"),
         headers={
             "x-api-key": api_key,
@@ -287,7 +291,7 @@ def call_anthropic(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
+        with ask_provider(req, timeout=HTTP_TIMEOUT) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", errors="replace")
@@ -331,7 +335,7 @@ def call_openai_compatible(
     url = f"{base_url}/chat/completions"
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
+        with ask_provider(req, timeout=HTTP_TIMEOUT) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", errors="replace")
@@ -461,7 +465,7 @@ def call_chatgpt(
         method="POST",
     )
     try:
-        resp = urllib.request.urlopen(req, timeout=HTTP_TIMEOUT)
+        resp = ask_provider(req, timeout=HTTP_TIMEOUT)
     except urllib.error.HTTPError as e:
         with e:  # the error holds the response open until closed
             error_body = e.read() if e.fp else b""
@@ -951,14 +955,19 @@ def clear_ai_location(connection: sqlite3.Connection, asset_id: str) -> dict[str
 ANTHROPIC_MODELS = ["claude-sonnet-4-5", "claude-haiku-4-5", "claude-opus-4-5"]
 
 
+def sent_elsewhere(error: SentElsewhereError) -> dict[str, Any]:
+    return {"ok": False, "reason": "elsewhere", "address": error.address, "error": str(error)}
+
+
 def test_connection(*, provider: str, api_key: str | None, base_url: str | None = None) -> dict[str, Any]:
-    """Send a minimal request to verify reachability + auth. Returns {ok, error?, info?}."""
+    """Send a minimal request to verify reachability + auth. Returns {ok, error?, info?},
+    and {reason, address} for what the app has a sentence of its own for."""
     try:
         if provider == "anthropic":
             if not api_key:
                 return {"ok": False, "error": "API key required for Anthropic."}
             req = urllib.request.Request(
-                "https://api.anthropic.com/v1/messages",
+                ANTHROPIC_MESSAGES_URL,
                 data=json.dumps({
                     "model": "claude-haiku-4-5",
                     "max_tokens": 1,
@@ -971,7 +980,7 @@ def test_connection(*, provider: str, api_key: str | None, base_url: str | None 
                 },
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            with ask_provider(req, timeout=15) as resp:
                 resp.read()
             return {"ok": True, "info": "Reachable, key accepted."}
         elif provider in ("openai", "openai_compatible"):
@@ -982,6 +991,8 @@ def test_connection(*, provider: str, api_key: str | None, base_url: str | None 
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", errors="replace") if e.fp else ""
         return {"ok": False, "error": f"HTTP {e.code}: {detail[:200] or e.reason}"}
+    except SentElsewhereError as e:
+        return sent_elsewhere(e)
     except urllib.error.URLError as e:
         return {"ok": False, "error": f"Cannot reach endpoint: {e.reason}"}
     except Exception as e:  # noqa: BLE001

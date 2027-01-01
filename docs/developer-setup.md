@@ -646,6 +646,7 @@ says which files the notes don't link.
 - The model in use is always offered, also where the list doesn't have it. For an OpenAI-compatible service a model can be typed in. It is saved as the provider's `model` and picked. It is always offered, and a listing without it doesn't change the selection.
 - Jimeng has no listing: its models are `JIMENG_MODELS` in the sidecar's `ai_repaint.py`
 - API keys stored encrypted via Electron safeStorage
+- A request with a key, here and in `annotation.py`, goes through `ask_provider` (`provider_http.py`), not `urlopen`: a redirect is followed on the provider's own server only, and the error for any other says which address it led to. A finished picture is fetched with `urlopen`, as its link has no key.
 - Style prompts stored in `~/Library/Application Support/afterframe/ai-styles.json`
 
 ### Background jobs (`job_runner.py`)
