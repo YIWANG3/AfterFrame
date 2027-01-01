@@ -45,6 +45,7 @@
     "pickedOriginal": "That’s the original. Choose another name.",
     "pickedVersion": "This photo uses that file. Choose another name.",
     "pickedInUse": "Another photo’s edit here uses that file. Choose another name.",
+    "keptChanged": "{{name}} changed since you edited it here. Your edits are kept, but can’t go on.",
     "pickedOutput": "This file can’t be overwritten. Choose another name.",
     "reedit": {
       "outputChanged": "Later changes to this file aren’t in this edit. You can only use Save As.",

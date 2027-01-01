@@ -132,10 +132,8 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
      *  no save draws it (boardLayers.offBoardIds). */
     offBoard: edits.offBoardOf(edit.doc),
     depthFeather: featherOf(edit.doc),
-    /** The header's mark. Undone by all that Undo takes back, layers included. */
-    edited: edits.isEdited(edit),
     /** Whether what there is of it by now would be lost with the editor: no file has it
-     *  (editHistory.isUnsaved). */
+     *  (editHistory.isUnsaved). The header's mark. */
     isUnsaved: asks.isUnsaved,
     /** A change on its way, no step yet (editHistory.isOnItsWay): a panel's control dragged,
      *  until its release; a number typed in a panel's field, until Enter or a blur. */

@@ -137,7 +137,7 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
     get step() { return now.historyIndex; },
     get canRedo() { return now.historyIndex < now.history.length - 1; },
     // The header's "Edited".
-    get edited() { return now.edited; },
+    get edited() { return now.isUnsaved(); },
     selectTool: (next) => { tool = next; render(); },
     // Several things done before the next render.
     inOneTick: run,
@@ -253,7 +253,7 @@ describe("the split's own edits", () => {
 
   it("a ratio is one, and writes the ratio it opens with next", () => {
     editor.setAspect("1:1");
-    expect([editor.steps, editor.edited, editor.slices.aspectKey, editor.count]).toEqual([2, true, "1:1", 2]);
+    expect([editor.steps, editor.edited, editor.slices.aspectKey, editor.count]).toEqual([2, false, "1:1", 2]);
     editor.setAspect("custom", { width: 5, height: 7 });
     expect(editor.slices).toMatchObject({ aspectKey: "custom", custom: { w: 5, h: 7 } });
     expect(editor.split.custom).toEqual({ width: 5, height: 7 });
@@ -279,7 +279,7 @@ describe("the split's own edits", () => {
     editor.moveRegion(-40);
     expect([editor.held, editor.steps, editor.slices.auto]).toEqual(["split-move", 1, false]);
     editor.releaseRegion();
-    expect([editor.held, editor.steps, editor.step, editor.edited]).toEqual([null, 2, 1, true]);
+    expect([editor.held, editor.steps, editor.step, editor.edited]).toEqual([null, 2, 1, false]);
     expect(editor.region.x).toBeLessThan(175 / 2600);
   });
 

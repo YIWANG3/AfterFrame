@@ -92,6 +92,7 @@ import { filesOf, openingOf, useOpening } from "./editor/state/useOpening";
 import { useReopenedEdit } from "./editor/state/useReopenedEdit";
 import { useKeptEdits } from "./editor/state/useKeptEdits";
 import { useLeaving } from "./editor/state/useLeaving";
+import { leaveEdits } from "./editor/openEdits";
 import { openRecipe, toastOf, withCameraMissing } from "./editor/openRecipe";
 import { mockupById } from "./editor/mockups";
 import { newPictureId, skipIdsOf } from "./editor/textState";
@@ -211,7 +212,7 @@ export default function EditorOverlay({
   // Unified undo/redo: ONE timeline over the transform state, the layer stack and the
   // depth's softness, so Cmd+Z and every panel Undo button reverse the same last action.
   const {
-    edit, editRef, geometryRef, edited: editIsEdited, isUnsaved, onItsWay,
+    edit, editRef, geometryRef, isUnsaved, onItsWay,
     layout: editLayout, layoutRef, offBoard,
     depthFeather, setDepthFeather,
     history, historyIndex, historyRef, historyIndexRef, hasBegunRef, untouchedGeometryRef, partsNow,
@@ -238,7 +239,9 @@ export default function EditorOverlay({
   // The edits of the photos that were open before it, and its own where it was one of them: that
   // one goes on, and shows as an edit that is opened again does.
   const keptPartsRef = useRef(null); // set further down
-  const { kept, keeps: keepsEdit, resume: resumeKept, unsaved, usedElsewhere } = useKeptEdits({ owner, output, isUnsaved, putAway, takeOut, partsRef: keptPartsRef });
+  const {
+    kept, keeps: keepsEdit, whyNot: whyNotKept, resume: resumeKept, unsaved, usedElsewhere, copiesElsewhere,
+  } = useKeptEdits({ owner, output, isUnsaved, putAway, takeOut, partsRef: keptPartsRef });
   const isNew = !kept && !recipe;
   const opensInSplit = !kept && opened.inSplit;
   const opensIn = {
@@ -301,8 +304,8 @@ export default function EditorOverlay({
   const isInHistory = inHistoryOf === original.stay && hasBegunRef.current;
   const openedDoc = kept?.doc ?? recipe?.doc ?? null;
   const openDoc = isInHistory ? edit.doc : openedDoc;
-  // Which picture of the photo itself the edit was on as it was opened, where it was on one.
-  const openedOn = kept ? kept.rendition : recipe?.doc.sources[ORIGINAL].rendition;
+  // Whether the edit was on the LUTs' render of a RAW as it was opened, or was about to be.
+  const openedNeutral = kept ? kept.isNeutral : recipe?.doc.sources[ORIGINAL].rendition === "raw-neutral";
   const sid = openDoc ? sourceIdOf(openDoc) : ORIGINAL;
   const onOriginal = sid === ORIGINAL;
   // Those of them that are decoded. What is made of one goes with it.
@@ -315,7 +318,7 @@ export default function EditorOverlay({
   const dress = (picture) => prepareLook(lookFor(edit.doc, picture), lookTools);
   const originalPicture = useOriginalPicture({
     open, stay: original.stay, opening: openingKey, source, catalogKey, onOriginal,
-    neutral: !!openedDoc && isOnOriginal(openedDoc) && openedOn === "raw-neutral",
+    neutral: openedNeutral && (!!kept || isOnOriginal(recipe.doc)),
     lut: { active: page === "lut", available: lutAvailable && lutOnRaw },
     pictures: photoPictures,
     dress,
@@ -329,7 +332,8 @@ export default function EditorOverlay({
   const awaitingSource = onOriginal && originalPicture.waiting;
   const sourcePath = sourcePathOf(openDoc, sid, { recipe, original: originalPicture.path });
   // Those of all of them, a step back too: where the edit has each, and where the library has it.
-  const versionFiles = () => [...sourceFiles(), ...Object.values(recipe?.sources ?? {}).map(({ path }) => path)].filter(Boolean);
+  const libraryPaths = Object.values(recipe?.sources ?? {}).map(({ path }) => path).filter(Boolean);
+  const versionFiles = () => [...sourceFiles(), ...libraryPaths].filter(Boolean);
   // The files of the photo itself, whichever picture of it is in use.
   const { originPath, outputPath, pixelPath } = filesOf({ output, source, sourcePath: originalPicture.path, copyPath: original.copyPath });
   const splitTo = useSplitDestination({ owner, originPath });
@@ -507,7 +511,9 @@ export default function EditorOverlay({
   }
 
   const carriedCrop = useCarriedCrop({ previewSource: onOriginal ? previewSource : null, editRef, apply: applyState, mapHistory });
-  keptPartsRef.current = { originPath, outputPath, original, carriedCrop, depth };
+  keptPartsRef.current = {
+    originPath, outputPath, sourcePath, versionPaths: libraryPaths, isNeutral: lutSource.isNeutral, original, carriedCrop, depth,
+  };
 
   // What the document is of: the photo itself, whatever file its pixels are read from or
   // the edit is written to, and the full size of the rendition that is edited. An edit opened
@@ -524,10 +530,10 @@ export default function EditorOverlay({
   // has begun, the picture there is can be the last one's.
   useEffect(() => {
     if (!editBegun || !transformedPreview || !placement || hasBegunRef.current) return;
-    // The slices it opens with: the panels' ratio last picked (useSplitTool).
-    const photo = { ...editedPhoto(), slices: rememberedSlices() };
     if (kept) goOn();
     else {
+      // The slices it opens with: the panels' ratio last picked (useSplitTool).
+      const photo = { ...editedPhoto(), slices: rememberedSlices() };
       if (recipe) reopen(photo);
       else seedEdit(photo);
       carriedCrop.begin(onOriginal ? previewSource : null);
@@ -852,7 +858,7 @@ export default function EditorOverlay({
     shownSid: sid,
     pathOf: (...of) => photoSources.pathOf(...of),
     using: photoPictures.using,
-    knownSources, sourceFiles: versionFiles, usedElsewhere, contextOf, saveNoter,
+    knownSources, sourceFiles: versionFiles, usedElsewhere, copiesElsewhere, contextOf, saveNoter,
     take: (made) => photoSources.take(made),
   });
 
@@ -912,7 +918,7 @@ export default function EditorOverlay({
   // What is asked before the editor is left, and before another photo is opened in it. A drag is
   // waited for. What is typed is ended.
   useLeaving({
-    open, unsaved, keeps: keepsEdit, t,
+    open, unsaved, keeps: keepsEdit, whyNot: whyNotKept, close: onClose, t,
     writing: [{ isBusy: isSaving, failures: saveFailures }, { isBusy: splitExport.isExporting, failures: splitExport.failures }],
     isChoosing: choosing || splitExport.choosing,
     isIdle: () => !pointerHeld() && !layerGestures.isActive() && !activeInteraction,
@@ -930,7 +936,7 @@ export default function EditorOverlay({
     setOriginalSize: (size) => setEditedPhoto(editedPhoto(size)),
     lookFor, tools: lookTools,
     keepsOff: (doc) => takesNoLut && !!lutOf(photoOf(doc).adjustments),
-    wantsRender: () => page === "lut" || lutOf(photoOf(editRef.current.doc).adjustments)?.strength > 0 || openedOn === "raw-neutral",
+    wantsRender: () => page === "lut" || lutOf(photoOf(editRef.current.doc).adjustments)?.strength > 0 || openedNeutral,
     isLaidOut: (of) => !layoutEnvRef.current || !!layoutEnvRef.current.renditions?.[of],
     isIdle: isNothingInHand,
     settle: commitWhatIsLive,
@@ -1104,7 +1110,7 @@ export default function EditorOverlay({
       }
       const next = panel ? escaped(edit.doc, selectedIds) : null;
       if (!next) {
-        onClose?.();
+        void leaveEdits();
         return;
       }
       // The panel goes with what was selected, and with it a slider that is held.
@@ -1135,7 +1141,7 @@ export default function EditorOverlay({
 
   // Until this photo's edit begins (a RAW waits seconds for its picture) it is still the
   // one of the photo before.
-  const edited = editIsEdited && editBegun;
+  const edited = editBegun && isUnsaved();
   const exportSize = exportSizeOf(edit.doc, editLayout, s1);
   const exportPixels = exportPixelsOf(edit.doc, editLayout, s1);
   const exportLimit = exportLimitOf(edit.doc, editLayout, s1);
@@ -1236,7 +1242,7 @@ export default function EditorOverlay({
         folder={fileSaveFolder}
         addToFolder={folderJoin.addToFolder}
         onAddToFolderChange={folderJoin.setAddToFolder}
-        onClose={onClose}
+        onClose={() => void leaveEdits()}
         onUndo={handleUndo}
         canUndo={canUndo}
         onRedo={handleRedo}

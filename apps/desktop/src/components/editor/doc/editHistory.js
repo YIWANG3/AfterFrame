@@ -13,7 +13,7 @@ import { blobKeysOf, createBlobStore } from "./blobStore";
 import { createBoardLayout } from "./boardLayout";
 import { setCrop } from "./canvasCommands";
 import { canCopy, carriedBy as carriedClip, copyOf, leftPhoto, nodesOf, pasted } from "./clipboard";
-import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, setGeometry } from "./commands";
+import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, patchPhoto, photoOf, setGeometry } from "./commands";
 import { createCrossings } from "./crossings";
 import { applyTemplate, removeFrame, setMockup, withCameraPad } from "./frameCommands";
 import { ORIGINAL, carriedOver, entryOfSize, isOnOriginal, onNextRendition, onPictureOf, sourceEntry, sourceIdOf } from "./photoSources";
@@ -38,8 +38,9 @@ const NO_PHOTO = { s1: { w: 1, h: 1 }, source: null };
 const NO_ENV = Object.freeze({ measure: () => 0, version: 0 });
 
 // How the artboard is cut into slices is nothing of the picture, and is asked for anew each time.
-const uncut = (doc) => patchBoard(doc, { slices: null });
-const isSamePicture = (a, b) => a === b || docEquals(uncut(a), uncut(b));
+// Nor is which pictures there are of the photo beside the one it is on: they are files already.
+const pictureOf = (doc) => patchBoard(patchPhoto(doc, { sourceVersions: [] }), { slices: null });
+const isSamePicture = (a, b) => a === b || docEquals(pictureOf(a), pictureOf(b));
 
 // What was copied, as another photo's editHistory was given it (giveCopied) → as it was of its own.
 const atHome = new WeakMap();
@@ -78,7 +79,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   let baseline = null; // { doc }
   let untouched = null; // { doc }: the baseline, or of an edit opened again the photo before it
   let inFile = null; // { doc }: what the file the editor was opened on holds since it was written over
-  let inCopy = null; // { doc }: what was saved in another file last
+  let inCopy = null; // { doc, paths }: what was saved in another file last, or cut up in several
   let pending = null; // the signature of a run of edits that is no step yet
   let problems = []; // [{ code, path }]
   let clip = null; // what was copied last (clipboard.copyOf), or null
@@ -326,19 +327,20 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     /** What validateDoc had to say of the steps that were made. */
     get problems() { return problems; },
     get blobs() { return blobs; },
-    /** Whether a { doc } is another edit than the one the photo was opened with. */
-    isEdited: ({ doc }) => !docEquals(doc, baseline?.doc ?? blank),
     /** Whether a { doc } is another edit than the current step's: what a drag shows on its way
      *  (apply, applyDoc, a live setMockup: a panel's slider or a number scrubbed, until its
      *  release makes the step; a number typed, until Enter or a blur), or a run of edits that is
      *  no step yet. Not where its release
      *  changed nothing (push made no step). */
     isOnItsWay: ({ doc }) => index >= 0 && doc !== head().doc && !docEquals(doc, head().doc),
-    /** `doc` is in a file: in the one the editor was opened on (`over`), or in another. */
-    noteSaved(doc, { over = false } = {}) {
+    /** `doc` is in a file: in the one the editor was opened on (`over`), or in `paths`. */
+    noteSaved(doc, { over = false, paths = [] } = {}) {
       if (over) inFile = { doc };
-      else inCopy = { doc };
+      else inCopy = { doc, paths };
     },
+    /** The files of the last copy; and that something else is in one of them by now. */
+    get copyPaths() { return inCopy?.paths ?? []; },
+    forgetCopy() { inCopy = null; },
     /** Whether the edit there is would be lost with the editor: no file has it, neither the one
      *  that was opened, as it was or as it was written over since, nor the one that was saved
      *  last. How the artboard is cut into slices is none of it. Nor is there anything to lose of

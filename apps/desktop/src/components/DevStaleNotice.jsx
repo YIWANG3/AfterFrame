@@ -8,7 +8,7 @@ import { RotateCw } from "lucide-react";
 import { Button } from "../ui";
 import api from "../api";
 import { fileName } from "../utils/format";
-import { mayLeaveEdits } from "./editor/openEdits";
+import { leaveEdits } from "./editor/openEdits";
 
 export default function DevStaleNotice() {
   const [state, setState] = useState(null);
@@ -40,7 +40,7 @@ export default function DevStaleNotice() {
           {state.count} file{state.count === 1 ? "" : "s"} changed since launch: {names}
         </div>
       </div>
-      <Button variant="tint" size="sm" className="shrink-0" onClick={async () => { if (await mayLeaveEdits()) void api.relaunchApp(); }}>
+      <Button variant="tint" size="sm" className="shrink-0" onClick={async () => { if (await leaveEdits()) void api.relaunchApp(); }}>
         <RotateCw className="h-3 w-3" />
         Restart
       </Button>

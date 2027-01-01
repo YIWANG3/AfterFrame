@@ -53,7 +53,8 @@ beforeEach(() => {
   api.prepareExportDirectory.mockReset().mockImplementation(async (dir) => dir);
   api.exportSetTargets.mockReset().mockResolvedValue({ existing: [] });
   api.fileVersion.mockReset().mockImplementation(async (file) => `${file} now`);
-  saveDocument.mockReset().mockResolvedValue({ assetId: "a" });
+  saveDocument.mockReset().mockImplementation(async (_doc, _env, { slices }) => (
+    slices ? { files: slices.savePaths.map((path) => ({ path, assetId: "a" })) } : { assetId: "a" }));
   confirm.mockReset().mockResolvedValue(true);
 });
 
@@ -1587,6 +1588,15 @@ describe("what the history is told", () => {
     expect(noted).toEqual([[["one"], false], [["two"], true]]);
   });
 
+  it.each([["missing"], ["missingLogos"]])("is nothing of a file without a picture of it: %s", async (what) => {
+    const noted = [];
+    const host = mount({ layers: [layer("one")], pictures: { saveNoter: saveNoter(noted) } });
+    saveDocument.mockResolvedValueOnce({ assetId: "a", [what]: 1 }).mockResolvedValueOnce({ assetId: "a", [what]: 1 });
+    await host.result.executeSaveRef.current("/photos/copy.jpg");
+    await host.result.handleOverwrite();
+    expect([noted, saveDocument.mock.calls.length]).toEqual([[], 2]);
+  });
+
   it("is nothing of a save that failed, which is counted", async () => {
     const noted = [];
     const host = mount({ layers: [layer("one")], pictures: { saveNoter: saveNoter(noted) } });
@@ -1608,6 +1618,30 @@ describe("a file another photo's edit is of", () => {
     expect([host.result.canOverwrite, host.result.overwriteReason]).toEqual([false, "inUse"]);
     expect(await mount({ layers: [], pictures: { usedElsewhere } }).result.whyNotTo("/photos/other.jpg", [])).toBe("overlay.pickedInUse");
     expect(await mount({ layers: [], pictures: { usedElsewhere } }).result.whyNotTo("/photos/new.jpg", [])).toBe(null);
+  });
+
+  it("nor by another name of it, which only the disk tells", async () => {
+    api.isSameFile.mockImplementation(async (a, b) => a === photo.image_path && b === "/photos/other.jpg");
+    const host = mount({ layers: [layer("one")], pictures: { usedElsewhere } });
+    expect(host.result.canOverwrite).toBe(true);
+    await host.result.handleOverwrite();
+    expect([saveDocument.mock.calls.length, pushToast.mock.calls.length, host.result.failures()]).toEqual([0, 1, 1]);
+  });
+});
+
+describe("a file another photo's edit was saved in last", () => {
+  it("has it no more once it is written over, by any name of it", async () => {
+    const copies = ["/out/copy.jpg", "/out/link.jpg", "/out/else.jpg"].map((path) => ({ path, forget: vi.fn() }));
+    api.isSameFile.mockImplementation(async (_a, b) => b === "/out/link.jpg");
+    const host = mount({ layers: [layer("one")], pictures: { copiesElsewhere: () => copies } });
+    const forgotten = () => copies.map(({ forget }) => forget.mock.calls.length);
+    saveDocument.mockRejectedValueOnce(new Error("disk full"));
+    await host.result.handleSaveAs();
+    expect(forgotten()).toEqual([0, 0, 0]);
+    await host.result.handleSaveAs();
+    expect(forgotten()).toEqual([1, 1, 0]);
+    await host.result.writeSlices(host.result.takeEdit(), { savePaths: ["/out/1.jpg", "/out/else.jpg"] });
+    expect(copies[2].forget).toHaveBeenCalledTimes(1);
   });
 });
 

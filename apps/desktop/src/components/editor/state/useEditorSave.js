@@ -97,7 +97,8 @@ const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize(
  *   using(path, work): keeps the one of that file in memory until `work`, a promise, is over
  *   knownSources(): { [sid]: { version, rendition } }, what is known of each one's file
  *   sourceFiles(): the paths of all of them, those of a step back too
- *   usedElsewhere(): the paths of those the kept edits of other photos are of (useKeptEdits)
+ *   usedElsewhere(): the paths of those the kept edits of other photos are of; copiesElsewhere():
+ *     the files of the last copy that was saved of each, { path, forget() } (useKeptEdits)
  *   contextOf(doc): the history's (editHistory.js), which a new version is worked out with
  *   saveNoter(): useEditDocument's, told of each edit a file has
  *   take({ path, assetId, make }): puts a file under the photo once nothing else is going on:
@@ -109,7 +110,7 @@ const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize(
 export function useEditorSave({
   output, outputPath, outputVersion, copyOf = outputPath, source, originPath, original, shownEdit, buildSave, savedEdit, canSave,
   onSaveComplete, pushToast, t, joinFolder, settle = null, exportNative = true, preset = null, again = null, keptBack = () => null,
-  shownSid, pathOf, using, knownSources, sourceFiles, usedElsewhere = () => [], contextOf, saveNoter = () => () => {}, take,
+  shownSid, pathOf, using, knownSources, sourceFiles, usedElsewhere = () => [], copiesElsewhere = () => [], contextOf, saveNoter = () => () => {}, take,
 }) {
   const [choosing, setChoosing] = useState(false);
   const [saving, setSaving] = useState(null); // "saveAs" | "overwrite" | "version"
@@ -121,6 +122,7 @@ export function useEditorSave({
   const joinFolderRef = useRef(joinFolder); joinFolderRef.current = joinFolder;
   const settleRef = useRef(settle); settleRef.current = settle;
   const keptBackRef = useRef(keptBack); keptBackRef.current = keptBack;
+  const copiesElsewhereRef = useRef(copiesElsewhere); copiesElsewhereRef.current = copiesElsewhere;
   // Why a file of a format that can be overwritten can't be with the edit on the picture `sid`,
   // or null: a photo "version" or "size", one that was saved what its opening says. "inUse":
   // another photo's edit, kept meanwhile, is of it.
@@ -221,7 +223,7 @@ export function useEditorSave({
 
   /** The edit as it is now (buildSave's), what is known of the photo's pictures and all their
    *  `files`: all a save goes by that writes it later, when another photo can be open. Its
-   *  noteSaved(doc, { over }) is called once a file has it. */
+   *  noteSaved is the history's (editHistory.js), by wrote(). */
   function takeEdit() {
     const edit = buildSaveRef.current();
     return { ...edit, sources: sourcesOf(edit), files: sourceFiles(), noteSaved: saveNoter() };
@@ -244,6 +246,16 @@ export function useEditorSave({
       if (version) return { path, version };
     }
     return null;
+  }
+
+  // `edit` is in the files `paths`, as `saved` (saveDocument's) says: not where a picture of it was
+  // left out, which is no less to lose for it. What another photo's edit had saved there is not
+  // there any more.
+  async function wrote(edit, paths, saved, { over = false } = {}) {
+    if (!saved?.missing && !saved?.missingLogos) edit.noteSaved(edit.doc, { over, paths });
+    for (const copy of copiesElsewhereRef.current()) {
+      for (const path of paths) if (await isFile(path, copy.path).catch(() => false)) copy.forget();
+    }
   }
 
   // `edit` (takeEdit's) written to `savePath`: a version of the photo (or of the RAW its pixels
@@ -321,7 +333,7 @@ export function useEditorSave({
     const written = async () => {
       const edit = takeEdit();
       const made = await original.using(usingPicture(edit, writeDocument(edit, savePath, { options })));
-      edit.noteSaved(edit.doc);
+      await wrote(edit, [made?.path ?? savePath], made);
       return made;
     };
     // Once more where the canvases were lost while it was drawn (graphicsLoss.js): nothing was
@@ -363,6 +375,7 @@ export function useEditorSave({
       if (!agreed) return;
     }
     await save("overwrite", async () => {
+      if (await isInUseElsewhere(outputPath)) throw new OverwriteRefused("inUse");
       // A repaint a save went over by its name: the edit of that file can be on it too.
       const why = again && await whyNotTo(outputPath, files);
       if (why) throw new Error(why);
@@ -384,7 +397,7 @@ export function useEditorSave({
         : { held, overwrite: { restore: sameOutput(written, UNEDITED) }, options: { tooLargeLabel: t("overlay.overwriteTooLarge") } })));
       pressed.written = written;
       pressed.replaced = true;
-      edit.noteSaved(edit.doc, { over: true });
+      await wrote(edit, [outputPath], saved, { over: true });
       saySmaller(saved);
       // Before anything loads the photo again.
       const detail = saved.assetId ? await api.getAssetDetailById(saved.assetId).catch(() => null) : null;
@@ -412,10 +425,14 @@ export function useEditorSave({
     for (const path of new Set([originPath, ...files])) {
       if (await isFile(savePath, path)) return t(path === originPath ? "overlay.pickedOriginal" : "overlay.pickedVersion");
     }
+    return (await isInUseElsewhere(savePath)) ? t("overlay.pickedInUse") : null;
+  }
+
+  async function isInUseElsewhere(savePath) {
     for (const path of new Set(usedElsewhere())) {
-      if (await isFile(savePath, path)) return t("overlay.pickedInUse");
+      if (await isFile(savePath, path)) return true;
     }
-    return null;
+    return false;
   }
 
   const handleSaveAs = () => oneAtATime(async () => {
@@ -526,7 +543,7 @@ export function useEditorSave({
      *  (saveDocument's target.slices): its result. */
     writeSlices: async (edit, slices, options) => {
       const made = await usingPicture(edit, writeDocument(edit, null, { slices, options }));
-      edit.noteSaved(edit.doc);
+      await wrote(edit, made.files.map(({ path }) => path), made);
       return made;
     },
     // The Save key: where the photo can't be overwritten, Save As.

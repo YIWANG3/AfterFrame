@@ -150,14 +150,19 @@ describe("another picture of another shape, taken", () => {
     expect(nodesNow()[0].text).toBe("a");
   });
 
-  it("leaves what it was opened with, which is on the photo, and Edited is said by it alone", () => {
+  it("leaves what it was opened with, which is on the photo, and is no edit for that alone", () => {
     create();
     open();
-    expect(h.isEdited(h.live)).toBe(false);
+    expect(h.isUnsaved).toBe(false);
     take(1.5);
-    expect([h.isEdited(h.live), sourceIdOf(h.baseline.doc), sourceIdOf(h.untouched.doc)]).toEqual([true, "s1", "s1"]);
-    h.undo();
-    expect(h.isEdited(h.live)).toBe(false);
+    expect([h.isUnsaved, sourceIdOf(h.baseline.doc), sourceIdOf(h.untouched.doc)]).toEqual([false, "s1", "s1"]);
+    h.record(SQUARE_CROP);
+    expect(h.isUnsaved).toBe(true);
+    h.noteSaved(h.live.doc);
+    use("s1"); // another picture of it than the one that was saved
+    expect(h.isUnsaved).toBe(true);
+    use("s2");
+    expect(h.isUnsaved).toBe(false);
   });
 
   it("is no step where it is the one in use", () => {
@@ -447,13 +452,13 @@ describe("an edit opened again on a picture made of the photo", () => {
     h.open(doc);
     expect([sourceIdOf(h.live.doc), h.live.doc.sources.s2, h.live.doc.sources.s1.path]).toEqual(["s2", doc.sources.s2, "/moved.jpg"]);
     expect([layersNow(), settingsOf(h.live)]).toEqual(was);
-    expect([h.isEdited(h.live), sourceIdOf(h.baseline.doc), sourceIdOf(h.untouched.doc)]).toEqual([false, "s2", "s1"]);
+    expect([h.isUnsaved, sourceIdOf(h.baseline.doc), sourceIdOf(h.untouched.doc)]).toEqual([false, "s2", "s1"]);
     // And back on the photo, which the edit was made on.
     use("s1");
     expect(cropNow()).toEqual({ cx: 0.45, cy: 0.5, w: expect.closeTo(2 / 3, 9), h: 1 });
     expect(seen("a").fontSize).toBe(97);
     h.undo();
-    expect(h.isEdited(h.live)).toBe(false);
+    expect(h.isUnsaved).toBe(false);
   });
 
   it("is read by the shape its file has by now", () => {

@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Download, KeyRound, Upload, X } from "lucide-react";
 import api from "../../api";
 import { writePref } from "../../utils/prefs";
-import { mayLeaveEdits } from "../editor/openEdits";
+import { leaveEdits } from "../editor/openEdits";
 import { Button, cx, Modal, TextInput } from "../../ui";
 import { FieldRow, Group, SecondaryButton, Toggle } from "./SettingsPrimitives";
 
@@ -220,8 +220,7 @@ function ImportDialog({ inspected, onClose }) {
     onClose();
   }
 
-  async function finish() {
-    if (!(await mayLeaveEdits())) return; // the page is loaded again
+  function finish() {
     if (result?.theme) {
       writePref("theme", result.theme);
     }
@@ -252,6 +251,7 @@ function ImportDialog({ inspected, onClose }) {
     setBusy(true);
     setError(null);
     try {
+      if (!(await leaveEdits())) return cancel(); // the page is loaded again once it is done
       const res = await api.applySettingsImport({
         importId: inspected.importId,
         sections: SECTIONS.filter((s) => sections.has(s)),

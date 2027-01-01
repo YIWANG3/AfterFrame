@@ -19,6 +19,8 @@ sharp.cache(false);
 
 const [W, H] = [1200, 800];
 const COLUMNS = [10, 90, 170, 250]; // four flat ones, left to right
+// Each photo's begin with another of them, so that each is told from the rest by its left.
+const PHOTOS = ["gull.jpg", "pier.jpg", "boat.jpg", "rope.jpg"];
 let ctx;
 let dir;
 
@@ -41,12 +43,18 @@ async function row(name) {
   return rows.find(({ image_path: file }) => file === inDir(name));
 }
 // Another photo in the editor that is open, as an agent puts it there.
-async function goTo(name) {
-  const { asset_id: id } = await row(name);
-  const told = await callToolOk(ctx.mcpPort, "show_in_app", { asset_ids: [id], view: "editor" });
-  await waitForEditor(ctx.window, { preview: true, previewTimeout: 60_000 });
-  await expect.poll(async () => (await call("getDocument")).sources.s1.path ?? null, { timeout: 15_000 }).not.toBe(null);
+// `original`: the photo it is edited from.
+const showInEditor = async (name) => callToolOk(ctx.mcpPort, "show_in_app", { asset_ids: [(await row(name)).asset_id], view: "editor" });
+async function goTo(name, original = name) {
+  const told = await showInEditor(name);
+  await isOn(original);
   return told;
+}
+async function isOn(name) {
+  await expect.poll(async () => (await call("getDocument")).sources.s1.path, { timeout: 15_000 }).toBe(inDir(name));
+  await waitForEditor(ctx.window, { preview: true, previewTimeout: 60_000 });
+  if (!PHOTOS.includes(name)) return;
+  await expect.poll(async () => (await call("sampleSourcePixel", 0.02))[0], { timeout: 15_000 }).toBeCloseTo(COLUMNS[PHOTOS.indexOf(name)], -1);
 }
 // The edit there is, without the view and what is selected.
 async function editNow() {
@@ -78,9 +86,9 @@ const copies = () => {
   const folder = path.join(ctx.userDataDir, "edit-originals");
   return fs.existsSync(folder) ? fs.readdirSync(folder, { withFileTypes: true, recursive: true }).filter((entry) => entry.isFile()).length : 0;
 };
-// An IPC call that writes waits until it is let go.
-async function holdWrites(channel) {
-  await ctx.app.evaluate(({ ipcMain }, name) => {
+// An IPC call that writes waits until it is let go, and fails then where `fails`.
+async function holdWrites(channel, { fails = false } = {}) {
+  await ctx.app.evaluate(({ ipcMain }, [name, isToFail]) => {
     const handler = ipcMain._invokeHandlers.get(name);
     ipcMain.removeHandler(name);
     globalThis.writesAsked = 0;
@@ -88,18 +96,24 @@ async function holdWrites(channel) {
     ipcMain.handle(name, async (...args) => {
       globalThis.writesAsked += 1;
       await globalThis.heldWrites;
+      ipcMain.removeHandler(name);
+      ipcMain.handle(name, handler);
+      if (isToFail) throw new Error("disk full");
       return handler(...args);
     });
-  }, channel);
+  }, [channel, fails]);
 }
+const writesAsked = () => ctx.app.evaluate(() => globalThis.writesAsked);
+const letWrite = () => ctx.app.evaluate(() => globalThis.letWrite());
+const edited = () => editor().locator(".editor-header-title").getByText("Edited", { exact: true });
 
 test.beforeAll(async () => {
   test.setTimeout(120_000);
   dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-edits-stay-")));
-  const pixels = Buffer.alloc(W * H);
-  for (let i = 0; i < pixels.length; i += 1) pixels[i] = COLUMNS[Math.floor((i % W) / (W / 4))];
-  for (const name of ["pier.jpg", "boat.jpg", "gull.jpg", "rope.jpg"]) {
-    await sharp(pixels, { raw: { width: W, height: H, channels: 1 } }).jpeg({ quality: 95 }).withExif({ IFD0: { ImageDescription: name } }).toFile(inDir(name));
+  for (const [nth, name] of PHOTOS.entries()) {
+    const pixels = Buffer.alloc(W * H);
+    for (let i = 0; i < pixels.length; i += 1) pixels[i] = COLUMNS[(Math.floor((i % W) / (W / 4)) + nth) % 4];
+    await sharp(pixels, { raw: { width: W, height: H, channels: 1 } }).jpeg({ quality: 95 }).toFile(inDir(name));
   }
   await writeSyntheticDng(inDir("neutral.dng"), { width: 2048, height: 1152, previewWidth: 2048, previewHeight: 1152 });
   ctx = await launchApp({ testName: "edits-stay", catalogFixture: "empty" });
@@ -131,7 +145,8 @@ test("an edit is as it was left, with all its steps, and is saved the same", asy
   await goTo("boat.jpg");
   expect(await rendered()).toMatchObject({ historyIndex: 0, historyLength: 1, mode: "crop", leaves: [], photo: { geometry: { aspect: "free" } } });
   await call("addTextLayer", "a boat");
-  await rendered();
+  const leftBoat = await editNow();
+  expect(leftBoat).toMatchObject({ historyIndex: 1, historyLength: 2 });
 
   expect(await goTo("pier.jpg")).toMatchObject({ opened: "editor", editing: "file" });
   expect(await editNow()).toEqual(left);
@@ -143,6 +158,7 @@ test("an edit is as it was left, with all its steps, and is saved the same", asy
   expect(await rendered()).toMatchObject({ historyIndex: 0, leaves: [], photo: { geometry: { aspect: "free" } } });
 
   await goTo("boat.jpg");
+  expect(await editNow()).toEqual(leftBoat);
   expect((await rendered()).leaves.map(({ text }) => text)).toEqual(["a boat"]);
 });
 
@@ -209,7 +225,7 @@ test("one that was saved before goes on on its original, and nothing else writes
   await expect(toastWith("Another photo’s edit here uses this file. Use Save As.")).toHaveCount(1);
   await dismissToasts(ctx.window);
 
-  expect(await goTo("rope-post.jpg")).toMatchObject({ opened: "editor", editing: "original" });
+  expect(await goTo("rope-post.jpg", "rope.jpg")).toMatchObject({ opened: "editor", editing: "original" });
   expect(await editNow()).toEqual(left);
   await expect(overwriteButton()).toBeDisabled();
   await call("undo");
@@ -217,6 +233,74 @@ test("one that was saved before goes on on its original, and nothing else writes
   await expect(overwriteButton()).toBeEnabled();
   await call("redo");
   expect((await saved("rope-post-2.jpg")).equals(before)).toBe(true);
+});
+
+test("one on a new version of the photo is on that", async () => {
+  await openEditorOn(ctx.window, await row("pier.jpg"), "crop");
+  await cropped();
+  await ctx.window.getByTestId("versions-menu").click();
+  await ctx.window.getByTestId("image-new-version").click();
+  await expect.poll(async () => Object.keys((await call("getDocument")).sources), { timeout: 30_000 }).toEqual(["s1", "s2"]);
+  await ctx.window.keyboard.press("Escape");
+  await call("addTextLayer", "on the version");
+  const left = await editNow();
+  const before = await saved("pier-on-version.jpg");
+
+  await goTo("boat.jpg");
+  await showInEditor("pier.jpg");
+  await expect.poll(async () => (await editNow()).doc, { timeout: 15_000 }).toEqual(left.doc);
+  await waitForEditor(ctx.window, { preview: true });
+  expect(await editNow()).toEqual(left);
+  expect((await saved("pier-on-version-2.jpg")).equals(before)).toBe(true);
+  await call("undo");
+  await call("undo");
+  await isOn("pier.jpg");
+  expect((await rendered()).photo.geometry.aspect).toBe("1:1");
+});
+
+test("one whose photo is another file by now does not go on, and is kept", async () => {
+  const file = inDir("rope.jpg");
+  const was = fs.readFileSync(file);
+  const { mtimeMs } = fs.statSync(file);
+  await openEditorOn(ctx.window, await row("rope.jpg"), "crop");
+  await cropped();
+  const left = await editNow();
+  await goTo("pier.jpg");
+
+  fs.writeFileSync(file, fs.readFileSync(inDir("gull.jpg")));
+  expect(await showInEditor("rope.jpg")).toMatchObject({ opened: null, reason: expect.stringContaining("its file changed since") });
+  await expect(toastWith("rope.jpg changed since you edited it here.")).toHaveCount(1);
+  await isOn("pier.jpg");
+  await closeButton().click();
+  await expect(question()).toContainText("“rope.jpg” isn’t saved");
+  await cancel();
+
+  fs.writeFileSync(file, was);
+  const at = (Math.floor(mtimeMs) + 0.5) / 1000; // the app goes by the millisecond
+  fs.utimesSync(file, at, at);
+  await goTo("rope.jpg");
+  expect(await editNow()).toEqual(left);
+});
+
+test("one is not saved any more once another is saved over its file, nor is its photo written over", async () => {
+  await openEditorOn(ctx.window, await row("pier.jpg"), "crop");
+  await cropped();
+  await saved("same-name.jpg");
+  const first = await look("same-name.jpg");
+  await goTo("rope.jpg");
+  await call("addTextLayer", "over it");
+  await rendered();
+  await pickFile("pier.jpg");
+  await editor().getByRole("button", { name: /^Save As…$/ }).click();
+  await expect(toastWith("Another photo’s edit here uses that file. Choose another name.")).toHaveCount(1);
+  await dismissToasts(ctx.window);
+  await call("saveAs", inDir("same-name.jpg"));
+  expect(first.width).toBe(H);
+  expect(await look("same-name.jpg")).toMatchObject({ width: W });
+  await closeButton().click();
+  await expect(question()).toContainText("“pier.jpg” isn’t saved");
+  await answer("discard");
+  await expect(editor()).toHaveCount(0);
 });
 
 test("a RAW under a LUT is on the same render of it", async () => {
@@ -260,6 +344,7 @@ test("closing asks about what is in no file, and about nothing else", async () =
   await cancel();
   await expect(question()).toHaveCount(0);
   expect((await rendered()).photo.geometry.aspect).toBe("1:1");
+  await expect(edited()).toHaveCount(1); // the header's word for the same
 
   // Saved from there: cancelled in the system's panel, it stays; then it closes.
   await pickFile(null);
@@ -277,6 +362,7 @@ test("closing asks about what is in no file, and about nothing else", async () =
   await openEditorOn(ctx.window, await row("pier.jpg"), "crop");
   await cropped();
   await saved("pier-square-2.jpg");
+  await expect(edited()).toHaveCount(0);
   await closeButton().click();
   await expect(editor()).toHaveCount(0);
   await openEditorOn(ctx.window, await row("pier.jpg"), "crop");
@@ -311,8 +397,7 @@ test("closing leads to the other photos that are not saved", async () => {
   await closeButton().click();
   await expect(question()).toContainText("2 photos aren’t saved");
   await answer("show");
-  await expect.poll(async () => (await call("getDocument")).sources.s1.path, { timeout: 15_000 }).toBe(inDir("pier.jpg"));
-  await waitForEditor(ctx.window, { preview: true });
+  await isOn("pier.jpg");
   expect((await rendered()).photo.geometry.aspect).toBe("1:1");
   await saved("pier-square-3.jpg");
   await closeButton().click();
@@ -329,17 +414,39 @@ test("closing waits for what is being written, and stays where that fails", asyn
   await cropped();
   await holdWrites("workspace:process-and-save");
   const saving = call("saveAs", inDir("pier-held.jpg"));
-  await expect.poll(() => ctx.app.evaluate(() => globalThis.writesAsked)).toBe(1);
+  await expect.poll(writesAsked).toBe(1);
   await closeButton().click();
   await expect(question()).toContainText("Saving 1 photo…");
   await cancel();
   await expect(editor()).toHaveCount(1);
   await closeButton().click();
   await expect(question()).toContainText("Saving 1 photo…");
-  await ctx.app.evaluate(() => globalThis.letWrite());
+  await letWrite();
   await saving;
   await expect(editor()).toHaveCount(0, { timeout: 30_000 });
   expect(await look("pier-held.jpg")).toMatchObject({ width: H });
+
+  // The same for the photo itself, which fails here, and then does not.
+  await openEditorOn(ctx.window, await row("boat.jpg"), "crop");
+  await cropped();
+  for (const fails of [true, false]) {
+    await holdWrites("workspace:overwrite-original", { fails });
+    await overwriteButton().click();
+    await question().getByRole("button", { name: "Overwrite", exact: true }).click(); // nothing was replaced yet
+    await expect.poll(writesAsked).toBe(1);
+    await closeButton().click();
+    await expect(question()).toContainText("Saving 1 photo…");
+    await letWrite();
+    await expect(question()).toHaveCount(0, { timeout: 30_000 });
+    if (fails) {
+      await expect(toastWith("disk full")).toHaveCount(1);
+      await expect(editor()).toHaveCount(1);
+      expect(await look("boat.jpg")).toMatchObject({ width: W });
+      await dismissToasts(ctx.window);
+    }
+  }
+  await expect(editor()).toHaveCount(0);
+  expect(await look("boat.jpg")).toMatchObject({ width: H });
 
   await openEditorOn(ctx.window, await row("pier.jpg"), "crop");
   await cropped();

@@ -7,7 +7,7 @@ import Modal from "../ui/Modal";
 import { TextInput } from "../ui/fields";
 import { fileName } from "../utils/format";
 import { closeQuestion } from "./confirm";
-import { mayLeaveEdits } from "./editor/openEdits";
+import { leaveEdits } from "./editor/openEdits";
 
 export function showCatalogHistory() {
   window.dispatchEvent(new Event("afterframe:catalog-history"));
@@ -26,7 +26,7 @@ export default function CatalogHistory({ current, onSwitch, onShow }) {
   async function act(action, path) {
     if (running.current) return;
     const switches = action === "open" || action === "locate";
-    if (switches && !(await mayLeaveEdits())) return;
+    if (switches && !(await leaveEdits())) return;
     running.current = true;
     setBusy(true);
     setConfirmClear(false);

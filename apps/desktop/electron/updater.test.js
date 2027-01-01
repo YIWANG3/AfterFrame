@@ -33,7 +33,7 @@ function fakeAutoUpdater({ check = "available", version = "0.6.0", download = "o
   return emitter;
 }
 
-function setup({ autoUpdater = fakeAutoUpdater(), packaged = true, platform = "darwin", env = {}, settings = {}, execPath = "/Applications/AfterFrame.app/Contents/MacOS/AfterFrame", canWrite = () => true, mayQuit } = {}) {
+function setup({ autoUpdater = fakeAutoUpdater(), packaged = true, platform = "darwin", env = {}, settings = {}, execPath = "/Applications/AfterFrame.app/Contents/MacOS/AfterFrame", canWrite = () => true, mayQuit, staysOpen } = {}) {
   const handlers = new Map();
   const sent = [];
   const timers = [];
@@ -49,6 +49,7 @@ function setup({ autoUpdater = fakeAutoUpdater(), packaged = true, platform = "d
     execPath,
     canWrite,
     mayQuit,
+    staysOpen,
     loadAutoUpdater: () => autoUpdater,
     setTimer: (fn, ms) => { const entry = { fn, ms, cleared: false }; timers.push(entry); return entry; },
     clearTimer: (entry) => { entry.cleared = true; },
@@ -89,9 +90,10 @@ test("download, then restart installs silently and reopens the app", async () =>
   assert.deepEqual(autoUpdater.calls.at(-1), ["quitAndInstall", true, true]);
 });
 
-test("restart installs nothing where the user would rather not quit", async () => {
+test("restart installs nothing where the user would rather not quit, and says so where it fails", async () => {
   let may = false;
-  const { updater, autoUpdater } = setup({ mayQuit: async () => may });
+  let stayed = 0;
+  const { updater, autoUpdater } = setup({ mayQuit: async () => may, staysOpen: () => { stayed += 1; } });
   await updater.check();
   await updater.download();
   const installed = () => autoUpdater.calls.some(([name]) => name === "quitAndInstall");
@@ -101,7 +103,9 @@ test("restart installs nothing where the user would rather not quit", async () =
   may = true;
   assert.equal(await updater.install(), true);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(installed(), true);
+  assert.deepEqual([installed(), stayed], [true, 0]);
+  autoUpdater.emit("error", new Error("not signed"));
+  assert.equal(stayed, 1);
 });
 
 test("restart does nothing before a download is ready", async () => {

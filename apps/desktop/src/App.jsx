@@ -46,7 +46,7 @@ import useSlideshow from "./hooks/useSlideshow";
 import usePhotoLocation from "./hooks/usePhotoLocation";
 import useTagShortcuts from "./hooks/useTagShortcuts";
 import EditorOverlay from "./components/EditorOverlay";
-import { areEditsAtStake, mayLeaveEdits } from "./components/editor/openEdits";
+import { areEditsAtStake, leaveEdits } from "./components/editor/openEdits";
 import { OPENING_TOASTS, toastOf } from "./components/editor/openRecipe";
 import { useEditorOpening } from "./components/editor/state/useEditorOpening";
 import QuickJump from "./components/QuickJump";
@@ -248,7 +248,7 @@ export default function App() {
   const editorOpening = useEditorOpening();
   const editorItem = editorOpening.editing?.item ?? null;
   const setEditorItem = editorOpening.setItem;
-  useBackCloses(touch && !!editorItem, () => void editorOpening.close());
+  useBackCloses(touch && !!editorItem, () => void leaveEdits());
   // What was said of the edit that was open is not of what is there after it.
   useEffect(() => {
     if (!editorItem) dismissToasts(Object.values(OPENING_TOASTS));
@@ -1063,7 +1063,7 @@ export default function App() {
   // and follows the import main started. Reset deletes and rebuilds the same
   // catalog.
   async function runSampleCatalogAction(action) {
-    if (sampleBusy || !(await mayLeaveEdits())) return;
+    if (sampleBusy || !(await leaveEdits())) return;
     setSampleBusy(true);
     try {
       const res = await action();
@@ -1605,6 +1605,12 @@ export default function App() {
     return () => !hasOpened() && place.every((part, i) => part === placeRef.current[i]);
   }
 
+  // What is said of a photo that does not open.
+  const notOpened = {
+    onMissing: () => pushToast?.({ title: t("missingTitle"), message: t("missingMsg"), ttl: 6000, tone: "error" }),
+    onChanged: (item) => pushToast?.({ title: t("overlay.keptChanged", { ns: "editor", name: fileName(item.image_path) }), ttl: 6000, tone: "error" }),
+  };
+
   /**
    * Opens the editor on a photo (its path, its id or a row of it; the one selected by
    * default), once it is known what of it: `from` "original", the photo it was saved from
@@ -1619,12 +1625,7 @@ export default function App() {
         setEditorSourceId(workspace.activeCollectionId || null);
         if (isAnother) dismissToasts(Object.values(OPENING_TOASTS)); // of the edit it opens over
       },
-      onMissing: () => pushToast?.({
-        title: t("missingTitle"),
-        message: t("missingMsg"),
-        ttl: 6000,
-        tone: "error",
-      }),
+      ...notOpened,
       onSay: (says) => pushToast?.(toastOf(says, (key, values) => t(key, { ns: "editor", ...values }))),
     });
   }
@@ -2703,8 +2704,8 @@ export default function App() {
         followedRepaint={followedRepaintRef}
         onRepaintStarted={({ jobId }) => workspace.pokeJobs({ jobId, jobType: "ai_repaint" })}
         repaintingAssetId={workspace.jobs.find((job) => job.jobType === "ai_repaint")?.origin?.assetId ?? null}
-        onClose={editorOpening.close}
-        onShowKept={editorOpening.show}
+        onClose={() => setEditorItem(null)}
+        onShowKept={(name) => editorOpening.show(name, notOpened)}
         pushToast={pushToast}
         onSaveComplete={async (savePath, notice) => {
           // preserveView keeps the user's selection and scroll depth; without it

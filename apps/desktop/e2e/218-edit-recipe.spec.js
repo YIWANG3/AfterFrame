@@ -736,7 +736,7 @@ test("what is typed in one version of a photo does not go on in another opened o
   const panel = ctx.window.getByTestId("layers-panel");
   await panel.locator(`[data-layer-row="${layer}"]`).dblclick();
   await expect(panel.locator("input")).toBeFocused();
-  await show(first, ["first"]);
+  await show(first, ["typed"]); // which is as it was left
   await expect(panel.locator("input")).toHaveCount(0);
   if (!wasOpen) await panel.getByTestId("layers-panel-collapse").click();
   await closeEditor(ctx.window);
@@ -812,7 +812,8 @@ test("a photo that is still being looked up does not open once the user has gone
   await ctx.window.locator("[data-toolbar-search]").fill("");
 });
 
-// Closing the editor does not end a save that is under way.
+// The editor's Close waits for a save that is under way (265-edits-stay). Gone without it, as
+// where another library is opened under it, the save still comes to its end.
 test("a file closed while it is still written over opens again with the edit it has then", async () => {
   test.setTimeout(120_000);
   const saved = await saveEditOf("quay.jpg", "quay-slow.jpg", TEXT("before"));
@@ -835,8 +836,7 @@ test("a file closed while it is still written over opens again with the edit it 
   await overwriteButton().click();
   await question().getByRole("button", { name: "Overwrite" }).click();
   await expect.poll(() => ctx.app.evaluate(() => typeof globalThis.writeNow)).toBe("function");
-  await editorButton("Close editor (Esc)").click();
-  await expect(editorButton("Close editor (Esc)")).toHaveCount(0);
+  await closeEditor(ctx.window);
   await PRESS.E("quay-slow.jpg");
   await ctx.window.waitForTimeout(700); // it would be open by now, with the edit before
   expect(await call("getEditorOpen")).toBe(false);

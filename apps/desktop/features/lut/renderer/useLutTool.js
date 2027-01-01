@@ -646,7 +646,8 @@ export function useLutTool({
   }, []);
 
   // ── library actions ─────────────────────────────────────────────────────
-  // `asked`: the photo it was asked for on (`stay`).
+  // `asked`: what it was asked for on: the photo (`stay`), or a picture on it (`pictureId`).
+  const isStillOn = ({ stay, pictureId }) => latestRef.current.stay === stay && latestRef.current.pictureId === pictureId;
   const afterImport = useCallback(async (res, asked) => {
     if (!res || res.canceled) return;
     const imported = res.imported?.length || 0;
@@ -657,7 +658,7 @@ export function useLutTool({
     // that is on stays: selected again it would be taken off.
     const firstId = res.imported?.[0] || res.duplicates?.[0];
     const entry = next?.luts?.find((l) => l.id === firstId);
-    if (entry && (imported + duplicates) === 1 && latestRef.current.stay === asked && lutNow()?.id !== entry.id) select(entry);
+    if (entry && (imported + duplicates) === 1 && isStillOn(asked) && lutNow()?.id !== entry.id) select(entry);
     const parts = [];
     if (imported) parts.push(t("importedCount", { count: imported }));
     if (duplicates) parts.push(t("duplicateCount", { count: duplicates }));
@@ -673,10 +674,10 @@ export function useLutTool({
 
   const importPaths = useCallback(async (paths) => {
     if (!api.has?.("importLuts")) return;
-    const { stay: asked } = latestRef.current;
+    const { stay, pictureId } = latestRef.current;
     setImporting(true);
     try {
-      await afterImport(await api.importLuts(paths || null), asked);
+      await afterImport(await api.importLuts(paths || null), { stay, pictureId });
     } finally {
       setImporting(false);
     }

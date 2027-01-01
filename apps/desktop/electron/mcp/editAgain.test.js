@@ -646,7 +646,9 @@ test("show_in_app says what the editor opened, and why it is not the original", 
   assert.equal(via, undefined);
   for (const [word, sentence] of [
     ["notFound", "there is no such photo in the library"], ["notAPhoto", "it is no photo: the editor doesn't open videos and audio"],
-    ["fileMissing", "its file is not on the disk"], ["superseded", "another photo was opened, or the user went elsewhere, before it was ready"],
+    ["fileMissing", "its file is not on the disk"],
+    ["changedSince", "its file changed since the user began to edit it in the editor that is open, which keeps that edit"],
+    ["superseded", "another photo was opened, or the user went elsewhere, before it was ready"],
   ]) {
     assert.deepEqual(await show({ opened: null, asset_id: "out", editing: null, reason: word }), { opened: null, asset_id: "out", editing: null, reason: `Nothing was opened: ${sentence}.` });
   }

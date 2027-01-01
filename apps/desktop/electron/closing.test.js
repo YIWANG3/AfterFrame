@@ -132,12 +132,39 @@ test("a page that is gone or does not answer holds nothing", async () => {
   assert.equal(window.close(), false);
 });
 
-test("gone while it was asked, what waited for it goes on", async () => {
-  const { app, open, hold } = setup();
+test("gone while it was asked, or with nothing to lose any more, what waited for it goes on", async () => {
+  for (const over of ["gone", "let go"]) {
+    const { app, open, hold, answer } = setup();
+    const window = open();
+    hold(window);
+    app.quit();
+    if (over === "gone") window.webContents.emit("render-process-gone");
+    else hold(window, false);
+    await turn();
+    assert.equal(app.hasQuit, true, over);
+    await answer(window, false); // its answer comes too late to matter
+    assert.equal(window.isClosed, true);
+  }
+});
+
+test("an update that did not close anything after all: it is asked again", async () => {
+  const { closing, open, hold, answer } = setup();
   const window = open();
   hold(window);
-  app.quit();
-  window.webContents.emit("render-process-gone");
-  await turn();
-  assert.equal(app.hasQuit, true);
+  const may = closing.mayQuit();
+  await answer(window, true);
+  assert.equal(await may, true);
+  closing.stays();
+  assert.equal(window.close(), false);
+  assert.equal(window.webContents.sent.length, 2);
+  await answer(window, true);
+  assert.equal(window.isClosed, true);
+});
+
+test("an answer nobody waited for lets nothing close later", async () => {
+  const { open, hold, answer } = setup();
+  const window = open();
+  hold(window);
+  await answer(window, true);
+  assert.equal(window.close(), false);
 });

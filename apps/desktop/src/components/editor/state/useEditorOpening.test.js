@@ -4,8 +4,11 @@ const api = vi.hoisted(() => ({ capabilities: null, has: vi.fn(), getEditRecipe:
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/effectHost")).hooks }));
 vi.mock("../../../api", () => ({ default: api }));
 // The editor's answers (useLeaving.js): which openings' edits are kept, and when another may come.
-const edits = vi.hoisted(() => ({ kept: new Set(), may: true, settled: null }));
-vi.mock("../openEdits", () => ({ isEditKept: (name) => edits.kept.has(name), mayLeaveEdits: async () => edits.may, editsSettled: async () => edits.settled }));
+const edits = vi.hoisted(() => ({ kept: new Set(), why: null, asked: [], settled: null }));
+vi.mock("../openEdits", () => ({
+  isEditKept: (name) => edits.kept.has(name), editsSettled: async () => edits.settled,
+  whyNotKept: async (...of) => { edits.asked.push(of); return edits.why; },
+}));
 
 import fixture from "../../../../shared/fixtures/edit-document.json";
 import { findNode } from "../../../../shared/editDocument.mjs";
@@ -33,7 +36,7 @@ const PLAIN = { asset_id: "plain", asset_type: "image", image_path: "/photos/pla
 let host;
 let told;
 const open = (item, more = {}) => host.result.open({
-  find: () => item, onOpen: () => told.push("open"), onMissing: () => told.push("missing"), onSay: (says) => told.push(...says.map(({ key }) => key)), ...more,
+  find: () => item, onOpen: () => told.push("open"), onMissing: () => told.push("missing"), onChanged: () => told.push("changed"), onSay: (says) => told.push(...says.map(({ key }) => key)), ...more,
 });
 const asked = () => [api.getEditRecipe.mock.calls.length, api.getAssetDetailById.mock.calls.length];
 beforeEach(() => {
@@ -41,7 +44,7 @@ beforeEach(() => {
   api.getEditRecipe.mockReset().mockResolvedValue(ANSWER);
   api.getAssetDetailById.mockReset().mockResolvedValue(S);
   told = [];
-  Object.assign(edits, { kept: new Set(), may: true, settled: null });
+  Object.assign(edits, { kept: new Set(), why: null, asked: [], settled: null });
   host = effectHost(useEditorOpening);
 });
 
@@ -301,6 +304,22 @@ describe("a photo whose edit is kept since the editor was opened", () => {
     await host.result.show("nothing of that name");
     expect(host.result.editing).toBe(was);
   });
+
+  it.each([["missing", "fileMissing"], ["changed", "changedSince"]])("does not go on where its photo is %s by now, which is said, and stays kept", async (why, reason) => {
+    await open(POST, { from: "original" });
+    await open(PLAIN, { from: "file" });
+    edits.kept.add("post|s");
+    Object.assign(edits, { why, asked: [] });
+    told = [];
+    expect(await open(POST)).toEqual({ opened: false, editing: null, reason, via: null });
+    const say = vi.fn();
+    await host.result.show("post|s", { onMissing: () => say("missing"), onChanged: () => say("changed") });
+    expect([told, say.mock.calls, host.result.editing.item]).toEqual([[why], [[why]], PLAIN]);
+    expect(edits.asked).toEqual([["post|s", "/photos/s.jpg"], ["post|s", "/photos/s.jpg"]]); // the file it is drawn from
+    edits.why = null; // put back
+    await host.result.show("post|s");
+    expect(host.result.editing.recipe).toBe(ANSWER);
+  });
 });
 
 it("opens another photo once the one that is open can be left, unless it is closed first", async () => {
@@ -322,12 +341,3 @@ it("opens another photo once the one that is open can be left, unless it is clos
   expect(host.result.editing).toBe(null);
 });
 
-it("closes unless the user would rather not", async () => {
-  await open(PLAIN, { from: "file" });
-  edits.may = false;
-  await host.result.close();
-  expect(host.result.editing.item).toBe(PLAIN);
-  edits.may = true;
-  await host.result.close();
-  expect(host.result.editing).toBe(null);
-});

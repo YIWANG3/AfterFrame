@@ -9,29 +9,34 @@
 // The pictures are read again. One that was only looked at is not kept: it opens as it is by then.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ORIGINAL } from "../doc/photoSources";
+import api from "../../../api";
+import { ORIGINAL, sourceIdOf } from "../doc/photoSources";
 
 /**
  * @param {object} options
  *   owner: which opening, null with the editor closed (useHeldOriginal's); output: the row of
  *     its file
  *   isUnsaved(), putAway, takeOut: useEditDocument's
- *   partsRef: { current: { originPath, outputPath, original, carriedCrop, depth } }, set further
- *     down in the same render: the files useOpening.filesOf's, then useHeldOriginal's,
+ *   partsRef: { current: { originPath, outputPath, sourcePath, versionPaths, isNeutral, original,
+ *     carriedCrop, depth } }, set further down in the same render: the files useOpening.filesOf's,
+ *     the one the photo is drawn from and where the library has those that were made of it; whether
+ *     a RAW is, or is about to be, on the LUTs' render of it (useLutSource); useHeldOriginal's,
  *     useCarriedCrop's and useSceneDepth's
  * @returns {object}
- *   kept: of the photo that is open, as it was left: { doc, rendition }, its document and which
- *     picture of the photo itself its steps are on (undefined where that was never shown); null
- *     where it is opened as it is
+ *   kept: of the photo that is open, as it was left: { doc, isNeutral }; null where it is opened
+ *     as it is
  *   keeps(owner): whether there is one of that opening
  *   resume(previewSource): its edit goes on, on the photo's preview (null where another picture
  *     of it is shown)
+ *   whyNot(owner, path): Promise of why that edit can't go on, "missing" or "changed": the file it
+ *     is drawn from is not there, or is another by now. Else null. `path`: where the photo is
  *   unsaved(): of those whose edit is in no file by now, [{ owner, output, isOpen }], the one
  *     that is open at the end
  *   usedElsewhere(): the files that the edits of the other photos are of, or are drawn from
+ *   copiesElsewhere(): the files of the last copy that was saved of each, { path, forget() }
  */
 export function useKeptEdits({ owner, output, isUnsaved, putAway, takeOut, partsRef }) {
-  const [all] = useState(() => new Map()); // owner → { edits, doc, rendition, sizes, isDepthCleared, output, originPath, outputPath }
+  const [all] = useState(() => new Map()); // owner → { edits, doc, sizes, and what leftRef has }
   // What there is of the photo beside its history, as of its own last render (below).
   const leftRef = useRef(null);
 
@@ -41,20 +46,26 @@ export function useKeptEdits({ owner, output, isUnsaved, putAway, takeOut, parts
     const { carriedCrop, original } = partsRef.current;
     const sizes = carriedCrop.end();
     const edits = putAway();
-    if (edits && (edits.steps.length > 1 || edits.isUnsaved)) {
-      all.set(owner, { ...leftRef.current, edits, doc: edits.live.doc, sizes, rendition: edits.knownSources()[ORIGINAL]?.rendition });
+    // The depth that was cleared is no step, and would be made again.
+    if (edits && (edits.steps.length > 1 || edits.isUnsaved || leftRef.current.isDepthCleared)) {
+      all.set(owner, { ...leftRef.current, edits, doc: edits.live.doc, sizes });
     }
     if (!all.has(owner)) original.forget(owner);
   }, [owner]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    const { originPath, outputPath, depth } = partsRef.current;
-    leftRef.current = { output, originPath, outputPath, isDepthCleared: depth.cleared };
+    const { originPath, outputPath, sourcePath, versionPaths, isNeutral, depth, original } = partsRef.current;
+    leftRef.current = {
+      output, originPath, outputPath, sourcePath, versionPaths, isNeutral, isDepthCleared: depth.cleared,
+      isCopied: originPath === outputPath && !!original.copyNow(),
+    };
   });
   const isOpen = owner !== null;
   useEffect(() => () => all.clear(), [isOpen, all]);
 
   const kept = all.get(owner) ?? null;
   const others = () => (isOpen ? [...all].filter(([of]) => of !== owner).map(([of, one]) => ({ ...one, owner: of })) : []);
+  // Until it goes on, the history there is has none of it.
+  const isOpenUnsaved = () => (kept ? kept.edits.isUnsaved : isUnsaved());
   return {
     kept,
     keeps: (of) => all.has(of),
@@ -64,10 +75,22 @@ export function useKeptEdits({ owner, output, isUnsaved, putAway, takeOut, parts
       carriedCrop.resume(kept.sizes, previewSource);
       if (kept.isDepthCleared) depth.clear();
     },
+    async whyNot(of, path) {
+      const { edits, doc, sourcePath, isCopied } = all.get(of) ?? {};
+      const sid = doc && sourceIdOf(doc);
+      const known = edits?.knownSources()[sid]?.version;
+      // A photo that was written over here is read from the copy.
+      if (!known || (isCopied && sid === ORIGINAL) || !api.has("fileVersion")) return null;
+      const version = await api.fileVersion(sid === ORIGINAL ? path : sourcePath).catch(() => known);
+      if (!version) return "missing";
+      return version === known ? null : "changed";
+    },
     unsaved: () => [
       ...others().filter(({ edits }) => edits.isUnsaved).map((one) => ({ owner: one.owner, output: one.output, isOpen: false })),
-      ...(isOpen && isUnsaved() ? [{ owner, output, isOpen: true }] : []),
+      ...(isOpen && isOpenUnsaved() ? [{ owner, output, isOpen: true }] : []),
     ],
-    usedElsewhere: () => others().flatMap(({ edits, originPath, outputPath }) => [originPath, outputPath, ...edits.sourceFiles()]).filter(Boolean),
+    usedElsewhere: () => others()
+      .flatMap(({ edits, originPath, outputPath, versionPaths }) => [originPath, outputPath, ...versionPaths, ...edits.sourceFiles()]).filter(Boolean),
+    copiesElsewhere: () => others().flatMap(({ edits }) => edits.copyPaths.map((path) => ({ path, forget: edits.forgetCopy }))),
   };
 }

@@ -147,7 +147,7 @@ describe.each([["", false], [" in StrictMode", true]])("an opening%s", (_, stric
     expect(texts()).toEqual(["kept"]);
     act(() => editor.undo());
     act(() => editor.undo());
-    expect([steps(), geometryNow().crop, editor.edited]).toEqual([[0, 3], UPRIGHT.crop, false]);
+    expect([steps(), geometryNow().crop, editor.isUnsaved()]).toEqual([[0, 3], UPRIGHT.crop, false]);
     expect(editor.edit.doc.sources.s1).toMatchObject({ assetId: "raw", path: RAW.image_path, s1Aspect: HD.width / HD.height });
   });
 

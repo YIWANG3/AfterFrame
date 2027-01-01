@@ -14,7 +14,7 @@ vi.mock("../../confirm", () => ({
 }));
 
 import { effectHost } from "../../../testing/effectHost";
-import { areEditsAtStake, editsSettled, isEditKept, mayLeaveEdits } from "../openEdits";
+import { areEditsAtStake, editsSettled, isEditKept, leaveEdits, whyNotKept } from "../openEdits";
 import { useLeaving } from "./useLeaving";
 
 const settled = () => new Promise((resolve) => { setTimeout(resolve); });
@@ -38,7 +38,7 @@ beforeEach(() => {
   left = [];
   options = {
     open: true, unsaved: () => left, keeps: (owner) => owner === "a", writing: [{ isBusy: () => busy, failures: () => failed }], isChoosing: false,
-    isIdle: () => true, settle: vi.fn(), inTurn: vi.fn(async (task) => task()), saveAs: vi.fn(async () => {}), onShow: vi.fn(),
+    isIdle: () => true, settle: vi.fn(), inTurn: vi.fn(async (task) => task()), saveAs: vi.fn(async () => {}), onShow: vi.fn(), close: vi.fn(), whyNot: vi.fn(async () => "changed"),
     t: (key, { name, count } = {}) => `${key.split(".").at(-1)}${name ? ` ${name}` : ""}${count ? ` ${count}` : ""}`,
   };
 });
@@ -51,11 +51,11 @@ const pick = async (id) => {
 describe("what is asked", () => {
   it("is nothing where every edit is in a file, or the editor is closed", async () => {
     const host = mount();
-    expect([await mayLeaveEdits(), areEditsAtStake()]).toEqual([true, false]);
+    expect([await leaveEdits(), areEditsAtStake()]).toEqual([true, false]);
     left = [edit("a", true)];
     expect(areEditsAtStake()).toBe(true);
     host.render({ open: false });
-    expect([await mayLeaveEdits(), areEditsAtStake(), isEditKept("a")]).toEqual([true, false, false]);
+    expect([await leaveEdits(), areEditsAtStake(), isEditKept("a")]).toEqual([true, false, false]);
     expect(env.asked).toEqual([]);
   });
 
@@ -65,12 +65,12 @@ describe("what is asked", () => {
   ])("is about the one that is open: %s", async (id, may) => {
     left = [edit("a", true)];
     mount();
-    const answer = mayLeaveEdits();
+    const answer = leaveEdits();
     await settled();
     expect(options.settle).toHaveBeenCalled(); // a number still typed is part of it
     expect(env.asked).toEqual([["one a.jpg", "save", "discard"]]);
     await pick(id);
-    expect([await answer, options.saveAs.mock.calls.length]).toEqual([may, 0]);
+    expect([await answer, options.saveAs.mock.calls.length, options.close.mock.calls.length]).toEqual([may, 0, may ? 1 : 0]);
   });
 
   it.each([
@@ -80,7 +80,7 @@ describe("what is asked", () => {
     left = [edit("a", true)];
     options.saveAs = vi.fn(async () => { if (may) left = []; });
     mount();
-    const answer = mayLeaveEdits();
+    const answer = leaveEdits();
     await settled();
     await pick("save");
     expect(await answer).toBe(may);
@@ -89,21 +89,37 @@ describe("what is asked", () => {
   it("leads to another one, and the editor stays", async () => {
     left = [edit("a"), edit("b", true)];
     mount();
-    const answer = mayLeaveEdits();
+    const answer = leaveEdits();
     await settled();
     expect(env.asked).toEqual([["many 2", "show", "discard"]]);
     await pick("show");
     expect([await answer, options.onShow.mock.calls]).toEqual([false, [["a"]]]);
     left = [edit("a")];
-    void mayLeaveEdits();
+    void leaveEdits();
     await settled();
     expect(env.asked.at(-1)).toEqual(["one a.jpg", "show", "discard"]);
+  });
+
+  it("is about a template too that was picked and waits for its logo, but not for long", async () => {
+    let hasCome;
+    mount({ inTurn: () => new Promise((resolve) => { hasCome = resolve; }) });
+    const answer = leaveEdits();
+    await settled();
+    expect(env.asked).toEqual([]);
+    left = [edit("a", true)];
+    hasCome();
+    await settled();
+    expect(env.asked).toEqual([["one a.jpg", "save", "discard"]]);
+    await pick("discard");
+    expect(await answer).toBe(true);
+    void leaveEdits(); // it does not come
+    await vi.waitFor(() => expect(env.asked.length).toBe(2), { timeout: 3000 });
   });
 
   it("is one question, however many ask", async () => {
     left = [edit("a", true)];
     mount();
-    const answers = [mayLeaveEdits(), mayLeaveEdits()];
+    const answers = [leaveEdits(), leaveEdits()];
     await settled();
     expect(env.asked.length).toBe(1);
     await pick("discard");
@@ -113,12 +129,12 @@ describe("what is asked", () => {
   it("is not put in the place of a question that is open, nor over the system's dialog", async () => {
     const host = mount();
     env.isAsking = true;
-    expect(await mayLeaveEdits()).toBe(true); // nothing to lose
+    expect(await leaveEdits()).toBe(true); // nothing to lose
     left = [edit("a", true)];
-    expect(await mayLeaveEdits()).toBe(false);
+    expect(await leaveEdits()).toBe(false);
     env.isAsking = false;
     host.render({ isChoosing: true });
-    expect(await mayLeaveEdits()).toBe(false);
+    expect(await leaveEdits()).toBe(false);
     expect(env.asked).toEqual([]);
   });
 });
@@ -127,7 +143,7 @@ describe("what is being written", () => {
   it("is waited for, without a word where it is soon over", async () => {
     busy = true;
     mount();
-    const answer = mayLeaveEdits();
+    const answer = leaveEdits();
     await settled();
     busy = false;
     expect(await answer).toBe(true);
@@ -138,7 +154,7 @@ describe("what is being written", () => {
     busy = true;
     left = [edit("a", true)];
     mount();
-    const answer = mayLeaveEdits();
+    const answer = leaveEdits();
     await vi.waitFor(() => expect(env.asked).toEqual([["saving 1"]]));
     busy = false;
     left = [edit("b", true)];
@@ -150,7 +166,7 @@ describe("what is being written", () => {
   it("need not be waited for: the editor stays", async () => {
     busy = true;
     mount();
-    const answer = mayLeaveEdits();
+    const answer = leaveEdits();
     await vi.waitFor(() => expect(env.asked.length).toBe(1));
     await pick(null);
     expect(await answer).toBe(false);
@@ -161,7 +177,7 @@ describe("what is being written", () => {
     busy = true;
     left = [edit("a", true)];
     mount();
-    const answer = mayLeaveEdits();
+    const answer = leaveEdits();
     await settled();
     failed += 1;
     busy = false;
@@ -189,7 +205,7 @@ describe("another photo", () => {
   it("waits for the question too", async () => {
     left = [edit("a", true)];
     mount();
-    const answer = mayLeaveEdits();
+    const answer = leaveEdits();
     await settled();
     let isReady = false;
     const ready = editsSettled().then(() => { isReady = true; });
@@ -200,9 +216,27 @@ describe("another photo", () => {
     expect(await answer).toBe(false);
   });
 
-  it("is known to be kept", () => {
+  it("waits again for what was begun while it waited", async () => {
+    let turns = 0;
+    mount({
+      inTurn: async () => {
+        turns += 1;
+        if (turns === 1) busy = true;
+      },
+    });
+    let isReady = false;
+    const ready = editsSettled().then(() => { isReady = true; });
+    await settled();
+    expect([isReady, options.settle.mock.calls.length]).toEqual([false, 0]);
+    busy = false;
+    await ready;
+    expect([turns, options.settle.mock.calls.length]).toEqual([2, 1]);
+  });
+
+  it("is known to be kept, and why it can't go on", async () => {
     mount();
     expect(["a", "b"].map(isEditKept)).toEqual([true, false]);
+    expect([await whyNotKept("a", "/p/a.jpg"), options.whyNot.mock.calls]).toEqual(["changed", [["a", "/p/a.jpg"]]]);
   });
 });
 

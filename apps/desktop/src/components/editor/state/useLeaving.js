@@ -19,11 +19,13 @@ import { until } from "./until";
 
 // A save that is over in a moment is waited for without a word.
 const SAID_AFTER_MS = 250;
+// How long the editor stays for a template that was picked and waits for a logo or a font.
+const TURN_LIMIT_MS = 1000;
 
 /**
  * @param {object} options
  *   open: whether the editor is
- *   unsaved(), keeps(owner): useKeptEdits's
+ *   unsaved(), keeps(owner), whyNot(owner, path): useKeptEdits's; close(): closes it
  *   writing: what writes files, each { isBusy(), failures() }; isChoosing: whether one of them
  *     has a system dialog open
  *   isIdle(): nothing is being dragged; settle(): what is on its way becomes a step;
@@ -44,13 +46,18 @@ export function useLeaving(options) {
     };
     const takeBack = answerForEdits({
       mayLeave,
+      close: () => latest.current.close(),
       async settled() {
-        await until(() => !askingRef.current && !isWriting(latest.current) && latest.current.isIdle());
-        await latest.current.inTurn(() => {});
+        const isFree = () => !askingRef.current && !isWriting(latest.current) && latest.current.isIdle();
+        do {
+          await until(isFree);
+          await latest.current.inTurn(() => {});
+        } while (!isFree()); // something else was begun meanwhile
         latest.current.settle();
       },
       isAtStake: () => isWriting(latest.current) || latest.current.unsaved().length > 0,
       keeps: (opening) => latest.current.keeps(opening),
+      whyNot: (...of) => latest.current.whyNot(...of),
     });
     const stopListening = holdClosing(mayLeave);
     return () => {
@@ -85,6 +92,7 @@ async function ask(now) {
   // first, where there is anything to lose.
   if (isAsking() || now().isChoosing) return !isWriting(now()) && !now().unsaved().length;
   now().settle();
+  await Promise.race([now().inTurn(() => {}), new Promise((resolve) => { setTimeout(resolve, TURN_LIMIT_MS); })]);
   const { t } = now();
   const cancelLabel = t("actions.cancel", { ns: "common" });
   if (isWriting(now())) {

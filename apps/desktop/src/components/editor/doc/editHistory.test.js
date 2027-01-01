@@ -190,7 +190,7 @@ describe("a photo that is opened with nothing done to it", () => {
     create();
     view = { zoom: 3 };
     h.seed(photo(S1));
-    expect([h.index, h.steps.length, view.zoom, h.isEdited(h.live), h.isOnItsWay(h.live)]).toEqual([0, 1, 1, false, false]);
+    expect([h.index, h.steps.length, view.zoom, h.isUnsaved, h.isOnItsWay(h.live)]).toEqual([0, 1, 1, false, false]);
     for (const doc of [...everyDoc(), h.untouched.doc]) {
       expect(doc).toEqual(blankDoc(photo(S1)));
       expect(settingsOf({ doc })).toEqual(BLANK);
@@ -209,7 +209,7 @@ describe("a photo that is opened with nothing done to it", () => {
     h.seed(photo(S1));
     expect(idsOf(early)).toEqual(["early", "cat"]);
     expect([childrenOf(h.live), settingsOf(h.live)]).toEqual([early, BLANK]);
-    expect([h.steps.length, h.isEdited(h.live)]).toEqual([1, true]);
+    expect([h.steps.length, h.isUnsaved]).toEqual([1, true]);
     expect(h.baseline.doc).toEqual(blankDoc(photo(S1)));
     expect(settingsOf(h.baseline)).toEqual(BLANK);
   });
@@ -608,7 +608,7 @@ describe("U2's commands", () => {
     h.command(make);
     expect(h.index).toBe(at + 1);
     expect(docEquals(h.live.doc, doc)).toBe(false);
-    expect(h.isEdited(h.live)).toBe(true);
+    expect(h.isUnsaved).toBe(true);
     expect(h.problems).toEqual([]);
     const made = h.live.doc;
     h.undo();
@@ -1329,7 +1329,7 @@ describe("the depth's softness", () => {
 });
 
 describe("the mark that says the photo is edited", () => {
-  const edited = () => h.isEdited(h.live);
+  const edited = () => h.isUnsaved;
   const turned = (turns) => withGeometry({ orient: d4FromLegacy(turns) });
 
   it("is off for a photo nothing was done to, and where none is open", () => {
@@ -1359,9 +1359,6 @@ describe("the mark that says the photo is edited", () => {
     ["a quarter turn", () => h.record(turned({ quarterTurns: 1 }))],
     ["a half turn", () => h.record(turned({ quarterTurns: 2 }))],
     ["a mirror", () => h.record(turned({ flipY: true }))],
-    ["the panels' ratio", () => h.command((doc) => setSliceAspect(doc, "1:1", null, h.layoutOf(doc)))],
-    ["their number", () => h.command((doc) => setSliceCount(doc, 2, h.layoutOf(doc)))],
-    ["a region that was dragged", () => h.command((doc) => setSliceRegion(doc, { x: 0, y: 0, w: 0.5, h: 1 }))],
   ])("is on for %s, and off once that is undone", (_what, edit) => {
     edit();
     expect(edited()).toBe(true);
@@ -1374,6 +1371,10 @@ describe("the mark that says the photo is edited", () => {
   });
 
   it.each([
+    // How it is cut up is not of the picture.
+    ["the panels' ratio", () => h.command((doc) => setSliceAspect(doc, "1:1", null, h.layoutOf(doc)))],
+    ["the number of panels", () => h.command((doc) => setSliceCount(doc, 2, h.layoutOf(doc)))],
+    ["a region that was dragged", () => h.command((doc) => setSliceRegion(doc, { x: 0, y: 0, w: 0.5, h: 1 }))],
     ["a region dragged back where it began", () => {
       const began = h.live.doc;
       h.applyDoc((doc) => setSliceRegion(doc, { x: 0, y: 0, w: 0.5, h: 1 }));
@@ -2675,6 +2676,15 @@ describe("an edit that is in no file", () => {
     expect(h.isUnsaved).toBe(false);
     h.undo();
     expect(h.isUnsaved).toBe(true);
+  });
+
+  it("is in none again once something else is in the file of the copy", () => {
+    h.record(cropped);
+    h.noteSaved(h.live.doc, { paths: ["/out/a.jpg"] });
+    h.setPhoto({ s1: { w: 3024, h: 2012 }, source: { assetId: 1, path: "/a.jpg" } });
+    expect([h.copyPaths, h.isUnsaved]).toEqual([["/out/a.jpg"], false]);
+    h.forgetCopy();
+    expect([h.copyPaths, h.isUnsaved]).toEqual([[], true]);
   });
 
   it("is what the file was before it was written over", () => {

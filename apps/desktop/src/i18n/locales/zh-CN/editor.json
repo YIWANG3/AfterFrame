@@ -43,6 +43,7 @@
     "pickedOriginal": "这是原图，请换个名字。",
     "pickedVersion": "这张照片正在用那个文件，请换个名字。",
     "pickedInUse": "这里另一张照片的编辑正在用那个文件，请换个名字。",
+    "keptChanged": "{{name}} 的文件在编辑之后换过了。改动还留着，但没法接着改。",
     "pickedOutput": "这个文件不能覆盖，请换个名字。",
     "reedit": {
       "outputChanged": "这个文件后来的改动不在这次编辑里，只能另存为。",

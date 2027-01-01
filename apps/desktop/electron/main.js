@@ -501,7 +501,7 @@ const { cancelSmallImage } = clipboardIpc.register(host, photos);
 
 // In-app updates (Settings ▸ About) — see ./updater.js. Its first check
 // waits until the window is up (whenReady below).
-const updater = createUpdater({ app, ipcMain, BrowserWindow, readAppSettings, updateAppSettings, mayQuit: closing.mayQuit });
+const updater = createUpdater({ app, ipcMain, BrowserWindow, readAppSettings, updateAppSettings, mayQuit: closing.mayQuit, staysOpen: closing.stays });
 updater.register();
 
 // Settings → Integrations: where agents connect, and whether the server came up.
