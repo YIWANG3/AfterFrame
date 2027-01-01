@@ -326,9 +326,9 @@ export default function Lightbox({
   const [thumbnailRawId, setThumbnailRawId] = useState(null);
   // The original the GPU layer couldn't draw; an <img> shows it.
   const [gpuFailedUrl, setGpuFailedUrl] = useState(null);
-  // H.264 proxy fallback for videos Chromium can't decode (e.g. 10-bit HEVC).
-  const [proxySrc, setProxySrc] = useState(null);
-  const [proxyPending, setProxyPending] = useState(false);
+  // H.264 proxy fallback for videos Chromium can't decode (e.g. 10-bit HEVC):
+  // the clip it is for, and its file once that is made.
+  const [proxy, setProxy] = useState(null);
 
   const clampedIndex = Math.max(0, Math.min(currentIndex, Math.max((items?.length || 1) - 1, 0)));
   const currentItem = items?.[clampedIndex] || null;
@@ -390,7 +390,10 @@ export default function Lightbox({
   const title = fileName(currentItem?.image_path) || currentItem?.stem || "Selected asset";
 
   // Reset the proxy when switching items.
-  useEffect(() => { setProxySrc(null); setProxyPending(false); }, [currentItem?.asset_id]);
+  useEffect(() => { setProxy(null); }, [currentItem?.asset_id]);
+  const ownProxy = proxy && proxy.assetId === currentItem?.asset_id ? proxy : null;
+  const proxySrc = ownProxy?.src || null;
+  const proxyPending = !!ownProxy && !ownProxy.src;
 
   // A video's fullscreen button (macOS) fills the screen with the window.
   // Leaving the lightbox puts the window back as it was; stepping on to the
@@ -402,15 +405,21 @@ export default function Lightbox({
 
   // On native decode failure (Chromium can't play this codec, or plays it with
   // no picture), transcode an H.264 proxy on demand and swap the <video>
-  // source to it.
+  // source to it. That takes seconds: one that is done after stepping on is
+  // not the next clip's. Back on its clip it is asked for again, and the first
+  // to be done plays.
   const requestVideoProxy = () => {
-    if (!isVideo || proxySrc || proxyPending) return;
-    const orig = currentItem?.image_path;
+    if (!isVideo || ownProxy) return;
+    const { asset_id: assetId, image_path: orig } = currentItem || {};
     if (!orig) return;
-    setProxyPending(true);
-    Promise.resolve(api.videoProxy(orig))
-      .then((url) => { setProxyPending(false); if (url) setProxySrc(url); })
-      .catch(() => setProxyPending(false));
+    const asked = { assetId, src: null };
+    setProxy(asked);
+    Promise.resolve(api.videoProxy(orig)).catch(() => null)
+      .then((src) => setProxy((now) => {
+        if (now?.assetId !== assetId || now.src) return now;
+        if (src) return { assetId, src };
+        return now === asked ? null : now;
+      }));
   };
 
   const metaWidth = Number(currentItem?.image_metadata?.width || 0);
