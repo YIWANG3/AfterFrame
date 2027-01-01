@@ -725,7 +725,7 @@ export default function App() {
   // lightbox the photo on screen, not the others selected behind it; else the
   // selection. (A RAW pair is one item; a merged RAW+JPG pair copies both
   // files.)
-  const shownTargetIds = () => (lightboxOpen && workspace.selectedAssetId ? [workspace.selectedAssetId] : targetAssetIds());
+  const shownTargetIds = () => (lightboxOpen && workspace.selectedAssetId ? [stillShownId() ?? workspace.selectedAssetId] : targetAssetIds());
 
   // The gallery panel stays mounted behind the lightbox. Its text should
   // never win Copy after opening a different view or stepping to a new photo.
@@ -1259,8 +1259,15 @@ export default function App() {
     setLightboxOpen(true);
   }
 
+  // The photo the lightbox still shows while the one picked is not among its rows
+  // (shownInLightboxRef), or null: what is done meanwhile is done to the photo on screen.
+  function stillShownId() {
+    return lightboxOpen && !featureView && !show && selectedIndex < 0 ? shownInLightbox?.asset_id ?? null : null;
+  }
+
   // What a rating or flag key acts on: the selection, else the photo shown.
   function keyTargets() {
+    if (stillShownId()) return [stillShownId()];
     return selectedAssetIds.length
       ? selectedAssetIds
       : [workspace.selectedAssetId].filter((id) => id != null);

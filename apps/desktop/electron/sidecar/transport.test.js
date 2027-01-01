@@ -504,6 +504,24 @@ test("a lane's process that dies fails only the request it was running", async (
   transport.stopResident();
 });
 
+test("a shared request whose process dies is run once more for all who share it", async () => {
+  const { transport, children } = laneHarness();
+  const ask = () => transport.callAsync(["discover-collections"]);
+  const first = ask();
+  await tick();
+  const shared = [ask(), ask(), ask()];
+  children[0].answer(children[0].requests[0].id, "before");
+  assert.equal(await first, "before");
+  await tick();
+  children[0].emit("exit", 1);
+  await tick();
+  assert.equal(children.length, 2, "one process of its own, not one for each");
+  children[1].stdout.end("after");
+  children[1].emit("close", 0);
+  assert.deepEqual(await Promise.all(shared), ["after", "after", "after"]);
+  transport.stopResident();
+});
+
 test("one lane can be stopped, and is gone when that is said; the others stay", async () => {
   const { transport, children } = laneHarness();
   await transport.stopLane("search");

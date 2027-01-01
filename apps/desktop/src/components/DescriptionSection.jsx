@@ -15,7 +15,7 @@ export default function DescriptionSection({ assetId, description, source, aiCap
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const areaRef = useRef(null);
-  const savingRef = useRef(false);
+  const savingRef = useRef(null); // the photo whose description is being saved
   // Escape ends editing without saving, even if the box then reports a blur.
   const cancelledRef = useRef(false);
 
@@ -42,16 +42,16 @@ export default function DescriptionSection({ assetId, description, source, aiCap
       cancelledRef.current = false;
       return;
     }
-    if (savingRef.current) return;
+    if (savingRef.current === assetId) return;
     const next = draft.trim();
     setEditing(false);
     // Unchanged (an AI caption saved as is stays the AI's).
     if (next === (description || "").trim()) return;
-    savingRef.current = true;
+    savingRef.current = assetId;
     try {
       await onSave?.(next);
     } finally {
-      savingRef.current = false;
+      if (savingRef.current === assetId) savingRef.current = null;
     }
   }
 

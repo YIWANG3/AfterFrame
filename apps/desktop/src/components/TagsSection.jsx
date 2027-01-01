@@ -5,7 +5,7 @@
 // library's tags by group and filters them as the user types.
 
 import api from "../api";
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronRight, Pin, PinOff, Plus, X } from "lucide-react";
@@ -312,6 +312,8 @@ export default function TagsSection({ assetId, onTagClick, pushToast }) {
   const groups = useTagGroups();
   const index = useTagIndex();
   const [menu, setMenu] = useState(null); // { tag, x, y }
+  // It is of the photo it was opened on: on the next one, Remove would take the tag off that one.
+  useEffect(() => { setMenu(null); }, [assetId]);
   const language = i18n.language;
   const labelOf = useCallback((tag) => tagLabel(tag, language), [language]);
   const groupLabelOf = (group) => groupLabel(group, tNav);

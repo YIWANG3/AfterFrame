@@ -59,6 +59,7 @@ function library(catalogDir) {
       VALUES ('shown-set', '${idOf("shown-13")}', 'primary', 0), ('shown-set', '${idOf("shown-14")}', 'version', 1);
     INSERT INTO asset_links (link_id, parent_asset_id, child_asset_id, relation_type, recipe_json)
       SELECT 'shown_' || asset_id, asset_id, '${idOf("shown-15")}', 'edit_source', '{}' FROM assets WHERE stem IN ('shown-16', 'shown-17');
+    INSERT INTO asset_tags (asset_id, tag, source) SELECT asset_id, 'seaside', 'user' FROM assets WHERE stem IN ('shown-15', 'shown-16');
     -- As the analysis leaves them, or it starts as the library opens and writes meanwhile.
     INSERT INTO asset_colors (asset_id, rank, hex, share, l, a, b)
       SELECT n.asset_id, c.rank, c.hex, c.share, c.l, c.a, c.b FROM assets n, asset_colors c JOIN assets o USING (asset_id)
@@ -83,10 +84,10 @@ function count(channel) {
 }
 const seen = (channel) => ctx.app.evaluate((_electron, name) => globalThis.__seen[name], channel);
 
-// Details are `held` until the function this returns is called, or fail until then.
-async function hindered(how) {
+// Details, or another `channel`'s answers, are held until the function this returns is called, or fail until then.
+async function hindered(how, channel = DETAIL) {
   await ctx.app.evaluate(({ ipcMain }, { name, fails }) => {
-    const own = globalThis.__ownDetail ??= ipcMain._invokeHandlers.get(name);
+    const own = (globalThis.__own ??= {})[name] ??= ipcMain._invokeHandlers.get(name);
     const free = new Promise((resolve) => { globalThis.__free = resolve; });
     ipcMain.removeHandler(name);
     ipcMain.handle(name, async (...args) => {
@@ -95,7 +96,7 @@ async function hindered(how) {
       return own(...args);
     });
     globalThis.__isFree = false;
-  }, { name: DETAIL, fails: how === "fail" });
+  }, { name: channel, fails: how === "fail" });
   return () => ctx.app.evaluate(() => { globalThis.__isFree = true; globalThis.__free(); });
 }
 
@@ -186,6 +187,23 @@ test("a flag that waits for a job to be done writing leaves no photo with anothe
   expect((await watched()).at(-1)).toBe("shown-08.jpg");
 });
 
+test("descriptions written to one photo after another are all saved, also while the first waits to be", async () => {
+  await look("shown-06");
+  const done = await writing();
+  try {
+    for (const text of ["The sixth", "The seventh"]) {
+      await pane().getByTestId("description-add").press("Enter"); // a job's card may lie over it
+      await pane().getByTestId("description-input").fill(text);
+      await key("Enter");
+      await key("ArrowRight");
+    }
+    await expect(titleIn(pane())).toHaveText("shown-08.jpg");
+  } finally {
+    await done();
+  }
+  await expect.poll(() => sqlite(db(), "SELECT group_concat(user_description) FROM assets WHERE stem IN ('shown-06', 'shown-07', 'shown-08')")).toBe("The sixth,The seventh");
+});
+
 test("details that can't be read are read again, and until then the photo has what the grid knows of it", async () => {
   await look("shown-09");
   await key("Shift+4"); // rated, and on to the next
@@ -220,6 +238,36 @@ test("from one edited photo to the next, what is below \"Edited from\" stays whe
   await free();
   await expect(edited).toContainText("Edited from shown-15.jpg");
   expect(await top()).toBe(before);
+});
+
+test("until the original picked in the details is on screen, what is done is done to the photo that is", async () => {
+  await key("Escape");
+  await w().locator("[data-toolbar-search]").fill("shown-16");
+  await expect(card("shown-15")).toHaveCount(0);
+  await look("shown-16");
+  const free = await hindered("hold", "workspace:locate-image-asset");
+  await watch();
+  await pane().getByTestId("inspector-edited-from-original").click();
+  await expect.poll(() => w().evaluate(() => document.querySelectorAll("[data-inspector-variant='panel'] [data-testid='inspector-asset-title']")[0]?.textContent)).toBe("shown-15.jpg");
+  await expect(w().locator("[data-lightbox-title]")).toHaveText("shown-16.jpg");
+  await pane().locator("[data-flag-button='reject']").click();
+  await key("4");
+  await expect(pane().getByTestId("inspector-rating")).toHaveAttribute("data-value", "4");
+  await expect(pane().getByTestId("inspector-flag")).toHaveAttribute("data-value", "reject");
+  const menu = w().locator("[data-tag-chip-menu='seaside']");
+  await pane().locator("[data-tag='seaside']").click({ button: "right" });
+  await expect(menu).toBeVisible();
+  await free();
+  await expect(w().locator("[data-lightbox-title]")).toHaveText("shown-15.jpg", { timeout: 15_000 });
+  await expect(pane().locator("[data-tag='seaside']")).toBeVisible();
+  await expect(menu).toHaveCount(0); // it would act on this one now
+  await isWhole(pane());
+  const written = (stem) => sqlite(db(), `SELECT COALESCE(app_flag, 0) || ' ' || COALESCE(app_rating, 0) FROM assets WHERE stem = '${stem}'`);
+  expect([written("shown-16"), written("shown-15")]).toEqual(["-1 4", "0 0"]);
+  expect(await watched()).toEqual(["shown-16.jpg", "shown-15.jpg"]);
+  await key("Escape");
+  await w().locator("[data-toolbar-search]").fill("");
+  await expect(card("shown-00")).toBeVisible();
 });
 
 test("the grid's details go on to the photo picked too", async () => {

@@ -434,7 +434,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
       onJumpToLocation={onJumpToLocation}
       onLocationChanged={onLocationChanged}
       onSetLocation={onSetLocation}
-      setByHand={detail.location?.source === "manual"}
+      setByHand={partial || detail.location?.source === "manual"}
       onAnnotated={onAnnotated}
       pushToast={pushToast}
     />
@@ -600,7 +600,9 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
 
   // Where the photo is: put there by hand, or by its camera's GPS. An AI's guess
   // is in the analysis' own section, with the actions that go with it.
-  const source = detail.location ? detail.location.source : gps ? "exif" : null;
+  // A row has the camera's GPS, and doesn't say whether the user has put the photo elsewhere.
+  const source = partial ? null : detail.location ? detail.location.source : gps ? "exif" : null;
+  const hasPlaceToCome = partial && gps;
   const placed = source === "manual" ? placeLabel(detail.location.place, i18n.language) : null;
   const canSetLocation = onSetLocation && !isAudio;
   const jump = (label, title) => (
@@ -626,7 +628,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
       <Icon className="h-3 w-3" />
     </button>
   );
-  const locationSection = source === "ai" || (!source && !canSetLocation) ? null : (
+  const locationSection = source === "ai" || (!source && !canSetLocation && !hasPlaceToCome) ? null : (
     <Section title={t("sections.location")}>
       {source ? (
         <>
@@ -640,6 +642,11 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
               {placed && onClearLocation ? locationAction(MapPinOff, t("clearLocation"), "inspector-clear-location", () => onClearLocation([detail.asset_id])) : null}
             </span>
           </DetailRow>
+        </>
+      ) : hasPlaceToCome ? (
+        <>
+          <DetailRow label={t("rows.gps")} />
+          <DetailRow label={t("rows.locationSource")} />
         </>
       ) : (
         <DetailRow label={t("rows.place")}>

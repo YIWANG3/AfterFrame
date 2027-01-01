@@ -84,8 +84,9 @@ const BACKGROUND_COMMANDS = new Set([
   "resolve-ai-locations",
 ]);
 
-// Reads, which are right just the same after another read. One that isn't
-// listed counts as a write.
+// What reads only, and so is right just the same after another of them. (Some
+// take the photos written to into the search's index first: nothing that a
+// photo's details have.) One that isn't listed counts as a write.
 const READS = new Set([
   "asset-detail", "browse-collection", "browse-images", "browse-map-points", "camera-makes", "catalog-stats", "facet-values",
   "find-similar", "get-annotation", "get-asset-tags", "list-collections", "list-lookalikes", "list-people-groups",

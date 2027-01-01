@@ -46,8 +46,10 @@ it("beside the big picture, has the photo's row at once, and its details as they
 it("stays at the big picture's photo while the one picked next isn't among the rows, whichever details come", () => {
   const a = read("a");
   show({ detail: a, id: "a", row: row("a"), isBesidePicture: true });
-  show({ detail: read("b"), id: "a", row: row("a"), isBesidePicture: true });
+  show({ detail: read("b"), id: "a", row: row("a", { app_rating: undefined }), isBesidePicture: true });
   expect(shown).toBe(a);
+  show({ detail: read("b"), id: "a", row: row("a", { app_rating: 4 }), isBesidePicture: true });
+  expect(shown).toEqual({ ...a, app_rating: 4 });
 });
 
 it("changes once in the grid's pane where the details come soon, and doesn't wait for them for long", async () => {

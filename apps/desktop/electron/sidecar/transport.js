@@ -273,7 +273,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
     if (!state) return null;
     const same = state.config.joins
       && state.queue.find((waiting) => JSON.stringify(waiting.command) === JSON.stringify(command));
-    if (same) return same.promise;
+    if (same) return same;
     const entry = {
       id: state.nextId++, command, ...Promise.withResolvers(), timer: null,
       timeoutMs: timeoutMs ?? state.config.timeoutMs, queuedAt: Date.now(), startedAt: 0,
@@ -288,7 +288,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
       : () => {};
     state.queue.splice(placeInLane(command, state.queue.map((waiting) => waiting.command)), 0, entry);
     pump(state);
-    return entry.promise;
+    return entry;
   }
 
   async function callSidecarAsync(command, timeoutMs) {
@@ -304,10 +304,10 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
       }
     };
     if (pausedCatalogs.has(issuedCatalogPath)) throw new Error("catalog reset in progress");
-    const residentPromise = callSidecarResident(command, timeoutMs);
-    if (residentPromise) {
+    const entry = callSidecarResident(command, timeoutMs);
+    if (entry) {
       try {
-        const result = await residentPromise;
+        const result = await entry.promise;
         assertCurrentCatalog();
         return result;
       } catch (err) {
@@ -320,7 +320,9 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
     }
     assertCurrentCatalog();
     const lane = laneOf(command);
-    const result = await callSidecarOneShot(command, timeoutMs ?? laneConfig[lane].timeoutMs, { background: !!laneConfig[lane].belowNormal });
+    const oneShot = () => callSidecarOneShot(command, timeoutMs ?? laneConfig[lane].timeoutMs, { background: !!laneConfig[lane].belowNormal });
+    // Those who shared the request share this too.
+    const result = await (entry ? entry.oneShot ??= oneShot() : oneShot());
     assertCurrentCatalog();
     return result;
   }

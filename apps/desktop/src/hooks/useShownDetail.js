@@ -6,6 +6,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 const BLINK_MS = 150;
+// What the user writes beside a photo, which its row has at once.
+const WRITTEN = ["app_rating", "app_flag", "description", "description_source"];
+
+function withRow(detail, row) {
+  const written = WRITTEN.filter((name) => row?.[name] !== undefined && row[name] !== detail[name]);
+  return written.length ? { ...detail, ...Object.fromEntries(written.map((name) => [name, row[name]])) } : detail;
+}
 
 /**
  * @param {object|null} detail  the last that was read, of whichever photo
@@ -36,7 +43,7 @@ export default function useShownDetail(detail, { assetId, row, isBesidePicture }
   else if (shownRef.current?.asset_id === assetId) {
     // The lightbox stays at a photo until the one picked next is among the rows, and that one's
     // details may be there before.
-    if (shownRef.current.partial) shownRef.current = partial;
+    shownRef.current = shownRef.current.partial ? partial : withRow(shownRef.current, row);
   } else if (isBesidePicture || isLate) shownRef.current = partial;
   return shownRef.current;
 }
