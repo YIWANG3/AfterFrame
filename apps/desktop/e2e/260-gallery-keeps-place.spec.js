@@ -376,8 +376,17 @@ test.describe("the gallery under the editor and the collage", () => {
 
     await box().fill("noon");
     await expect.poll(async () => (await shown())[0]?.id, { timeout: 20_000 }).toBe(saved);
-    expect(await scroller().evaluate((grid) => grid.scrollTop)).toBe(0);
     await expect.poll(primary).toBe(saved);
+    // The grid glides up to the first photo, which takes a second or two, and then stays there.
+    await expect.poll(() => scroller().evaluate((grid) => grid.scrollTop), { timeout: 20_000 }).toBe(0);
+    expect(await scroller().evaluate(async (grid) => {
+      const tops = new Set();
+      for (const end = performance.now() + 1000; performance.now() < end;) {
+        await new Promise(requestAnimationFrame);
+        tops.add(grid.scrollTop);
+      }
+      return [...tops];
+    }), "where the grid was in the second after").toEqual([0]);
     await box().fill("");
     await expect(w().getByTestId("search-strip")).toHaveCount(0);
   });
