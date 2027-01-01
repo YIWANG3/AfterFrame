@@ -269,7 +269,7 @@
   - 断言文件名带 `SLog3` 的 LUT 显示 Log 标签。
   - 断言设置页显示 LUT 个数和大小。
   - 用 `e2e/fixtures/raw/` 里的 DNG 打开 LUT 工具，断言底图标签是「Apple RAW 渲染」，保存后的尺寸等于 RAW 的完整尺寸。
-  - 给 RAW 套 LUT 的几条只在 Mac 上跑（`lacks("lutRaw")`），其余 Windows 上也跑；RAW 在 Windows 上被拦住的样子是 `67-lut` 的最后一条，和 `229-repaint-source-version` 里「a RAW and its repaint」的一段。
+  - 给 RAW 套 LUT 的几条只在 Mac 上跑（`lacks("lutRaw")`），「文件夹的改动存不下来」那条也是（它靠目录权限让写入失败，Windows 上不起作用），其余 Windows 上也跑；RAW 在 Windows 上被拦住的样子是 `67-lut` 的最后一条，和 `229-repaint-source-version` 里「a RAW and its repaint」的一段。
   - 这条 e2e 纯 CPU，不依赖 GPU，可以进 CI 子集。
 
 ## RAW

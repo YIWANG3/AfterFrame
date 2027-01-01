@@ -466,7 +466,8 @@ export default function EditorOverlay({
 
   // A RAW that takes no LUT: the page is not for it, only for a picture put on it, and closes as
   // an undo leads back to the RAW from one that was made of it.
-  const isLutUnfit = !lutOnRaw && isRaw && onOriginal && !pictureOfSelection(edit.doc, selectedIds);
+  const takesNoLut = !lutOnRaw && isRaw; // the photo itself
+  const isLutUnfit = takesNoLut && onOriginal && !pictureOfSelection(edit.doc, selectedIds);
   useEffect(() => {
     if (page === "lut" && isLutUnfit) card.back();
   }, [page, isLutUnfit]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -631,6 +632,7 @@ export default function EditorOverlay({
     picture: page === "lut" && chosenPicture ? {
       id: chosenPicture.id, lut: lutOfPicture(chosenPicture), geometry: geometryOfPicture(chosenPicture), source: chosenOriginal,
     } : null,
+    photoTakesOne: (doc) => !(takesNoLut && isOnOriginal(doc)),
     // No thumbnails of the camera's JPEG only to throw them away.
     base: lutSource.base, baseReady: !lutSource.rendering,
     geometry: heldGeometry, roi, roiBusy, viewTransform: artboardView,
@@ -889,7 +891,7 @@ export default function EditorOverlay({
     edits: { editRef, historyRef, historyIndexRef, changeSource, newSid, knowSource, knownSources },
     setOriginalSize: (size) => setEditedPhoto(editedPhoto(size)),
     lookFor, tools: lookTools,
-    keepsOff: (doc) => !lutOnRaw && isRaw && !!lutOf(photoOf(doc).adjustments),
+    keepsOff: (doc) => takesNoLut && !!lutOf(photoOf(doc).adjustments),
     wantsRender: () => page === "lut" || lutOf(photoOf(editRef.current.doc).adjustments)?.strength > 0 || recipe?.doc.sources[ORIGINAL].rendition === "raw-neutral",
     isLaidOut: (of) => !layoutEnvRef.current || !!layoutEnvRef.current.renditions?.[of],
     isIdle: isNothingInHand,

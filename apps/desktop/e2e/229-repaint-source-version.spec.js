@@ -1324,10 +1324,12 @@ test("a RAW and its repaint: back on the picture of it there was, and under a LU
     await expect.poll(sidNow, { timeout: 60_000 }).toBe("s1");
     await closeVersions();
     await isSeen(camera);
-    await call("undo"); // on the repaint, without the LUT
+    await openVersions();
+    await useVersion("s2");
     await expect.poll(sidNow).toBe("s2");
+    await closeVersions();
     await openTool(ctx.window, "lut");
-    await call("redo");
+    await call("undo");
     await expect.poll(sidNow).toBe("s1");
     await expect.poll(async () => (await call("getState")).panel).not.toBe("lut");
     await expect(ctx.window.getByTestId("tool-lut")).toHaveAttribute("aria-disabled", "true");

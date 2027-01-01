@@ -420,6 +420,12 @@ test.describe("LUTs", () => {
     await expect(ctx.window.getByTestId("lut-add-folder")).toHaveAttribute("title", /nothing copied/);
     await ctx.window.keyboard.press("Escape");
     await expect(ctx.window.getByTestId("lut-add-menu")).toHaveCount(0);
+    // Its dialog is for files, and for folders too on macOS: asked for both, Windows has one for folders.
+    await ctx.app.evaluate(({ dialog }) => { dialog.showOpenDialog = async (...args) => { globalThis.askedFor = args.at(-1).properties; return { canceled: true, filePaths: [] }; }; });
+    await ctx.window.getByTestId("lut-add").click();
+    await ctx.window.getByTestId("lut-import").click();
+    await expect.poll(() => ctx.app.evaluate(() => globalThis.askedFor ?? null))
+      .toEqual(process.platform === "darwin" ? ["openFile", "openDirectory", "multiSelections"] : ["openFile", "multiSelections"]);
 
     // Recently used, Test Pack / STANDARD, Test Pack / SLog3 and the app's own.
     const toggle = ctx.window.getByTestId("lut-toggle-all");
@@ -953,8 +959,21 @@ test.describe("a RAW where it takes no LUT (Windows)", () => {
     };
     await expect.poll(gradedOf).toEqual([0, "Swap"]);
     expect((await lutState()).sourcePath).not.toMatch(/raw-edit-cache/);
-    // With the RAW selected again the page is gone, and the button greyed.
+    // One that is imported for it is in the library only once the RAW is selected again: it goes
+    // on neither.
+    const late = path.join(work, "Late.cube");
+    fs.writeFileSync(late, cubeText(3, (r, g, b) => [g, r, b]));
+    await ctx.app.evaluate(({ dialog }) => {
+      dialog.showOpenDialog = () => new Promise((resolve) => { globalThis.pick = (file) => resolve({ canceled: false, filePaths: [file] }); });
+    });
+    await ctx.window.getByTestId("lut-add").click();
+    await ctx.window.getByTestId("lut-import").click();
+    await expect.poll(() => ctx.app.evaluate(() => typeof globalThis.pick)).toBe("function");
     await openTool(ctx.window, "photo");
+    await ctx.app.evaluate((_electron, file) => globalThis.pick(file), late);
+    await expect(ctx.window.getByTestId("toast-card").filter({ hasText: "LUTs imported" })).toBeVisible();
+    expect(await gradedOf()).toEqual([0, "Swap"]);
+    // With the RAW selected the page is gone, and the button greyed.
     await expect(lutButton).toHaveAttribute("title", GREY);
     await expectSoundDocument(ctx.window);
     await closeEditor(ctx.window);

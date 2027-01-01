@@ -17,7 +17,7 @@ function cube(n, f = (r, g, b) => [r, g, b], header = "") {
 }
 
 // These are of the user's own LUTs: `list` is without the app's (builtInLuts.test.js).
-function setup() {
+function setup({ platform } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lut-library-"));
   let folders = [];
   let full = false;
@@ -30,6 +30,7 @@ function setup() {
       folders = next;
     },
     logger: { warn() {} },
+    platform,
   });
   const library = {
     ...created,
@@ -90,16 +91,41 @@ test("importing a folder keeps the pack's name and the folder each file sat in; 
   }
 });
 
-test("a long folder name cut short does not end in a dot or a space, which Windows can't open", async () => {
-  const { dir, library, write, cleanup } = setup();
-  try {
-    for (const [i, end] of [". of the pack", "  of the pack"].entries()) {
-      const pack = `${String(i).repeat(79)}${end}`;
-      write(`${pack}/One.cube`, cube(3, (r, g, b) => [r, g, b * (0.8 + i * 0.1)]));
-      assert.equal((await library.importPaths([path.join(dir, pack)])).imported.length, 1);
+test("on Windows no folder or file is called something that ends in a dot or a space, which its programs can't open; elsewhere a name stays", async () => {
+  const onWindows = process.platform === "win32";
+  const long = (end) => `${"x".repeat(79)}${end}`;
+  // Folders called the first can't be made there, nor what other platforms make of these.
+  const packs = [...(onWindows ? [] : ["Looks."]), long(". of the pack"), long("  of the pack")];
+  for (const platform of onWindows ? ["win32"] : ["win32", "darwin"]) {
+    const { library, write, cleanup } = setup({ platform });
+    try {
+      for (const [i, pack] of packs.entries()) {
+        const file = write(`${pack}/Warm..cube`, cube(3, (r, g, b) => [r, g, b * (0.7 + i * 0.1)]));
+        assert.equal((await library.importPaths([file])).imported.length, 1);
+      }
+      const { luts } = await library.list();
+      const [short, dot, space, name] = platform === "win32" ? ["Looks", long(""), long(""), "Warm"] : ["Looks.", long("."), long(" "), "Warm."];
+      assert.deepEqual(luts.map(({ group }) => group).sort(), [...(onWindows ? [] : [short]), dot, space].sort());
+      assert.ok(luts.every((lut) => lut.name.startsWith(name) && /[^. ]$/.test(lut.name) === (platform === "win32")), luts.map((lut) => lut.name).join());
+    } finally {
+      cleanup();
     }
-    assert.deepEqual((await library.list()).luts.map(({ group }) => group), ["0".repeat(79), "1".repeat(79)]);
+  }
+});
+
+test("a file that could not be read is read again by the next scan, though nothing of it changed", async () => {
+  const { library, write, cleanup } = setup();
+  const { open } = fs.promises;
+  try {
+    const file = write("in/Pack/Held.cube", cube(3));
+    await library.importPaths([file]);
+    const errorOf = async () => (await library.list()).luts.map(({ error }) => error);
+    fs.promises.open = async () => { throw Object.assign(new Error("resource busy or locked"), { code: "EBUSY" }); };
+    assert.deepEqual(await errorOf(), ["unreadable"]);
+    fs.promises.open = open;
+    assert.deepEqual(await errorOf(), [null]);
   } finally {
+    fs.promises.open = open;
     cleanup();
   }
 });

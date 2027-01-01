@@ -132,7 +132,7 @@ async function describe(file, stat) {
   }
 }
 
-function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, logger = console }) {
+function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, logger = console, platform = process.platform }) {
   let index = null;
   let byId = new Map(); // id → { path, source, key } from the last scan; key: what its mark, favourite and last use go by
 
@@ -201,7 +201,8 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
       bytes += stat.size;
       seen.add(file);
       const cached = index.files[file];
-      let info = cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs ? cached : null;
+      // One that could not be read is tried again: on Windows another program can hold it for a while.
+      let info = cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs && cached.error !== "unreadable" ? cached : null;
       if (!info) {
         info = { size: stat.size, mtimeMs: stat.mtimeMs, ...(await describe(file, stat)) };
         index.files[file] = info;
@@ -362,9 +363,12 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
     return candidate;
   }
 
-  // No dot or space at the end, where the cut can leave one: Windows' own programs can't open
-  // or delete a folder called that.
-  const safeSegment = (s) => s.replace(/[/\\:*?"<>|]/g, "_").replace(/^\.+/, "").trim().slice(0, 80).replace(/[. ]+$/, "") || "LUT";
+  // On Windows with no dot or space at the end either, which the name can have or the cut leave:
+  // its own programs can't open or delete a folder called that.
+  function safeSegment(name) {
+    const cut = name.replace(/[/\\:*?"<>|]/g, "_").replace(/^\.+/, "").trim().slice(0, 80);
+    return (platform === "win32" ? cut.replace(/[. ]+$/, "") : cut) || "LUT";
+  }
 
   /**
    * Copies .cube files (and the .cube files inside folders) into the library.

@@ -112,8 +112,10 @@ const listOf = (stay) => ({ stay, query: "", collapsed: new Set(), scrollTop: { 
 // nor while the view moves (`viewTransform`).
 // `picture`: the added picture the list is of instead of the photo, { id, lut, geometry, source:
 // it as it was put there, once loaded }, or null. The photo's preview stays under its own LUT.
+// `photoTakesOne(doc)`: whether the photo can have a LUT, with what it is drawn from in `doc`
+// (on Windows a RAW itself can't).
 export function useLutTool({
-  open, opening, active, previewSource, editRef, lut, picture = null,
+  open, opening, active, previewSource, editRef, lut, picture = null, photoTakesOne = () => true,
   base = null, baseReady = true, geometry = UPRIGHT, roi = null, roiBusy = false, viewTransform = null,
   apply, record, browse, endBrowse, prepareSource, pushToast,
 }) {
@@ -139,7 +141,13 @@ export function useLutTool({
   // What the callbacks below act on, as it is by then: they stay the same ones, or every cell
   // of the list would be drawn again with each render of the editor.
   const latestRef = useRef(null);
-  latestRef.current = { stay, base, editRef, pictureId: picture?.id ?? null, apply, record, browse, endBrowse, prepareSource };
+  latestRef.current = { stay, base, editRef, pictureId: picture?.id ?? null, photoTakesOne, apply, record, browse, endBrowse, prepareSource };
+  // Asked as one is put on: an import that took a while ends when the list may have been left,
+  // and an edit that is opened again may not be there yet.
+  const takesOne = useCallback(() => {
+    const { pictureId, editRef: { current: { doc } }, photoTakesOne: takes } = latestRef.current;
+    return !!pictureId || takes(doc);
+  }, []);
   const lutNow = useCallback(() => lutOn(latestRef.current.editRef.current.doc, latestRef.current.pictureId), []);
 
   // An error said again, or none where none was, renders nothing.
@@ -290,21 +298,23 @@ export function useLutTool({
       record(putOn(pictureId, null));
       return;
     }
+    if (!takesOne()) return;
     setCursor({ groupKey, id: entry.id });
     record(putOn(pictureId, chosen(entry, now)));
     void noteUsed(entry.id, groupKey);
-  }, [lutNow, flushBrowse, noteUsed, setCursor]);
+  }, [lutNow, takesOne, flushBrowse, noteUsed, setCursor]);
 
   // The arrow keys browse: each press shows the next LUT at once, but only
   // the one the user stops on becomes an undo step (and a recent one), so
   // flicking through fifty LUTs isn't fifty undos. Whatever is done before
   // that ends the run in the history, a step of its own (editHistory.browse).
   const browseTo = useCallback((entry, groupKey) => {
+    if (!takesOne()) return;
     setCursor({ groupKey, id: entry.id });
     latestRef.current.browse(putOn(latestRef.current.pictureId, chosen(entry, lutNow())));
     clearTimeout(browsedRef.current?.timer);
     browsedRef.current = { id: entry.id, groupKey, timer: setTimeout(flushBrowse, BROWSE_REST_MS) };
-  }, [lutNow, flushBrowse, setCursor]);
+  }, [lutNow, takesOne, flushBrowse, setCursor]);
 
   // Live while dragging (no history entry), recorded once on release. A LUT that begins to
   // show on a RAW that is still the camera's JPEG asks for the render it is graded on, as
