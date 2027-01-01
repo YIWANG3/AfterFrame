@@ -13,7 +13,7 @@
     "rematch": "重新匹配 RAW"
   },
   "editedFrom": {
-    "title": "由 {{name}} 编辑而来",
+    "title": "编辑自",
     "original": "从原图再次编辑",
     "file": "编辑这个文件",
     "changed": "之后又改过",

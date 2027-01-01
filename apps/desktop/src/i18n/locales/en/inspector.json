@@ -13,7 +13,7 @@
     "rematch": "Match RAW Again"
   },
   "editedFrom": {
-    "title": "Edited from {{name}}",
+    "title": "Edited from",
     "original": "Edit from Original",
     "file": "Edit This File",
     "changed": "Changed since",

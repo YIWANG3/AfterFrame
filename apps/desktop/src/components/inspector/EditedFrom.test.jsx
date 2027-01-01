@@ -28,8 +28,8 @@ const read = (props) => {
 
 describe("the row in both languages", () => {
   it.each([
-    ["en", ["Edited from |IMG_1234.CR3|Original changed", "*Edit This File*", "Edit from Original"]],
-    ["zh-CN", ["由 |IMG_1234.CR3| 编辑而来|原图换过", "*编辑这个文件*", "从原图再次编辑"]],
+    ["en", ["Edited from |IMG_1234.CR3|Original changed", "Edit from Original", "*Edit This File*"]],
+    ["zh-CN", ["编辑自 |IMG_1234.CR3|原图换过", "从原图再次编辑", "*编辑这个文件*"]],
   ])("%s", async (language, expected) => {
     await i18n.changeLanguage(language);
     expect(read({ state: { word: "sourceChanged", primary: "file", canEditOriginal: true } })).toEqual(expected);
@@ -39,11 +39,11 @@ describe("the row in both languages", () => {
 
 it("has the two buttons in one place whatever the word, and Relink in the original's", () => {
   const from = "Edited from |IMG_1234.CR3|";
-  expect(read({})).toEqual([from.slice(0, -1), "Edit This File", "*Edit from Original*"]);
-  expect(read({ state: { word: "offline", primary: "original", canEditOriginal: false } })).toEqual([`${from}Original offline`, "Edit This File", "(*Edit from Original*)"]);
+  expect(read({})).toEqual([from.slice(0, -1), "*Edit from Original*", "Edit This File"]);
+  expect(read({ state: { word: "offline", primary: "original", canEditOriginal: false } })).toEqual([`${from}Original offline`, "(*Edit from Original*)", "Edit This File"]);
   const missing = { word: "missing", primary: "relink", canEditOriginal: false };
-  expect(read({ state: missing })).toEqual([`${from}Original missing`, "Edit This File", "*Relink*"]);
-  expect(read({ state: missing, relinking: true })).toEqual([`${from}Original missing`, "Edit This File", "(*Relinking…*)"]);
+  expect(read({ state: missing })).toEqual([`${from}Original missing`, "*Relink*", "Edit This File"]);
+  expect(read({ state: missing, relinking: true })).toEqual([`${from}Original missing`, "(*Relinking…*)", "Edit This File"]);
   // As wide as the button it stands for.
   expect(html({ state: missing })).toMatch(/<span class="invisible[^"]*">Edit from Original<\/span>/);
   expect(read({ state: { word: null, primary: null, canEditOriginal: false } })).toEqual([from.slice(0, -1)]);

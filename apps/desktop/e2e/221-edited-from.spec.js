@@ -53,6 +53,7 @@ async function select(file) {
 async function expectRow(pane, name, { word, primary, canEditOriginal }) {
   await expect(rowIn(pane)).toContainText(`Edited from ${name}.jpg`);
   await expect(wordIn(pane)).toHaveText(word ? [word] : []);
+  if (word) await expect(wordIn(pane)).toHaveCSS("user-select", "text"); // it can be copied
   await expect(rowIn(pane).locator("[data-primary='true']")).toHaveAccessibleName(primary);
   await expect(button(pane, FILE)).toBeEnabled();
   if (primary === "Relink") await expect(button(pane, ORIGINAL)).toHaveCount(0);
@@ -142,14 +143,14 @@ test("each version says what it was edited from and what is wrong by now, and on
 
   await call("setLocale", "zh-CN");
   await card(edited("replaced")).click();
-  await expect(rowIn(details())).toContainText("由 replaced.jpg 编辑而来");
+  await expect(rowIn(details())).toContainText("编辑自 replaced.jpg");
   await expect(wordIn(details())).toHaveText("原图换过");
   await expect(rowIn(details()).locator("[data-primary='true']")).toHaveAccessibleName("编辑这个文件");
   await expect(button(details(), "从原图再次编辑")).toBeEnabled();
   await call("setLocale", "en");
 });
 
-test("in the narrowest panel the original keeps a part of its name, and nothing leaves the row", async () => {
+test("in the narrowest panel the original keeps a part of its name, nothing leaves the row, and nothing moves for the word", async () => {
   const setWidth = (px) => w().evaluate((width) => localStorage.setItem("afterframe.pref.inspectorWidth", String(width)), px);
   const width = await w().evaluate(() => localStorage.getItem("afterframe.pref.inspectorWidth"));
   const reload = async () => {
@@ -159,30 +160,54 @@ test("in the narrowest panel the original keeps a part of its name, and nothing 
   await setWidth(240);
   await reload();
   try {
-    for (const [name, { word }] of Object.entries(STATES)) {
-      await select(edited(name));
-      await expect(wordIn(details())).toHaveText(word ? [word] : []);
-      const boxes = await rowIn(details()).evaluate((row) => {
+    const measure = async (pane, name) => {
+      const { word } = STATES[name];
+      await expect(wordIn(pane)).toHaveText(word ? [word] : []);
+      const boxes = await rowIn(pane).evaluate((row) => {
+        const from = row.getBoundingClientRect();
         const of = (node) => {
-          const { left, right } = node.getBoundingClientRect();
-          return { left, right, width: right - left, isCut: node.scrollWidth > node.clientWidth };
+          const { left, right, top, width } = node.getBoundingClientRect();
+          return { left, right, width, top: top - from.top, isCut: node.scrollWidth > node.clientWidth };
         };
         const named = [...row.querySelectorAll("[title]")];
         return { row: of(row), name: of(named[0]), word: named[1] ? of(named[1]) : null, buttons: [...row.querySelectorAll("[data-primary]")].map(of) };
       });
       const said = `${name}: ${JSON.stringify(boxes)}`;
       expect(boxes.name.width, said).toBeGreaterThan(35);
+      expect(boxes.buttons, said).toHaveLength(2);
       for (const { left, right } of [boxes.name, ...(boxes.word ? [boxes.word] : []), ...boxes.buttons]) {
         expect(left, said).toBeGreaterThanOrEqual(boxes.row.left - 0.5);
         expect(right, said).toBeLessThanOrEqual(boxes.row.right + 0.5);
       }
+      expect(boxes.word?.isCut ?? false, said).toBe(false);
+      return { said, places: [boxes.name, ...boxes.buttons].flatMap(({ left, top }) => [left, top]), sizes: boxes.buttons.map(({ width }) => width) };
+    };
+    // The one without a word is how each is before its word comes.
+    const inPanel = {};
+    for (const name of Object.keys(STATES)) {
+      await select(edited(name));
+      inPanel[name] = await measure(details(), name);
     }
-    // Where there is room the word is whole, and the name is what gives way to it.
+    const { kept } = inPanel;
+    for (const { said, places, sizes } of Object.values(inPanel)) {
+      const moved = [...places, ...sizes].map((value, index) => Math.abs(value - [...kept.places, ...kept.sizes][index]));
+      expect(Math.max(...moved), said).toBeLessThan(1); // a scrollbar, where only one has it
+    }
+    await card(edited("replaced")).dblclick();
+    await w().keyboard.press("i");
+    await expect(titleIn(lightboxDetails())).toHaveText("replaced_edited.jpg");
+    await measure(lightboxDetails(), "replaced");
+    await w().keyboard.press("i");
+    await expect(lightboxDetails()).toHaveCount(0);
+    await w().keyboard.press("Escape");
+    await expect(w().locator("[data-layer='lightbox']")).toHaveCount(0);
+    // At the panel's own width the word is whole in the one line, and the name is what gives way to it.
     await setWidth(300);
     await reload();
     await select(edited("removed"));
     await expect(wordIn(details())).toHaveText(STATES.removed.word);
     expect(await wordIn(details()).evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect(await rowIn(details()).evaluate((row) => row.querySelector("[title]").getBoundingClientRect().top - row.getBoundingClientRect().top)).toBeLessThan(5);
   } finally {
     await w().evaluate((was) => (was === null
       ? localStorage.removeItem("afterframe.pref.inspectorWidth") : localStorage.setItem("afterframe.pref.inspectorWidth", was)), width);
