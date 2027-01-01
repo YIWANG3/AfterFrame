@@ -86,7 +86,7 @@ test("a provider that passes requests on is not followed to another address, and
       status: "failed",
       error: `OpenAI request failed: The server passes requests on to ${other.origin}. Nothing was sent there. If that is the service's address now, enter it in Settings.`,
     });
-    await expect(w.getByText(other.origin)).toBeVisible();
+    await expect(w.getByTitle(error, { exact: true })).toHaveText(error); // the page hears of it a moment later
     await testInfo.attach("repaint-failed", { body: await w.screenshot({ path: testInfo.outputPath("repaint-failed.png") }), contentType: "image/png" });
     expect(other.asked).toEqual([]);
   } finally {
