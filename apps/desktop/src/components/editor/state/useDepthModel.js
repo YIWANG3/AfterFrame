@@ -1,8 +1,12 @@
 import api from "../../../api";
 import { useEffect, useRef, useState } from "react";
 
-// Depth model picker state: the CoreML model the depth is worked out with, which
-// the user can swap for one of their own. Loads the active selection on mount;
+// Whether the user can have the depth worked out with a model of their own: a Core ML one, so
+// not on Windows.
+export const canPickDepthModel = () => api.platform !== "win32";
+
+// Depth model picker state: the model the depth is worked out with, which the
+// user can swap for one of their own. Loads the active selection on mount;
 // after a pick or a reset the photo's depth is worked out again by that model.
 export function useDepthModel({ onComputeDepth, onError, onExternalChange }) {
   const [depthModel, setDepthModel] = useState(null);

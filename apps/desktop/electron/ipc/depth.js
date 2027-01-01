@@ -8,6 +8,10 @@
 // edited as) and the orientation the editor turns it by. It says what it read,
 // and a map of a photo of another shape than the one on screen never gets into
 // the cache.
+//
+// On a Mac the tool is native/compute-depth, with Core ML. On Windows it is the
+// sidecar's compute-depth (media_workspace/depth_model.py): the same model
+// through ONNX Runtime, the same picture, and the same answer.
 
 const path = require("path");
 const fs = require("fs");
@@ -57,7 +61,7 @@ function depthKeyOf({ renditionKey, modelKey }) {
 
 const isCount = (value) => Number.isInteger(value) && value > 0;
 
-// What compute-depth says it made: { space, width, height, srcW, srcH }, srcW
+// What native/compute-depth says it made: { space, width, height, srcW, srcH }, srcW
 // and srcH being the upright photo it read. Found by its prefix, not its place:
 // the frameworks under Core ML print to stdout too (#215). Null when it is not
 // there, which is a compute-depth from before it said so.
@@ -109,25 +113,29 @@ function readDepthMap(file, { renditionKey, modelKey }) {
 }
 
 function register({
-  app, ipcMain, dialog, isPackaged, readAppSettings, updateAppSettings, services,
+  app, ipcMain, dialog, isPackaged, readAppSettings, updateAppSettings, services, commands,
   platform = process.platform, spawnTool = spawn, cacheBudgetBytes = DEPTH_CACHE_BUDGET_BYTES,
 }) {
+  const isWindows = platform === "win32";
   // Precompiled by scripts/build-native.sh (it once ran as a `swift` script,
   // which needs Xcode or the Command Line Tools on the user's Mac).
   const depthToolPath = isPackaged
     ? path.join(process.resourcesPath, "native", "bin", "compute-depth")
     : path.join(__dirname, "..", "..", "native", "bin", "compute-depth");
 
+  // Both are rows of scripts/bundled-models.mjs.
+  const bundledDepthModel = isWindows ? "DepthAnythingV2SmallF16.onnx" : "DepthAnythingV2SmallF16.mlpackage";
   const bundledDepthModelPath = isPackaged
-    ? path.join(process.resourcesPath, "native", "DepthAnythingV2SmallF16.mlpackage")
-    : path.join(__dirname, "..", "..", "native", "DepthAnythingV2SmallF16.mlpackage");
+    ? path.join(process.resourcesPath, "native", bundledDepthModel)
+    : path.join(__dirname, "..", "..", "native", bundledDepthModel);
 
-  function resolveDepthModelPath() {
-    const settings = readAppSettings();
-    const userPath = settings?.depthModelPath;
-    if (userPath && fs.existsSync(userPath)) return userPath;
-    return bundledDepthModelPath;
+  // The model the user picked, a Core ML one: there is no picking one on Windows.
+  function customDepthModelPath() {
+    const userPath = isWindows ? null : readAppSettings()?.depthModelPath;
+    return userPath && fs.existsSync(userPath) ? userPath : null;
   }
+
+  const resolveDepthModelPath = () => customDepthModelPath() ?? bundledDepthModelPath;
 
   // Per-image cache so the same source isn't re-inferred. The key has the
   // picture on screen (its file, and how it is turned or made) and the active
@@ -157,10 +165,26 @@ function register({
     });
   }
 
-  // Runs the tool and puts the map it makes into the cache, under `depthKey`.
+  // The depth of the file the editor decodes, into `target`. Answers what that is, see parseToolLine.
+  async function runModel({ rendition, modelPath, target }) {
+    const { decodedPath: source, orientation } = rendition;
+    if (isWindows) return commands.computeDepth({ source, target, model: modelPath, orientation });
+    const args = [source, target, modelPath, "--orientation", String(orientation)];
+    const compiledModelPath = compiledModels.pathFor(modelPath);
+    if (compiledModelPath) {
+      if (!fs.existsSync(compiledModelPath)) compiledModels.pruneExcept(compiledModelPath);
+      args.push("--compiled-model", compiledModelPath);
+    }
+    const said = parseToolLine(await runTool(args));
+    if (!said) throw new Error("compute-depth is out of date: run npm run build:native.");
+    return said;
+  }
+
+  // Runs the model and puts the map it makes into the cache, under `depthKey`.
   async function makeDepthMap({ sourcePath, rendition, modelPath, modelKey, depthKey }) {
-    if (!fs.existsSync(depthToolPath)) {
-      throw new Error(`Depth tool missing at ${depthToolPath}`);
+    const needed = isWindows ? modelPath : depthToolPath;
+    if (!fs.existsSync(needed)) {
+      throw new Error(`Depth ${isWindows ? "model" : "tool"} missing at ${needed}`);
     }
     // Written under another name and renamed in once it is whole: a map cut
     // short by a quit or a crash would be found by its name for good.
@@ -168,16 +192,8 @@ function register({
     await requireSpace(depthCacheDir, 0, { background: true });
     const outputPath = depthMapPath(depthKey);
     const partial = path.join(depthCacheDir, partialName(depthKey));
-    const args = [rendition.decodedPath, partial, modelPath, "--orientation", String(rendition.orientation)];
-    const compiledModelPath = compiledModels.pathFor(modelPath);
-    if (compiledModelPath) {
-      if (!fs.existsSync(compiledModelPath)) compiledModels.pruneExcept(compiledModelPath);
-      args.push("--compiled-model", compiledModelPath);
-    }
     try {
-      const said = parseToolLine(await runTool(args));
-      if (!said) throw new Error("compute-depth is out of date: run npm run build:native.");
-      const { space, srcW, srcH } = said;
+      const { space, srcW, srcH } = await runModel({ rendition, modelPath, target: partial });
       // The photo the tool read, against the one on screen: turned another way
       // (an AVIF's container is read twice), or another file by now, its depth
       // is not this picture's.
@@ -219,8 +235,8 @@ function register({
   // checkOnly nothing is computed: no cached map is outputPath null (the keys
   // are still given), and no picture to make one of is null.
   ipcMain.handle("workspace:compute-depth", async (_event, options) => {
-    if (platform !== "darwin") {
-      throw new Error("Depth field generation requires macOS.");
+    if (platform !== "darwin" && !isWindows) {
+      throw new Error("Depth field generation requires macOS or Windows.");
     }
     const sourcePath = String(options?.sourcePath || "");
     if (!sourcePath) throw new Error("Missing source path");
@@ -253,15 +269,13 @@ function register({
   });
 
   ipcMain.handle("workspace:get-depth-model", () => {
-    const settings = readAppSettings();
-    const userPath = settings?.depthModelPath;
-    const isCustom = !!(userPath && fs.existsSync(userPath));
-    const activePath = isCustom ? userPath : bundledDepthModelPath;
+    const userPath = customDepthModelPath();
+    const activePath = userPath ?? bundledDepthModelPath;
     return {
       available: fs.existsSync(activePath),
       path: activePath,
       name: path.basename(activePath),
-      isCustom,
+      isCustom: !!userPath,
       bundledPath: bundledDepthModelPath,
     };
   });

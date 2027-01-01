@@ -1,7 +1,8 @@
 // Scene depth (Depth Anything V2) — exercises the compute-depth tool +
-// useSceneDepth hook + IPC depth handlers. Gated on macOS because the model
-// runs on Core ML; the tool itself comes from `npm run build:native` (a
-// missing build fails here rather than skipping).
+// useSceneDepth hook + IPC depth handlers, with the real model: on a Mac with
+// Core ML (the tool comes from `npm run build:native`), on Windows through the
+// sidecar with ONNX Runtime. A missing build or model (`npm run fetch:models`)
+// fails here rather than skipping.
 //
 // A depth map is of the photo as it is shown, whatever way up its file stores
 // the pixels: the same scene stored turned or mirrored gives the same map. It
@@ -21,6 +22,7 @@ const { addTextLayer, selectLayers } = require("./helpers/document");
 const { turnHeifClockwise, writeSyntheticDng, writeXmpOrientation } = require("./helpers/images");
 const { REAL_IMAGE_PATHS } = require("./fixtures/make-real-images");
 const { isCompletePng, readPngText } = require("../electron/ipc/pngText");
+const { devPython } = require("../electron/sidecar/transport");
 
 // SF skyline at dusk — a real photo with a genuine foreground→background depth
 // gradient, so the model produces a meaningful depth map (a flat synthetic
@@ -57,15 +59,21 @@ async function writePhotos(dir) {
   await scene().rotate(270).webp({ quality: 95 }).withMetadata({ orientation: 6 }).toFile(file("tag6.webp"));
   // A turn that only the XMP has, which Chromium does not read and Image I/O
   // does: on screen both are as they are stored. The GIF is what sips makes of
-  // a turned JPEG, upright pixels and the turn they no longer need.
+  // a turned JPEG, upright pixels and the turn they no longer need; without
+  // sips it is a plain one.
   await jpeg(scene(), "xmp3.jpg");
   writeXmpOrientation(file("xmp3.jpg"), 3);
-  execFileSync("sips", ["-s", "format", "gif", file("tag6.jpg"), "--out", file("sips.gif")], { stdio: "ignore" });
+  if (onMacOS()) execFileSync("sips", ["-s", "format", "gif", file("tag6.jpg"), "--out", file("sips.gif")], { stdio: "ignore" });
+  else await scene().gif().toFile(file("sips.gif"));
   await jpeg(sharp(file("sips.gif")), "gif-flat.jpg");
   // An iPhone's portrait: the turn is in the HEIC's container.
   fs.copyFileSync(HEIC_FIXTURE, file("turned.heic"));
   turnHeifClockwise(file("turned.heic"));
-  execFileSync("sips", ["-s", "format", "jpeg", "-s", "formatOptions", "95", HEIC_FIXTURE, "--out", file("heic-flat.jpg")], { stdio: "ignore" });
+  if (onMacOS()) execFileSync("sips", ["-s", "format", "jpeg", "-s", "formatOptions", "95", HEIC_FIXTURE, "--out", file("heic-flat.jpg")], { stdio: "ignore" });
+  else {
+    const flatten = "import sys, pillow_heif; pillow_heif.open_heif(sys.argv[1]).to_pillow().convert('RGB').save(sys.argv[2], quality=95)";
+    execFileSync(devPython(process.platform), ["-c", flatten, HEIC_FIXTURE, file("heic-flat.jpg")]);
+  }
   await jpeg(sharp(file("heic-flat.jpg")).rotate(90), "heic-upright.jpg");
 }
 
@@ -155,7 +163,6 @@ test.describe("Scene depth", () => {
     await expect(generateButton()).toBeVisible();
     await expect(window.getByTestId("depth-position")).toHaveCount(0);
     await expect(window.getByText("Show depth map", { exact: true })).toHaveCount(0);
-    if (!onMacOS()) return; // Only the inference step needs Core ML.
 
     await generateButton().click();
     await expect(readyButton()).toBeVisible({ timeout: 90_000 });
@@ -168,7 +175,7 @@ test.describe("Scene depth", () => {
   // HEIC's photo lying down against standing up 0.09. The map of a turned photo
   // is not the turned map (0.8): the model sees a different picture.
   test("the depth map is of the photo as it is shown, whatever way up its file stores it", async () => {
-    test.skip(!onMacOS() || lacks("depth"), "Depth inference needs macOS (Core ML) and a build with compute-depth");
+    test.skip(lacks("depth"), "this build has no scene depth");
     test.setTimeout(240_000);
     await makePhotos();
 
@@ -194,7 +201,7 @@ test.describe("Scene depth", () => {
   });
 
   test("a photo opened again has its depth; a map cut short is made again", async () => {
-    test.skip(!onMacOS() || lacks("depth"), "Depth inference needs macOS (Core ML) and a build with compute-depth");
+    test.skip(lacks("depth"), "this build has no scene depth");
     test.setTimeout(240_000);
     await makePhotos();
     const { map } = await generateDepth("again.jpg");
@@ -219,8 +226,9 @@ test.describe("Scene depth", () => {
   // The editor opens a RAW on its preview, and the LUTs put Apple's render
   // in its place for as long as their page is open: two pictures, each with a map of its
   // own. This one's are of nothing alike, so their masks tell which is shown.
+  // Off a Mac there are no LUTs of a RAW: the preview's map only, kept and found again.
   test("a RAW's depth stays when the LUTs show another rendering of it, and that one's is back when it is opened again", async () => {
-    test.skip(!onMacOS() || lacks("depth"), "Depth inference needs macOS (Core ML) and a build with compute-depth");
+    test.skip(lacks("depth"), "this build has no scene depth");
     test.setTimeout(300_000);
     await closeEditor(window);
     rawDir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-depth-raw-"));
@@ -269,6 +277,14 @@ test.describe("Scene depth", () => {
     await expect(readyButton()).toBeVisible({ timeout: 90_000 });
     await expect.poll(mask).not.toBe(null);
     const ofPreview = await mask();
+    if (!onMacOS()) {
+      await closeEditor(window);
+      await openRaw();
+      await expect(readyButton()).toBeVisible();
+      await expect.poll(mask).toEqual(ofPreview);
+      expect(cachedMaps()).toHaveLength(maps + 1);
+      return;
+    }
 
     // No map of the render: the preview's goes on, the same way round.
     await throughLut();

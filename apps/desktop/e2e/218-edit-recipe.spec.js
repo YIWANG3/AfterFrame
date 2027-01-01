@@ -905,7 +905,7 @@ test("what was saved with the depth cleared is in front of the photo when it is 
 });
 
 test("what was saved behind the subject has the depth made for it as it is opened again", async () => {
-  test.skip(process.platform !== "darwin" || lacks("depth"), "Depth inference needs macOS (Core ML) and a build with compute-depth");
+  test.skip(lacks("depth"), "this build has no scene depth");
   test.setTimeout(240_000);
   await openPhoto("reef.jpg");
   await waitForEditor(ctx.window, { preview: true });

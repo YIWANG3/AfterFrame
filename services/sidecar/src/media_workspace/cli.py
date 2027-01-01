@@ -275,6 +275,15 @@ def build_parser() -> argparse.ArgumentParser:
     render_raw_full_parser.add_argument("--source", type=Path, required=True)
     render_raw_full_parser.add_argument("--target", type=Path, required=True)
 
+    depth = subparsers.add_parser(
+        "compute-depth", help="The macOS compute-depth through ONNX Runtime, where there is no Core ML (no catalog access)."
+    )
+    depth.add_argument("--source", type=Path, required=True)
+    depth.add_argument("--target", type=Path, required=True, help="The depth map, a PNG whatever its name.")
+    depth.add_argument("--model", type=Path, required=True)
+    depth.add_argument("--orientation", type=int, choices=range(1, 9), default=1, metavar="1-8",
+                       help="The EXIF orientation the editor turns the photo by.")
+
     video_tool = subparsers.add_parser(
         "video-tool",
         help="The macOS video-tool's commands through FFmpeg, where there is no such tool (no catalog access).",
@@ -1087,6 +1096,18 @@ def _cmd_render_raw_full(args) -> int:
     return 0
 
 
+def _cmd_compute_depth(args) -> int:
+    from .depth_model import compute_depth
+    try:
+        said = compute_depth(args.source, args.target, args.model, args.orientation)
+    except Exception as error:
+        # One line, as the Mac's tool has it: the editor's panel shows it.
+        print(f"Depth inference failed: {str(error) or type(error).__name__}", file=sys.stderr)
+        return 1
+    print(json.dumps(said))
+    return 0
+
+
 def _cmd_annotation_test_connection(args) -> int:
     from . import annotation as _annotation
     result = _annotation.test_connection(provider=args.provider, api_key=args.api_key, base_url=args.base_url)
@@ -1225,6 +1246,7 @@ CATALOG_FREE_HANDLERS = {
     "serve": _serve_loop,
     "decode-raw": _cmd_decode_raw,
     "render-raw-full": _cmd_render_raw_full,
+    "compute-depth": _cmd_compute_depth,
     "video-tool": _video_tool,
     "annotation-test-connection": _cmd_annotation_test_connection,
     "annotation-list-models": _cmd_annotation_list_models,

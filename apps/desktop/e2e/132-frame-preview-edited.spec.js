@@ -918,7 +918,7 @@ for (const [selected, key] of [["the photo", "photo"], ["nothing", "none"]]) {
 // ── The depth map ────────────────────────────────────────────────────────────
 
 test("the depth map lies over the photo in a frame too, straightened with it", async () => {
-  test.skip(lacks("depth"), "scene depth is macOS-only for now (electron/capabilities.js)");
+  test.skip(lacks("depth"), "this build makes no scene depth (electron/capabilities.js)");
   await open(photos.step);
   // Far on the photo's left half, near on its right one.
   const depth = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#000000" } })

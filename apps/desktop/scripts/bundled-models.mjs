@@ -1,9 +1,10 @@
-// Pinned Core ML packages. Only the basics ship in Resources/native/ next
-// to the helpers that run them. None is committed: scripts/fetch-models.mjs
-// downloads each archive from AfterFrame's own `models` release on GitHub,
-// checks it, unpacks it into native/, and electron-builder copies
-// only the allowlisted packages into the app (package.json). Fetch pets
-// explicitly for native tests. End users can install it from Local Models.
+// Pinned models: Core ML packages for the Mac app, an ONNX file for the
+// Windows one. Only the basics ship in Resources/native/ next to the helpers
+// that run them. None is committed: scripts/fetch-models.mjs downloads each
+// from AfterFrame's own `models` release on GitHub, checks it, unpacks it into
+// native/, and electron-builder copies only the allowlisted ones into the app
+// (package.json). Fetch pets explicitly for native tests. End users can
+// install it from Local Models.
 //
 // The release is a pre-release, so it never becomes "latest" (the site's
 // download button points at releases/latest). Files on it are only ever
@@ -13,14 +14,15 @@
 //
 // One row per model:
 //   id            its name on the command line: fetch-models.mjs <id>
-//   url           the archive (.tar.gz); its last path segment is also its
-//                 file name in native/.cache/
+//   platform      whose app it is for, as process.platform has it
+//   url           the archive (.tar.gz), or a model that is one file as it is;
+//                 its last path segment is also its file name in native/.cache/
 //   fallbackUrls  tried in order when url can't be fetched or serves other bytes
 //   sha256, bytes the archive's
 //   license       and where the model comes from, in the comment above the row
 //   target        the directory it unpacks to in native/; the archive holds
-//                 that one directory and nothing else
-//   dirHash       pathDigest() (electron/peopleModel.js) of the unpacked directory
+//                 that one directory and nothing else. Or the one file's name
+//   dirHash       pathDigest() (electron/peopleModel.js) of what is in native/
 //   missing       what doesn't work without it (dev runs carry on, with this warning)
 //   selfTest      optional: { tool, check(toolPath, modelPath, scratchDir) },
 //                 run when native/bin/<tool> is built (macOS)
@@ -49,6 +51,7 @@ export const MODELS = Object.freeze([
   // fallback.
   {
     id: "face",
+    platform: "darwin",
     url: FACE.archive_url,
     fallbackUrls: ["https://huggingface.co/RuiSumida/ArcFace-R100-CoreML/resolve/b51b655da6b4acc72bfdbfdcd316b3cf4f698e4e/FaceEmbedding.mlpackage.tar.gz"],
     sha256: FACE.archive_sha256,
@@ -73,6 +76,7 @@ export const MODELS = Object.freeze([
   // them. Only on the models release: there is no other copy to fall back to.
   {
     id: "pet",
+    platform: "darwin",
     onDemand: true,
     url: PET.archive_url,
     sha256: PET.archive_sha256,
@@ -96,6 +100,7 @@ export const MODELS = Object.freeze([
   // Apache-2.0). Run by native/compute-depth (electron/ipc/depth.js).
   {
     id: "depth",
+    platform: "darwin",
     url: `${MODELS_RELEASE}/DepthAnythingV2SmallF16-c0c84db5.mlpackage.tar.gz`,
     sha256: "c0c84db536218b3103c9dafdec4bf0e8d26da86cc758bb85bc2b96056035aea8",
     bytes: 45821437,
@@ -119,7 +124,26 @@ export const MODELS = Object.freeze([
       },
     },
   },
+  // The same Depth Anything V2 Small in half precision for ONNX Runtime, which the
+  // sidecar runs on Windows (media_workspace/depth_model.py). Byte for byte
+  // onnx/model_fp16.onnx of onnx-community/depth-anything-v2-small on Hugging
+  // Face (Apache-2.0), which stays as the fallback.
+  {
+    id: "depth-onnx",
+    platform: "win32",
+    url: `${MODELS_RELEASE}/DepthAnythingV2SmallF16-2df6223f.onnx`,
+    fallbackUrls: ["https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model_fp16.onnx"],
+    sha256: "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04",
+    bytes: 49642442,
+    license: "Apache-2.0",
+    target: "DepthAnythingV2SmallF16.onnx",
+    dirHash: "ae03673575a34bc7caea2c5fbc304bbaa306706ba1fc01c4ce8ccdae6f95f511",
+    missing: "Scene depth can't run until this succeeds.",
+  },
 ]);
+
+// What the app for `platform` ships.
+export const bundledFor = (platform) => MODELS.filter((model) => model.platform === platform && !model.onDemand);
 
 // The archive's file name: the last path segment of its URL.
 export function archiveName(model) {

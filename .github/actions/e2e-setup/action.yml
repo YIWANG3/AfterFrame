@@ -133,6 +133,16 @@ runs:
       if: runner.os == 'macOS'
       shell: bash
       run: npm run fetch:models --prefix apps/desktop -- depth
+    - name: Cache the depth model for Windows
+      if: runner.os == 'Windows'
+      uses: actions/cache@v4
+      with:
+        path: apps/desktop/native/.cache/DepthAnythingV2SmallF16-2df6223f.onnx
+        key: depth-model-onnx-2df6223f
+    - name: Fetch the depth model for Windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: node apps/desktop/scripts/fetch-models.mjs depth-onnx
     - name: Build renderer
       shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
       run: npm run build --prefix apps/desktop

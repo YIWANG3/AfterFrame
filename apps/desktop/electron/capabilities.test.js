@@ -30,8 +30,8 @@ test("JPEG XL needs macOS 14 under the app, not a build made for it", () => {
 });
 
 test("Windows locks only the features with no engine there", () => {
-  assert.deepEqual(desktopCapabilities("win32"), { depth: false, stickerExtract: false, people: false, lut: false, jxl: false });
-  for (const flag of ["video", "colors", "annotation", "aiRepaint", "fileSystem", "integrations"]) {
+  assert.deepEqual(desktopCapabilities("win32"), { stickerExtract: false, people: false, lut: false, jxl: false });
+  for (const flag of ["depth", "video", "colors", "annotation", "aiRepaint", "fileSystem", "integrations"]) {
     assert.equal(desktopCapabilities("win32")[flag], undefined, `${flag} works on Windows`);
   }
 });
