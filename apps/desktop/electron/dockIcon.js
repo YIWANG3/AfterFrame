@@ -39,8 +39,8 @@ function iconPath({ app, platform, env, resourcesPath }) {
 }
 
 // The version that ran last, in a file of its own: whatever happens to it, the settings are not
-// touched. Without one this is an update from before 0.6.4, or a new install, where the same
-// icon set once more changes nothing. So is one that can't be read.
+// touched. Without one, or with one that can't be read, this counts as a new version: it is an
+// update from before 0.6.4, or a new install, which sets its icon once too.
 function lastVersion(file) {
   try {
     return readJson(file)?.version ?? null;
