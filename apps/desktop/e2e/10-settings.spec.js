@@ -2,6 +2,7 @@
 // Escape closes back to the gallery.
 
 const { test, expect } = require("@playwright/test");
+const fs = require("node:fs");
 const path = require("node:path");
 const sharp = require("sharp");
 const { launchApp, closeApp, waitForEditor, galleryCards, lacks, openTool } = require("./helpers/app");
@@ -198,6 +199,48 @@ test("a switch that is on shows its knob in both themes", async () => {
   for (const theme of ["light", "dark"]) {
     expect(await contrast(theme), `${theme} theme`).toBeGreaterThanOrEqual(3);
   }
+});
+
+// On Windows another program can have the settings file locked. Read as if there were none, the
+// next change was written over everything else in it. Refused here on every system.
+test("a change made while the settings can't be read leaves them as they are, and the next one is added to them", async () => {
+  const file = path.join(ctx.userDataDir, "afterframe", "settings.json");
+  const saved = () => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")).previews : null);
+  const tab = (name) => ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name, exact: true });
+  const hd = ctx.window.getByText("Generate HD previews (2000px)", { exact: true })
+    .locator("xpath=ancestor::div[contains(@class,'justify-between')][1]").getByRole("switch");
+  const colors = ctx.window.getByRole("switch", { name: "Colors: Auto" });
+  if (!await tab("Library").isVisible()) await ctx.window.keyboard.press("ControlOrMeta+,");
+  await tab("Library").click();
+  await hd.click();
+  await expect.poll(saved).toEqual({ generateHd: true });
+  const before = fs.readFileSync(file);
+
+  await tab("Photo Analysis").click();
+  await expect(colors).toHaveAttribute("aria-checked", "true");
+  await ctx.app.evaluate((_electron, locked) => {
+    const files = process.getBuiltinModule("node:fs");
+    const { readFileSync } = files;
+    files.readFileSync = (from, ...rest) => {
+      if (from === locked) throw Object.assign(new Error("EBUSY: resource busy or locked, open"), { code: "EBUSY" });
+      return readFileSync(from, ...rest);
+    };
+    globalThis.unlockSettings = () => { files.readFileSync = readFileSync; };
+  }, file);
+  try {
+    await colors.click();
+    // Answered once the change asked for before it has been written, or has failed.
+    await ctx.window.evaluate(() => window.mediaWorkspace.getAnnotationSettings());
+    expect(fs.readFileSync(file).equals(before)).toBe(true);
+  } finally {
+    await ctx.app.evaluate(() => globalThis.unlockSettings());
+  }
+  await colors.click();
+  await expect.poll(saved).toEqual({ generateHd: true, analyzeColors: true });
+
+  await tab("Library").click();
+  await hd.click();
+  await expect.poll(saved).toEqual({ generateHd: false, analyzeColors: true });
 });
 
 test("Integrations tab shows the live MCP endpoint and copies a working config", async () => {
