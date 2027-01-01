@@ -132,7 +132,7 @@ async function describe(file, stat) {
   }
 }
 
-function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, logger = console }) {
+function createLutLibrary({ libraryDir, indexPath, readFolders, changeFolders, logger = console }) {
   let index = null;
   let byId = new Map(); // id → { path, source, key } from the last scan; key: what its mark, favourite and last use go by
 
@@ -165,15 +165,14 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
     }
   }
 
-  function folders() {
-    const list = readFolders?.() || [];
-    return Array.isArray(list) ? list.filter((p) => typeof p === "string" && p).slice(0, FOLDERS_MAX) : [];
-  }
+  const foldersIn = (list) => (Array.isArray(list) ? list.filter((p) => typeof p === "string" && p).slice(0, FOLDERS_MAX) : []);
+  const folders = () => foldersIn(readFolders?.());
 
+  // `change` gets the list as it is when this is saved: another change can be on its way till then.
   // `ok` with `done`, or why the list is still as it was. The settings store has logged it by then.
-  async function saveFolders(next, done) {
+  async function saveFolders(change, done) {
     try {
-      await writeFolders(next);
+      await changeFolders((list) => change(foldersIn(list)));
     } catch {
       return { error: "not_saved" };
     }
@@ -440,10 +439,10 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
     const current = folders();
     if (current.includes(resolved)) return { ok: true, folder: resolved };
     if (current.length >= FOLDERS_MAX) return { error: "too_many_folders" };
-    return saveFolders([...current, resolved], { folder: resolved });
+    return saveFolders((list) => [...list.filter((f) => f !== resolved), resolved], { folder: resolved });
   }
 
-  const removeFolder = (folder) => saveFolders(folders().filter((f) => f !== folder));
+  const removeFolder = (folder) => saveFolders((list) => list.filter((f) => f !== folder));
 
   async function setLogMark(id, mark) {
     loadIndex();

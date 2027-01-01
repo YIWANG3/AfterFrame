@@ -5,7 +5,7 @@ const { renameWithRetry, retryInUse, unfinished } = require("./atomicReplace");
 
 const asObject = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
 
-// For who only looks: {} also where the file can't be read. A change starts from readToChange().
+// For who only looks: {} also where the file can't be read. changeJson() is for who changes it.
 function readJsonObject(filePath) {
   if (!filePath) return {};
   try {
@@ -43,13 +43,33 @@ function readJson(filePath) {
   }
 }
 
-// The settings a change is made to, and written whole with it. Where they are there and can't be
-// read, also after a few tries, the change fails: made to {} it would leave nothing else of them.
-const readToChange = async (filePath) => asObject(await retryInUse(() => readJson(filePath)));
+const changes = new Set(); // { file, make }: asked for and not made yet, in that order
+
+// The settings in a file with a change made to them, written whole. Where they are there and can't
+// be read, also after a few tries, the change fails: made to {} it would leave nothing else of them.
+// `turn`: after the change before it. `make` answers at once, for a quit meanwhile.
+async function changeJson(filePath, turn, make) {
+  const change = { file: path.resolve(filePath), make: (read) => make(asObject(read)) };
+  changes.add(change);
+  try {
+    await turn;
+    const next = change.make(await retryInUse(() => readJson(change.file)));
+    const written = writeJsonAtomic(change.file, next);
+    changes.delete(change); // the write's from here on
+    await written;
+    return next;
+  } finally {
+    changes.delete(change);
+  }
+}
 
 // Quitting, after removeUnfinished(): what still waits is written here and now, or not at all.
 function finishWrites() {
-  for (const [file, { value }] of lastWrites) {
+  const last = new Map([...lastWrites].map(([file, { value }]) => [file, value]));
+  for (const { file, make } of changes) {
+    try { last.set(file, make(last.has(file) ? last.get(file) : readJson(file))); } catch { /* not made: the file stays */ }
+  }
+  for (const [file, value] of last) {
     const temporaryPath = temporaryPathFor(file);
     try {
       fs.writeFileSync(temporaryPath, textOf(value), { flag: "wx", mode: 0o600 });
@@ -91,8 +111,8 @@ async function replaceJson(filePath, value) {
 }
 
 function assertSettingsObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new TypeError("Settings mutator must return an object.");
+  if (!value || typeof value !== "object" || Array.isArray(value) || typeof value.then === "function") {
+    throw new TypeError("Settings mutator must return an object, and no promise of one.");
   }
   return value;
 }
@@ -105,8 +125,8 @@ function createSettingsStore({ getAppSettingsPath, logger = console }) {
   let appWriteQueue = Promise.resolve();
   const catalogWriteQueues = new Map();
 
-  // What the file last said, for while it can't be read: a list that is read here, added to and
-  // saved (the LUT folders, the shortcuts) would else lose what was in it.
+  // What the file last said, for while it can't be read: shown as empty, the shortcuts would be
+  // saved without those the user had set before.
   let lastText = "{}";
 
   function readAppSettings() {
@@ -124,13 +144,11 @@ function createSettingsStore({ getAppSettingsPath, logger = console }) {
   }
 
   function updateAppSettings(mutateFn) {
-    const run = appWriteQueue.then(async () => {
-      const current = await readToChange(getAppSettingsPath());
-      const next = assertSettingsObject(await mutateFn(current));
-      await writeJsonAtomic(getAppSettingsPath(), next);
-      lastText = textOf(next);
-      return next;
-    });
+    const run = changeJson(getAppSettingsPath(), appWriteQueue, (current) => assertSettingsObject(mutateFn(current)))
+      .then((next) => {
+        lastText = textOf(next);
+        return next;
+      });
     appWriteQueue = run.catch((error) => {
       logger.error?.("[settings] write failed:", error?.message || error);
     });
@@ -158,13 +176,8 @@ function createSettingsStore({ getAppSettingsPath, logger = console }) {
       return Promise.reject(new Error("Open a catalog before changing catalog settings."));
     }
     const previous = catalogWriteQueues.get(targetCatalog) || Promise.resolve();
-    const run = previous.then(async () => {
-      const current = await readToChange(catalogSettingsPath(targetCatalog));
-      const mutation = assertSettingsObject(await mutateFn(current));
-      const next = { version: 1, ...current, ...mutation };
-      await writeJsonAtomic(catalogSettingsPath(targetCatalog), next);
-      return next;
-    });
+    const run = changeJson(catalogSettingsPath(targetCatalog), previous,
+      (current) => ({ version: 1, ...current, ...assertSettingsObject(mutateFn(current)) }));
     const settled = run.catch((error) => {
       logger.error?.("[catalog-settings] write failed:", error?.message || error);
     }).finally(() => {

@@ -219,6 +219,46 @@ for (const code of ["EBUSY", "EPERM"]) {
   });
 }
 
+test("a change that waits at a quit, for its file to be read or for the one before it, is made then, once", async (t) => {
+  const more = (current) => ({ ...current, changes: (current.changes || 0) + 1 });
+  await withStore(async (made) => {
+    for (const { file, update } of bothSettings(made)) {
+      const written = async () => JSON.parse(await fs.promises.readFile(file, "utf-8"));
+      await put(file, SAVED);
+      const held = refuseReads(t, [file], "EBUSY");
+      let changing = Promise.allSettled([update(more), update(more)]);
+      while (!held.refused) await new Promise((resolve) => { setTimeout(resolve, 5); });
+      finishWrites();
+      assert.equal(await fs.promises.readFile(file, "utf-8"), SAVED, "still not to be read: left as it is");
+      held.release();
+      finishWrites();
+      assert.deepEqual(await written(), { ...JSON.parse(SAVED), changes: 2 });
+      await changing; // no quit here: made again
+      t.mock.restoreAll();
+
+      // The first is being written, the second waits for it.
+      await put(file, SAVED);
+      const refused = refuseRenames(t, 2);
+      changing = Promise.allSettled([update(more), update(more)]);
+      while (!refused.length) await new Promise((resolve) => { setTimeout(resolve, 5); });
+      finishWrites();
+      assert.deepEqual(await written(), { ...JSON.parse(SAVED), changes: 2 });
+      await changing;
+      t.mock.restoreAll();
+    }
+  });
+});
+
+test("a change answers at once: a promise is refused, and nothing is written", async () => {
+  await withStore(async (made) => {
+    for (const { file, update } of bothSettings(made)) {
+      await put(file, SAVED);
+      await assert.rejects(update(async (current) => current), TypeError);
+      assert.equal(await fs.promises.readFile(file, "utf-8"), SAVED);
+    }
+  });
+});
+
 test("settings that are not there yet, or are no JSON, start from nothing", async () => {
   await withStore(async (made) => {
     for (const { file, update, read } of bothSettings(made)) {

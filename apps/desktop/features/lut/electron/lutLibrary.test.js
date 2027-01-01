@@ -25,9 +25,9 @@ function setup() {
     libraryDir: path.join(dir, "userData", "luts"),
     indexPath: path.join(dir, "userData", "luts-index.json"),
     readFolders: () => folders,
-    writeFolders: async (next) => {
+    changeFolders: async (change) => {
       if (full) throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
-      folders = next;
+      folders = change(folders);
     },
     logger: { warn() {} },
   });
@@ -146,6 +146,24 @@ test("an added folder is read in place, never copied; it reports unavailable onc
   } finally {
     cleanup();
   }
+});
+
+test("a change to the folders is made to the list as it is by then, not as it was read", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lut-library-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const [one, two, three] = ["one", "two", "three"].map((name) => path.join(dir, name));
+  fs.mkdirSync(three);
+  let saved = [one, two];
+  const library = createLutLibrary({
+    libraryDir: path.join(dir, "luts"),
+    indexPath: path.join(dir, "index.json"),
+    readFolders: () => [one, two], // as before the changes: they are on their way to the file
+    changeFolders: async (change) => { saved = change(saved); },
+  });
+  await library.removeFolder(one);
+  await library.addFolder(three);
+  await library.removeFolder(two);
+  assert.deepEqual(saved, [three]);
 });
 
 test("a folder that could not be saved, or be left out, answers why", async () => {
