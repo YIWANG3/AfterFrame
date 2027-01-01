@@ -6,10 +6,14 @@
 // were left, all of them.
 
 const { test, expect } = require("@playwright/test");
+const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { launchApp, closeApp, collectCoverage, callToolOk, galleryCards, lacks } = require("./helpers/app");
 const { cloneAssets } = require("./helpers/clone-assets");
+const { revealDiskFolder } = require("./helpers/disk-folder");
 const { writeUniqueJpeg } = require("./helpers/images");
+const { sqlite } = require("./helpers/sqlite");
 
 test.describe.configure({ mode: "serial" });
 
@@ -40,6 +44,7 @@ async function atAllAssets(count) {
 }
 
 test.describe("in a library of photos", () => {
+  let root;
   let dirs;
   let total;
   let tripIds;
@@ -47,10 +52,12 @@ test.describe("in a library of photos", () => {
 
   test.beforeAll(async () => {
     test.setTimeout(120_000);
+    // Outside the library, whose own files are no folders of photos.
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-shoots-")));
     ctx = await launchApp({
       testName: "last-place",
       prepareCatalog(dir) {
-        const year = path.join(dir, "shoots", "2026");
+        const year = path.join(root, "2026");
         dirs = { year, japan: path.join(year, "Japan"), kyoto: path.join(year, "Japan", "Kyoto"), lima: path.join(year, "Lima"), south: path.join(year, "Lima", "South") };
         cloneAssets(dir, ["year-1"], { dir: dirs.year });
         cloneAssets(dir, ["japan-1", "japan-2"], { dir: dirs.japan });
@@ -73,6 +80,7 @@ test.describe("in a library of photos", () => {
 
   test.afterAll(async () => {
     if (ctx) await closeApp(ctx.app, ctx.userDataDir);
+    if (root) fs.rmSync(root, { recursive: true, force: true });
     ctx = null;
   });
 
@@ -146,15 +154,8 @@ test.describe("in a library of photos", () => {
   });
 
   test("the folders on disk are open and closed as they were left", async () => {
+    await revealDiskFolder(w(), dirs.year);
     await expect(folderRow(dirs.japan)).toHaveCount(0);
-    if (await folderRow(dirs.year).count() === 0) {
-      // Under the folder the library's own photos share with these.
-      while (await folderRow(dirs.year).count() === 0) {
-        const above = await w().locator("[data-disk-folder-toggle][aria-expanded='false']").evaluateAll((all) => all.map((one) => one.dataset.diskFolderToggle));
-        await toggle(above.find((dir) => dirs.year.startsWith(dir + path.sep)));
-        await w().waitForTimeout(100);
-      }
-    }
     await toggle(dirs.year);
     await expect(folderRow(dirs.japan)).toBeVisible();
     await toggle(dirs.japan);
@@ -207,7 +208,6 @@ test.describe("in a library of photos", () => {
     const catalog = ctx.catalogDir;
     await collectCoverage(ctx.app);
     await ctx.app.close();
-    const { sqlite } = require("./helpers/sqlite");
     const list = ids.map((id) => `'${id}'`).join(",");
     sqlite(path.join(catalog, "catalog.sqlite3"), `
       DELETE FROM preview_entries WHERE asset_id IN (${list});

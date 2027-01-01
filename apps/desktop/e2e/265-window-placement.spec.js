@@ -26,11 +26,11 @@ const close = async () => {
 };
 const open = async () => { ctx = await launchApp({ reuseUserDataDir: ctx.userDataDir, keepCatalog: true }); };
 const restart = async () => { await close(); await open(); };
-// A window's place is in whole points of the screen: Windows at 125% or 150%
-// puts it on the nearest one.
+// A screen whose pixels are no whole points (Windows at 125% or 150%, a
+// scaled Mac display) puts a window on the nearest one.
 function expectAt(now, then) {
   for (const side of ["x", "y", "width", "height"]) {
-    expect(Math.abs(now[side] - then[side]), `${side}: ${JSON.stringify(now)}, not ${JSON.stringify(then)}`).toBeLessThanOrEqual(mac ? 0 : 1);
+    expect(Math.abs(now[side] - then[side]), `${side}: ${JSON.stringify(now)}, not ${JSON.stringify(then)}`).toBeLessThanOrEqual(1);
   }
 }
 
@@ -60,7 +60,7 @@ test("untouched, it opens as it always did, and nothing is kept", async () => {
 
 test("resized and moved, it opens there the next time", async () => {
   await setBounds(left);
-  await expect.poll(async () => (await bounds()).height).toBe(left.height);
+  await expect.poll(async () => Math.abs((await bounds()).height - left.height)).toBeLessThanOrEqual(1);
   const was = await bounds();
   await restart();
   expectAt(await bounds(), was);
@@ -91,7 +91,7 @@ test("maximized on Windows, it opens maximized, and goes back to its size", asyn
   await restart();
   expect(await evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMaximized())).toBe(true);
   await evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].unmaximize());
-  await expect.poll(async () => (await bounds()).width).toBe(was.width);
+  await expect.poll(async () => Math.abs((await bounds()).width - was.width)).toBeLessThanOrEqual(1);
   expectAt(await bounds(), was);
 });
 
@@ -107,7 +107,7 @@ test("on a screen that is gone, it is on the one there is, as large as it was", 
   fs.writeFileSync(record(), JSON.stringify({ x: screen.x + 50_000, y: screen.y, width: left.width, height: left.height }));
   await open();
   const now = await bounds();
-  expect([now.width, now.height]).toEqual([left.width, left.height]);
+  expectAt({ ...now, x: 0, y: 0 }, { ...left, x: 0, y: 0 });
   expect(now.x).toBeGreaterThanOrEqual(screen.x);
   expect(now.y).toBeGreaterThanOrEqual(screen.y);
   expect(now.x + now.width).toBeLessThanOrEqual(screen.x + screen.width);
