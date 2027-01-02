@@ -257,14 +257,19 @@ describe("a slider of the filter bar", () => {
     expect(written).toEqual([{ ...red, color_share_min: 0.6 }]);
   });
 
-  it("is the group's or the page's own where the filters are not the gallery's", () => {
+  it("is the filter as it is moved where the filters are not the gallery's", () => {
     visit = undefined;
     show({});
-    told = 0;
-    moveTo(0.5);
-    expect(told).toBe(0);
+    act(() => {
+      draft.hold(() => ({ color_share_min: 0.5 }));
+      latest = { ...latest, rating_min: 3 };
+      draft.hold(() => ({ color_share_min: 0.6 }));
+    });
+    expect(written).toEqual([{ ...red, color_share_min: 0.5 }, { ...red, rating_min: 3, color_share_min: 0.6 }]);
+    expect(draft.shown).toEqual(written[1]);
     settle();
-    expect(written).toEqual([{ ...red, color_share_min: 0.5 }]);
+    wait(10_000);
+    expect([told, written.length]).toEqual([0, 2]);
   });
 
   it("is written as another page is opened, which takes the bar away", () => {

@@ -9,9 +9,10 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key, i18n
 vi.mock("./filters/useFilterDraft", () => ({ default: vi.fn(({ filters }) => ({ shown: filters })) }));
 
 // The chip of a facet that filters is on the bar: alone, where none is there by default.
+const onChange = vi.fn();
 const told = (props) => {
-  renderToStaticMarkup(<FilterBar facetValues={{}} onChange={() => {}} visit={7} {...props} />);
-  return useFilterDraft.mock.calls.map(([{ keys, visit, isAnswered }]) => ({ keys, visit, isAnswered }));
+  renderToStaticMarkup(<FilterBar facetValues={{}} onChange={onChange} visit={7} {...props} />);
+  return useFilterDraft.mock.calls.map(([all]) => all);
 };
 const FACETS = [
   [{ color: "#e53935" }, ["color", "color_tolerance", "color_share_min"]],
@@ -26,11 +27,11 @@ beforeEach(() => {
 afterEach(() => installBridge(null));
 
 it.each(FACETS)("tells that of %o where the gallery is, and whether its options are in", (filters, keys) => {
-  expect(told({ filters, facetsReady: true })).toStrictEqual([{ keys, visit: 7, isAnswered: true }]);
+  expect(told({ filters, facetsReady: true })).toStrictEqual([{ filters, onChange, keys, visit: 7, isAnswered: true }]);
   useFilterDraft.mockClear();
-  expect(told({ filters, facetsReady: false })).toStrictEqual([{ keys, visit: 7, isAnswered: false }]);
+  expect(told({ filters, facetsReady: false })).toStrictEqual([{ filters, onChange, keys, visit: 7, isAnswered: false }]);
 });
 
 it.each(FACETS)("has no place to tell that of %o in a condition group", (filters, keys) => {
-  expect(told({ filters, embedded: true })).toStrictEqual([{ keys, visit: undefined, isAnswered: true }]);
+  expect(told({ filters, embedded: true })).toStrictEqual([{ filters, onChange, keys, visit: undefined, isAnswered: true }]);
 });

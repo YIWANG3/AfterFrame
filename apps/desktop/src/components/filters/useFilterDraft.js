@@ -20,8 +20,8 @@
 // is held is dropped.
 //
 // `visit`: how many times the gallery was taken to a place; none where the
-// filters are not the gallery's (the condition groups, the Folders page). The
-// gallery is told of each move, with its filters as they are, and tells where it
+// filters are not the gallery's (the condition groups, the Folders page). Nothing
+// is read for those, and each value is written as it is passed. The gallery is told of each move, with its filters as they are, and tells where it
 // is by then (useWorkspace's applyFilters). So a search by an image that was
 // still out doesn't take it away from under the slider, what was moved at one
 // place is not written at another, and what is moved after a change that is not
@@ -61,18 +61,20 @@ export default function useFilterDraft({ filters, onChange, keys, visit, isAnswe
     if (own(next) === own(shownNow())) return; // moved on past its end
     // With what they belong to: a share is that of its colour.
     const values = Object.fromEntries(keys.map((key) => [key, next[key]]));
-    let isWritten = false;
-    if (last.visit !== undefined) {
-      last.onChange((latest, at) => {
-        if (groundOf(latest, at) === last.ground) return latest;
-        // Changed elsewhere, which is about to be drawn and may take the panel away.
-        // This is the later choice: it goes in at once.
-        isWritten = true;
-        const filtered = withValues(latest, values);
-        Object.assign(last, { filters: filtered, visit: at, ground: groundOf(filtered, at), held: null });
-        return filtered;
-      });
+    if (last.visit === undefined) {
+      write(next, (latest) => withValues(latest, values));
+      return;
     }
+    let isWritten = false;
+    last.onChange((latest, at) => {
+      if (groundOf(latest, at) === last.ground) return latest;
+      // Changed elsewhere, which is about to be drawn and may take the panel away.
+      // This is the later choice: it goes in at once.
+      isWritten = true;
+      const filtered = withValues(latest, values);
+      Object.assign(last, { filters: filtered, visit: at, ground: groundOf(filtered, at), held: null });
+      return filtered;
+    });
     if (!isWritten) last.held = { values, ground: last.ground, hasStopped: false };
     setDraft(last.held);
   };

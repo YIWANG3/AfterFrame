@@ -1,7 +1,7 @@
 // The facet chip and the panel it opens, the include / exclude switch at
 // the top of a list, and the classes the bar's chips share.
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, CircleMinus } from "lucide-react";
@@ -21,7 +21,8 @@ export const FACET_ITEM = "facet-item inline-flex h-5 items-center gap-1 rounded
 // Shared popover shell. The panel is portaled to <body> and fixed-positioned
 // under the trigger, so it can't be clipped or covered by sibling panels
 // (e.g. the Inspector) regardless of stacking context. `onSettle`: the user is
-// closing it, and what it shows is still there, or leaves one of its controls.
+// closing it, and what it shows is still there, leaves one of its controls, or
+// presses a key elsewhere, which may use what is being moved here.
 export default function Popover({ label, active, summary, children, width = 220, excluded = false, onSettle }) {
   const [open, setOpen] = useState(false);
   const Marker = excluded ? CircleMinus : Check;
@@ -60,6 +61,13 @@ export default function Popover({ label, active, summary, children, width = 220,
   }, [open, width]);
 
   useDismiss([btnRef, panelRef], close, { enabled: open });
+  const onKey = useEffectEvent((event) => { if (!panelRef.current?.contains(event.target)) onSettle?.(); });
+  useEffect(() => {
+    if (!open) return undefined;
+    const heard = (event) => onKey(event);
+    window.addEventListener("keydown", heard, true);
+    return () => window.removeEventListener("keydown", heard, true);
+  }, [open]);
 
   return (
     <>

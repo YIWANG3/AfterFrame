@@ -281,18 +281,36 @@ test("a number typed, dragged or stepped with the keys counts too, also when the
   await expect(galleryCards(w())).toHaveCount(withShare(49));
   await settled();
 
-  // One step for each pixel.
+  // And with the focus gone on before the key is up.
   await chip("color").getByRole("button").click();
+  await slider.focus();
+  for (let i = 0; i < 2; i += 1) await w().keyboard.down("ArrowRight");
+  await expect(number()).toHaveValue("51");
+  expect(await waiting()).toBe(1);
+  await chip("iso").getByRole("button").focus();
+  expect(await waiting()).toBe(0);
+  await expect(chip("color")).toContainText("≥51%");
+  await w().keyboard.up("ArrowRight");
+
+  // One step for each pixel. A key pressed meanwhile, the focus elsewhere, finds the value there.
   const { x, y, width, height } = await number().boundingBox();
   await w().mouse.move(x + width / 2, y + height / 2);
   await w().mouse.down();
   await w().mouse.move(x + width / 2 + 10, y + height / 2, { steps: 10 });
+  await expect(number()).toHaveValue("61");
+  expect(await waiting()).toBe(1);
+  await w().keyboard.press("Shift");
+  expect(await waiting()).toBe(0);
+  await expect(chip("color")).toContainText("≥61%");
+  await w().mouse.move(x + width / 2 + 14, y + height / 2, { steps: 4 });
   await w().mouse.up();
-  await expect(number()).toHaveValue("59");
-  await expect(galleryCards(w())).toHaveCount(withShare(59));
+  await expect(number()).toHaveValue("65");
+  expect(await waiting()).toBe(0);
+  await expect.poll(async () => (await lastAsked()).color_share_min).toBe(0.65);
+  await expect(galleryCards(w())).toHaveCount(withShare(65));
 });
 
-test("a slider in a condition group is the group's when it is let go of", async () => {
+test("a slider in a condition group is the group's as it is moved: no photos are read for it", async () => {
   await bar().getByRole("button", { name: "Add filter", exact: true }).click();
   await w().locator("[data-filter-groups-entry]").click();
   const dialog = w().locator("[data-filter-groups-dialog]");
@@ -301,27 +319,20 @@ test("a slider in a condition group is the group's when it is let go of", async 
   await w().locator('[data-facet-slot="iso"]').click();
   await w().keyboard.press("Escape");
   await group.locator('[data-facet-chip="iso"]').getByRole("button").click();
-  await pauseForEver();
   const slider = panel().locator("input[type=range]").first();
+  const noCondition = group.getByText("Pick at least one condition in a group");
+  await expect(noCondition).toBeVisible();
+  await pauseForEver();
   await dragTo(slider, 0.6);
   const reached = Number(await slider.inputValue());
   expect(reached).toBeGreaterThanOrEqual(700);
-  const noCondition = group.getByText("Pick at least one condition in a group");
-  await expect(noCondition).toBeVisible();
-  expect(await waiting()).toBe(1);
-  await w().mouse.up();
   await expect(noCondition).toHaveCount(0);
   expect(await waiting()).toBe(0);
-  // With the keys, applied before the arrow is up.
-  await slider.focus();
-  for (let i = 0; i < 3; i += 1) await w().keyboard.down("ArrowRight");
-  await expect(slider).toHaveValue(String(reached + 150));
-  expect(await waiting()).toBe(1);
-  await dialog.locator("[data-filter-groups-apply]").focus();
-  await w().keyboard.press("Enter");
+  await w().mouse.up();
+  await w().keyboard.press("Escape");
+  await dialog.locator("[data-filter-groups-apply]").click();
   await expect(dialog).toHaveCount(0);
-  await w().keyboard.up("ArrowRight");
-  await expect(galleryCards(w())).toHaveCount(withIso(reached + 150));
+  await expect(galleryCards(w())).toHaveCount(withIso(reached));
 });
 
 test("a slider still held when an agent opens another page has its last value", async () => {

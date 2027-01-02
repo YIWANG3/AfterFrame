@@ -31,15 +31,18 @@ it("one end of a range leaves the other, and stops at it", () => {
   expect(move(RangePopover, range, "filter.max", 500)).toStrictEqual({ iso_min: 200, iso_max: 500 });
   expect(move(RangePopover, range, "filter.max", 150)).toStrictEqual({ iso_min: 200, iso_max: 200 });
   expect(move(RangePopover, range, "filter.max", 1300)).toStrictEqual({ iso_min: 200, iso_max: undefined });
-  expect(move(RangePopover, range, "filter.max", 500, { iso_min: 300 })).toStrictEqual({ iso_min: 300, iso_max: 500 });
+  expect(move(RangePopover, range, "filter.max", 500, {})).toStrictEqual({ iso_min: undefined, iso_max: 500 });
+  expect(move(RangePopover, range, "filter.max", 250, { iso_min: 300 })).toStrictEqual({ iso_min: 300, iso_max: 300 });
   expect(move(RangePopover, range, "filter.min", 700, {})).toStrictEqual({ iso_min: 700, iso_max: undefined });
   expect(move(RangePopover, range, "filter.min", 700, { iso_max: 500 })).toStrictEqual({ iso_min: 500, iso_max: 500 });
 });
 
 it("the share of a colour keeps the colours and their tolerance, written as picking one writes them", () => {
-  const share = (filters, percent) => move(ColorPopover, { filters }, "filter.colorShare", percent);
+  const share = (filters, percent, latest) => move(ColorPopover, { filters }, "filter.colorShare", percent, latest);
   expect(share({ color: ["E53935", "#1e88e5"], color_tolerance: "strict" }, 40))
     .toStrictEqual({ color: ["#e53935", "#1e88e5"], color_tolerance: "strict", color_share_min: 0.4 });
   expect(share({ color: ["E53935"], color_tolerance: "normal", color_share_min: 0.4 }, 0))
     .toStrictEqual({ color: "#e53935", color_tolerance: undefined, color_share_min: undefined });
+  expect(share({ color: "#e53935", color_tolerance: "strict" }, 40, { color: "#1e88e5", color_tolerance: "loose", color_share_min: 0.1 }))
+    .toStrictEqual({ color: "#1e88e5", color_tolerance: "loose", color_share_min: 0.4 });
 });
