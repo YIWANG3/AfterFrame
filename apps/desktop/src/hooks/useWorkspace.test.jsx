@@ -34,8 +34,9 @@ let library; // how many photos the catalog holds
 const reads = [];
 const pushToast = vi.fn();
 let catalogChanged; // main's word that the catalog changed
-function Host({ dense = false }) {
-  workspace = useWorkspace({ dense, pushToast });
+const onPersonOpened = vi.fn();
+function Host({ dense = false, startPlace = null }) {
+  workspace = useWorkspace({ dense, pushToast, startPlace, onPersonOpened });
   return null;
 }
 const show = (props) => act(async () => root.render(<Host {...props} />));
@@ -1888,4 +1889,117 @@ it("a version picked in the Inspector leaves a view it no longer belongs to, and
   await settle(1000);
   expect(workspace.filteredItems.map(({ asset_id: id }) => id)).toEqual(["a"]);
   expect(workspace.selectedAssetId).toBe(null);
+});
+
+describe("a start that goes back to where the user was", () => {
+  const COLLECTIONS = [
+    { collection_id: "trips", kind: "manual", name: "Trips" },
+    { collection_id: "best", kind: "smart", name: "Best", rules: { status: "all", search: "", filters: { rating_min: 4 } } },
+    { collection_id: "bare", kind: "smart", name: "Its tag was deleted", rules: null },
+  ];
+  const FOLDER = "/Photos/2026";
+  const browsed = [];
+  const openedAt = (read) => read.collectionId || read.base?.filters.in_folder || read.base?.filters.rating_min || read.filters?.person_group || read.status;
+
+  // The app closed, and opened again at `place`.
+  async function startAt(place) {
+    act(() => root.unmount());
+    browsed.length = 0;
+    onPersonOpened.mockClear();
+    root = createRoot({ ...document, nodeType: 1, nodeName: "DIV", tagName: "DIV", ownerDocument: document });
+    await show({ startPlace: place });
+  }
+  const gridReads = () => browsed.filter((read) => read.limit !== 1).map(openedAt);
+
+  beforeEach(() => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(api, "listCollections").mockImplementation(async () => COLLECTIONS);
+    api.listPeopleGroups = vi.fn(async () => [{ group_id: "lin", name: "Lin Xi" }]);
+    api.find = vi.fn(async () => null);
+    const photos = (kind) => Array.from({ length: 5 }, (_, index) => ({ asset_id: `${kind}-${index}` }));
+    vi.spyOn(api, "browseImages").mockImplementation(async (read) => {
+      browsed.push(read);
+      return photos("library").slice(0, read.limit);
+    });
+    api.browseCollection = vi.fn(async (collectionId, read) => {
+      browsed.push({ ...read, collectionId });
+      return photos(collectionId);
+    });
+  });
+
+  for (const [name, place, at] of [
+    ["a collection", { collection: "trips" }, "trips"],
+    ["a smart collection", { smart: "best" }, 4],
+    ["a folder on disk", { folder: FOLDER }, FOLDER],
+    ["a person", { person: "lin" }, "lin"],
+    ["a view of the library", { status: "rated" }, "rated"],
+  ]) {
+    it(`opens ${name}, and reads nothing else for the grid`, async () => {
+      await startAt(place);
+      await settle();
+      expect(gridReads()).toEqual([at]);
+      expect(workspace.returning).toBe(false);
+      expect(cards()).toBe(5);
+      expect(pushToast).not.toHaveBeenCalled();
+    });
+  }
+
+  it("says who the person is", async () => {
+    await startAt({ person: "lin" });
+    await settle();
+    expect(onPersonOpened).toHaveBeenCalledExactlyOnceWith({ group_id: "lin", name: "Lin Xi" });
+  });
+
+  it("opens All Assets, without a word, when it is gone", async () => {
+    for (const place of [{ collection: "gone" }, { smart: "gone" }, { smart: "bare" }, { person: "gone" }]) {
+      await startAt(place);
+      await settle();
+      expect(gridReads()).toEqual(["all"]);
+      expect(workspace).toMatchObject({ returning: false, status: "all", activeCollectionId: null });
+    }
+    expect(onPersonOpened).not.toHaveBeenCalled();
+    expect(pushToast).not.toHaveBeenCalled();
+  });
+
+  it("is held by nothing that comes by itself meanwhile, which reads the place once it is open", async () => {
+    const answer = hold("listCollections");
+    await startAt({ collection: "trips" });
+    await act(async () => { catalogChanged({ scope: "assets" }); void workspace.refreshAll({ preserveView: true }); });
+    await settle();
+    expect(workspace.returning).toBe(true);
+    expect(gridReads()).toEqual([]);
+    await answer.release();
+    await settle();
+    expect(workspace.activeCollectionId).toBe("trips");
+    expect(new Set(gridReads())).toEqual(new Set(["trips"]));
+  });
+
+  for (const [name, act_, at] of [
+    ["All Assets", () => workspace.setStatusFilter("all"), "all"],
+    ["another place", () => workspace.setStatusFilter("recent"), "recent"],
+    ["a page, which leaves the collection behind", () => workspace.clearCollection(), "all"],
+    ["what an agent shows", () => { void workspace.revealAssets(["library-3"]); }, "all"],
+    ["a filter's slider, which has yet to change the filters,", () => workspace.setFilters((latest) => latest), "all"],
+  ]) {
+    it(`gives way to ${name} opened meanwhile`, async () => {
+      const answer = hold("listCollections");
+      await startAt({ collection: "trips" });
+      await act(async () => act_());
+      await answer.release();
+      await settle();
+      expect(workspace.activeCollectionId).toBeNull();
+      expect(gridReads()).toEqual([at]);
+      expect(cards()).toBe(5);
+    });
+  }
+
+  it("gives way to a search typed meanwhile", async () => {
+    const answer = hold("listCollections");
+    await startAt({ collection: "trips" });
+    act(() => workspace.setQuery("sea"));
+    await answer.release();
+    await settle(3000);
+    expect(workspace.activeCollectionId).toBeNull();
+    expect(workspace.query).toBe("sea");
+  });
 });

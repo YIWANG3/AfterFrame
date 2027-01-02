@@ -44,6 +44,8 @@ const ICON_MAP = { Archive: Images, Clock, Star, Copy };
 
 export default function Sidebar({
   info,
+  // The library's path, known before `info` is: what is remembered per library.
+  catalogKey = null,
   // { onSwitch, onCreate, onOpen }: what the library's name at the top opens
   // (CatalogSwitcher.jsx). Null where there is one library, the browser's.
   library = null,
@@ -105,6 +107,8 @@ export default function Sidebar({
   // folders, the folder on screen, opening one and its menu's actions.
   diskFolders = null,
   activeFolderPath = null,
+  // This start went back to the folder on screen (useWorkspace).
+  wentBack = false,
   onOpenDiskFolder,
   // (paths) → files and folders dragged from Finder onto the Folders section:
   // imported, appearing there as the folders they are.
@@ -139,7 +143,7 @@ export default function Sidebar({
   const folderSearch = useSectionSearch(foldersOpen, showFolders);
   const { query: folderQuery, close: closeFolderSearch } = folderSearch;
   // The tree: which folders are open, remembered per catalog.
-  const [expandedList, setExpandedList] = usePref(FOLDER_EXPANDED_PREF + (info?.catalogPath || ""), NONE_EXPANDED, strings);
+  const [expandedList, setExpandedList] = usePref(FOLDER_EXPANDED_PREF + (catalogKey || ""), NONE_EXPANDED, strings);
   const expandedIds = useMemo(() => new Set(expandedList), [expandedList]);
   const expand = (ids, open = true) => setExpandedList((current) => {
     const next = new Set(current);
@@ -971,7 +975,10 @@ export default function Sidebar({
             onOpenManager={onOpenFolders ? () => onOpenFolders("folders") : undefined}
             folders={diskFolders.folders}
             watchedDirs={diskFolders.watchedDirs}
-            activePath={featureViewMode || peopleMode || discoverMode || foldersMode || tagsMode || statsMode ? null : activeFolderPath}
+            catalogKey={diskFolders.catalogKey}
+            wentBack={wentBack}
+            // The place is one of the library on screen, which the tree may not be of yet.
+            activePath={diskFolders.catalogKey !== catalogKey || featureViewMode || peopleMode || discoverMode || foldersMode || tagsMode || statsMode ? null : activeFolderPath}
             onOpen={(path) => onOpenDiskFolder?.(path)}
             actions={diskFolders}
             dropActive={diskDrop}

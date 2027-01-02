@@ -762,7 +762,7 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"]::-webki
 .app-toolbar button.rounded-md, .app-toolbar button.h-8 { height: 28px; min-width: 28px; border-radius: 999px; }
 .app-toolbar button.w-8 { width: 28px; }
 .app-toolbar > .toolbar-modes button { padding-left: 10px; padding-right: 10px; }
-.app-toolbar > .toolbar-thumbsize { padding: 0 10px; }
+.app-toolbar > .toolbar-thumbsize { padding: 0 5px; }
 /* 分组胶囊(布局 / 地图):内部按钮 28 高、全圆角,高亮态与外壳同心 */
 .app-toolbar > .toolbar-modes, .app-toolbar > .toolbar-group { padding: 0 3px; gap: 2px; }
 .app-toolbar > .toolbar-modes button, .app-toolbar > .toolbar-group button { height: 28px; min-width: 28px; border-radius: 999px; padding-left: 8px; padding-right: 8px; }

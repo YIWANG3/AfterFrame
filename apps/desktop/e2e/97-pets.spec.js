@@ -221,8 +221,6 @@ test("with pets on, a library analyzed before pets is offered the pets once", as
   await prompt.getByRole("button", { name: "Not now" }).click();
   await expect(prompt).toHaveCount(0);
   await ctx.window.reload();
-  await expect(galleryCards(ctx.window).first()).toBeVisible({ timeout: 15_000 });
-  await openWall();
-  await expect(tiles()).toHaveCount(3);
+  await expect(tiles()).toHaveCount(3, { timeout: 15_000 });
   await expect(ctx.window.getByTestId("pets-prompt")).toHaveCount(0);
 });

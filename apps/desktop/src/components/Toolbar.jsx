@@ -8,11 +8,12 @@ import SearchBox from "./SearchBox";
 import ToolbarDropdown, { ToolbarSortDropdown } from "./ToolbarDropdown";
 import { LOCKED_HINT_KEY } from "./DesktopOnly";
 import { COLLECTION_SORTS, LIBRARY_SORTS, RELEVANCE } from "../hooks/workspaceLogic";
-import { cx, Z } from "../ui";
+import { Button, cx, Z } from "../ui";
 import {
   CalendarDays,
   ArrowLeft,
   ChevronDown,
+  Minus,
   Plus,
   RotateCw,
   Search,
@@ -167,6 +168,7 @@ export default function Toolbar({
   thumbSize,
   regularSize,
   setThumbSize,
+  onStepThumbSize,
   mapExpanded,
   onToggleMap,
   showFilters,
@@ -183,6 +185,7 @@ export default function Toolbar({
 }) {
   const { t } = useTranslation("nav");
   const dragStartSize = useRef(null);
+  const minThumbSize = api.has("yearThumbnails") ? 0 : 120;
   const { t: tc } = useTranslation("common");
   const [searchOpen, setSearchOpen] = useState(false);
   const searchShown = !compact || searchOpen || Boolean(searchBox.query);
@@ -294,11 +297,14 @@ export default function Toolbar({
           <CalendarDays size={16} />
         </IconButton>
       )}
-      <div className="toolbar-thumbsize flex h-8 items-center gap-1.5 text-muted2">
-        <span className="relative -top-px flex h-8 w-4 items-center justify-center text-[13px] leading-none">−</span>
+      <div className="toolbar-thumbsize flex h-8 items-center gap-[3px]">
+        <Button variant="icon" size="xs" title={t("toolbar.thumbnailSmaller")} aria-label={t("toolbar.thumbnailSmaller")}
+          aria-disabled={thumbSize <= minThumbSize || undefined} onClick={() => onStepThumbSize(-1)}>
+          <Minus className="h-3 w-3" />
+        </Button>
         <input
           type="range"
-          min={api.has("yearThumbnails") ? 0 : 120}
+          min={minThumbSize}
           max="300"
           step="4"
           value={thumbSize}
@@ -308,7 +314,10 @@ export default function Toolbar({
           className="w-16"
           aria-label={t("toolbar.thumbnailSize")}
         />
-        <span className="relative -top-px flex h-8 w-4 items-center justify-center text-[13px] leading-none">+</span>
+        <Button variant="icon" size="xs" title={t("toolbar.thumbnailLarger")} aria-label={t("toolbar.thumbnailLarger")}
+          aria-disabled={thumbSize >= 300 || undefined} onClick={() => onStepThumbSize(1)}>
+          <Plus className="h-3 w-3" />
+        </Button>
       </div>
 
       <div className="toolbar-modes flex items-center gap-1">

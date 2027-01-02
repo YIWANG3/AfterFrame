@@ -10,12 +10,14 @@
 //   isSomebodyHere        () => whether somebody is at the computer (stuckGraphics.js)
 //   screen, nativeTheme   electron (the window fits the work area; Windows
 //                         paints its first frame in the theme's colour)
+//   placement             { read, save }: where the window was left (windowPlacement.js)
 //   platform              process.platform (a parameter so tests can pick)
 //   getShortcuts          the user's shortcut overrides (shared/shortcuts.mjs);
 //                         the menu's accelerators follow them
 //   stepUiScale           View ▸ Interface Scale ▸ Larger / Smaller / Reset: +1, -1, 0 (uiScale.js)
 
 const { windowChromeOptions, WIN_SYMBOL_COLOR } = require("./windowChrome");
+const { placeWindow, sameBounds, trackWindow } = require("./windowPlacement");
 const { splitsImport } = require("./importDialog");
 const { watchStuckGraphics } = require("./stuckGraphics");
 const { menuAccelerator } = require("../shared/shortcuts.mjs");
@@ -43,7 +45,7 @@ function isReloadOf(currentUrl, targetUrl) {
 function createAppShell({
   app, BrowserWindow, Menu, makeT, getLocale, devServerUrl, preloadPath, indexHtml,
   screen, nativeTheme, isSomebodyHere, platform = process.platform, getShortcuts = () => ({}),
-  stepUiScale = () => {}, getRecentCatalogs = () => [],
+  stepUiScale = () => {}, getRecentCatalogs = () => [], placement = null,
 }) {
   const anyWindow = () => BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
   // The menu's rebindable accelerators are off while Settings records a new
@@ -66,6 +68,7 @@ function createAppShell({
     }
     const paths = pendingExternalImports.slice();
     pendingExternalImports = [];
+    sentInThisLoad = true;
     win.webContents.send("workspace:external-import", paths);
   }
   function queueExternalImport(filePath) {
@@ -75,18 +78,37 @@ function createAppShell({
     externalImportFlushTimer = setTimeout(flushExternalImports, 50);
   }
 
+  // Whether this page load comes with files, which the page may ask before or
+  // after they were sent to it.
+  let sentInThisLoad = false;
+  const hasExternalImports = () => pendingExternalImports.length > 0 || sentInThisLoad;
+
   function createWindow() {
     // Tahoe 皮肤(macOS):去掉系统标题栏,红绿灯落进侧栏面板;Windows:原生窗口按钮盖在自绘标题条上。见 windowChrome.js
+    const primary = screen?.getPrimaryDisplay?.();
+    const left = placement ? placeWindow(placement.read(), { displays: screen.getAllDisplays(), primary, platform }) : null;
     const window = new BrowserWindow({
       ...windowChromeOptions(platform, {
-        workArea: screen?.getPrimaryDisplay?.().workAreaSize,
+        workArea: left?.workArea ?? primary?.workAreaSize,
         theme: nativeTheme?.shouldUseDarkColors === false ? "light" : "dark",
       }),
-      show: true,
+      ...left?.bounds,
+      // maximize() shows it: not first at the size it goes back to.
+      show: !left?.maximized,
       webPreferences: {
         preload: preloadPath,
       },
     });
+    if (left) {
+      // On a display of another scale than the main one, Windows gives a new
+      // window a size worked out with the main one's.
+      if (!sameBounds(window.getBounds(), left.bounds)) window.setBounds(left.bounds);
+      if (left.maximized) {
+        window.maximize();
+        window.focus();
+      }
+    }
+    if (placement) trackWindow(window, placement.save, { platform, wanted: left?.wanted });
     // The window only ever shows the app. A file drop the page didn't take
     // gets Blink's default: every dropped file opens in a new tab, which here
     // is a new BrowserWindow each (one 68-photo drop left 68 image windows),
@@ -112,6 +134,9 @@ function createAppShell({
     });
     window.webContents.on("preload-error", (_event, preloadPath_, error) => {
       console.error(`[renderer:preload-error] ${preloadPath_}`, error);
+    });
+    window.webContents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
+      if (isMainFrame && !isSameDocument) sentInThisLoad = false;
     });
     // A launch with files (a dock drop that starts the app, or on Windows the
     // files it was opened with) queues them before the page has loaded. Flush
@@ -329,7 +354,7 @@ function createAppShell({
   }
 
   return {
-    createWindow, buildAppMenu, installMenu, setMenuAccelerators, toggleAppFullscreen, queueExternalImport,
+    createWindow, buildAppMenu, installMenu, setMenuAccelerators, toggleAppFullscreen, queueExternalImport, hasExternalImports,
     popupAppMenu, setTitleBarTheme,
   };
 }

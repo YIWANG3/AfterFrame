@@ -6,7 +6,8 @@
 // seconds; the tree is asked at most every 30 s then, and once more when the
 // import ends (docs/review/2026-12-05-前后台资源争用梳理.md, B4). Nothing here
 // changes a folder on disk except Move to Trash, which goes through the same
-// path a photo's does.
+// path a photo's does. `catalogKey` is the library the tree is of: after a
+// change of library still the last one, until the new tree comes.
 
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -29,7 +30,7 @@ const DELETED_TOAST = { trash: "diskFolders.trashed", permanent: "diskFolders.de
 export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, busy = false }) {
   const { t } = useTranslation("nav");
   const { t: tApp } = useTranslation("app");
-  const [folders, setFolders] = useState([]);
+  const [{ folders, catalog }, setTree] = useState({ folders: [], catalog: null });
   const [watchedDirs, setWatchedDirs] = useState([]);
   const loadIdRef = useRef(0);
   // The top levels the user hid (Lightroom's Hide This Parent), by path, a
@@ -46,7 +47,7 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, bu
       api.has("getWatchedDirs") ? Promise.resolve(api.getWatchedDirs()).catch(() => []) : [],
     ]);
     if (id !== loadIdRef.current) return;
-    setFolders(tree?.folders || []);
+    setTree({ folders: tree?.folders || [], catalog: tree?.catalogPath || null });
     setWatchedDirs(watched || []);
   }
 
@@ -285,6 +286,7 @@ export default function useDiskFolders({ workspaceRef, pushToast, refreshKey, bu
 
   return {
     folders: shown,
+    catalogKey: catalog,
     watchedDirs,
     refresh,
     hasChildren: (path) => folderHasChildren(folders, path),

@@ -115,6 +115,9 @@ contextBridge.exposeInMainWorld("mediaWorkspace", {
     return () => ipcRenderer.removeListener("workspace:transfer-progress", listener);
   },
   getMediaServerPort: () => { try { return ipcRenderer.sendSync("app:get-media-port"); } catch { return 0; } },
+  // The library that is open as the page loads, and whether the app was started
+  // with files: synchronous so the first render is at the right place.
+  getStart: () => { try { return ipcRenderer.sendSync("app:get-start"); } catch { return null; } },
   // i18n: synchronous so the first render is already in the right language.
   getInitialLocale: () => { try { return ipcRenderer.sendSync("app:get-locale"); } catch { return "en"; } },
   // Apple's map behind the photo map: "drawn" | "failed" (electron/ipc/nativeMap.js).

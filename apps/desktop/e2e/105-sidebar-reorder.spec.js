@@ -113,7 +113,7 @@ test.describe("ordering the sidebar", () => {
     const entries = await order("entries");
     const sections = await order("sections");
     await w().reload();
-    await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
+    await expect(entry("stats")).toHaveClass(/bg-selected/, { timeout: 15_000 }); // the page it was left on
     await expect.poll(() => order("entries")).toEqual(entries);
     await expect.poll(() => order("sections")).toEqual(sections);
 

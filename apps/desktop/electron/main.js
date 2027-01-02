@@ -59,7 +59,7 @@ const watcherModule = require("./watcher");
 const { createMcpServer } = require("./mcp/server");
 const { createSidecarCommands } = require("./sidecar/commands");
 const { createSidecarTransport } = require("./sidecar/transport");
-const { createSettingsStore, finishWrites } = require("./settingsStore");
+const { createSettingsStore, finishWrites, readJson, writeJsonAtomic } = require("./settingsStore");
 const { createCatalogState } = require("./catalog");
 const { createSampleCatalog } = require("./sampleCatalog");
 const { IPC_METHODS } = require("../shared/ipcChannels.mjs");
@@ -154,6 +154,11 @@ const samplePhotosSource = resourceDir("sample-photos") || path.join(__dirname, 
 
 function getAppSettingsPath() {
   return path.join(app.getPath("userData"), "afterframe", "settings.json");
+}
+
+// Where the window was left (./windowPlacement.js).
+function getWindowPath() {
+  return path.join(app.getPath("userData"), "afterframe", "window.json");
 }
 
 const settingsStore = createSettingsStore({ getAppSettingsPath });
@@ -320,6 +325,10 @@ const appShell = createAppShell({
   getShortcuts: () => readAppSettings()?.shortcuts || {},
   getRecentCatalogs: () => history.entries(readAppSettings(), catalog),
   stepUiScale: (direction) => uiScale.step(direction),
+  placement: {
+    read: () => { try { return readJson(getWindowPath()); } catch { return null; } },
+    save: (bounds) => { writeJsonAtomic(getWindowPath(), bounds).catch((err) => console.warn("[window] not kept:", err?.message || err)); },
+  },
 });
 const getMainWindow = () => BrowserWindow.getAllWindows()[0] || null;
 
@@ -468,6 +477,9 @@ services.set("renditionInfo", renditionInfoIpc.register(host));
 
 ipcMain.on("app:get-media-port", (event) => {
   event.returnValue = mediaHttp.port();
+});
+ipcMain.on("app:get-start", (event) => {
+  event.returnValue = { catalogPath: catalog.path(), hasFiles: appShell.hasExternalImports() };
 });
 
 settingsTransferIpc.register(host);
