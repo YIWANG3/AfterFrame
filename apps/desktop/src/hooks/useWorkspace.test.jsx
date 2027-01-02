@@ -442,27 +442,32 @@ it("shows a photo in All Assets though the map says the same area again meanwhil
 });
 
 it("has the options of a view it went back to once they are in, not while another's are out", async () => {
+  let answers = 0;
+  vi.spyOn(api, "getFacetValues").mockImplementation(async () => ({ answer: answers += 1 }));
+  const shown = () => [workspace.facetsReady, workspace.facetValues];
+  act(() => workspace.setFilters({ rating_min: 1 }));
   await settle();
-  expect(workspace.facetsReady).toBe(true);
-  const [other, own] = [hold("getFacetValues"), hold("getFacetValues")];
+  expect(shown()).toEqual([true, { answer: 1 }]);
+  const other = hold("getFacetValues");
   act(() => workspace.setFilters({ iso_min: 500 }));
   await settle();
-  expect(workspace.facetsReady).toBe(false);
-  act(() => workspace.setFilters({}));
+  const own = hold("getFacetValues");
+  act(() => workspace.setFilters({ rating_min: 1 }));
   await settle();
-  expect(workspace.facetsReady).toBe(false);
+  expect(shown()).toEqual([false, { answer: 1 }]);
   await other.release();
-  expect(workspace.facetsReady).toBe(false);
+  expect(shown()).toEqual([false, { answer: 1 }]);
   await own.release();
-  expect(workspace.facetsReady).toBe(true);
+  expect(shown()).toEqual([true, { answer: 3 }]);
 
   // Asked again for the same view, the ones there are stay.
   const again = hold("getFacetValues");
   act(() => { void workspace.refreshAll({ preserveView: true }); });
   await settle();
   expect(again.asked).toHaveBeenCalledTimes(1);
-  expect(workspace.facetsReady).toBe(true);
+  expect(shown()).toEqual([true, { answer: 3 }]);
   await again.release();
+  expect(shown()).toEqual([true, { answer: 4 }]);
 });
 
 it("stays with the filters when one has begun to move since a photo was to be shown in All Assets", async () => {

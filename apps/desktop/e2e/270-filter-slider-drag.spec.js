@@ -136,6 +136,8 @@ test("the share of a colour follows a drag to its end, and the gallery is asked 
   await askedAnew();
   await dragTo(slider, -0.1);
   await expect(number()).toHaveValue("0");
+  expect(await waiting()).toBe(1);
+  expect((await asked()).browse).toBe(0);
   await w().mouse.up();
   await expect(galleryCards(w())).toHaveCount(PHOTOS);
   await expect(chip("color")).not.toContainText("%");
@@ -175,8 +177,11 @@ test("so does ISO, whose photos show where the drag stops, the button still down
   expect(await chipOrder()).toEqual(order);
 
   // Back to its end it is no condition any more.
+  await askedAnew();
   await dragTo(slider, -0.1);
   await expect(number()).toHaveValue("100");
+  expect(await waiting()).toBe(1);
+  expect((await asked()).browse).toBe(0);
   await w().mouse.up();
   await expect.poll(lastAsked).toBeUndefined();
   await expect(chip("iso")).toHaveText("ISO");

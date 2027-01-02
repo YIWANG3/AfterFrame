@@ -155,6 +155,7 @@ describe("a slider of the filter bar", () => {
     show({ filters: { ...red, rating_min: 3, color_share_min: 0.4 } });
     moveTo(0);
     expect(draft.shown).toStrictEqual({ ...red, rating_min: 3 });
+    expect(written).toEqual([]);
     settle();
     expect(written).toStrictEqual([{ ...red, rating_min: 3 }]);
     expect(draft.shown).toBe(written[0]);
