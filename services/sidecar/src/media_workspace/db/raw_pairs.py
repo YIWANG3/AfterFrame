@@ -234,6 +234,24 @@ def _left_by_a_source(connection: sqlite3.Connection, asset_id: str) -> bool:
     ).fetchone() is not None
 
 
+# Whose a record's stars and its flag are, for a query on `assets`. Up to 0.6.3
+# a record made of one that several files had (split_shared_asset_ids) had them
+# without that. They are the user's, where no file says so many stars: its own,
+# or its other half's, which a pair shares (reconcile). No file has a flag.
+RATING_ORIGIN = """
+    CASE WHEN assets.rating_origin IS NULL AND assets.app_rating IS NOT NULL
+        AND assets.app_rating IS NOT json_extract(assets.metadata_json, '$.rating')
+        AND NOT EXISTS (
+            SELECT 1 FROM assets AS half WHERE json_extract(half.metadata_json, '$.rating') = assets.app_rating AND half.asset_id IN (
+                SELECT raw_asset_id FROM raw_pairs WHERE image_asset_id = assets.asset_id
+                UNION SELECT image_asset_id FROM raw_pairs WHERE raw_asset_id = assets.asset_id
+            )
+        )
+    THEN 'user' ELSE assets.rating_origin END
+"""
+FLAG_ORIGIN = "CASE WHEN assets.flag_origin IS NULL AND assets.app_flag IS NOT NULL THEN 'user' ELSE assets.flag_origin END"
+
+
 def values_differ(connection: sqlite3.Connection, asset_id: str, other_id: str) -> bool:
     """Whether the user gave these two records a different rating, flag,
     description or place. One they cleared is their word too."""
@@ -244,7 +262,7 @@ def values_differ(connection: sqlite3.Connection, asset_id: str, other_id: str) 
     }
     one, other = (
         connection.execute(
-            "SELECT app_rating, rating_origin, app_flag, flag_origin, user_description FROM assets WHERE asset_id = ?", (which,)
+            f"SELECT app_rating, {RATING_ORIGIN} AS rating_origin, app_flag, {FLAG_ORIGIN} AS flag_origin, user_description FROM assets WHERE asset_id = ?", (which,)
         ).fetchone() for which in (asset_id, other_id)
     )
     return len(places) > 1 or any(

@@ -251,9 +251,7 @@ def _is_a_copy(connection: sqlite3.Connection, metadata: RawMetadata) -> bool:
     if other is None:
         return True
     if other["read_size"] is not None and (other["read_size"], other["read_time"]) != (other["file_size"], other["modified_time"]):
-        # A source has read it since the import did.
-        if not is_as_read(connection, metadata.asset_id, str(metadata.path)):
-            return False
+        return is_as_read(connection, metadata.asset_id, str(metadata.path))  # a source has read it since the import did
     if other["file_size"] != metadata.file_size:
         return False
     if other["modified_time"] == metadata.modified_time or other["fingerprint"] == metadata.fingerprint:

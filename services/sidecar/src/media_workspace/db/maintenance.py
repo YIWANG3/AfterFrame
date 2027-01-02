@@ -799,6 +799,8 @@ def remove_photos(
         paths = [file["path"] for file in photos[asset_id]]
         if files is not None and sorted(files.get(asset_id, ())) != sorted(paths):
             return False
+        if connection.execute("SELECT COUNT(*) FROM image_lookup_registry WHERE image_asset_id = ?", (asset_id,)).fetchone()[0] > 1:
+            return False  # more photos than the one somebody was asked about (source_twins, when there is no room to put that right)
         if only == "rejected":
             return connection.execute("SELECT app_flag FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()[0] == -1
         found = {states[path][0] for path in paths} if only else set()

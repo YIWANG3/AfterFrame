@@ -100,15 +100,19 @@ def raws_outside(connection: sqlite3.Connection, roots: list[str]) -> list[str]:
 # Two candidates of one file, as far as a source reads it: its head and its
 # size. Where the library has read both to the end, that says (an import's
 # fingerprint is another than a source's): two uncompressed RAWs can have one
-# head and one size.
+# head and one size. But not of one a source has read since, as another file.
+_BOTH_AS_IMPORTED = (
+    "(one.file_size, one.modified_time, other.file_size, other.modified_time) = "
+    "(cache.file_size, cache.modified_time, same.file_size, same.modified_time)"
+)
 _ONE_FILE = (
     "same.fingerprint = cache.fingerprint AND same.file_size = cache.file_size AND NOT EXISTS ("
     "SELECT 1 FROM assets AS one JOIN assets AS other ON other.asset_id = same.raw_asset_id WHERE one.asset_id = cache.raw_asset_id "
-    "AND one.fingerprint NOT IN (cache.fingerprint, other.fingerprint) AND other.fingerprint != same.fingerprint)"
+    f"AND one.fingerprint NOT IN (cache.fingerprint, other.fingerprint) AND other.fingerprint != same.fingerprint AND {_BOTH_AS_IMPORTED})"
 )
 
 
-_CERTAIN = "(one.fingerprint = other.fingerprint AND one.fingerprint != cache.fingerprint)"
+_CERTAIN = f"(one.fingerprint = other.fingerprint AND one.fingerprint != cache.fingerprint AND {_BOTH_AS_IMPORTED})"
 
 
 def source_counts(connection: sqlite3.Connection, root: str, others: list[str]) -> dict[str, int]:

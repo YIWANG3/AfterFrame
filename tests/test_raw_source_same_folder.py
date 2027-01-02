@@ -50,7 +50,7 @@ from media_workspace.db.detail import asset_detail
 from media_workspace.db.locations import set_asset_locations, set_manual_asset_location
 from media_workspace.db.maintenance import delete_image_asset_from_catalog, relink_asset, remove_photos
 from media_workspace.db.people import replace_asset_faces, upsert_face_model
-from media_workspace.db.raw_pairs import get_mode, set_mode
+from media_workspace.db.raw_pairs import files_of, get_mode, set_mode
 from media_workspace.db.resource_sets import attach_asset_to_resource_set, get_resource_set_for_asset, link_assets, link_id
 from media_workspace.db.tags import add_asset_tags, get_asset_tags
 from media_workspace.jobs.import_job import run_import_job
@@ -1646,6 +1646,44 @@ class ImportAfterSourceTest(Base):
         self.assertEqual(remove_raw_source(self.connection, self.catalog.root, str(copy.parent))["unlinked"], 0)
         self.assertEqual(self.match_of(export), (self.id_of(original), "manual_confirmed"))
 
+    def test_a_copy_that_is_back_to_what_it_was_takes_the_match(self) -> None:
+        # The library read it while it was another picture, the source since.
+        original, copy, export = self.copies_matched("IMG_0003.CR3")
+        self.import_folder(self.trip, copy.parent, export.parent)
+        for folder in (self.trip, copy.parent):
+            self.add_source(folder, library=())
+        confirm_match(self.connection, export, self.id_of(original))
+        was = copy.read_bytes()
+        raw(copy, "another picture altogether, and longer than the one it was")
+        self.import_folder(copy.parent)
+        copy.write_bytes(was)
+        self.add_source(copy.parent, library=())
+        self.assertEqual(self.sources()["NAS/IMG_0003.CR3"], self.id_of(copy))
+        remove_raw_source(self.connection, self.catalog.root, str(self.trip))
+        self.assertEqual(self.match_of(export), (self.id_of(copy), "manual_confirmed"))
+
+    def test_a_copy_that_is_another_picture_by_now_does_not_take_the_match(self) -> None:
+        # One file when they were imported, and alike since as far as a source
+        # reads them.
+        one, other = self.alike("x", "x")
+        export = jpeg(self.root / "Exports" / "export.jpg", 150)
+        self.import_folder(one.parent, other.parent, export.parent)
+        for folder in (one.parent, other.parent):
+            self.add_source(folder, library=())
+        confirm_match(self.connection, export, self.id_of(one))
+        other.write_bytes(other.read_bytes()[:-1] + b"y")
+        self.add_source(other.parent, library=())
+        remove_raw_source(self.connection, self.catalog.root, str(one.parent))
+        self.assertNotEqual(self.match_of(export)[1], "manual_confirmed")
+
+    def test_a_source_goes_whatever_the_candidates_of_a_photo_are(self) -> None:
+        self.import_folder()
+        self.add_source(library=())
+        self.connection.execute("UPDATE image_lookup_registry SET candidate_json = '[null, 7]' WHERE image_path = ?", (str(self.lone_jpg),))
+        self.connection.commit()
+        remove_raw_source(self.connection, self.catalog.root, str(self.trip))
+        self.assertEqual(list_raw_sources(self.connection), [])
+
     def test_the_raw_shown_for_an_export_is_one_that_is_there(self) -> None:
         original, copy, export = self.copies_matched("IMG_0003.CR3")
         self.add_source(library=())
@@ -2328,6 +2366,121 @@ class RepairTest(Base):
             self.assertEqual(self.connection.execute("SELECT app_rating FROM assets WHERE asset_id = ?", (photo,)).fetchone()[0], 5)
             self.assertEqual(self.connection.execute("SELECT latitude FROM asset_locations WHERE asset_id = ? AND source = 'manual'", (photo,)).fetchone()[0], 48.0)
 
+    def stars(self, path: Path) -> tuple[int | None, int | None]:
+        return tuple(self.connection.execute("SELECT app_rating, app_flag FROM assets WHERE asset_id = ?", (self.id_of(path),)).fetchone())
+
+    def test_copies_shown_as_one_record_that_stays_are_photos_of_their_own(self) -> None:
+        # What was said of the two records of one of them differs, or of both,
+        # so that stays as it is. The other is another photo all the same.
+        for at, room, both in itertools.product((0, 1), (True, False), (True, False)):
+            with self.subTest(at=at, room=room, both=both):
+                paths, photos, twin = self.copies_with_one_record(at, (True, True), f"{at} {room} {both} copies")
+                set_asset_rating(self.connection, photos if both else photos[:1], 2)
+                set_asset_rating(self.connection, [twin], 5)
+                kind = ("raw", "image")[at]  # imported again since
+                self.connection.execute("UPDATE assets SET asset_type = ? WHERE asset_id = ?", (kind, twin))
+                # And the user said the one is made from the other.
+                self.connection.execute(
+                    "UPDATE image_lookup_registry SET raw_asset_id = ?, match_status = 'manual_confirmed', score = 0.9, "
+                    "candidate_json = json_array(json_object('raw_asset_id', ?, 'path', ?, 'score', 0.9)) WHERE image_path = ?", (twin, twin, str(paths[0]), str(paths[1])),
+                )
+                link_assets(self.connection, twin, twin, "source_of", 0.9, "user")
+                if not room:
+                    with patch.object(source_twins, "backup_before_repair", side_effect=OSError("disk full")), self.assertLogs(source_twins.log, "WARNING"):
+                        self.reopen()
+                    self.assertEqual([self.id_of(path) for path in paths], [twin, twin])
+                    self.assertEqual(remove_photos(self.connection, self.catalog.root, [twin], files={twin: [str(paths[at])]})["kept"], [twin])
+                self.reopen()
+                self.assertEqual([self.stars(path) for path in paths], [(5, None), (5, None)])
+                self.assertEqual([self.id_of(path) == photo for path, photo in zip(paths, photos, strict=True)], [False, not both])
+                self.assertEqual([self.record(path)["canonical_path"] for path in paths], [str(path) for path in paths])
+                self.assertEqual(self.record(paths[0])["asset_type"], kind)
+                self.assertEqual(self.match_of(paths[1]), (self.id_of(paths[0]), "manual_confirmed"))
+                self.assertEqual(self.connection.execute("SELECT app_rating FROM assets WHERE asset_id = ?", (photos[0],)).fetchone()[0], 2)
+                before = self.everything()
+                self.reopen()
+                self.assertEqual(self.everything(), before)
+                gone = self.id_of(paths[1])
+                self.assertEqual(len(remove_photos(self.connection, self.catalog.root, [gone], files={gone: [str(paths[1])]})["removed"]), 1)
+                shown = {row[0] for row in self.connection.execute("SELECT image_path FROM image_lookup_registry")}
+                self.assertEqual(shown & {str(path) for path in paths}, {str(paths[0])})
+                self.assertEqual(self.stars(paths[0]), (5, None))
+
+    def test_a_record_that_stays_is_called_what_the_library_shows_it_as(self) -> None:
+        # A source read a copy of the file last. To delete the photo's file
+        # is not to delete that one.
+        paths, photos, twin = self.copies_with_one_record(1, (True, False), "stays")
+        self.connection.execute("DELETE FROM image_lookup_registry WHERE image_asset_id = ?", (photos[1],))
+        remove_photos(self.connection, self.catalog.root, [photos[1]])
+        self.connection.execute("UPDATE asset_files SET asset_id = ? WHERE path = ?", (twin, str(paths[1])))
+        for asset_id, stars in ((photos[0], 2), (twin, 5)):
+            set_asset_rating(self.connection, [asset_id], stars)
+        self.reopen()
+        self.assertEqual((self.id_of(paths[0]), self.stars(paths[0])), (twin, (5, None)))
+        self.assertEqual([file["path"] for file in files_of(self.connection, [twin])[twin]], [str(paths[0])])
+        self.assertEqual(self.connection.execute("SELECT app_rating FROM assets WHERE asset_id = ?", (photos[0],)).fetchone()[0], 2)
+
+    def split_as_up_to_0_6_3(self, twin: str, path: Path) -> str:
+        """The record that version's opening made of this one, for the file at
+        `path`: with its stars and flag, but not whose they are."""
+        made = stable_asset_id("image", quick_fingerprint(path, mode="head-only"), str(path))
+        columns = "asset_type, stem, normalized_stem, stem_key, extension, fingerprint, file_size, modified_time, metadata_json, app_rating, app_flag"
+        self.connection.execute(f"INSERT INTO assets (asset_id, canonical_path, {columns}) SELECT ?, ?, {columns} FROM assets WHERE asset_id = ?", (made, str(path), twin))
+        self.connection.execute("UPDATE image_lookup_registry SET image_asset_id = ? WHERE image_path = ?", (made, str(path)))
+        self.connection.execute("UPDATE asset_files SET asset_id = ? WHERE path = ?", (made, str(path)))
+        self.connection.commit()
+        return made
+
+    def test_stars_and_a_flag_that_an_opening_passed_on_are_the_users(self) -> None:
+        for had in (None, 2):
+            with self.subTest(had=had):
+                paths, photos, twin = self.copies_with_one_record(1, (True, True), f"passed on {had}")
+                if had:
+                    set_asset_rating(self.connection, [photos[0]], had)
+                set_asset_rating(self.connection, [twin], 5)
+                set_asset_flag(self.connection, [twin], "pick")
+                made = self.split_as_up_to_0_6_3(twin, paths[0])
+                self.reopen()
+                self.assertEqual([self.stars(path) for path in paths], [(5, 1), (5, 1)])
+                self.assertEqual([self.id_of(path) for path in paths], [made if had else photos[0], photos[1]])
+                if had:  # two ratings: both are there
+                    self.assertEqual(self.connection.execute("SELECT app_rating FROM assets WHERE asset_id = ?", (photos[0],)).fetchone()[0], had)
+                else:
+                    row = self.connection.execute("SELECT rating_origin, flag_origin FROM assets WHERE asset_id = ?", (photos[0],)).fetchone()
+                    self.assertEqual(tuple(row), ("user", "user"))
+
+    def test_stars_passed_on_by_an_opening_stand_beside_those_of_the_raw(self) -> None:
+        # The source came first: no record but the one it made.
+        for passed_on in (True, False):
+            with self.subTest(passed_on=passed_on):
+                folder = self.root / f"Passed on {passed_on}"
+                photo = jpeg(folder / "IMG_0021.JPG", 33)
+                raw(folder / "IMG_0021.CR3", f"its RAW {passed_on}")
+                self.import_folder(folder)
+                self.connection.execute("DELETE FROM raw_pairs")
+                self.connection.execute("UPDATE assets SET asset_type = 'raw', app_rating = 5 WHERE asset_id = ?", (self.id_of(photo),))
+                if passed_on:
+                    set_asset_rating(self.connection, [self.id_of(photo.with_suffix(".CR3"))], 3)
+                self.reopen()
+                self.assertEqual(self.stars(photo)[0], 5)
+                self.assertEqual(self.stars(photo.with_suffix(".CR3"))[0], 3 if passed_on else 5)
+                self.assertEqual(self.record(photo)["rating_origin"], "user")
+
+    def test_stars_that_a_file_of_the_pair_has_are_not_the_users(self) -> None:
+        # Both of it have them. What the user gave the second record is no
+        # other word than theirs.
+        self.import_folder()
+        raw_id, photo = self.id_of(self.pair_raw), self.id_of(self.pair_jpg)
+        for its in (raw_id, photo):
+            with self.subTest(raw=its == raw_id):
+                self.connection.execute("UPDATE assets SET metadata_json = json_set(metadata_json, '$.rating', CASE asset_id WHEN ? THEN 3 END)", (its,))
+                self.connection.execute("UPDATE assets SET app_rating = 3, rating_origin = NULL WHERE asset_id IN (?, ?)", (raw_id, photo))
+                twin = self.second_record(self.pair_jpg)
+                self.connection.execute("UPDATE assets SET metadata_json = json_remove(metadata_json, '$.rating') WHERE asset_id = ?", (twin,))  # no scan reads it
+                set_asset_rating(self.connection, [twin], 5)
+                self.reopen()
+                self.assertEqual((self.id_of(self.pair_jpg), self.stars(self.pair_jpg)[0]), (photo, 5))
+
     def test_one_of_two_copies_confirmed_by_hand_as_made_from_the_other_stays_so(self) -> None:
         # Where the source read last is the photo's own, the other is where it
         # was when the user confirmed it.
@@ -2718,6 +2871,8 @@ class RepairTest(Base):
         with self.assertLogs(source_twins.log, "WARNING"):
             self.reopen()
         self.assertEqual(len({self.id_of(path) for path in both}), 2)
+        # That one stays, with the version. The other has its photo back.
+        self.assertEqual({path: self.id_of(path) for path in ids}, {self.lone_jpg: ids[self.lone_jpg], copy: twin})
         before = self.everything()
         with self.assertLogs(source_twins.log, "WARNING"):
             self.reopen()
@@ -2728,7 +2883,7 @@ class RepairTest(Base):
         self.repair_stacks()
         self.assertEqual({path: self.id_of(path) for path in ids}, ids)
         self.assertEqual([self.record(path)["app_rating"] for path in ids], [5, 5])
-        self.assertEqual(get_resource_set_for_asset(self.connection, self.id_of(edit))["parent_asset_id"], ids[self.lone_jpg])
+        self.assertEqual(get_resource_set_for_asset(self.connection, self.id_of(edit))["parent_asset_id"], ids[copy])
 
     def repair_stacks(self) -> None:
         """The App's second command of a catalog it opens."""
@@ -3787,7 +3942,8 @@ class RepairTest(Base):
 
     def test_one_confirmed_as_made_from_a_copy_that_is_something_else_by_now(self) -> None:
         # Another picture, or another file's record: nothing is made from it.
-        # Or two records that stay as they are, for what is written on them.
+        # Or the photo keeps both its records, for what is written on them: the
+        # copy gets its own all the same, and that is what the photo is made from.
         for shade, now in enumerate(("another picture", "another record", "left")):
             with self.subTest(now):
                 photo, copy = (self.root / now / folder / "Harbour.JPG" for folder in ("Trip", "NAS"))
@@ -3816,11 +3972,11 @@ class RepairTest(Base):
                     self.import_folder(self.lone_jpg)
                     self.second_record(self.lone_jpg)  # so that there is something to do
                 self.connection.commit()
-                before = tuple(get_registry(self.connection, photo))
                 with self.assertLogs(source_twins.log, "WARNING") if now == "left" else nullcontext():
                     self.reopen()
                 if now == "left":
-                    self.assertEqual((tuple(get_registry(self.connection, photo)), self.holder(copy)), (before, twin))
+                    self.assertEqual((self.id_of(photo), self.holder(copy)), (twin, other))
+                    self.assertEqual(self.match_of(photo), (other, "manual_confirmed"))
                     self.connection.execute("UPDATE assets SET app_rating = NULL")  # not for the next one
                 else:
                     self.assertEqual((self.id_of(photo), self.id_of(copy)), (first, other))

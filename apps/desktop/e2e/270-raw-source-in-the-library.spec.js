@@ -42,16 +42,16 @@ test.describe("a folder that is both imported and a RAW source", () => {
       return job?.jobId && job.jobId !== previous && !job.running ? job.status : null;
     }, { timeout: 90_000 }).toBe("succeeded");
   };
-  async function importTrip() {
+  async function importTrip(folder = trip) {
     const before = (await status())?.jobId ?? null;
-    await importThroughToolbar(ctx.app, w(), [trip]);
+    await importThroughToolbar(ctx.app, w(), [folder]);
     await finished(before);
   }
-  async function addTripAsRawSource() {
+  async function addTripAsRawSource(folder = trip) {
     const before = (await status())?.jobId ?? null;
     await ctx.app.evaluate(({ dialog }, picked) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [picked] });
-    }, trip);
+    }, folder);
     await w().locator(".app-toolbar button").first().click();
     await w().locator(".app-toolbar").first().getByRole("button", { name: "Add Raw Sources", exact: true }).click();
     await finished(before);
@@ -111,6 +111,27 @@ test.describe("a folder that is both imported and a RAW source", () => {
     await expect(galleryCards(w())).toHaveCount(0);
     await importTrip();
     await expectFourPhotosAndNoLookalikes();
+  });
+
+  test("the folder above is added as a RAW source: what wasn't imported of it stays out", async () => {
+    test.setTimeout(180_000);
+    const above = path.join(root, "Above");
+    for (const [folder, name] of [["Imported", "luna-morning"], ["Not imported", "luna-evening"]]) {
+      fs.mkdirSync(path.join(above, folder), { recursive: true });
+      for (const ending of [".dng", ".jpg"]) fs.copyFileSync(path.join(RAW_FIXTURES, name + ending), path.join(above, folder, name + ending));
+    }
+    await launch();
+    await expect(w().getByText("No indexed assets yet")).toBeVisible({ timeout: 15_000 });
+    await importTrip(path.join(above, "Imported"));
+    await expect(galleryCards(w())).toHaveCount(1, { timeout: 15_000 });
+    await tool("update_assets", { asset_ids: [(await photos())["luna-morning.jpg"].asset_id], rating: 4 });
+    await addTripAsRawSource(above);
+    // All four were read, and two are photos still.
+    await expect.poll(() => catalog("SELECT COUNT(*) FROM raw_metadata_cache"), { timeout: 15_000 }).toBe("4");
+    expect(catalog("SELECT COUNT(*) FROM image_lookup_registry")).toBe("2");
+    await expect(allAssets()).toContainText("1", { timeout: 15_000 });
+    await expect(galleryCards(w())).toHaveCount(1);
+    expect(Object.values(await photos()).map((row) => [path.basename(row.image_path), row.app_rating])).toEqual([["luna-morning.jpg", 4]]);
   });
 
   test("added as a RAW source later, its photos keep what they were given; a library where they lost it has it back", async () => {

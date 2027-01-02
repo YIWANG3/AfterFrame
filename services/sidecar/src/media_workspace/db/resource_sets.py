@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Collection
 from functools import wraps
 from hashlib import sha1
 from pathlib import Path
@@ -319,14 +320,14 @@ def reassign_asset_to_resource_set(
     return target_set
 
 
-def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) -> int:
+def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True, twins_too: Collection[str] = ()) -> int:
     """Fix assets where multiple registry entries share one asset_id (old format without path).
 
     For each duplicate group, the first entry keeps the original asset record;
     additional entries get a new asset record with a path-aware stable ID.
 
     Not one a RAW source made of a JPG (typed 'raw', or of a photo that has a
-    record): that is source_twins' to put right, or was left as it is.
+    record): that is source_twins' to put right, which says which (`twins_too`).
     """
     from ..metadata import stable_asset_id
     from .assets import _unused_id, name_after_path
@@ -344,7 +345,7 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
     twins = {str(row["twin_id"]) for row in connection.execute(TWINS_SQL)} if dupes else set()
     for dupe in dupes:
         old_id = str(dupe["image_asset_id"])
-        if old_id in twins:
+        if old_id in twins and old_id not in twins_too:
             continue
         entries = connection.execute("""
             SELECT image_path, raw_asset_id, match_status, score,
@@ -357,7 +358,9 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
         asset_row = connection.execute("""
             SELECT * FROM assets WHERE asset_id = ?
         """, (old_id,)).fetchone()
-        if not asset_row or (asset_row["asset_type"] == "raw" and formats.kind_of(Path(asset_row["canonical_path"])) == "image"):
+        if not asset_row:
+            continue
+        if old_id not in twins_too and asset_row["asset_type"] == "raw" and formats.kind_of(Path(asset_row["canonical_path"])) == "image":
             continue
 
         # Keep first entry on original asset, split the rest
@@ -368,7 +371,10 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
                 continue  # Keep original
 
             fingerprint = str(asset_row["fingerprint"])
-            new_id = _unused_id(connection, stable_asset_id("image", fingerprint, entry_path), fingerprint, entry_path)
+            if old_id in twins:  # the photo has a record, which says something of its own
+                new_id = f"image_{uuid4().hex[:24]}"
+            else:
+                new_id = _unused_id(connection, stable_asset_id("image", fingerprint, entry_path), fingerprint, entry_path)
 
             # Create new asset record
             connection.execute("""
