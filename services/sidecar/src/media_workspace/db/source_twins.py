@@ -29,7 +29,7 @@ import re
 import sqlite3
 from contextlib import suppress
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from .. import formats
 from ..shot_ids import two_shots
@@ -42,7 +42,7 @@ from .maintenance import is_only_a_sources
 from .people import faces_disagree, take_over_faces
 from .raw_links import NOT_SOURCE_OF, TWINS_SQL, UNLINKED
 from .raw_pairs import find_pair, is_merged, merged_raws, pair_asset, reconcile, values_differ
-from .raw_sources import delete_raw_records, part_candidate, rows_with_candidates, set_candidates
+from .raw_sources import candidates_renamed, delete_raw_records, part_candidate, rows_with_candidates, set_candidates
 from .resource_sets import get_resource_set_for_asset, link_assets, link_id, split_shared_asset_ids
 from .visual import measure_again
 
@@ -199,7 +199,7 @@ def _plan(connection: sqlite3.Connection) -> _Plan:
     twins, unsure = {}, []
     for twin_id, photos in found.items():
         try:
-            anothers = not shown_at.get(twin_id, set()) <= photos.keys() or (twin_id not in shown_at and bool(_left_behind(connection, twin_id, photos)))
+            anothers = twin_id in shown_at or bool(_left_behind(connection, twin_id, photos))
             certain = all(
                 (shown.get(path) == photo_id and (anothers or is_only_a_sources(connection, twin_id)))
                 or (_same_picture(connection, photo_id, twin_id) and not _disagree(connection, photo_id, twin_id, raws.get(photo_id)))
@@ -340,25 +340,29 @@ def give_back(connection: sqlite3.Connection, twin_id: str, photos: dict[str, st
     to a source, the same bytes are one record). The second record goes, or
     stays as what it is besides: the one record of yet another copy that is a
     photo of the library, or was (_left_behind), or of one that only the source
-    has. What that other photo has is its own: one the library shows with its
-    own record all along gets none of it. Does not commit."""
+    has. What the library shows as the second record has what is on that: one
+    it shows with its own record all along gets none of it. Does not commit."""
     shown = dict(connection.execute(
         "SELECT image_path, image_asset_id FROM image_lookup_registry WHERE image_asset_id IN (SELECT value FROM json_each(?))",
         (json.dumps([twin_id, *photos.values()]),),
     ))
     others = sorted(path for path, asset_id in shown.items() if asset_id == twin_id and path not in photos)
+    its = [photo_id for path, photo_id in photos.items() if shown.get(path) == twin_id]
     if twin_id not in shown.values():
         others = _left_behind(connection, twin_id, photos)
+        its = [] if others else list(photos.values())
     measure_again(connection, [twin_id])
     _forget_itself(connection, twin_id, photos)
     for path, photo_id in photos.items():
-        part_candidate(connection, twin_id, photo_id, path, same=True)
+        # One shown as itself can have been the other picture when a source read it.
+        part_candidate(connection, twin_id, photo_id, path, same=photo_id in its or _same_picture(connection, photo_id, twin_id))
     for path, photo_id in photos.items():
         if _read_at_different_times(connection, photo_id, twin_id):
             mark_previews_stale(connection, photo_id)
             measure_again(connection, [photo_id])
-        if not others or shown.get(path) != photo_id:
+        if photo_id in its:
             _merge_values(connection, photo_id, twin_id)
+            copy_manual_location(connection, twin_id, photo_id)
         set_record_of(connection, path, photo_id)
         connection.execute(
             "UPDATE image_lookup_registry SET image_asset_id = ? WHERE image_path = ? AND image_asset_id = ?",
@@ -369,7 +373,7 @@ def give_back(connection: sqlite3.Connection, twin_id: str, photos: dict[str, st
         name_after_path(connection, twin_id, others[0])
         return _Done(None, False, [])
     was_at = connection.execute("SELECT canonical_path FROM assets WHERE asset_id = ?", (twin_id,)).fetchone()[0]
-    photo_id = photos.get(str(was_at)) or next(iter(photos.values()))
+    photo_id = photos[str(was_at)] if photos.get(str(was_at)) in its else its[0]
     source = connection.execute(
         "SELECT cache.path FROM raw_metadata_cache AS cache JOIN asset_files AS files "
         "ON files.path = cache.path AND files.asset_id = cache.raw_asset_id WHERE cache.raw_asset_id = ?", (twin_id,),
@@ -402,22 +406,32 @@ def _left_behind(connection: sqlite3.Connection, twin_id: str, photos: dict[str,
 def _forget_itself(connection: sqlite3.Connection, twin_id: str, photos: dict[str, str]) -> None:
     """These photos were matched to their own second record. None of them is
     to another that had the same one: that is a copy of it. But for one the
-    user said is made from that copy, where the record is the copy's."""
-    by_hand = {
-        str(row[0]): float(row[1]) for row in connection.execute(
-            "SELECT registry.image_path, registry.score FROM image_lookup_registry AS registry "
-            "JOIN raw_metadata_cache AS cache ON cache.raw_asset_id = registry.raw_asset_id "
-            "WHERE registry.raw_asset_id = ? AND registry.match_status = 'manual_confirmed' "
-            "AND cache.path NOT IN (SELECT value FROM json_each(?))", (twin_id, json.dumps(list(photos))),
-        ) if row[0] in photos
-    }
+    user said is made from that copy: to the other photo, or the record, where
+    that is another copy's."""
+    by_hand: dict[str, tuple[str, float]] = {}
+    for row in connection.execute(
+        "SELECT registry.image_path, registry.score, registry.candidate_json, cache.path FROM image_lookup_registry AS registry "
+        "JOIN raw_metadata_cache AS cache ON cache.raw_asset_id = registry.raw_asset_id "
+        "WHERE registry.raw_asset_id = ? AND registry.match_status = 'manual_confirmed'", (twin_id,),
+    ).fetchall():
+        if row["image_path"] not in photos:
+            continue
+        # Where that is matched from, or was then: a source read since took it along.
+        candidates = _candidates(row)
+        then = [entry["path"] for entry in candidates if entry.get("raw_asset_id") == twin_id and entry.get("path") in photos]
+        at = next((path for path in (row["path"], *then) if path != row["image_path"]), None)
+        if at is not None:
+            raw_id = photos.get(at, twin_id)
+            by_hand[str(row["image_path"])] = raw_id, float(row["score"])
+            set_candidates(connection, row["image_path"], json.dumps(candidates_renamed(candidates, {twin_id: (raw_id, at)})))
     ids = [twin_id, *photos.values()]
     connection.executemany(
         "DELETE FROM asset_links WHERE parent_asset_id = ? AND child_asset_id = ? AND relation_type IN (?, ?)",
         [(twin_id, asset_id, *_MATCHES) for asset_id in ids],
     )
-    for path, score in by_hand.items():
-        link_assets(connection, twin_id, photos[path], "source_of", max(score, 0.7), "user")  # as confirm_match
+    for path, (raw_id, score) in by_hand.items():
+        connection.execute("UPDATE image_lookup_registry SET raw_asset_id = ? WHERE image_path = ?", (raw_id, path))
+        link_assets(connection, raw_id, photos[path], "source_of", max(score, 0.7), "user")  # as confirm_match
     for row in connection.execute(
         "SELECT image_path, raw_asset_id, candidate_json FROM image_lookup_registry WHERE image_asset_id IN (SELECT value FROM json_each(?))",
         (json.dumps(ids),),
@@ -640,16 +654,12 @@ def _forget_self_matches(connection: sqlite3.Connection, photo_ids: list[str], r
     repaired = set(photo_ids)
     photo_at = dict(connection.execute("SELECT image_path, image_asset_id FROM image_lookup_registry WHERE candidate_json != '[]'"))
     for row in rows_with_candidates(connection):
-        try:
-            candidates = json.loads(row["candidate_json"])
-        except ValueError:
-            continue
+        candidates = _candidates(row)
         kept: dict[str, dict] = {}
-        for entry in candidates if isinstance(candidates, list) else []:
-            if isinstance(entry, dict):
-                raw_id = replaced.get(str(entry.get("raw_asset_id")), str(entry.get("raw_asset_id")))
-                if raw_id != photo_at[row["image_path"]] or raw_id not in repaired:
-                    kept.setdefault(raw_id, {**entry, "raw_asset_id": raw_id})
+        for entry in candidates:
+            raw_id = replaced.get(str(entry.get("raw_asset_id")), str(entry.get("raw_asset_id")))
+            if raw_id != photo_at[row["image_path"]] or raw_id not in repaired:
+                kept.setdefault(raw_id, {**entry, "raw_asset_id": raw_id})
         if list(kept.values()) != candidates:
             set_candidates(connection, row["image_path"], json.dumps(list(kept.values())))
 
@@ -691,7 +701,9 @@ def _forget_copies(connection: sqlite3.Connection, photo_id: str) -> None:
         "SELECT other.asset_id FROM assets AS mine JOIN assets AS other ON other.fingerprint = mine.fingerprint AND other.asset_type = 'image' "
         "WHERE mine.asset_id = ? AND other.asset_id != mine.asset_id", (photo_id,),
     )}
-    if row["raw_asset_id"] in copies and row["match_status"] != "manual_confirmed":
+    if row["match_status"] == "manual_confirmed":
+        copies.discard(row["raw_asset_id"])
+    elif row["raw_asset_id"] in copies:
         connection.execute(f"UPDATE image_lookup_registry SET {UNLINKED} WHERE image_path = ?", (row["image_path"],))
         connection.execute(
             "DELETE FROM asset_links WHERE parent_asset_id = ? AND child_asset_id = ? AND relation_type = 'source_of'", (row["raw_asset_id"], photo_id),
@@ -700,14 +712,18 @@ def _forget_copies(connection: sqlite3.Connection, photo_id: str) -> None:
 
 
 def _drop_candidates(connection: sqlite3.Connection, row: sqlite3.Row, ids: set[str]) -> None:
+    candidates = _candidates(row)
+    kept = [entry for entry in candidates if str(entry.get("raw_asset_id")) not in ids]
+    if kept != candidates:
+        set_candidates(connection, row["image_path"], json.dumps(kept))
+
+
+def _candidates(row: sqlite3.Row) -> list[dict[str, Any]]:
     try:
         candidates = json.loads(row["candidate_json"])
     except ValueError:
-        return
-    if isinstance(candidates, list):
-        kept = [entry for entry in candidates if not isinstance(entry, dict) or str(entry.get("raw_asset_id")) not in ids]
-        if kept != candidates:
-            set_candidates(connection, row["image_path"], json.dumps(kept))
+        return []
+    return [entry for entry in candidates if isinstance(entry, dict)] if isinstance(candidates, list) else []
 
 
 # ── RAW+JPG pairs ───────────────────────────────────────────────────────────

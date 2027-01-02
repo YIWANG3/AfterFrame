@@ -40,7 +40,9 @@ def _within_any(column: str, roots: list[str]) -> tuple[str, list[object]]:
     if not roots:
         return "0", []
     clauses, params = zip(*(_within(column, root) for root in roots), strict=True)
-    return f"({' OR '.join(clauses)})", [value for group in params for value in group]
+    while len(clauses) > 1:  # two by two: SQLite takes no expression a thousand deep
+        clauses = tuple(f"({' OR '.join(clauses[at:at + 2])})" for at in range(0, len(clauses), 2))
+    return clauses[0], [value for group in params for value in group]
 
 
 def active_roots(connection: sqlite3.Connection) -> list[sqlite3.Row]:
