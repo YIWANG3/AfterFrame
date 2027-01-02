@@ -132,7 +132,9 @@ describe("a slider of the filter bar", () => {
     expect(written).toHaveLength(2);
     show({ isAnswered: false });
     moveTo(0.2);
-    wait(UNANSWERED_PAUSE_MS);
+    wait(UNANSWERED_PAUSE_MS - 1);
+    expect(written).toHaveLength(2);
+    wait(1);
     expect(written).toHaveLength(3);
   });
 
@@ -244,14 +246,18 @@ describe("a slider of the filter bar", () => {
     expect(written).toEqual([{ ...after, color_share_min: 0.6 }]);
   });
 
-  it("is not written by the pause of the move before it", () => {
+  it.each([[true, PAUSE_MS], [false, UNANSWERED_PAUSE_MS]])("is not written by the pause of the move before it (answered: %s)", (isAnswered, pause) => {
+    show({ isAnswered });
     moveTo(0.5);
+    wait(pause - 1);
     act(() => {
       draft.hold(() => ({ color_share_min: 0.6 }));
-      vi.advanceTimersByTime(PAUSE_MS);
+      vi.advanceTimersByTime(1);
     });
     expect(written).toEqual([]);
-    wait(PAUSE_MS);
+    wait(pause - 1);
+    expect(written).toEqual([]);
+    wait(1);
     expect(written).toEqual([{ ...red, color_share_min: 0.6 }]);
   });
 

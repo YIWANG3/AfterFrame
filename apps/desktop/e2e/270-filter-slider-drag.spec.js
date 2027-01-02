@@ -221,6 +221,17 @@ dragTest("so it does with the far end of a range", async () => {
   await w().mouse.up();
   await expect(galleryCards(w())).toHaveCount(PHOTOS - withIso(reached + 1));
   expect(await waiting()).toBe(0);
+
+  // And with the panel left open, as it is let go of.
+  await chip("iso").getByRole("button").click();
+  await dragTo(slider, 0.25);
+  const less = Number(await slider.inputValue());
+  expect(less).toBeLessThanOrEqual(500);
+  expect(await waiting()).toBe(1);
+  await w().mouse.up();
+  await expect.poll(lastAsked).toEqual({ iso_max: less });
+  await expect(panel()).toBeVisible();
+  await expect(galleryCards(w())).toHaveCount(PHOTOS - withIso(less + 1));
 });
 
 dragTest("a number typed, dragged or stepped with the keys counts too, also when the panel is closed at once", async () => {

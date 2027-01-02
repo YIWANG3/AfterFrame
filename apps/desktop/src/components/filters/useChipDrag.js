@@ -47,11 +47,12 @@ export default function useChipDrag({ ids, rowRef, onMove, enabled = true }) {
       "data-dragging": dragging ? "true" : undefined,
       "data-drop-before": drag && drag.id !== id && drag.beforeId === id ? "true" : undefined,
       onPointerDown: (event) => {
+        if (event.button !== 0) return;
+        swallowClick.current = false;
         // An open panel is portaled to <body>, but React still bubbles its
         // presses here: a slider dragged in it is not the chip being moved.
-        if (event.button !== 0 || !event.currentTarget.contains(event.target)) return;
-        swallowClick.current = false;
-        press.current = { id, x: event.clientX, pointerId: event.pointerId, moved: false };
+        press.current = event.currentTarget.contains(event.target)
+          ? { id, x: event.clientX, pointerId: event.pointerId, moved: false } : null;
       },
       onPointerMove: (event) => {
         const current = press.current;
