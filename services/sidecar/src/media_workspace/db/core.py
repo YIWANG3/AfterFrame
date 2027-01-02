@@ -9,7 +9,9 @@ import json
 import os
 import re
 import sqlite3
+import time
 import zlib
+from collections.abc import Callable
 from contextlib import closing, suppress
 from hashlib import sha1
 from pathlib import Path
@@ -187,6 +189,20 @@ def _backup_before_migration(connection: sqlite3.Connection) -> Path | None:
     return target
 
 
+BACKUP_WAIT = 30.0  # seconds
+
+
+def _give_up_after(seconds: float) -> Callable[[int, int, int], None]:
+    """A copy waits for as long as another has the database locked: not for ever."""
+    until = time.monotonic() + seconds
+
+    def progress(status: int, _left: int, _total: int) -> None:
+        if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) and time.monotonic() > until:
+            raise TimeoutError("the catalog is locked")
+
+    return progress
+
+
 def _copy_database(source: Path, target: Path) -> None:
     partial = target.with_name(f"{target.name}.partial")
     _remove_database(partial)
@@ -196,10 +212,17 @@ def _copy_database(source: Path, target: Path) -> None:
         # so a second one reads. Both are closed before the rename: Windows
         # does not rename a file that is open.
         with closing(sqlite3.connect(source, timeout=5.0)) as reader, closing(sqlite3.connect(partial)) as destination:
-            reader.backup(destination)
+            reader.backup(destination, progress=_give_up_after(BACKUP_WAIT))
         os.replace(partial, target)
     finally:
         _remove_database(partial)
+
+
+def hold(connection: sqlite3.Connection) -> None:
+    """Nobody else writes from here to this connection's next commit: what is
+    read now still holds when it is written."""
+    if not connection.in_transaction:
+        connection.execute("BEGIN IMMEDIATE")
 
 
 def _repair_backup(connection: sqlite3.Connection) -> Path:

@@ -38,19 +38,6 @@ def is_photo(connection: sqlite3.Connection, asset_id: str) -> bool:
     return connection.execute("SELECT 1 FROM image_lookup_registry WHERE image_asset_id = ?", (asset_id,)).fetchone() is not None
 
 
-def is_only_a_sources(connection: sqlite3.Connection, asset_id: str) -> bool:
-    """Whether a RAW source's scan made this record, and it never was a photo
-    of the library as far as that shows: one that was can have been left
-    behind, with what the user wrote on it (up to 0.6.3, where the RAW it was
-    matched to was removed)."""
-    return connection.execute(
-        "SELECT 1 FROM raw_metadata_cache AS cache JOIN assets ON assets.asset_id = cache.raw_asset_id "
-        "WHERE cache.raw_asset_id = ? AND assets.asset_type = 'raw' "
-        "AND assets.asset_id NOT IN (SELECT image_asset_id FROM image_lookup_registry) "
-        "AND NOT EXISTS (SELECT 1 FROM people_asset_index WHERE asset_id = assets.asset_id)", (asset_id,),
-    ).fetchone() is not None
-
-
 def asset_exists(connection: sqlite3.Connection, asset_id: str) -> bool:
     return connection.execute("SELECT 1 FROM assets WHERE asset_id = ?", (asset_id,)).fetchone() is not None
 

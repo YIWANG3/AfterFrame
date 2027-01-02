@@ -12,9 +12,9 @@ from typing import Any
 from ..source_presence import gone, probe, probe_all, verify_all
 from .assets import name_after_path
 from .browse import count_summary_views
-from .core import set_record_of
+from .core import hold, set_record_of
 from .edit_recipes import keep_recipes_of
-from .files import asset_id_at, is_in_library, is_only_a_sources, is_photo
+from .files import asset_id_at, canonical_path_of, is_in_library, is_photo
 from .locations import delete_asset_location
 from .raw_links import UNLINKED
 from .raw_pairs import files_of, hidden_raw_ids
@@ -325,9 +325,12 @@ def claim_moved_original(
         moved = [row for row in moved if os.path.basename(str(row["canonical_path"])).lower() == name]
     if len(moved) != 1:
         return None
-    asset_id = str(moved[0]["asset_id"])
+    asset_id, was_at = str(moved[0]["asset_id"]), str(moved[0]["canonical_path"])
     if known == asset_id:
         return None
+    hold(connection)
+    if canonical_path_of(connection, asset_id) != was_at or asset_id_at(connection, new_str) != known:
+        return None  # one of them was taken out of the library while the disk was looked at
     if known is not None and is_photo(connection, known):
         # A source had a copy of that photo here. It is somewhere else, and
         # this is another picture: the source reads it when it is scanned.
@@ -335,7 +338,7 @@ def claim_moved_original(
             connection.execute(f"DELETE FROM {table} WHERE path = ?", (new_str,))
         set_record_of(connection, new_str, asset_id)
     elif known is not None:
-        if not is_only_a_sources(connection, known) or user_made(connection, known):
+        if not is_only_a_sources(connection, known):
             return None
         give_back(connection, known, {new_str: asset_id})
     outcome = relink_asset(connection, asset_id, path, commit=False)
@@ -353,7 +356,7 @@ def fold_copies(connection: sqlite3.Connection, catalog_root: Path, asset_ids: l
     Only a sure match is folded: the record's file is gone; one other record
     of the same type and content is present, imported after it (a copy that
     was there first is a copy kept on purpose), and the user made nothing on
-    it (user_made) that nothing but itself depends on (_held_elsewhere). A
+    it (_user_made) that nothing but itself depends on (_held_elsewhere). A
     photo's paired RAW is looked at with it, since the two can go in different
     batches. Returns the ids of the records that took their copy's place.
     Does not commit."""
@@ -398,7 +401,7 @@ def fold_copies(connection: sqlite3.Connection, catalog_root: Path, asset_ids: l
         kept = {
             original: copy
             for original, copy in plan.items()
-            if not user_made(connection, copy) and not _held_elsewhere(connection, original, copy, copies)
+            if not _user_made(connection, copy) and not _held_elsewhere(connection, original, copy, copies)
         }
         if len(kept) == len(plan):
             break
@@ -484,9 +487,21 @@ _USER_MADE_SQL = """
 """
 
 
-def user_made(connection: sqlite3.Connection, asset_id: str) -> bool:
-    """Whether the user has given this record anything."""
+def _user_made(connection: sqlite3.Connection, asset_id: str) -> bool:
     return connection.execute(_USER_MADE_SQL, {"id": asset_id}).fetchone() is not None
+
+
+def is_only_a_sources(connection: sqlite3.Connection, asset_id: str) -> bool:
+    """Whether this is the record a RAW source's scan made of a file, and no
+    more: one that was a photo of the library can have been left behind (up to
+    0.6.3, where the RAW it was matched to was removed), with what the user
+    wrote on it. To clear a rating is to write one."""
+    return connection.execute(
+        "SELECT 1 FROM assets WHERE asset_id = ? AND asset_type = 'raw' "
+        "AND COALESCE(rating_origin, '') != 'user' AND COALESCE(flag_origin, '') != 'user' "
+        "AND NOT EXISTS (SELECT 1 FROM image_lookup_registry WHERE image_asset_id = assets.asset_id) "
+        "AND NOT EXISTS (SELECT 1 FROM people_asset_index WHERE asset_id = assets.asset_id)", (asset_id,),
+    ).fetchone() is not None and not _user_made(connection, asset_id)
 
 
 def _held_elsewhere(connection: sqlite3.Connection, original: str, copy: str, copies: set[str]) -> bool:

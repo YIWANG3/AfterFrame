@@ -12,10 +12,12 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import Counter
-from pathlib import PurePath
+from contextlib import suppress
+from pathlib import Path, PurePath
 from typing import Any, NamedTuple
 
 from ..source_presence import probe_all
+from .core import hold
 from .files import asset_id_at
 from .folders import folder_clause
 from .raw_links import MADE_FROM_RAW, NOT_SOURCE_OF, UNLINKED
@@ -122,8 +124,8 @@ class Copy(NamedTuple):
 
 def photos_in(connection: sqlite3.Connection, root: str, others: list[str]) -> list[Copy]:
     """copies_in, for the copies that are photos of their own, or were read as
-    another record than the photo `root` has. Of RAWs anything is matched to,
-    or that were ruled out. The certain ones first."""
+    another record than the photo `root` has. Of RAWs anything is matched to
+    or may be, or that were ruled out. The certain ones first."""
     inside, params = _within("cache.path", root)
     elsewhere, other_params = _within_any("cache.path", others)
     same, same_params = _within_any("same.path", others)
@@ -133,9 +135,19 @@ def photos_in(connection: sqlite3.Connection, root: str, others: list[str]) -> l
         "WHERE one.asset_id = cache.raw_asset_id AND other.asset_id = same.raw_asset_id) AS certain "
         f"FROM raw_metadata_cache AS cache JOIN raw_metadata_cache AS same ON {_ONE_FILE} AND same.raw_asset_id != cache.raw_asset_id "
         f"WHERE {inside} AND NOT {elsewhere} AND {same} AND (cache.raw_asset_id IN (SELECT raw_asset_id FROM image_lookup_registry) "
+        "OR cache.raw_asset_id IN (SELECT json_extract(entry.value, '$.raw_asset_id') FROM image_lookup_registry, "
+        "json_each(CASE WHEN json_valid(candidate_json) THEN candidate_json ELSE '[]' END) AS entry WHERE entry.type = 'object') "
         "OR cache.raw_asset_id IN (SELECT parent_asset_id FROM asset_links WHERE relation_type = ?)) ORDER BY certain DESC, same.path",
         [*params, *other_params, *same_params, NOT_SOURCE_OF],
     )]
+
+
+def candidates_by_id(connection: sqlite3.Connection, raw_ids: set[str] | frozenset[str]) -> list[sqlite3.Row]:
+    if not raw_ids:
+        return []
+    return connection.execute(
+        "SELECT * FROM raw_metadata_cache WHERE raw_asset_id IN (SELECT value FROM json_each(?))", (_ids(sorted(raw_ids)),),
+    ).fetchall()
 
 
 def one_file(connection: sqlite3.Connection, rows: list[sqlite3.Row]) -> dict[str, tuple[object, ...]]:
@@ -160,37 +172,59 @@ def one_file(connection: sqlite3.Connection, rows: list[sqlite3.Row]) -> dict[st
 def pass_matches_on(connection: sqlite3.Connection, raw_id: str, same_id: str, path: str) -> None:
     """What is matched to this RAW, or was ruled out, is to another record of
     the same bytes, at `path`. Not that one itself."""
+    passed = {raw_id: (same_id, path)}
     for row in connection.execute(
         f"SELECT image_path, candidate_json FROM image_lookup_registry AS registry WHERE raw_asset_id = ? AND image_asset_id != ? AND {_LINKED}",
         (raw_id, same_id),
     ).fetchall():
         connection.execute(
             "UPDATE image_lookup_registry SET raw_asset_id = ?, candidate_json = ? WHERE image_path = ?",
-            (same_id, _candidate_renamed(row["candidate_json"], raw_id, same_id, path), row["image_path"]),
+            (same_id, _renamed_in(row["candidate_json"], passed), row["image_path"]),
         )
     for link in connection.execute(
-        "SELECT link_id, child_asset_id, relation_type FROM asset_links AS link WHERE parent_asset_id = ? AND (relation_type = ? OR relation_type = 'source_of' "
+        "SELECT link_id, child_asset_id, relation_type, recipe_json FROM asset_links AS link WHERE parent_asset_id = ? AND (relation_type = ? OR relation_type = 'source_of' "
         "AND EXISTS (SELECT 1 FROM image_lookup_registry WHERE image_asset_id = link.child_asset_id AND raw_asset_id = ?))",
         (raw_id, NOT_SOURCE_OF, same_id),
     ).fetchall():
         connection.execute(
-            "UPDATE OR REPLACE asset_links SET link_id = ?, parent_asset_id = ? WHERE link_id = ?",
-            (link_id(same_id, str(link["child_asset_id"]), str(link["relation_type"])), same_id, link["link_id"]),
+            "UPDATE OR REPLACE asset_links SET link_id = ?, parent_asset_id = ?, recipe_json = ? WHERE link_id = ?",
+            (
+                link_id(same_id, str(link["child_asset_id"]), str(link["relation_type"])), same_id,
+                _note_renamed(link["recipe_json"], passed), link["link_id"],
+            ),
         )
 
 
-def _candidate_renamed(candidate_json: str, raw_id: str, same_id: str, path: str) -> str:
+def candidates_renamed(entries: list[Any], passed: dict[str, tuple[str, str]]) -> list[dict[str, Any]]:
+    """A photo's candidates, with another record, and where that is, in the
+    place of those `passed` on."""
+    kept: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        if isinstance(entry, dict):
+            raw_id = str(entry.get("raw_asset_id"))
+            if raw_id in passed:
+                raw_id, path = passed[raw_id]
+                entry = {**entry, "raw_asset_id": raw_id, "path": path}
+            kept.setdefault(raw_id, entry)
+    return list(kept.values())
+
+
+def _renamed_in(candidate_json: str, passed: dict[str, tuple[str, str]]) -> str:
     try:
         entries = json.loads(candidate_json)
     except ValueError:
         return candidate_json
-    kept: dict[str, dict[str, Any]] = {}
-    for entry in entries if isinstance(entries, list) else []:
-        if isinstance(entry, dict):
-            if entry.get("raw_asset_id") == raw_id:
-                entry = {**entry, "raw_asset_id": same_id, "path": path}
-            kept.setdefault(str(entry.get("raw_asset_id")), entry)
-    return json.dumps(list(kept.values()))
+    return json.dumps(candidates_renamed(entries, passed)) if isinstance(entries, list) else candidate_json
+
+
+def _note_renamed(recipe_json: str, passed: dict[str, tuple[str, str]]) -> str:
+    """What an unlink says the link was (unlink_raws), for its undo."""
+    try:
+        note = json.loads(recipe_json)
+        was = note["was"]
+        return json.dumps({**note, "was": {**was, "candidate_json": _renamed_in(was["candidate_json"], passed)}})
+    except (ValueError, LookupError, TypeError):
+        return recipe_json
 
 
 _READ_OFF_THE_FILE = (
@@ -237,6 +271,31 @@ def move_raw(
         )
 
 
+def is_matched_at(connection: sqlite3.Connection, raw_id: str, path: str | None = None) -> bool:
+    """Whether this RAW is matched from, at `path`."""
+    return connection.execute(
+        "SELECT 1 FROM raw_metadata_cache WHERE raw_asset_id = ? AND path = COALESCE(?, path)", (raw_id, path),
+    ).fetchone() is not None
+
+
+def is_as_read(connection: sqlite3.Connection, raw_id: str, path: str) -> bool:
+    """Whether the file at `path` is still what a source read as this RAW, as
+    far as its size and its time say, or its head (two uncompressed RAWs can
+    have one head and one size)."""
+    from ..metadata import iso_mtime, quick_fingerprint
+
+    row = connection.execute("SELECT fingerprint, file_size, modified_time FROM raw_metadata_cache WHERE raw_asset_id = ?", (raw_id,)).fetchone()
+    if row is None:
+        return False
+    with suppress(OSError):
+        file = Path(path)
+        stat = file.stat()
+        return stat.st_size == row["file_size"] and (
+            iso_mtime(file, stat) == row["modified_time"] or quick_fingerprint(file, stat_result=stat, mode="head-only") == row["fingerprint"]
+        )
+    return False
+
+
 def match_at(connection: sqlite3.Connection, raw_id: str, path: str) -> None:
     """Have this RAW matched from `path`, where a source read it, and not from
     a copy of it: the one there is a photo of the library now."""
@@ -256,15 +315,18 @@ def match_from(connection: sqlite3.Connection, root: str) -> None:
     another was written over it: read at its new place since."""
     inside, params = _within("files.path", root)
     there, there_params = _within("cache.path", root)
-    rows = [(str(row[0]), str(row[1]), int(row[2])) for row in connection.execute(
-        "SELECT cache.raw_asset_id, files.path, cache.file_size FROM raw_metadata_cache AS cache "
+    rows = [(str(row[0]), str(row[1])) for row in connection.execute(
+        "SELECT cache.raw_asset_id, files.path FROM raw_metadata_cache AS cache "
         f"JOIN asset_files AS files ON files.asset_id = cache.raw_asset_id WHERE {inside} AND NOT {there} "
         "AND cache.path NOT IN (SELECT image_path FROM image_lookup_registry) ORDER BY files.path DESC",
         [*params, *there_params],
     )]
-    stats = {path: stat for path, (_, stat) in probe_all([path for _, path, _ in rows]).items() if stat is not None}
-    for raw_id, path in {raw_id: path for raw_id, path, size in rows if path in stats and stats[path].st_size == size}.items():
-        match_at(connection, raw_id, path)
+    states = probe_all([path for _, path in rows])
+    found = {raw_id: path for raw_id, path in rows if states[path][0] == "present" and is_as_read(connection, raw_id, path)}
+    hold(connection)
+    for raw_id, path in found.items():
+        if asset_id_at(connection, path) == raw_id:
+            match_at(connection, raw_id, path)
 
 
 def import_is_running(connection: sqlite3.Connection) -> bool:
@@ -361,15 +423,14 @@ def stop_matching_gone_raws(connection: sqlite3.Connection) -> None:
     connection.execute("DELETE FROM raw_metadata_cache WHERE raw_asset_id IN (SELECT asset_id FROM gone_raws)")
 
 
-def unused_gone_raws(connection: sqlite3.Connection) -> list[str]:
-    """Those nothing names any more: not a photo of the library, nor the RAW,
-    the original or a version of one, in no folder and no set. Nor one that
-    was a photo and was left behind (is_only_a_sources)."""
+def unused_gone_raws(connection: sqlite3.Connection, raw_ids: list[str]) -> list[str]:
+    """Those of them nothing names any more: not a photo of the library, nor
+    the RAW, the original or a version of one, in no folder and no set, and
+    not read by a source again since."""
     return [str(row[0]) for row in connection.execute(
         """
-        SELECT asset_id FROM gone_raws WHERE
-            EXISTS (SELECT 1 FROM assets AS a WHERE a.asset_id = gone_raws.asset_id AND a.asset_type = 'raw')
-            AND NOT EXISTS (SELECT 1 FROM people_asset_index AS i WHERE i.asset_id = gone_raws.asset_id)
+        SELECT asset_id FROM gone_raws WHERE asset_id IN (SELECT value FROM json_each(?))
+            AND NOT EXISTS (SELECT 1 FROM raw_metadata_cache AS m WHERE m.raw_asset_id = gone_raws.asset_id)
             AND NOT EXISTS (SELECT 1 FROM image_lookup_registry AS r WHERE r.image_asset_id = gone_raws.asset_id)
             AND NOT EXISTS (SELECT 1 FROM image_lookup_registry AS r WHERE r.raw_asset_id = gone_raws.asset_id)
             AND NOT EXISTS (SELECT 1 FROM asset_links AS l WHERE l.parent_asset_id = gone_raws.asset_id)
@@ -380,7 +441,7 @@ def unused_gone_raws(connection: sqlite3.Connection) -> list[str]:
             AND NOT EXISTS (SELECT 1 FROM resource_set_items AS i WHERE i.parent_asset_id = gone_raws.asset_id)
             AND NOT EXISTS (SELECT 1 FROM resource_sets AS s WHERE s.primary_asset_id = gone_raws.asset_id)
             AND NOT EXISTS (SELECT 1 FROM resource_sets AS s WHERE s.raw_asset_id = gone_raws.asset_id)
-        """
+        """, (_ids(raw_ids),),
     )]
 
 
@@ -427,7 +488,7 @@ def candidates_of(connection: sqlite3.Connection, candidate_json: str | None) ->
 
 def rows_with_candidates(connection: sqlite3.Connection) -> list[sqlite3.Row]:
     return connection.execute(
-        "SELECT image_path, candidate_json FROM image_lookup_registry WHERE candidate_json != '[]'"
+        "SELECT image_path, image_asset_id, candidate_json FROM image_lookup_registry WHERE candidate_json != '[]'"
     ).fetchall()
 
 

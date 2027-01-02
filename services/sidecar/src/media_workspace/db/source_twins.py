@@ -109,6 +109,10 @@ def repair(connection: sqlite3.Connection) -> None:
             log.warning("%d photos stay as they are, recorded twice: the two records say different things", len(plan.unsure))
         if plan.is_empty():
             return
+        if connection.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+            # On a drive that can't do that, changes that outgrow the memory
+            # for them would lock the database for the copy of it below too.
+            connection.execute("PRAGMA cache_spill=OFF")
         connection.execute("BEGIN IMMEDIATE")
         previews: list[str] = []
         done = 0
@@ -178,6 +182,8 @@ def _plan(connection: sqlite3.Connection) -> _Plan:
     # What the library shows a file as is the file's record, whatever it says.
     # One it doesn't show was taken out of it, and is a source's now. And a
     # photo it shows as another file is that one's: its record went to a copy.
+    # But where the second record is another photo's too, the file can have
+    # been that picture for a while.
     shown = dict(connection.execute("SELECT image_path, image_asset_id FROM image_lookup_registry")) if twice else {}
     photos_shown = set(shown.values())
     found: dict[str, dict[str, str]] = {}
@@ -190,7 +196,8 @@ def _plan(connection: sqlite3.Connection) -> _Plan:
     for twin_id, photos in found.items():
         try:
             certain = all(
-                (shown.get(path) == photo_id or _same_picture(connection, photo_id, twin_id)) and not _disagree(connection, photo_id, twin_id, raws.get(photo_id))
+                ((shown.get(path) == photo_id and twin_id not in photos_shown) or _same_picture(connection, photo_id, twin_id))
+                and not _disagree(connection, photo_id, twin_id, raws.get(photo_id))
                 for path, photo_id in photos.items()
             )
         except (ValueError, LookupError, TypeError):  # something in them can't be read
@@ -542,7 +549,9 @@ def _make_photos(connection: sqlite3.Connection, asset_ids: list[str]) -> list[s
         # Paired as a RAW: with a JPG of its name, or as a PNG beside one.
         connection.execute("DELETE FROM raw_pairs WHERE raw_asset_id = ?", (asset_id,))
         own = connection.execute("SELECT image_path FROM image_lookup_registry WHERE image_asset_id = ?", (asset_id,)).fetchall()
-        files += [str(row[0]) for row in own] if len(own) > 1 else []
+        if len(own) > 1:
+            files += [str(row[0]) for row in own]
+            _forget_itself(connection, asset_id, {})
     if not files:
         return []
     split_shared_asset_ids(connection, commit=False)

@@ -5,6 +5,7 @@ and the ratings, tags and collections given to them stayed on a record nothing
 shows (docs/raw-source-management.md)."""
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import shutil
@@ -14,25 +15,27 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Callable
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image
 
-from media_workspace import cli, raw_decode, scanner
+from media_workspace import cli, raw_decode, raw_sources, scanner
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import (
     add_collection_items,
     assets,
     connect,
+    core,
     create_collection,
     create_job,
     get_job,
     get_registry,
     init_db,
     list_image_assets,
+    maintenance,
     people,
     set_asset_flag,
     set_asset_rating,
@@ -49,8 +52,9 @@ from media_workspace.db.raw_pairs import set_mode
 from media_workspace.db.resource_sets import attach_asset_to_resource_set, get_resource_set_for_asset, link_assets, link_id
 from media_workspace.db.tags import add_asset_tags, get_asset_tags
 from media_workspace.jobs.import_job import run_import_job
-from media_workspace.metadata import iso_mtime, quick_fingerprint
-from media_workspace.raw_sources import list_raw_sources, remove_raw_source, unlink_raws
+from media_workspace.metadata import extract_image_candidate, iso_mtime, quick_fingerprint
+from media_workspace.preview_service import PreviewService
+from media_workspace.raw_sources import list_raw_sources, remove_raw_source, undo_unlink_raws, unlink_raws
 from media_workspace.reverse_lookup import resolve_image_batch
 from media_workspace.scanner import enrich_raw_assets
 from media_workspace.watched import changed_media, scan_new_media
@@ -145,6 +149,10 @@ class Base(unittest.TestCase):
             str(row[0]) for row in self.connection.execute("SELECT collection_id FROM collection_items WHERE asset_id = ?", (asset_id,))
         )
 
+    def match_of(self, path: Path) -> tuple[str | None, str]:
+        row = get_registry(self.connection, path)
+        return row["raw_asset_id"], row["match_status"]
+
     def assert_one_record_a_file(self, files: list[Path]) -> None:
         for path in files:
             row = self.record(path)
@@ -188,7 +196,7 @@ class ImportAfterSourceTest(Base):
         # And where the scan has taken that in, and left the old picture's thumbnail.
         raw(self.pair_raw, "developed again")
         record = self.holder(self.lone_jpg)
-        drawn = jpeg(self.catalog.root / "previews" / f"{record}.jpg", 70)
+        drawn = jpeg(PreviewService(self.catalog).output_path(record, "preview"), 70)
         self.connection.execute(
             "INSERT INTO preview_entries (cache_key, asset_id, kind, relative_path, width, height, status) VALUES (?, ?, 'preview', ?, 60, 40, 'ready')",
             (_preview_cache_key(record, "preview"), record, str(drawn.relative_to(self.catalog.root))),
@@ -401,10 +409,6 @@ class ImportAfterSourceTest(Base):
         raw(copy.parent / "IMG_0009.CR3")
         return original, copy, jpeg(self.root / "Exports" / f"{original.stem}-2.jpg", 150)
 
-    def match_of(self, path: Path) -> tuple[str | None, str]:
-        row = get_registry(self.connection, path)
-        return row["raw_asset_id"], row["match_status"]
-
     def test_copies_imported_one_after_the_other_are_both_matched_from(self) -> None:
         original, copy, export = self.copies_matched("IMG_0003.CR3")
         self.add_source(library=())
@@ -564,6 +568,153 @@ class ImportAfterSourceTest(Base):
         remove_raw_source(self.connection, self.catalog.root, str(self.trip))
         self.assertEqual(self.match_of(export), (photo, "manual_confirmed"))
 
+    def test_a_raw_ruled_out_is_ruled_out_by_every_name(self) -> None:
+        original, copy, export = self.copies_matched("IMG_0003.CR3")
+        self.add_source(library=())
+        self.import_folder()
+        export = export.rename(export.with_name("IMG_0003.jpg"))
+        self.import_folder(export.parent)
+        self.assertEqual(self.match_of(export)[0], self.id_of(original))
+        unlink_raws(self.connection, asset_ids=[self.id_of(export)])
+        copy = copy.rename(copy.with_name("IMG_0777.CR3"))
+        self.add_source(copy.parent, library=())
+        self.import_folder(copy.parent)
+        renamed = export.rename(export.with_name("IMG_0777.jpg"))
+        self.import_folder(export.parent)
+        self.assertEqual(self.match_of(renamed), (None, "unmatched"))
+
+    def test_what_an_unlink_was_goes_over_to_a_copy_too(self) -> None:
+        original, copy, export = self.copies_matched("IMG_0003.CR3")
+        for folder in (self.trip, copy.parent):
+            self.add_source(folder, library=())
+        self.import_folder(self.trip, copy.parent)
+        self.import_folder(export.parent)
+        confirm_match(self.connection, export, self.id_of(original))
+        self.connection.execute("UPDATE image_lookup_registry SET match_status = 'pending_confirmation' WHERE image_path = ?", (str(export),))
+        batch = unlink_raws(self.connection, asset_ids=[self.id_of(export)])["batch"]
+        remove_raw_source(self.connection, self.catalog.root, str(self.trip))
+        self.assertEqual(undo_unlink_raws(self.connection, batch), {"restored": 1})
+        self.assertEqual(self.match_of(export), (self.id_of(copy), "pending_confirmation"))
+        detail = asset_detail(self.connection, self.catalog.root, asset_id=self.id_of(export))
+        self.assertEqual([entry["raw_asset_id"] for entry in detail["candidates"]], [self.id_of(copy)])
+
+    def test_a_copy_takes_the_place_of_a_candidate_that_goes(self) -> None:
+        original, copy, export = self.copies_matched("IMG_0003.CR3")
+        other = raw(self.root / "Card" / "IMG_0003.CR3", "another shot")
+        for folder in (self.trip, copy.parent, other.parent):
+            self.add_source(folder, library=())
+        self.import_folder(self.trip, copy.parent)
+        self.import_folder(export.parent)
+        entries = [{"raw_asset_id": self.holder(path), "path": str(path), "score": 0.8} for path in (other, original)]
+        unlinked = jpeg(self.root / "Exports" / "x.jpg", 160)
+        self.import_folder(export.parent)
+        for path, mine in ((export, entries), (unlinked, entries), (copy, [entries[1]])):
+            self.connection.execute(
+                "UPDATE image_lookup_registry SET raw_asset_id = ?, match_status = 'pending_confirmation', candidate_json = ? WHERE image_path = ?",
+                (self.holder(other), json.dumps(mine), str(path)),
+            )
+        self.connection.execute("UPDATE image_lookup_registry SET candidate_json = '[{' WHERE image_path = ?", (str(self.pair_jpg),))  # can't be read
+        batch = unlink_raws(self.connection, asset_ids=[self.id_of(unlinked)])["batch"]
+        remove_raw_source(self.connection, self.catalog.root, str(self.trip))
+        undo_unlink_raws(self.connection, batch)
+
+        def candidates(path: Path) -> list[str]:
+            return [entry["raw_asset_id"] for entry in json.loads(get_registry(self.connection, path)["candidate_json"])]
+
+        self.assertEqual(candidates(export), [self.holder(other), self.id_of(copy)])
+        self.assertEqual(candidates(copy), [])  # not itself
+        # What the unlink had of it is no candidate any more.
+        self.assertEqual(candidates(unlinked), [self.holder(other)])
+
+    def meanwhile(self, module, name: str, photo: Path) -> None:
+        """Another process takes this photo out of the library, if it may,
+        once the disk has been looked at."""
+        look = getattr(module, name)
+        asset_id = self.id_of(photo)
+        self.taken = []
+        asked = []
+
+        def looked(paths, *args, **kwargs):
+            states = look(paths, *args, **kwargs)
+            if str(photo) in [str(path) for path in paths] and not asked:
+                asked.append(photo)
+                with closing(connect(self.catalog.db_path)) as other:
+                    other.execute("PRAGMA busy_timeout=0")
+                    try:
+                        remove_photos(other, self.catalog.root, [asset_id])
+                        self.taken.append(True)
+                    except sqlite3.OperationalError as error:
+                        self.assertIn("locked", str(error))
+                        self.taken.append(False)
+            return states
+
+        patcher = patch.object(module, name, side_effect=looked)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_photo_taken_out_while_it_is_found_again(self) -> None:
+        self.import_folder()
+        renamed = self.lone_jpg.with_name("Harbour.JPG")
+        self.lone_jpg.rename(renamed)
+        self.add_source(library=())
+        self.connection.commit()
+        self.meanwhile(maintenance, "probe", self.lone_jpg)
+        self.assertIsNone(maintenance.claim_moved_original(self.connection, "image", renamed, quick_fingerprint(renamed)))
+        self.assertEqual(self.taken, [True])
+        self.import_folder()
+        self.assertEqual((self.record(self.lone_jpg), self.id_of(renamed)), (None, self.holder(renamed)))
+
+    def test_a_photo_taken_out_while_its_copy_is_imported(self) -> None:
+        self.add_source(library=())
+        self.import_folder()
+        copy = self.root / "NAS" / "Harbour.JPG"
+        copy.parent.mkdir()
+        copy.write_bytes(self.lone_jpg.read_bytes())
+        self.add_source(copy.parent, library=())
+        self.lone_jpg.unlink()
+        self.connection.commit()
+        self.meanwhile(assets, "probe", self.lone_jpg)
+        made = assets.upsert_image_asset(self.connection, extract_image_candidate(copy))
+        self.assertEqual(len(self.taken), 1)
+        self.assertEqual(self.holder(copy), made)
+
+    def test_a_photo_taken_out_while_the_source_of_its_copy_is_removed(self) -> None:
+        original, copy, export = self.copies_matched("IMG_0003.CR3")
+        for folder in (self.trip, copy.parent):
+            self.add_source(folder, library=())
+        self.import_folder(self.trip, copy.parent)
+        self.import_folder(export.parent)
+        confirm_match(self.connection, export, self.id_of(original))
+        self.connection.commit()
+        self.meanwhile(raw_sources, "probe_all", copy)
+        remove_raw_source(self.connection, self.catalog.root, str(self.trip))
+        self.assertEqual(self.taken, [True])
+        self.assertEqual(self.match_of(export), (None, "unmatched"))
+
+    def test_a_raw_imported_while_what_its_source_leaves_is_cleared_stays(self) -> None:
+        self.add_source(library=())
+        unused = raw_sources.unused_gone_raws
+
+        def meanwhile(connection, raw_ids):
+            with closing(connect(self.catalog.db_path)) as other:
+                other.execute("PRAGMA busy_timeout=0")
+                with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                    resolve_image_batch(other, [self.lone_raw], refresh=True)
+            return unused(connection, raw_ids)
+
+        ids = raw_sources.gone_raw_ids
+
+        def before(connection):
+            if not connection.in_transaction:  # the source is removed by now
+                with closing(connect(self.catalog.db_path)) as other:
+                    resolve_image_batch(other, [self.lone_jpg], refresh=True)
+            return ids(connection)
+
+        with patch.object(raw_sources, "gone_raw_ids", before), patch.object(raw_sources, "unused_gone_raws", meanwhile):
+            remove_raw_source(self.connection, self.catalog.root, str(self.trip))
+        self.assertEqual(self.id_of(self.lone_jpg), self.holder(self.lone_jpg))
+        self.assertEqual(self.count("assets"), 1)
+
     def test_a_raw_read_again_where_it_went_is_matched_from_there(self) -> None:
         self.add_source(library=())
         moved = self.root / "NAS" / self.lone_raw.name
@@ -575,14 +726,15 @@ class ImportAfterSourceTest(Base):
 
     def test_a_raw_written_over_leaves_its_record_to_the_copy_a_source_has(self) -> None:
         original, copy, export = self.copies_matched("IMG_0003.CR3")
-        for photos in ((self.trip,), (original,)):  # the folder, or the one file
-            with self.subTest(photos=photos):
+        cases = itertools.product(((self.trip,), (original,)), ("developed again, and longer", "img_0003.cr3"))  # the folder, or the one file
+        for photos, text in cases:
+            with self.subTest(photos=photos, text=text):
                 for folder in (self.trip, copy.parent):
                     self.add_source(folder, library=())
                 self.import_folder(export.parent)
                 held = self.holder(copy)
                 confirm_match(self.connection, export, held)
-                raw(original, "developed again, and longer")
+                raw(original, text)
                 self.import_folder(*photos)
                 self.assertNotEqual(self.id_of(original), held)
                 self.assertEqual(self.sources()["IMG_0003.CR3"], held)
@@ -592,10 +744,16 @@ class ImportAfterSourceTest(Base):
                 original.write_bytes(copy.read_bytes())
 
     def test_a_copy_of_a_photo_written_over_since_is_a_raw_of_its_own(self) -> None:
+        self.assert_apart_once_written_over("developed again, and longer")
+
+    def test_so_is_one_of_the_same_size(self) -> None:
+        self.assert_apart_once_written_over("img_0003.cr3")
+
+    def assert_apart_once_written_over(self, text: str) -> None:
         original, copy, export = self.copies_matched("IMG_0003.CR3")
         self.add_source(library=())
         self.import_folder()
-        raw(original, "developed again, and longer")
+        raw(original, text)
         self.import_folder()
         self.add_source(copy.parent, library=())
         self.assertNotEqual(self.holder(copy), self.id_of(original))
@@ -1972,7 +2130,7 @@ class RepairTest(Base):
         self.reopen()
         self.assertEqual(self.everything(), before)
 
-    LEFT_BEHIND = ("a photo", "a photo written on", "a second record written on", "a second record with faces")
+    LEFT_BEHIND = ("a photo", "a photo written on", "a second record written on", "a second record with faces", "a second record with its rating cleared")
 
     def left_behind(self, what: str) -> tuple[Path, str]:
         """A JPG that 0.6.3 took out of the library together with the RAW it
@@ -1992,6 +2150,9 @@ class RepairTest(Base):
         if "written" in what:
             set_asset_rating(self.connection, [left], 2)
             set_asset_description(self.connection, [left], "Two")
+        if "cleared" in what:
+            for rating in (3, None):
+                set_asset_rating(self.connection, [left], rating)
         if "faces" in what:
             upsert_face_model(self.connection, model_id="m", model_version="1", kind="face", manifest_hash="x")
             self.faces(left, ["Anna"])
@@ -2032,6 +2193,74 @@ class RepairTest(Base):
                 self.import_folder(copy.parent)
                 self.assert_as_it_was(what, copy, left)
                 remove_photos(self.connection, self.catalog.root, [left])
+
+    def test_a_file_that_was_another_picture_for_a_while_does_not_get_what_that_was_given(self) -> None:
+        other = jpeg(self.root / "Card" / "IMG_0009.JPG", 20)
+        Image.new("RGB", (90, 90), (20, 90, 160)).save(other, "JPEG")
+        self.import_folder(self.trip, other.parent)
+        photo, theirs = self.id_of(self.lone_jpg), self.second_record(other)
+        set_asset_rating(self.connection, [theirs], 5)
+        add_asset_tags(self.connection, [theirs], ["private"])
+        # The source read the file while it was the other one.
+        self.connection.execute("UPDATE asset_files SET asset_id = ? WHERE path = ?", (theirs, str(self.lone_jpg)))
+        with self.assertLogs(source_twins.log, "WARNING"):
+            self.reopen()
+        for _ in range(2):
+            self.assertEqual((self.id_of(self.lone_jpg), self.record(self.lone_jpg)["app_rating"], get_asset_tags(self.connection, photo)), (photo, None, []))
+            self.assertEqual((self.record(other)["app_rating"], get_asset_tags(self.connection, self.id_of(other))), (5, ["private"]))
+            self.import_folder(self.trip, other.parent)
+
+    def test_what_is_matched_to_a_shared_record_goes_with_the_file_it_is_matched_from(self) -> None:
+        copy = self.root / "NAS" / self.lone_jpg.name
+        copy.parent.mkdir()
+        copy.write_bytes(self.lone_jpg.read_bytes())
+        for folder in (copy.parent, self.trip):
+            self.add_source(folder, library=())
+        shared = self.holder(copy)
+        for path in (self.lone_jpg, copy):
+            self.connection.execute(
+                "INSERT INTO image_lookup_registry (image_path, image_asset_id, raw_asset_id, match_status, score, resolver_version, feature_vector_json, candidate_json) "
+                "VALUES (?, ?, ?, 'auto_bound', 0.95, 'x', '{}', ?)", (str(path), shared, shared, json.dumps([{"raw_asset_id": shared, "path": str(self.lone_jpg)}])),
+            )
+        export = jpeg(self.root / "Exports" / "x.jpg", 150)
+        self.import_folder(export.parent)
+        confirm_match(self.connection, export, shared)
+        self.connection.execute("UPDATE raw_metadata_cache SET path = ? WHERE raw_asset_id = ?", (str(self.lone_jpg), shared))
+        self.connection.execute("UPDATE assets SET canonical_path = ? WHERE asset_id = ?", (str(copy), shared))
+        self.reopen()
+        self.assertEqual(self.match_of(export), (self.id_of(self.lone_jpg), "manual_confirmed"))
+        self.assertEqual([self.match_of(path) for path in (self.lone_jpg, copy)], [(None, "unmatched")] * 2)
+        self.assertEqual(json.loads(get_registry(self.connection, self.lone_jpg)["candidate_json"]), [])
+        remove_photos(self.connection, self.catalog.root, [self.id_of(copy)])
+        self.assertEqual(self.match_of(export), (self.id_of(self.lone_jpg), "manual_confirmed"))
+
+    def many_second_records(self) -> list[Path]:
+        paths = [jpeg(self.trip / f"DSC_{number:04}.JPG", number) for number in range(60)]
+        self.import_folder()
+        for path in paths:
+            self.second_record(path)
+        return paths
+
+    def test_a_catalog_on_a_drive_without_a_shared_log_is_put_right_with_its_copy(self) -> None:
+        paths = self.many_second_records()
+        second = self.connection.execute("SELECT COUNT(*) FROM assets WHERE asset_type = 'raw' AND extension = '.jpg'").fetchone()[0]
+        self.connection.commit()
+        self.assertEqual(self.connection.execute("PRAGMA journal_mode=DELETE").fetchone()[0], "delete")
+        self.connection.execute("PRAGMA cache_size=5")  # the changes don't fit
+        with patch.object(core, "BACKUP_WAIT", 0.5):
+            source_twins.repair(self.connection)
+        self.assertEqual([self.record(path)["asset_type"] for path in paths], ["image"] * len(paths))
+        with closing(sqlite3.connect(f"{self.catalog.db_path}.before-raw-source-repair.bak")) as copy:
+            self.assertEqual(copy.execute("SELECT COUNT(*) FROM assets WHERE asset_type = 'raw' AND extension = '.jpg'").fetchone()[0], second)
+
+    def test_a_copy_that_can_not_be_made_is_given_up(self) -> None:
+        self.connection.commit()
+        self.connection.execute("PRAGMA journal_mode=DELETE")
+        with closing(sqlite3.connect(self.catalog.db_path)) as other, patch.object(core, "BACKUP_WAIT", 0.2):
+            other.execute("BEGIN EXCLUSIVE")
+            with self.assertRaisesRegex(TimeoutError, "locked"):
+                core.backup_before_repair(self.connection)
+        self.assertEqual(list(self.catalog.root.glob("*before-raw-source-repair*")), [])
 
     def test_one_opening_is_enough_for_copies_recorded_over_again(self) -> None:
         # Two copies shared a record; one of them was edited, and read again.

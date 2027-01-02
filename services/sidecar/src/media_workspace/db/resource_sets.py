@@ -330,6 +330,7 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
     """
     from ..metadata import stable_asset_id
     from .assets import _unused_id, name_after_path
+    from .raw_sources import is_matched_at, pass_matches_on
 
     dupes = connection.execute("""
         SELECT image_asset_id, COUNT(*) AS cnt
@@ -407,7 +408,10 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
                 WHERE image_path = ? AND image_asset_id = ?
             """, (new_id, entry_path, old_id))
 
-            # Update asset_files
+            # Update asset_files. Where RAWs are matched from this file, what
+            # is matched goes along.
+            if is_matched_at(connection, old_id, entry_path):
+                pass_matches_on(connection, old_id, new_id, entry_path)
             set_record_of(connection, entry_path, new_id)
 
             # Update resource_set_items: create new membership for the split asset

@@ -20,10 +20,13 @@ from typing import Any
 from .config import Thresholds
 from .db import rejected_raw_sources
 from .db.collection_scope import subtree_ids
-from .db.maintenance import user_made
+from .db.core import hold
+from .db.files import asset_id_at
+from .db.maintenance import is_only_a_sources
 from .db.raw_links import NOT_SOURCE_OF
 from .db.raw_sources import (
     active_roots,
+    candidates_renamed,
     copies_in,
     count_links,
     count_pending,
@@ -37,6 +40,7 @@ from .db.raw_sources import (
     holds_photos,
     import_is_running,
     is_auto_bound,
+    is_matched_at,
     is_smart_collection,
     link_photo,
     linked_photos,
@@ -165,17 +169,19 @@ def remove_raw_source(connection: sqlite3.Connection, catalog_root: Path, path: 
         connection.execute("BEGIN IMMEDIATE")
         if import_is_running(connection):
             raise RawSourcesBusy("an import is running")
+        # As far as they are still so: photos can have been taken out of the library since.
+        copies = {raw_id: copy for raw_id, copy in copies.items() if asset_id_at(connection, copy) == raw_id}
+        photos_left = {raw_id: (same_id, at) for raw_id, (same_id, at) in photos_left.items() if raw_id not in copies and is_matched_at(connection, same_id, at)}
         for raw_id, copy in copies.items():
             stem = Path(copy).stem
             move_raw(connection, raw_id, copy, stem=stem, normalized_stem=normalize_stem(stem), stem_key=stem_key(stem))
-        for raw_id, (same_id, path) in photos_left.items():
-            if raw_id not in copies:
-                pass_matches_on(connection, raw_id, same_id, path)
+        for raw_id, (same_id, at) in photos_left.items():
+            pass_matches_on(connection, raw_id, same_id, at)
         others = [other for other in roots if other != root]
         raws = list_gone_raws(connection, root, others)
         photos = photos_of_gone_raws(connection)
         unlink_gone_raws(connection)
-        _drop_candidates(connection)
+        _drop_candidates(connection, photos_left)
         forget_unlinks_of_gone_raws(connection)
         stop_matching_gone_raws(connection)
         forget_copies(connection, root, others)
@@ -190,26 +196,33 @@ def remove_raw_source(connection: sqlite3.Connection, catalog_root: Path, path: 
     return {"path": root, "raws": raws, "unlinked": len(photos), "relinked": sum(1 for row in found.values() if row)}
 
 
-def _drop_candidates(connection: sqlite3.Connection) -> None:
-    """RAWs that are gone are no candidates for any photo either."""
+def _drop_candidates(connection: sqlite3.Connection, photos_left: dict[str, tuple[str, str]]) -> None:
+    """RAWs that are gone are no candidates for any photo either. A copy that
+    is left is one in its place."""
     gone = gone_raw_ids(connection)
     if not gone:
         return
     for row in rows_with_candidates(connection):
         candidates = _parsed(row["candidate_json"], [])
-        left = [entry for entry in candidates if not (isinstance(entry, dict) and str(entry.get("raw_asset_id")) in gone)]
-        if len(left) < len(candidates):
+        left = [
+            entry for entry in candidates_renamed(candidates, photos_left)
+            if str(entry.get("raw_asset_id")) not in gone and entry.get("raw_asset_id") != row["image_asset_id"]
+        ]
+        if left != candidates:
             set_candidates(connection, row["image_path"], json.dumps(left))
 
 
 def _forget_raws(connection: sqlite3.Connection, catalog_root: Path) -> None:
     """Drop the records of the RAWs that were in the library only to be
-    matched from. One imported as a photo, or that anything still names (an
-    edit made from it, a photo it was ruled out for), keeps its record. No
+    matched from. One imported as a photo, now or before, or that anything
+    still names (an edit made from it, a photo it was ruled out for), keeps
+    its record. No
     tombstone: the user removed a source, not these files."""
-    orphans = [raw_id for raw_id in unused_gone_raws(connection) if not user_made(connection, raw_id)]
-    for start in range(0, len(orphans), 500):
-        previews = delete_raw_records(connection, orphans[start:start + 500])
+    gone = sorted(gone_raw_ids(connection))
+    for start in range(0, len(gone), 500):
+        hold(connection)  # an import can have begun since, and made photos of them
+        orphans = [raw_id for raw_id in unused_gone_raws(connection, gone[start:start + 500]) if is_only_a_sources(connection, raw_id)]
+        previews = delete_raw_records(connection, orphans)
         connection.commit()
         for relative in previews:
             try:
@@ -342,6 +355,10 @@ def _restore(
     was = note.get("was") or {}
     if not was:
         return False
+    was = {**was, "candidate_json": json.dumps([
+        entry for entry in _parsed(was.get("candidate_json"), [])
+        if isinstance(entry, dict) and (entry.get("raw_asset_id") == raw_id or is_matched_at(connection, str(entry.get("raw_asset_id"))))
+    ])}
     if not link_photo(connection, asset_id, raw_id, was, over=over):
         return False
     drop_link(connection, raw_id, asset_id, NOT_SOURCE_OF)
