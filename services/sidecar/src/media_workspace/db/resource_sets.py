@@ -330,6 +330,7 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
     """
     from ..metadata import stable_asset_id
     from .assets import _unused_id, name_after_path
+    from .locations import copy_manual_location
     from .raw_sources import is_matched_at, pass_matches_on
 
     dupes = connection.execute("""
@@ -400,6 +401,7 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
                 INSERT OR IGNORE INTO asset_tags (asset_id, tag, source, created_at)
                 SELECT ?, tag, source, created_at FROM asset_tags WHERE asset_id = ?
             """, (new_id, old_id))
+            copy_manual_location(connection, old_id, new_id)
 
             # Update registry to point to new asset
             connection.execute("""

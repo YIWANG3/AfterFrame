@@ -422,14 +422,24 @@ def recall_by_capture(connection, export: ImageCandidate) -> list[Row]:
 
 def _is_beside_its_raw(row: Row, recalled: list[Row]) -> bool:
     """A JPG or HEIF the camera wrote along with a RAW: the two have one name
-    in one folder. Another camera's of that name, or another time's, isn't."""
-    fmt, name = formats.format_for(row["path"]), os.path.splitext(row["path"])[0]
+    in one folder (raw_pairs.find_pair). Another camera's of that name, or
+    another time's, isn't."""
+    fmt, name = formats.format_for(row["path"]), _folder_and_name(row["path"])
     return fmt is not None and fmt.family in COVER_FAMILIES and any(
-        os.path.splitext(other["path"])[0] == name and formats.kind_of(other["path"]) != "image"
+        _folder_and_name(other["path"]) == name and formats.kind_of(other["path"]) != "image"
         and not (other["camera_model"] and row["camera_model"] and other["camera_model"].lower() != row["camera_model"].lower())
         and not _taken_apart(other["capture_time"], row["capture_time"])
         for other in recalled
     )
+
+
+def _is_read(row: Row) -> bool:
+    return bool(row["enrichment_status"] == "done")
+
+
+def _folder_and_name(path: str) -> tuple[str, str]:
+    folder, name = os.path.split(path)
+    return folder, os.path.splitext(name)[0].casefold()
 
 
 def _taken_apart(one: str | None, other: str | None) -> bool:
@@ -458,13 +468,15 @@ def rank_candidates(
     # to tie with the one that is the shot. Nor is a copy of it, also where
     # only that was recalled.
     files = one_file(connection, [*recalled, *files_ruled_out(connection, rejected)])
-    seen = {files[raw_id]: "" for raw_id in files if raw_id in rejected}
-    rows: dict[str, Row] = {}
+    ruled_out = {files[raw_id] for raw_id in files if raw_id in rejected}
+    one_each: dict[object, Row] = {}
     for row in recalled:
-        raw_asset_id = str(row["raw_asset_id"])
-        if raw_asset_id not in rejected and seen.setdefault(files[raw_asset_id], raw_asset_id) == raw_asset_id:
-            rows.setdefault(raw_asset_id, row)
-    rows = {raw_asset_id: row for raw_asset_id, row in rows.items() if not _is_beside_its_raw(row, recalled)}
+        file = files[str(row["raw_asset_id"])]
+        # Of copies, one that was read whole: a source just added has read
+        # only the head of it.
+        if file not in ruled_out and (file not in one_each or (_is_read(row) and not _is_read(one_each[file]))):
+            one_each[file] = row
+    rows = {str(row["raw_asset_id"]): row for row in one_each.values() if not _is_beside_its_raw(row, recalled)}
     # Only what was taken with the photo needs its capture_ids: name recall
     # brings up to RECALL_LIMIT rows, most of them from other times.
     together = [raw_asset_id for raw_asset_id, row in rows.items() if taken_together(export, row)]

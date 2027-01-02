@@ -202,14 +202,15 @@ class MatchingTest(unittest.TestCase):
         self.assertEqual((decision.status, decision.raw_asset_id), ("auto_bound", alone))
 
     def test_another_cameras_raw_of_the_same_name_does_not_rule_a_picture_out(self):
-        for number, (ext, model, taken, found) in enumerate((
-            (".JPG", "Canon EOS R5", TAKEN, True), (".JPG", ZF, "2026-11-30T18:00:00", True), (".JPG", None, None, False),
-            (".JPG", ZF, TAKEN, False), (".HIF", ZF, TAKEN, False), (".TIF", ZF, TAKEN, True),
+        for number, (ext, model, taken, folder, found) in enumerate((
+            (".JPG", "Canon EOS R5", TAKEN, "", True), (".JPG", ZF, "2026-11-30T18:00:00", "", True), (".JPG", None, None, "", False),
+            (".JPG", ZF, TAKEN, "", False), (".HIF", ZF, TAKEN, "", False), (".TIF", ZF, TAKEN, "", True), (".jpg", ZF, TAKEN, "", False),
+            (".JPG", ZF, TAKEN, "RAW/", True),
         )):
-            with self.subTest(ext, model=model, taken=taken):
+            with self.subTest(ext, model=model, taken=taken, folder=folder):
                 name = f"EZF_20{number}0"
-                self.raw_source(f"{name}.NEF", model=model, taken=taken, ids={"serial": OTHER_BODY})
-                picture = self.raw_source(f"{name}{ext}", ids={"serial": BODY, "shot_count": 18761 + number})
+                self.raw_source(f"{folder}{name}.NEF", model=model, taken=taken, ids={"serial": OTHER_BODY})
+                picture = self.raw_source(f"{name if ext.isupper() else name.lower()}{ext}", ids={"serial": BODY, "shot_count": 18761 + number})
                 self.assertEqual(
                     picture in {row["raw_asset_id"] for row in reverse_lookup.rank_candidates(self.connection, self.candidate(f"{name}.JPG", BODY, 18761 + number))},
                     found,

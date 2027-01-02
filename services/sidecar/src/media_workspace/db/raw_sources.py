@@ -398,12 +398,20 @@ def part_from_copies(connection: sqlite3.Connection, asset_id: str, path: str, f
         match_at(connection, asset_id, left[0])
         read = {**dict(read), "path": left[0]}
     at = read["path"] if read["path"] != path else left[0]
-    of_its_own = _record_of_a_copy(connection, asset_id, at)
-    part_candidate(connection, asset_id, of_its_own, at, same=True)
+    of_its_own = part_copy(connection, asset_id, at)
     if read["path"] == path:
         rule_out_too(connection, asset_id, of_its_own, at)
     for copy in left:
         set_record_of(connection, copy, of_its_own)
+
+
+def part_copy(connection: sqlite3.Connection, asset_id: str, path: str) -> str:
+    """Give a source's copy of this record at `path` one of its own, with
+    what is matched from there. Returns that."""
+    of_its_own = _record_of_a_copy(connection, asset_id, path)
+    part_candidate(connection, asset_id, of_its_own, path, same=True)
+    set_record_of(connection, path, of_its_own)
+    return of_its_own
 
 
 def _record_of_a_copy(connection: sqlite3.Connection, asset_id: str, path: str) -> str:
