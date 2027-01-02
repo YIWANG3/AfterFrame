@@ -82,7 +82,8 @@ export default function useMapViewportFilter({ enabled, filters, applyFilters })
       if (geo?.label) replacedRef.current = { place: geo, applied: next.geo };
       else if (replacedRef.current && sameBounds(geo, replacedRef.current.applied)) replacedRef.current.applied = next.geo;
       else replacedRef.current = null; // the chip was removed or replaced since
-      apply(next);
+      // Into the filters as they are by now, drawn or not: one may just have been let go of.
+      apply((latest) => ({ ...latest, geo: next.geo }));
     }, DEBOUNCE_MS);
   }
 

@@ -6,6 +6,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import api from "../api";
+import useFilterDraft from "../components/filters/useFilterDraft";
 import useWorkspace from "./useWorkspace";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
@@ -20,7 +21,7 @@ vi.mock("../api", () => {
       getFacetValues: async () => ({}), getAssetDetailById: nothing,
       getActiveJobs: async () => [], getImportStatus: async (jobId) => ({ jobId, status: "succeeded" }),
       getVerifyStatus: async () => ({ status: "succeeded" }),
-      getPreviewSettings: nothing, onCatalogChanged: none, onMenuAction: none,
+      getPreviewSettings: nothing, onCatalogChanged: none, onMenuAction: none, onAgentRender: none,
       pickCatalog: nothing, switchCatalog: async () => ({ importJobId: null }),
       getSummary: nothing, browseImages: nothing, locateImageAsset: async () => ({ index: 399 }),
     },
@@ -367,6 +368,122 @@ it("reads a view whose first read failed when the grid asks for more, from its f
   expect(cards()).toBe(180);
   await act(() => workspace.loadMoreBrowser());
   expect(cards()).toBe(360);
+});
+
+it("filters by what is made of the latest filters, also of those not drawn yet", async () => {
+  act(() => {
+    workspace.setFilters({ camera: "X" });
+    workspace.setFilters((latest) => ({ ...latest, iso_min: 800 }));
+  });
+  expect(workspace.filters).toEqual({ camera: "X", iso_min: 800 });
+  await settle();
+});
+
+it("tells who filters whether the gallery has been taken somewhere since, be it to the same place", async () => {
+  const visit = () => {
+    let seen;
+    act(() => workspace.setFilters((latest, at) => { seen = at; return latest; }));
+    expect(seen).toBeTypeOf("number");
+    expect(workspace.visit).toBe(seen);
+    return seen;
+  };
+  const first = visit();
+  act(() => workspace.setFilters({ camera: "X" }));
+  act(() => workspace.setFilters({}));
+  await settle();
+  expect(visit()).toBe(first);
+  await reveal("photo-390");
+  const second = visit();
+  expect(second).not.toBe(first);
+  act(() => workspace.openSmartCollection({ collection_id: "a", rules: { status: "rated", filters: {} } }));
+  await settle();
+  expect(visit()).not.toBe(second);
+});
+
+it("has what a slider is moved to in the place it was moved at, drawn or not", async () => {
+  let slider;
+  const moveTo = (least) => slider.hold(() => ({ iso_min: least }));
+  const collection = (id) => ({ collection_id: id, rules: { status: "rated", filters: { camera: id } } });
+  function WithSlider() {
+    workspace = useWorkspace({ dense: false, pushToast });
+    slider = useFilterDraft({ filters: workspace.filters, visit: workspace.visit, onChange: workspace.setFilters, keys: ["iso_min"] });
+    return null;
+  }
+  await act(async () => root.render(<WithSlider />));
+  await settle();
+  act(() => workspace.setFilters({ iso_min: 400 }));
+  await settle();
+  act(() => moveTo(500));
+  act(() => {
+    workspace.openSmartCollection(collection("a"));
+    moveTo(550);
+  });
+  expect(workspace.filters).toEqual({ iso_min: 550 });
+  act(() => moveTo(600));
+  act(() => {
+    workspace.openSmartCollection(collection("b"));
+    slider.settle();
+  });
+  expect(workspace.filters).toEqual({});
+  await settle();
+});
+
+it("shows a photo in All Assets though the map says the same area again meanwhile", async () => {
+  const filters = { geo: { mode: "bounds", west: 1 } };
+  act(() => workspace.setFilters(filters));
+  await settle();
+  const locating = hold("locateImageAsset");
+  act(() => { void workspace.revealInAllAssets("photo-1"); });
+  await settle();
+  expect(locating.asked).toHaveBeenCalledTimes(1);
+  act(() => workspace.setFilters((latest) => ({ ...latest, geo: { ...filters.geo } })));
+  await locating.release();
+  await settle();
+  expect(workspace.filters).toEqual({});
+  expect(workspace.revealAssetRequest).not.toBeNull();
+});
+
+it("has the options of a view it went back to once they are in, not while another's are out", async () => {
+  let answers = 0;
+  vi.spyOn(api, "getFacetValues").mockImplementation(async () => ({ answer: answers += 1 }));
+  const shown = () => [workspace.facetsReady, workspace.facetValues];
+  act(() => workspace.setFilters({ rating_min: 1 }));
+  await settle();
+  expect(shown()).toEqual([true, { answer: 1 }]);
+  const other = hold("getFacetValues");
+  act(() => workspace.setFilters({ iso_min: 500 }));
+  await settle();
+  const own = hold("getFacetValues");
+  act(() => workspace.setFilters({ rating_min: 1 }));
+  await settle();
+  expect(shown()).toEqual([false, { answer: 1 }]);
+  await other.release();
+  expect(shown()).toEqual([false, { answer: 1 }]);
+  await own.release();
+  expect(shown()).toEqual([true, { answer: 3 }]);
+
+  // Asked again for the same view, the ones there are stay.
+  const again = hold("getFacetValues");
+  act(() => { void workspace.refreshAll({ preserveView: true }); });
+  await settle();
+  expect(again.asked).toHaveBeenCalledTimes(1);
+  expect(shown()).toEqual([true, { answer: 3 }]);
+  await again.release();
+  expect(shown()).toEqual([true, { answer: 4 }]);
+});
+
+it("stays with the filters when one has begun to move since a photo was to be shown in All Assets", async () => {
+  act(() => workspace.setFilters({ camera: "X" }));
+  await settle();
+  vi.spyOn(api, "locateImageAsset").mockImplementation(async () => ({ index: 399 }));
+  const locating = hold("locateImageAsset");
+  act(() => { void workspace.revealInAllAssets("photo-1"); });
+  await settle();
+  expect(locating.asked).toHaveBeenCalledTimes(1);
+  act(() => workspace.setFilters((latest) => latest));
+  await locating.release();
+  await settle();
+  expect(workspace).toMatchObject({ filters: { camera: "X" }, revealAssetRequest: null, browserLoading: false });
 });
 
 it("does not read a view that cannot be read over and over, and does as it can again", async () => {
