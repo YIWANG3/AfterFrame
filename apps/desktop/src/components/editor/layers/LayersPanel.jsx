@@ -103,7 +103,7 @@ function zoneUnder(row, event) {
 /**
  * @param {object} props
  *   shown: open, or collapsed to its button
- *   isReady: the edit of the photo is there to be changed: until then no row is
+ *   isReady: the edit the photo has is open: until then no row can be pressed
  *   doc, layout: the edit's; selectedIds, onSelectionChange(next | (prev) => next): the
  *     editor's one selection (useLayerSelection)
  *   onPick(next | (prev) => next): what the user picks here (a row clicked, ⇧ or ⌘ clicked,

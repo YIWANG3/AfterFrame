@@ -23,7 +23,7 @@ const lackingPages = () => Object.fromEntries(editorToolFeatures.filter(({ cap }
  * @param {object} props
  *   panel: panelShown's (useRightCard), what is open, or null; page: useRightCard's
  *   cardRef: the card's element
- *   isReady: the edit of the photo is there to be changed: until then nothing in the panel is
+ *   isReady: the edit the photo has is open: until then nothing in the panel can be pressed
  *   canOpen, lockedHint, unfit, isRepainting, onOpen(key): PhotoRail's
  *   onClose(button): the panel that is open closed
  *   actions: what the row of its name has beside that, or null
@@ -67,7 +67,7 @@ export default function RightCard({ panel, page, cardRef, isReady, canOpen, lock
           </div>
         )}
         {repaint && (
-          <div className={page === "repaint" ? "flex h-full flex-col" : "hidden"} data-editor-panel={page === "repaint" ? panel : undefined}>
+          <div className={page === "repaint" ? "flex h-full flex-col" : "hidden"} data-editor-panel={page === "repaint" ? panel : undefined} inert={!isReady}>
             {page === "repaint" && header}
             {repaint}
           </div>

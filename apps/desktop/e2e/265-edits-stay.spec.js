@@ -197,11 +197,13 @@ test("nothing is changed of it until it is back", async () => {
     await showInEditor("pier.jpg");
     await expect(editor().locator(".editor-header-title")).toContainText("pier.jpg");
     for (const part of parts) await expect(part).toHaveAttribute("inert");
+    await call("addTextLayer", "too early"); // as a key or an agent would, past the panels
+    expect(await call("getDocument")).not.toEqual(left.doc);
   } finally {
     await ctx.window.evaluate(() => window.__showPictures());
   }
   await isOn("pier.jpg");
-  for (const part of parts) await expect(part).not.toHaveAttribute("inert");
+  await expect(editor().locator("[inert]")).toHaveCount(0);
   expect(await editNow()).toEqual(left);
 });
 

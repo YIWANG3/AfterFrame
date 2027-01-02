@@ -70,7 +70,7 @@ function Host() {
   const fontsRef = useRef(0);
   const [given, setGiven] = useState(() => firstEnv);
   const [fonts, setFonts] = useState(0);
-  editor = { ...view, ...useEditDocument(view, { envRef, measureRef, fontsRef }) };
+  editor = { ...view, ...useEditDocument(view, { envRef, measureRef, fontsRef, isComingRef }) };
   envRef.current = given;
   measureRef.current = pageMeasure;
   fontsRef.current = fonts;
@@ -81,6 +81,7 @@ function Host() {
   });
   return null;
 }
+const isComingRef = { current: false }; // whether the photo has an edit that is not open yet
 function mount(strict = false) {
   act(() => root.render(strict ? <StrictMode><Host /></StrictMode> : <Host />));
 }
@@ -1543,6 +1544,22 @@ for (const strict of [false, true]) {
       expect([partsOf(opened), photoOf(opened).children]).toEqual([OPENED, []]);
       expect([partsOf(first), photoOf(first).children, featherOf(first)]).toEqual([OPENED, [TEXT], DEFAULT_FEATHER]);
       expect(imagesOf(editor.edit)).toEqual([["/a.jpg", 1.5]]);
+    });
+
+    it("that has an edit takes no change before that is open, which would go with the blank one", () => {
+      const changes = [
+        (h) => h.apply(having({ geometry: { angle: 2 } })), (h) => h.applyDoc(textAt(0.5)), (h) => h.record(having({ pad: { ...NO_MARGINS, top: 0.1 } })),
+        (h) => h.command(textAt(0.5)), (h) => h.commandCoalesced("text", textAt(0.5)), (h) => h.browse(textAt(0.5)), (h) => h.nudge(["t"], textAt(0.5)),
+        (h) => h.setDepthFeather(0.4),
+      ];
+      isComingRef.current = true;
+      const { doc } = editor.edit;
+      for (const change of changes) run(change);
+      expect([at(), editor.edit.doc]).toEqual([[-1, 0], doc]);
+      open();
+      run((h) => h.command(textAt(0.5))); // though it is told with the next render that it is open
+      expect([at(), nodesNow()]).toEqual([[1, 2], [TEXT]]);
+      isComingRef.current = false;
     });
 
     it("is changed by a command, live and as a step, and laid out in any of its documents", () => {

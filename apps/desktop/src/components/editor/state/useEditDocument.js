@@ -85,8 +85,10 @@ function createSession({ cropViewRef, setCropView }, envRef, measureRef, fontsRe
  *     told by it, and where a text dragged into a margin is pinned
  *   fontsRef: { current }, how many times fonts have loaded (useLayoutEnv's `fonts`), set
  *     likewise: after each, `measure` answers otherwise
+ *   isComingRef: { current }, whether the photo has an edit that is not open yet (reopen,
+ *     takeOut), set likewise: until it is, the one there is takes no change, which would go
  */
-export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = NOTHING_LAID_OUT, fontsRef = NOTHING_LAID_OUT } = {}) {
+export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = NOTHING_LAID_OUT, fontsRef = NOTHING_LAID_OUT, isComingRef = NOTHING_LAID_OUT } = {}) {
   const sessionRef = useRef(null);
   sessionRef.current ??= createSession(view, envRef, measureRef, fontsRef);
   const session = sessionRef.current;
@@ -114,6 +116,9 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
   };
   // A method of the history's, of the photo that is open by then.
   const does = (name) => rendering((...args) => session.edits[name](...args));
+  // What changes the edit there is.
+  const takes = () => !isComingRef.current || !!session.edits.baseline;
+  const changes = (name) => rendering((...args) => { if (takes()) session.edits[name](...args); });
 
   return {
     /** { doc }: another object for another edit. */
@@ -144,17 +149,18 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     /** What a command of the photo's or the canvas's makes of it (doc/canvasCommands.js), live:
      *  no step (editHistory.apply). A drag of the crop gives `from`, the document it began on
      *  (editRef's): its camera's margins are worked out from there. */
-    apply: does("apply"),
+    apply: changes("apply"),
     /** What a command of the document's makes of it, live: no step (a drag of layers, or
      *  of the split tool's region, on its way). Its release is one, by commitCurrent. With
      *  `ifChanged` a write of nothing is no edit, and ends no run of them (so command and
      *  commandCoalesced). */
-    applyDoc: does("applyDoc"),
-    record: does("record"),
+    applyDoc: changes("applyDoc"),
+    record: changes("record"),
     /** A command in a run of those of one signature (editHistory.commandCoalesced), which is
      *  one step once nothing more has come for a while: typing in the inspector is no step
      *  until it pauses, nor waits for something else. */
     commandCoalesced: rendering((signature, make, options) => {
+      if (!takes()) return;
       if (!session.edits.commandCoalesced(signature, make, options)) return;
       // Nothing but a softness, a nudge or a browse has to clear it: what else ends the run
       // leaves it nothing to flush.
@@ -163,35 +169,35 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     }),
     /** What a command of the document's makes of it (doc/commands.js, doc/frameCommands.js),
      *  as a step of its own. */
-    command: does("command"),
+    command: changes("command"),
     /** The frame's commands, each a step (doc/frameCommands.js). */
-    applyTemplate: does("applyTemplate"),
-    removeFrame: does("removeFrame"),
-    setMockup: does("setMockup"),
+    applyTemplate: changes("applyTemplate"),
+    removeFrame: changes("removeFrame"),
+    setMockup: changes("setMockup"),
     /** A drag of it is one step however long it rests, so no timer ends it: the slider's
      *  release does (flushLayerCommit), or the next thing that is done. */
     setDepthFeather: rendering((feather) => {
       clearTimeout(session.layerCommitTimer);
-      session.edits.setFeather(feather);
+      if (takes()) session.edits.setFeather(feather);
     }),
     /** What the arrow keys move (editHistory.nudge): `ids`, those moved. A key held down is
      *  one step however long, so no timer ends it: the key's release does (endNudge), or the
      *  next thing that is done. */
     nudge: rendering((ids, make) => {
       clearTimeout(session.layerCommitTimer);
-      session.edits.nudge(ids, make);
+      if (takes()) session.edits.nudge(ids, make);
     }),
     endNudge: does("endNudge"),
     /** The LUTs the arrow keys pass (editHistory.browse): one step once they have stopped, which
      *  is for the LUT tool to say (endBrowse), or before the next thing that is done. */
     browse: rendering((make) => {
       clearTimeout(session.layerCommitTimer);
-      session.edits.browse(make);
+      if (takes()) session.edits.browse(make);
     }),
     endBrowse: does("endBrowse"),
     flushLayerCommit: does("flushLayerCommit"),
     commitCurrent: does("commitCurrent"),
-    recordGeometry: does("recordGeometry"),
+    recordGeometry: changes("recordGeometry"),
     undo: does("undo"),
     redo: does("redo"),
     mapHistory: does("mapHistory"),
@@ -225,7 +231,7 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     /** What the photo is drawn from (editHistory.js, doc/photoSources.js): another of its
      *  pictures, or one more, as a step; a name for a new one; what is known of the files, and
      *  which there are. */
-    changeSource: does("changeSource"),
+    changeSource: changes("changeSource"),
     newSid: asks.newSid,
     knowSource: (sid, facts) => {
       session.edits.knowSource(sid, facts);

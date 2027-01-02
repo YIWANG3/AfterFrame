@@ -208,6 +208,7 @@ export default function EditorOverlay({
   // times fonts have loaded (its `fonts`), set further down.
   const layoutMeasureRef = useRef(null);
   const layoutFontsRef = useRef(0);
+  const isComingRef = useRef(false); // whether the photo has an edit that is not open yet, set likewise
   const layoutSettleRef = useRef(null); // its settle(), for the saves
   // Unified undo/redo: ONE timeline over the transform state, the layer stack and the
   // depth's softness, so Cmd+Z and every panel Undo button reverse the same last action.
@@ -223,7 +224,7 @@ export default function EditorOverlay({
     browse, endBrowse, flushLayerCommit, nudge: nudgeDocument, endNudge, layoutOf, contextOf, crossings,
     applyTemplate, removeFrame, setMockup, command: documentCommand, commandCoalesced,
     undo: rawHandleUndo, redo: rawHandleRedo,
-  } = useEditDocument(editorView, { envRef: layoutEnvRef, measureRef: layoutMeasureRef, fontsRef: layoutFontsRef });
+  } = useEditDocument(editorView, { envRef: layoutEnvRef, measureRef: layoutMeasureRef, fontsRef: layoutFontsRef, isComingRef });
   // All that is shown over the photo, as it is drawn on the output (render/drawables.js): where
   // the document has it, the plan or none, and what is wholly off the artboard too.
   const shownNodes = useMemo(() => outputNodes(edit.doc, { ...contextOf(edit.doc), layout: editLayout }), [edit, editLayout, contextOf]);
@@ -304,6 +305,9 @@ export default function EditorOverlay({
   const isInHistory = inHistoryOf === original.stay && hasBegunRef.current;
   const openedDoc = kept?.doc ?? recipe?.doc ?? null;
   const openDoc = isInHistory ? edit.doc : openedDoc;
+  // Until then nothing is to be changed: it would be of the blank edit that one takes the place of.
+  const isComing = !!openedDoc && !isInHistory;
+  isComingRef.current = isComing;
   // Whether the edit was on the LUTs' render of a RAW as it was opened, or was about to be.
   const openedNeutral = kept ? kept.isNeutral : recipe?.doc.sources[ORIGINAL].rendition === "raw-neutral";
   const sid = openDoc ? sourceIdOf(openDoc) : ORIGINAL;
@@ -1127,7 +1131,7 @@ export default function EditorOverlay({
     open, layer: editorLayer, rootRef: editorRootRef, mode, onUndo: handleUndo, onRedo: handleRedo,
     saves: { handleSave, handleSaveAs, offersOverwrite },
     onExportPanels: splitCanExport ? () => void splitExportRef.current?.() : null,
-    layers: { selectedIds, isLocked: layersLocked || !isInHistory, onAction: layerMenuAction, onCopy: copySelection },
+    layers: { selectedIds, isLocked: layersLocked || isComing, onAction: layerMenuAction, onCopy: copySelection },
     stage: { isMovable: inWindow, moved: picking.stageSelection.moved, rect: screenOutputRect, gestures: layerGestures },
     onDone: () => card.back(),
   });
@@ -1390,7 +1394,7 @@ export default function EditorOverlay({
 
         <LayersPanel
           shown={layersShown}
-          isReady={isInHistory}
+          isReady={!isComing}
           doc={editBegun ? edit.doc : null}
           layout={editLayout}
           selectedIds={selectedIds}
@@ -1432,8 +1436,7 @@ export default function EditorOverlay({
           panel={panel}
           page={page}
           cardRef={panelRef}
-          // What was changed before would go with the blank edit there is until then.
-          isReady={isInHistory}
+          isReady={!isComing}
           canOpen={editBegun}
           lockedHint={lockedHint}
           unfit={isLutUnfit ? { lut: t("rail.noLutOnRaw") } : undefined}
