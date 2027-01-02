@@ -20,7 +20,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { useTranslation } from "react-i18next";
 import { Check, AlertCircle, RefreshCw, Plus, Pencil, Trash2, X } from "lucide-react";
 import { AdvancedOptions, Button, cx, Modal, TextArea } from "../../ui";
-import { chatgptErrorMessage } from "../../utils/chatgptError";
+import { chatgptErrorCode, chatgptErrorMessage } from "../../utils/chatgptError";
 import { confirm } from "../confirm";
 import {
   Group, FieldRow, Toggle, TextInput, NumberInput, Select,
@@ -505,11 +505,13 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
     baseUrl: draft.baseUrl || null,
   };
 
-  const sentElsewhere = ({ address }) => t("annotation.sentElsewhere", { address });
+  // Why the service didn't answer with its models (annotation.py not_asked).
+  const whyNot = ({ reason, address, code }) => (reason === "elsewhere" ? t("annotation.sentElsewhere", { address })
+    : chatgptErrorCode(code) ? chatgptErrorMessage(t, code) : t([`annotation.testErrors.${code}`, "annotation.testErrors.other"]));
 
   async function handleTest() {
     if (!api.has("testAnnotationConnection")) {
-      setTestState({ ok: false, error: t("annotation.restartHandlers") });
+      setTestState({ ok: false, message: t("annotation.restartHandlers") });
       return;
     }
     const version = ++testVersion.current;
@@ -517,9 +519,9 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
     try {
       const result = await api.testAnnotationConnection(probe);
       if (version !== testVersion.current) return;
-      setTestState(result || { ok: false, error: t("annotation.emptyResponse") });
+      setTestState(result || { ok: false });
     } catch {
-      if (version === testVersion.current) setTestState({ ok: false, error: t("annotation.testFailed") });
+      if (version === testVersion.current) setTestState({ ok: false });
     }
   }
 
@@ -541,8 +543,7 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
         // By the model as it is now: another may have been typed meanwhile.
         if (models.length > 0) setDraft((d) => ({ ...d, model: listedModel(models, d) }));
       } else {
-        setFetchModelsError(result?.reason === "elsewhere" ? sentElsewhere(result)
-          : chatgptErrorMessage(t, result?.code) || result?.error || t("annotation.fetchModelsFailed"));
+        setFetchModelsError(whyNot(result || {}));
       }
     } catch {
       if (version === modelVersion.current) setFetchModelsError(t("annotation.fetchModelsFailed"));
@@ -705,14 +706,12 @@ function ProviderEditor({ initial, mode, onCancel, onSave }) {
           {testState && testState !== "running" && (
             testState.ok ? (
               <span className="inline-flex items-center gap-1 text-[11px] text-success">
-                <Check className="h-3 w-3" /> {testState.info || t("annotation.reachable")}
+                <Check className="h-3 w-3" /> {t("annotation.reachable", { count: testState.count ?? 0 })}
               </span>
             ) : (
               <span className="inline-flex max-w-[400px] items-center gap-1 text-[11px] text-error">
                 <AlertCircle className="h-3 w-3 shrink-0" />
-                {testState.reason === "elsewhere"
-                  ? <span>{sentElsewhere(testState)}</span>
-                  : <span className="truncate" title={testState.error}>{testState.error}</span>}
+                <span>{testState.message || whyNot(testState)}</span>
               </span>
             )
           )}

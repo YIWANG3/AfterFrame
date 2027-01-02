@@ -7,9 +7,10 @@ import re
 from email.message import Message
 from http.client import HTTPResponse, responses
 from io import BytesIO
+from ipaddress import ip_address
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 _PORTS = {"http": 80, "https": 443}
 # A host and a port. With a user or a backslash in it, who reads it decides which
@@ -49,6 +50,15 @@ def _is_same_server(url: str, link: str) -> bool:
     return new == old or (old[0], new[0], new[1]) == ("http", "https", old[1])
 
 
+def _is_nearby(host: str) -> bool:
+    """This computer or one in the network around it."""
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return "." not in host or host.endswith((".local", ".localhost"))
+    return not address.is_global
+
+
 class _SameServerOnly(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not _is_same_server(req.full_url, newurl):
@@ -70,9 +80,14 @@ def ask_provider(request: Request, *, timeout: float) -> HTTPResponse:
     SentElsewhereError where the server passes the request on to another.
 
     Any other redirect that isn't followed is an error by its status alone: the
-    link can be in the headers, in the page and in the server's own words."""
+    link can be in the headers, in the page and in the server's own words.
+
+    A server nearby is asked directly. Python asks a Mac's system proxy for
+    localhost:11434 even with localhost among the proxy's exceptions, and a proxy
+    elsewhere can't reach it."""
+    handlers = [ProxyHandler({})] if _is_nearby(urlsplit(request.full_url).hostname or "") else []
     try:
-        return build_opener(_SameServerOnly).open(request, timeout=timeout)
+        return build_opener(_SameServerOnly, *handlers).open(request, timeout=timeout)
     except HTTPError as error:
         if not 300 <= error.code < 400:
             raise

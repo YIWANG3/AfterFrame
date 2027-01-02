@@ -57,7 +57,7 @@ test.beforeEach(async () => {
     ipcMain.removeHandler("workspace:test-annotation-connection");
     ipcMain.handle("workspace:test-annotation-connection", (_, { apiKey }) => ({
       ok: apiKey === "first-draft" || apiKey === "",
-      info: apiKey === "" ? "No key sent" : "Reachable",
+      count: apiKey === "" ? 0 : 1,
     }));
     ipcMain.removeHandler("workspace:list-annotation-models");
     ipcMain.handle("workspace:list-annotation-models", (_, { apiKey }) => ({
@@ -79,7 +79,7 @@ test("testing a new draft writes nothing, cancel discards it, and one save survi
   await expect(editor.getByRole("alert")).toContainText("Enter an API key");
   await key.fill("first-draft");
   await button("Test connection").click();
-  await expect(editor.getByText("Reachable")).toBeVisible();
+  await expect(editor.getByText("Connected, 1 model")).toBeVisible();
   await button("Cancel").click();
   await expect(page.getByText(/No providers yet/)).toBeVisible();
   expect(storedKeys()).toEqual([]);
@@ -89,7 +89,7 @@ test("testing a new draft writes nothing, cancel discards it, and one save survi
   await expect(key).toHaveValue("");
   await key.fill("first-draft");
   await button("Test connection").click();
-  await expect(editor.getByText("Reachable")).toBeVisible();
+  await expect(editor.getByText("Connected, 1 model")).toBeVisible();
   expect(storedKeys()).toEqual([]);
   await save.click();
   await expect(editor).toHaveCount(0);
@@ -229,7 +229,7 @@ test("edits keep, replace or explicitly clear the legacy key only on save", asyn
   await button("Edit").click();
   await button("Clear key").click();
   await button("Test connection").click();
-  await expect(editor.getByText("No key sent")).toBeVisible();
+  await expect(editor.getByText("Connected, 0 models")).toBeVisible();
   await page.keyboard.press("Escape");
   expect(await matches("anthropic", "first-draft")).toBe(true);
   expect(await page.evaluate(() => window.providerChanges)).toBe(0);
@@ -370,10 +370,10 @@ test("a changed endpoint never inherits a key, even while its status is loading 
   await button("Edit").click();
   await editor.getByLabel("Host URL").fill("https://new.invalid/v1");
   await button("Test connection").click();
-  await expect(editor.getByText("No key sent")).toBeVisible();
+  await expect(editor.getByText("Connected, 0 models")).toBeVisible();
   await expect(save).toBeDisabled();
   await key.fill("second-draft");
-  await expect(editor.getByText("No key sent")).toHaveCount(0);
+  await expect(editor.getByText("Connected, 0 models")).toHaveCount(0);
   await ctx.app.evaluate(() => { globalThis.finishRead(); globalThis.rejectKey = true; });
   await expect(save).toBeEnabled();
   await save.click();

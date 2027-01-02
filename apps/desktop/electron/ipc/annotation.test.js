@@ -37,7 +37,7 @@ async function fixture(t, { tasks = {}, launchSidecarJob } = {}) {
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
     commands: {
       annotationTestConnection: probe, annotationListModels: probe,
-      annotateAsset: ({ apiKey }) => ({ usedReplacement: apiKey === "replacement" }),
+      annotateAsset: ({ apiKey, model }) => (model === "blind" ? { problem: "annotation_images: HTTP 400" } : { usedReplacement: apiKey === "replacement" }),
     },
   });
   const invoke = (name, ...args) => handlers.get("workspace:" + name)(null, ...args);
@@ -163,6 +163,7 @@ test("failure after encryption preserves the original file and the same draft ca
   assert.equal(await service.hasProvider(), true);
   const result = await invoke("annotate-asset", { assetId: "sample", imagePath: "sample.jpg", provider: "anthropic", model: "vision" });
   assert.equal(result.usedReplacement, true);
+  await assert.rejects(invoke("annotate-asset", { assetId: "sample", imagePath: "sample.jpg", provider: "anthropic", model: "blind" }), /annotation_images/);
   assert.equal(read().aiProviders["annotation:anthropic"].extra, true);
 });
 

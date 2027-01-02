@@ -30,7 +30,7 @@ test("annotation drafts, failed writes and retries keep the browser key and prov
   };
   const probe = async (expected) => {
     await button("Test connection").click();
-    await expect(editor.getByText("1 models")).toBeVisible();
+    await expect(editor.getByText("Connected, 1 model")).toBeVisible();
     expect(requests.at(-1)).toBe(expected);
   };
   await openSettings();
@@ -202,7 +202,7 @@ test("the browser blocks missing cloud keys, preserves the active provider on fa
   await editor.getByLabel("Type").selectOption("openai_compatible");
   await editor.getByLabel("Host URL").fill("https://new.invalid/v1");
   await button("Test connection").click();
-  await expect(editor.getByText("0 models")).toBeVisible();
+  await expect(editor.getByText("Connected, 0 models")).toBeVisible();
   expect(anonymous).toBe(true);
   await expect(button("Save and use")).toBeDisabled();
   await button("Cancel").click();

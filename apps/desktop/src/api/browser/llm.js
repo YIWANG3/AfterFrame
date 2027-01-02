@@ -41,15 +41,42 @@ export async function encodeImageForLlm(blob) {
   return await blobToBase64(jpeg);
 }
 
-// Sidecar parse_llm_json: strip fences, else grab the first {...} block.
-export function parseLlmJson(text) {
-  let t = String(text || "").trim();
-  const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/m.exec(t);
-  if (fence) t = fence[1];
-  try { return JSON.parse(t); } catch { /* fall through */ }
-  const m = /\{[\s\S]*\}/.exec(t);
-  if (m) { try { return JSON.parse(m[0]); } catch { /* fall through */ } }
-  throw new Error("Model did not return valid JSON.");
+// The object that begins at text[start] and where it ends, or null where none does.
+function objectAt(text, start) {
+  let depth = 0;
+  let quoted = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === "\\") i++;
+      else if (c === '"') quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === "{") depth++;
+    else if (c === "}" && --depth === 0) {
+      try { return { found: JSON.parse(text.slice(start, i + 1)), end: i + 1 }; } catch { return null; }
+    }
+  }
+  return null;
+}
+
+// Sidecar parse_llm_json: the last annotation in the answer, whatever is around it.
+export function parseLlmJson(answer) {
+  const text = String(answer || "").split(/<\/think(?:ing)?>/i).at(-1).split(/<think(?:ing)?>/i)[0];
+  let last = null;
+  for (let start = text.indexOf("{"); start >= 0;) {
+    const { found, end } = objectAt(text, start) || {};
+    const annotation = found && ["caption", "tags", "location", "detected_text"].some((key) => key in found);
+    if (annotation) last = found;
+    start = text.indexOf("{", annotation ? end : start + 1);
+  }
+  if (!last) throw new Error("annotation_no_answer");
+  return last;
+}
+
+// As in the sidecar's save_annotation: whether the answer has something to keep.
+export function hasContent({ caption, location, detected_text: words }, tags) {
+  const place = ["country", "admin1", "locality", "region", "landmark"].map((key) => location?.[key]);
+  return tags.length > 0 || [caption, words, ...place].some((text) => typeof text === "string" && text.trim());
 }
 
 // Sidecar annotation._has_cjk: a CJK ideograph marks a Chinese tag.
