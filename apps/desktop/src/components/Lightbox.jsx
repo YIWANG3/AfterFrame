@@ -32,6 +32,7 @@ import { reachesOut, scrolledView } from "./lightbox/trackpadSwipe";
 import useTrackpadSwipe from "./lightbox/useTrackpadSwipe";
 import usePhotoMotion from "./lightbox/usePhotoMotion";
 import useProof from "./lightbox/useProof";
+import useVideoProxy from "./lightbox/useVideoProxy";
 import PhotoStrip, { usePhotoStrip } from "./lightbox/PhotoStrip";
 import { browserDecodesOriginal } from "../../shared/formats.mjs";
 import { reducedMotion } from "../utils/spring";
@@ -326,9 +327,6 @@ export default function Lightbox({
   const [thumbnailRawId, setThumbnailRawId] = useState(null);
   // The original the GPU layer couldn't draw; an <img> shows it.
   const [gpuFailedUrl, setGpuFailedUrl] = useState(null);
-  // H.264 proxy fallback for videos Chromium can't decode (e.g. 10-bit HEVC).
-  const [proxySrc, setProxySrc] = useState(null);
-  const [proxyPending, setProxyPending] = useState(false);
 
   const clampedIndex = Math.max(0, Math.min(currentIndex, Math.max((items?.length || 1) - 1, 0)));
   const currentItem = items?.[clampedIndex] || null;
@@ -389,8 +387,9 @@ export default function Lightbox({
   const videoSrc = isVideo && currentItem?.exists_on_disk !== false ? currentItem?.image_path : null;
   const title = fileName(currentItem?.image_path) || currentItem?.stem || "Selected asset";
 
-  // Reset the proxy when switching items.
-  useEffect(() => { setProxySrc(null); setProxyPending(false); }, [currentItem?.asset_id]);
+  // On native decode failure (Chromium can't play this codec, or plays it with
+  // no picture), an H.264 proxy is made and the <video> plays that.
+  const { proxySrc, proxyPending, requestProxy } = useVideoProxy(currentItem);
 
   // A video's fullscreen button (macOS) fills the screen with the window.
   // Leaving the lightbox puts the window back as it was; stepping on to the
@@ -399,19 +398,6 @@ export default function Lightbox({
     if (!open || api.platform !== "darwin" || !api.has("restoreVideoFullscreen")) return undefined;
     return () => { Promise.resolve(api.restoreVideoFullscreen()).catch(() => {}); };
   }, [open]);
-
-  // On native decode failure (Chromium can't play this codec, or plays it with
-  // no picture), transcode an H.264 proxy on demand and swap the <video>
-  // source to it.
-  const requestVideoProxy = () => {
-    if (!isVideo || proxySrc || proxyPending) return;
-    const orig = currentItem?.image_path;
-    if (!orig) return;
-    setProxyPending(true);
-    Promise.resolve(api.videoProxy(orig))
-      .then((url) => { setProxyPending(false); if (url) setProxySrc(url); })
-      .catch(() => setProxyPending(false));
-  };
 
   const metaWidth = Number(currentItem?.image_metadata?.width || 0);
   const metaHeight = Number(currentItem?.image_metadata?.height || 0);
@@ -1263,7 +1249,7 @@ export default function Lightbox({
               key={httpMediaUrl(proxySrc || videoSrc)}
               src={httpMediaUrl(proxySrc || videoSrc)}
               nativePath={proxySrc ? null : videoSrc}
-              onError={requestVideoProxy}
+              onError={requestProxy}
             />
             {proxyPending ? (
               <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-black/50 text-[13px] text-white/85">

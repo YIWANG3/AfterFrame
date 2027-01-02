@@ -117,8 +117,9 @@ function overlay() {
     .af-demo-caption:empty { opacity: 0; }
     .af-demo-curtain { position: fixed; inset: 0; z-index: 2147483646; pointer-events: none; background: #000; border-radius: 26px; transition: opacity .25s; }
     [data-theme="light"] .af-demo-curtain { background: #f2f2f3; }
-    /* What a demo doesn't need: the app's invitation to get the app. */
-    [data-testid="desktop-hint"] { display: none !important; }
+    /* What a demo doesn't need: the app's invitation to get the app, and the
+       language switch (a demo plays in its page's language). */
+    [data-testid="desktop-hint"], [data-testid="language-switch"] { display: none !important; }
     /* The Mac window's buttons, where the app has macOS put them
        (electron/windowChrome.js); the room for them is the app's own. */
     .af-demo-lights { position: fixed; left: 18px; top: 16px; z-index: 2147483645; display: flex; gap: 8px; pointer-events: none; }

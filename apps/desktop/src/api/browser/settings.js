@@ -11,17 +11,26 @@ try {
 const SHORTCUTS_KEY = "afterframe.shortcuts";
 const WATERMARK_KEY = "afterframe.watermarkProfile";
 
-// Read synchronously at i18n import time. Settings → General persists the
-// choice; first visit follows the browser.
+// The system's language. Intl's own locale is the browser's interface
+// language, which follows the system; navigator.language is the first of the
+// languages asked of websites, and Chrome lets that list say Chinese on an
+// English system.
+function systemLanguage() {
+  return Intl.DateTimeFormat().resolvedOptions().locale || navigator.language || "en";
+}
+
+// Read synchronously at i18n import time. A language chosen here (the
+// sidebar's switch, Settings → General) is kept; first visit follows the system.
 export function getInitialLocale() {
-  // ?lang= wins: the site's hero demo plays in the page's language.
+  // ?lang= wins: the site's hero demo and its Chinese pages' links open in the
+  // page's language.
   const asked = new URLSearchParams(location.search).get("lang");
   if (asked === "zh-CN" || asked === "en") return asked;
   try {
     const saved = localStorage.getItem("afterframe.locale");
     if (saved) return saved;
   } catch { /* fall through */ }
-  return navigator.language?.toLowerCase().startsWith("zh") ? "zh-CN" : "en";
+  return systemLanguage().toLowerCase().startsWith("zh") ? "zh-CN" : "en";
 }
 
 function readWatermarkProfile() {
@@ -44,6 +53,13 @@ export const settingsMethods = {
   getInitialLocale,
   setLocale: (locale) => {
     try { localStorage.setItem("afterframe.locale", String(locale)); } catch { /* session-only */ }
+    // The link's language has been chosen over: a reload keeps the choice.
+    const url = new URL(location.href);
+    if (url.searchParams.has("lang")) {
+      url.searchParams.delete("lang");
+      history.replaceState(history.state, "", url);
+    }
+    return locale;
   },
 
   // ── interface scale: the page zoomed as one (Electron uses its page zoom) ──

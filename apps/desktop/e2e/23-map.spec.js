@@ -4,6 +4,7 @@
 // the drawer without replacing the Gallery, panning engages the viewport
 // filter (Location chip + narrowed gallery), removing the chip restores the
 // full gallery, and collapsing the map keeps the filter.
+// Once removed, the filter stays off until the user moves the map again.
 
 const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
@@ -366,4 +367,172 @@ test.describe("The map's first open, on a Discover place", () => {
     await expect(window.locator(".photo-map-stage")).toHaveAttribute("data-marker-mode", "detail");
     await expect(window.locator("[data-testid='geo-filter-chip']")).toHaveText("Honolulu");
   });
+});
+
+// Taken off, the map's filter came back by itself. Every change of the map's
+// size (the filter bar opening above it, a drag of its edge, the window) ends
+// in a report of the area it shows, as a move still on its way does, and a
+// report that came once the user had ever moved the map filtered the gallery
+// again. On a fast computer the tests above are over before it does.
+test.describe("The map's filter, taken off", () => {
+  test.skip(!!process.env.CI, "no GPU/WebGL on the GitHub macOS runner: MapLibre never renders");
+
+  const PARIS = [2.35, 48.85];
+  const TOKYO = [139.69, 35.68];
+  let app, window, userDataDir;
+  const cards = () => galleryCards(window);
+  const chip = () => window.getByTestId("geo-filter-chip");
+  const mapCanvas = () => window.getByTestId("photo-map");
+  const mapHeight = () => mapCanvas().evaluate((el) => el.clientHeight);
+  const mapState = () => window.evaluate(() => window.__afterframeMapTest.getState());
+  // Longer than a move still on its way (600 ms at most here) and the 250 ms
+  // after which the area it ended in filters the gallery.
+  const settle = () => window.waitForTimeout(1_500);
+
+  async function filterByTheMap(place = PARIS) {
+    await window.evaluate((center) => window.__afterframeMapTest.jumpTo(center, 5), place);
+    await expect(chip()).toBeVisible({ timeout: 10_000 });
+    await expect(cards()).toHaveCount(1, { timeout: 10_000 });
+    await settle(); // the bar has opened above the map and nothing is pending
+  }
+
+  async function expectStaysOff() {
+    await settle();
+    await expect(chip()).toHaveCount(0);
+    await expect.poll(() => cards().count()).toBeGreaterThan(2);
+  }
+
+  test.beforeAll(async () => {
+    ({ app, window, userDataDir } = await launchApp({ testName: "map-filter-off" }));
+    await expect(cards().first()).toBeVisible({ timeout: 15_000 });
+    await window.getByTestId("map-toggle").click();
+    await expect(window.locator(".photo-map-stage[data-map-ready='true']")).toBeVisible({ timeout: 30_000 });
+    await settle(); // the drawer has its size and the photos are framed
+  });
+  test.afterAll(async () => {
+    await closeApp(app, userDataDir);
+  });
+
+  test("as soon as it appears, with the map just made smaller by the filter bar", async () => {
+    await expect(window.locator("[data-filter-bar]")).toBeHidden();
+    await window.evaluate((center) => new Promise((done) => {
+      const map = document.querySelector("[data-testid='photo-map']");
+      const height = map.clientHeight;
+      const click = () => {
+        const chip = document.querySelector("[data-testid='geo-filter-chip']");
+        if (!chip || map.clientHeight === height) { requestAnimationFrame(click); return; }
+        chip.click();
+        done();
+      };
+      window.__afterframeMapTest.jumpTo(center, 5);
+      click();
+    }), PARIS);
+    await expectStaysOff();
+  });
+
+  test("it stays off when the map's size changes, and when the map is opened again", async () => {
+    await filterByTheMap();
+    await chip().click();
+    await expectStaysOff();
+
+    await test.step("the map's edge is dragged", async () => {
+      const before = await mapHeight();
+      const handle = await window.getByTestId("map-resize-handle").boundingBox();
+      const [x, y] = [handle.x + handle.width / 2, handle.y + handle.height / 2];
+      await window.mouse.move(x, y);
+      await window.mouse.down();
+      await window.mouse.move(x, y + 60, { steps: 6 });
+      await window.mouse.up();
+      await expect.poll(mapHeight).toBeGreaterThan(before + 40);
+      await expectStaysOff();
+    });
+
+    await test.step("the filter bar is hidden", async () => {
+      const before = await mapHeight();
+      await window.getByRole("button", { name: "Filters", exact: true }).click();
+      await expect.poll(mapHeight).toBeGreaterThan(before);
+      await expectStaysOff();
+    });
+
+    await test.step("the map is closed and opened", async () => {
+      const drawer = window.getByTestId("map-drawer");
+      const drawerHeight = () => drawer.evaluate((el) => el.getBoundingClientRect().height);
+      await window.getByTestId("map-toggle").click();
+      await expect.poll(drawerHeight, { timeout: 10_000 }).toBe(0);
+      await window.getByTestId("map-toggle").click();
+      await expect.poll(drawerHeight, { timeout: 10_000 }).toBeGreaterThan(200);
+      await expectStaysOff();
+    });
+  });
+
+  for (const [name, off] of [["the filter's own button", "[data-testid='geo-filter-chip']"], ["Clear", "[data-filter-actions] button"]]) {
+    test(`a move still on its way doesn't bring it back: ${name}`, async () => {
+      // The map has moved and its area is about to filter the gallery.
+      await filterByTheMap();
+      await window.evaluate(([place, button]) => {
+        window.__afterframeMapTest.jumpTo(place, 5);
+        document.querySelector(button).click();
+      }, [TOKYO, off]);
+      await expectStaysOff();
+      expect((await mapState()).center[0]).toBeCloseTo(TOKYO[0], 1);
+
+      // The map is still moving.
+      await filterByTheMap();
+      await window.evaluate((button) => {
+        document.querySelector(".photo-map-level--city").click();
+        document.querySelector(button).click();
+      }, off);
+      await expectStaysOff();
+      expect((await mapState()).zoom).toBeCloseTo(7, 1);
+    });
+  }
+
+  test("a photo's place, opened from its details, doesn't filter the gallery", async () => {
+    await filterByTheMap(TOKYO);
+    await chip().click();
+    await expectStaysOff();
+    await cards().filter({ hasText: "001-red" }).click();
+    await window.getByTestId("inspector-location").first().click();
+    await expect.poll(async () => Math.abs((await mapState()).center[0] - PARIS[0]), { timeout: 10_000 }).toBeLessThan(0.5);
+    await expectStaysOff();
+  });
+
+  // Real input: how a move of the user's is told from the map's own.
+  const pointer = async () => {
+    const box = await mapCanvas().boundingBox();
+    return (x, y) => window.mouse.move(box.x + box.width * x, box.y + box.height * y, { steps: 5 });
+  };
+  const drag = async (from, to) => {
+    const moveTo = await pointer();
+    await moveTo(...from);
+    await window.mouse.down();
+    await moveTo(...to);
+    await window.mouse.up();
+  };
+  for (const [name, move, moved] of [
+    // The first of the app's life: MapLibre starts that zoom without its event.
+    ["a single notch of the wheel", async () => {
+      await (await pointer())(0.4, 0.4);
+      await window.mouse.wheel(0, -100);
+    }, (now, before) => now.zoom > before.zoom + 0.05],
+    ["a drag", () => drag([0.4, 0.4], [0.5, 0.6]),
+      (now, before) => now.center[0] < before.center[0] - 1 && now.zoom === before.zoom],
+    ["the zoom button", () => window.locator(".maplibregl-ctrl-zoom-out").click(),
+      (now, before) => now.zoom < before.zoom - 0.5],
+    ["Shift and a drag, to zoom to that area", async () => {
+      await window.keyboard.down("Shift");
+      await drag([0.3, 0.3], [0.6, 0.7]);
+      await window.keyboard.up("Shift");
+    }, (now, before) => now.zoom > before.zoom + 0.5],
+  ]) {
+    test(`the user's next move filters again: ${name}`, async () => {
+      await filterByTheMap();
+      await chip().click();
+      await expectStaysOff();
+      const before = await mapState();
+      await move();
+      await expect.poll(async () => moved(await mapState(), before), { timeout: 10_000 }).toBe(true);
+      await expect(chip()).toBeVisible({ timeout: 10_000 });
+    });
+  }
 });

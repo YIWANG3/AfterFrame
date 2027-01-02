@@ -10,8 +10,8 @@
 // sidecar runs its model (./ipc/depth.js).
 //
 // A LUT goes on a RAW on Apple's rendering of it (docs/lut-plan.md, RAW). There is LibRaw's
-// alone off macOS, which is flat beside the camera's own picture, so a RAW takes none there
-// (`lutRaw`). Everything else does, a repaint or a new version of that RAW too.
+// alone off macOS, which was flat beside the camera's own picture when this was decided, so a
+// RAW takes none there (`lutRaw`). Everything else does, a repaint or a new version of that RAW too.
 //
 // JPEG XL is decoded by macOS itself, from macOS 14 on, whichever build runs
 // there, and on Windows by the FFmpeg the app brings
