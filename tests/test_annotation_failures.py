@@ -98,6 +98,7 @@ class AnswerTest(ServiceTest):
             "a list of one": said(f"[{GOOD}]"),
             "an example first": said(f'Example: {{"caption": "...", "tags": []}}\nFinal: {GOOD}'),
             "inside another": said(f'{{"result": {GOOD}}}'),
+            "tags as objects": said('{"caption": "A garden", "tags": [{"tag": "garden"}]}'),
         }.items():
             with self.subTest(name):
                 self.answer = answer
@@ -332,6 +333,7 @@ class WhereItIsToldTest(ServiceTest):
             "blank after an example": 'Example: {"caption": "..."}\nFinal: {"caption": "", "tags": []}',
             "tags that can't be read": '[{"tags": "garden, snow"}]',
             "a blank form": '{"caption": "", "tags": {"weather": []}, "location": {"country": null, "confidence": 0}, "detected_text": null}',
+            "tags without words": '{"tags": [{"tag": ""}]}',
             "a place, where the photo has its own": '{"location": {"country": "United Kingdom"}}',
             "a camera that it wasn't": '{"tags": {"gear": ["Canon"]}}',
         }.items():
@@ -340,6 +342,9 @@ class WhereItIsToldTest(ServiceTest):
                 self.assertEqual(self.one(), {"problem": "annotation_no_answer"})
                 self.assertEqual(self.batch(asset_ids=["a0"], only_missing=False)["error"], "annotation_no_answer")
                 self.assertEqual(annotation.get_annotation(self.db, "a0"), before)
+
+        self.answer = said('{"location": {"country": " "}}')  # of a photo without a place of its own
+        self.assertEqual(self.batch(asset_ids=["a1"])["error"], "annotation_no_answer")
 
     def test_a_photo_still_being_read_is_not_sent_once_the_service_refused(self):
         refusal, encode = threading.Event(), annotation.encode_image_for_llm

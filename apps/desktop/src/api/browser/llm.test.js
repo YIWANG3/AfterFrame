@@ -96,6 +96,8 @@ describe("parseLlmJson", () => {
     expect(kept(good)).toBe(true);
     expect(kept('{"location": {"country": "Japan"}}')).toBe(true);
     for (const answer of [
+      '{"location": {"country": " "}}',
+      '{"tags": [{"tag": ""}]}',
       '{"caption": "", "tags": []}',
       'Example: {"caption": "..."} Final: {"caption": "", "tags": []}',
       '[{"tags": "garden, snow"}]',

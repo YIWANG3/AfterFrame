@@ -697,6 +697,8 @@ def parse_tags(raw: Any, max_tags: int) -> tuple[list[str], dict[str, str]]:
     groups_of: dict[str, str] = {}
 
     def take(value: Any, group: str | None) -> None:
+        if isinstance(value, dict):  # {"tag": "garden"}, as parseTags of the web build
+            value = value.get("tag")
         text = str(value).strip() if value is not None else ""
         if group == "subject":
             # A subject also listed as gear stays a subject, even at the tag cap.
@@ -875,7 +877,7 @@ def save_annotation(connection: sqlite3.Connection, asset_id: str, result: Annot
     gps = gps_location(metadata)
     location = gps or result.location
     if not (result.caption or merged_tags or (result.detected_text or "").strip()
-            or not gps and any((location or {}).get(key) for key in _PLACE_KEYS)):
+            or not gps and any(str((location or {}).get(key) or "").strip() for key in _PLACE_KEYS)):
         raise AnnotationError(code="annotation_no_answer")
 
     put_annotation(

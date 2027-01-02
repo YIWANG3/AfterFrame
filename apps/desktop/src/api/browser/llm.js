@@ -75,8 +75,8 @@ export function parseLlmJson(answer) {
 
 // As in the sidecar's save_annotation: whether the answer has something to keep.
 export function hasContent({ caption, location, detected_text: words }, tags) {
-  return tags.length > 0 || [caption, words].some((text) => typeof text === "string" && text.trim())
-    || ["country", "admin1", "locality", "region", "landmark"].some((key) => location?.[key]);
+  const place = ["country", "admin1", "locality", "region", "landmark"].map((key) => location?.[key]);
+  return tags.length > 0 || [caption, words, ...place].some((text) => typeof text === "string" && text.trim());
 }
 
 // Sidecar annotation._has_cjk: a CJK ideograph marks a Chinese tag.
