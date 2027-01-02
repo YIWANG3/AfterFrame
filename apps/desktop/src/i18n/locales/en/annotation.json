@@ -95,6 +95,8 @@
     "annotation_busy": "The service is too busy right now. Try again in a while.",
     "annotation_model": "The service doesn’t have this model, or its address is wrong. Check both in Settings → AI.",
     "annotation_no_model": "No model is chosen yet. Choose one in Settings → AI.",
+    "annotation_region": "This service or model isn’t available in your region. Choose another one in Settings → AI.",
+    "annotation_refused": "The service doesn’t accept what this photo shows. You can try another service.",
     "annotation_images": "This model can’t look at pictures. Choose one that can in Settings → AI.",
     "annotation_unreachable": "Couldn’t reach the service. Check your connection and its address; a local model has to be running.",
     "annotation_moved": "This service has moved, and the photo wasn’t sent to the new address. Update the address in Settings → AI.",

@@ -170,9 +170,16 @@ class RefusalTest(ServiceTest):
             (400, "vision is not a multimodal model", "annotation_images"),
             (400, "At most 0 image(s) may be provided in one request.", "annotation_images"),
             (400, "该模型不支持图片输入", "annotation_images"),
-            (400, "图片包含敏感内容，请更换图片", "annotation_service"),
+            (403, "Country, region, or territory not supported", "annotation_region"),
+            (403, "This model is not available in your region.", "annotation_region"),
+            (400, "User location is not supported for the API use.", "annotation_region"),
+            (403, "error_type: content_policy_violation", "annotation_refused"),
+            (403, "Your input was flagged", "annotation_refused"),
+            (403, "limit_source: openrouter_guardrail_budget", "annotation_balance"),
+            (400, "API key not valid. Please pass a valid API key.", "annotation_key"),
+            (400, "图片包含敏感内容，请更换图片", "annotation_refused"),
             (400, "Invalid image_url: the image is too small", "annotation_service"),
-            (400, "This image is not allowed by our content policy.", "annotation_service"),
+            (400, "This image is not allowed by our content policy.", "annotation_refused"),
             (500, "image input is not supported", "annotation_images"),
             (500, "internal error", "annotation_service"),
             (400, "something else", "annotation_service"),
@@ -367,7 +374,8 @@ class WhereItIsToldTest(ServiceTest):
 
     def test_what_every_photo_would_end_with_ends_the_batch(self):
         for status, words, code in ((401, "no", "annotation_key"), (402, "no", "annotation_balance"),
-                                    (404, "no", "annotation_model"), (400, "image input is not supported", "annotation_images")):
+                                    (404, "no", "annotation_model"), (403, "region not supported", "annotation_region"),
+                                    (400, "API key not valid", "annotation_key"), (400, "image input is not supported", "annotation_images")):
             with self.subTest(code):
                 self.asked.clear()
                 self.answer = refused(status, words)
@@ -375,7 +383,8 @@ class WhereItIsToldTest(ServiceTest):
                 self.assertEqual(job["status"], "failed")
                 self.assertEqual(job["error"].split(":")[0], code)
                 self.assertEqual([error["asset_id"] for error in job["result"]["errors"]], ["a0"])
-                self.assertLessEqual(len(self.asked), 2)
+                # A second time only where fewer tokens may help.
+                self.assertEqual(len(self.asked), 2 if code == "annotation_balance" else 1)
 
     def test_answers_on_their_way_are_kept_when_the_balance_runs_out(self):
         lock, refusing, count = threading.Lock(), threading.Event(), [0]
@@ -407,9 +416,9 @@ class WhereItIsToldTest(ServiceTest):
         self.assertEqual({error["error"] for error in job["result"]["errors"]}, {"annotation_no_answer"})
 
     def test_a_photo_the_service_will_not_have_leaves_the_others_their_answers(self):
-        self.answer = lambda _body: refused(400, "图片包含敏感内容，请更换图片") if len(self.asked) <= 2 else said(GOOD)
+        self.answer = lambda _body: refused(400, "图片包含敏感内容，请更换图片") if len(self.asked) == 1 else said(GOOD)
         result = self.batch()["result"]
-        self.assertEqual((result["succeeded"], result["failed"], result["reason"]), (3, 1, "annotation_service: HTTP 400"))
+        self.assertEqual((result["succeeded"], result["failed"], result["reason"]), (3, 1, "annotation_refused: HTTP 400"))
 
     def test_one_bad_photo_leaves_the_others_their_answers(self):
         (self.root / "photo2.jpg").write_bytes(b"not a picture")

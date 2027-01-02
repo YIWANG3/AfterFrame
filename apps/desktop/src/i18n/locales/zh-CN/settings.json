@@ -253,6 +253,7 @@
       "annotation_balance": "这个服务的余额或额度用完了。",
       "annotation_busy": "服务现在太忙。请过一会儿再试。",
       "annotation_model": "这个地址没有给出模型列表。请检查服务地址。",
+      "annotation_region": "这个服务在你所在的地区不能用。",
       "annotation_unreachable": "连不上这个地址。请检查地址和网络；本地模型要先启动。",
       "annotation_cors": "连不上这个地址，也可能是服务不允许网页直接访问。",
       "annotation_service": "服务那边出错了。请过一会儿再试。",

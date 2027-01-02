@@ -256,6 +256,7 @@
       "annotation_balance": "This service’s balance or quota is used up.",
       "annotation_busy": "The service is too busy right now. Try again in a while.",
       "annotation_model": "There is no list of models at this address. Check the address.",
+      "annotation_region": "This service isn’t available in your region.",
       "annotation_unreachable": "Couldn’t reach this address. Check it and your connection; a local model has to be running.",
       "annotation_cors": "Couldn’t reach this address, or the service doesn’t allow web pages to use it.",
       "annotation_service": "Something went wrong at the service. Try again in a while.",

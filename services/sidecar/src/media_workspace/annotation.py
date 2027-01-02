@@ -149,7 +149,7 @@ class EveryPhotoError(AnnotationError):
 # Checked in this order: "balance" before the key, as some answer 403 for both.
 _NO_BALANCE = re.compile(
     r"insufficient.{0,20}(balance|quota|credit|fund)|(balance|credit|quota).{0,30}(insufficient|too low|exceeded|exhausted)"
-    r"|exceeded.{0,20}quota|arrear|overdue|余额|欠费", re.IGNORECASE)
+    r"|exceeded.{0,20}quota|arrear|overdue|_budget|_key_limit|余额|欠费", re.IGNORECASE)
 _PER_MINUTE = re.compile(r"per.?minute|rate.?limit", re.IGNORECASE)
 # Of the model. That a service won't have one picture ("图片包含敏感内容") is another matter.
 _NO_IMAGES = re.compile(
@@ -157,6 +157,12 @@ _NO_IMAGES = re.compile(
     r"|(image|vision|multi-?modal|modalit).{0,40}(not (supported|enabled)|unsupported|only supported)"
     r"|not a (multi-?modal|vision)|variant .?image_url|at most 0 image"
     r"|不支持.{0,12}(图|视觉|多模态)|(图片|图像|视觉|多模态).{0,12}不支持", re.IGNORECASE)
+_NOT_HERE = re.compile(
+    r"(country|region|territory|location).{0,20}not (supported|available)|not available in your (country|region)"
+    r"|unsupported.(country|region)", re.IGNORECASE)
+_NOT_THIS_PHOTO = re.compile(
+    r"content.?policy|content.?filter|moderation|flagged|safety|sensitive.?content|inappropriate|敏感|违规", re.IGNORECASE)
+_BAD_KEY = re.compile(r"api.?key.{0,20}(not valid|invalid|expired)|invalid.{0,10}api.?key", re.IGNORECASE)
 _NO_MODEL = re.compile(r"model.{0,80}(not found|not exist|no such)|(no such|unknown|invalid) model|模型不存在", re.IGNORECASE | re.DOTALL)
 
 
@@ -176,7 +182,11 @@ def _refusal(status: int | None, body: str) -> AnnotationError:
         return AnnotationError(detail, code="annotation_busy")
     if status == 402 or _NO_BALANCE.search(words):
         return EveryPhotoError(detail, code="annotation_balance")
-    if status in (401, 403):
+    if _NOT_HERE.search(words):
+        return EveryPhotoError(detail, code="annotation_region")
+    if status in (None, 400, 403, 422) and _NOT_THIS_PHOTO.search(words):
+        return AnnotationError(detail, code="annotation_refused")
+    if status in (401, 403) or _BAD_KEY.search(words):
         return EveryPhotoError(detail, code="annotation_key")
     if status in (429, 503, 529):
         return AnnotationError(detail, code="annotation_busy")
@@ -483,7 +493,8 @@ def call_openai_compatible(
     payload, refused = ask()
     # So many tokens may be more than the model has, or than the balance pays
     # for, and not every service says that it is about them.
-    if refused and refused[0] in (None, 400, 402, 413, 422) and body.get("max_tokens") == MAX_ANSWER_TOKENS:
+    if (refused and refused[0] in (None, 400, 402, 413, 422) and body.get("max_tokens") == MAX_ANSWER_TOKENS
+            and _refusal(*refused).code in ("annotation_balance", "annotation_service")):
         body["max_tokens"] = SHORT_ANSWER_TOKENS
         payload, refused = ask()
         if not refused:
