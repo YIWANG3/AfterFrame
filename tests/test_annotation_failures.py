@@ -95,6 +95,8 @@ class AnswerTest(ServiceTest):
             "thoughts beside it": said(GOOD, reasoning_content="Let me see {…}"),
             "parts": said([{"type": "text", "text": GOOD}]),
             "a list of one": said(f"[{GOOD}]"),
+            "an example first": said(f'Example: {{"caption": "...", "tags": []}}\nFinal: {GOOD}'),
+            "inside another": said(f'{{"result": {GOOD}}}'),
         }.items():
             with self.subTest(name):
                 self.answer = answer
@@ -169,6 +171,7 @@ class RefusalTest(ServiceTest):
             (400, "该模型不支持图片输入", "annotation_images"),
             (400, "图片包含敏感内容，请更换图片", "annotation_service"),
             (400, "Invalid image_url: the image is too small", "annotation_service"),
+            (400, "This image is not allowed by our content policy.", "annotation_service"),
             (500, "image input is not supported", "annotation_images"),
             (500, "internal error", "annotation_service"),
             (400, "something else", "annotation_service"),
@@ -289,9 +292,9 @@ class WhereItIsToldTest(ServiceTest):
 
     def one(self):
         out = io.StringIO()
-        with patch.dict(os.environ, {"MEDIA_WORKSPACE_API_KEY": SECRET}), redirect_stdout(out):
+        with patch.dict(os.environ, {"MEDIA_WORKSPACE_API_KEY": SECRET, "MEDIA_WORKSPACE_BASE_URL": self.url}), redirect_stdout(out):
             code = cli.main(["--catalog", str(self.catalog), "annotate-asset", "--asset-id", "a0", "--image", str(self.photo),
-                             "--provider", "openai_compatible", "--model", "vision", "--base-url", self.url])
+                             "--provider", "openai_compatible", "--model", "vision"])
         self.assertEqual(code, 0)
         return json.loads(out.getvalue())
 

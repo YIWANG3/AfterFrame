@@ -154,7 +154,7 @@ _PER_MINUTE = re.compile(r"per.?minute|rate.?limit", re.IGNORECASE)
 # Of the model. That a service won't have one picture ("图片包含敏感内容") is another matter.
 _NO_IMAGES = re.compile(
     r"\b(no|not|\w+n.t)\b.{0,30}(support|accept|allow).{0,30}(image|vision|multi-?modal|modalit)"
-    r"|(image|vision|multi-?modal|modalit).{0,40}(not (supported|allowed|enabled)|unsupported|only supported)"
+    r"|(image|vision|multi-?modal|modalit).{0,40}(not (supported|enabled)|unsupported|only supported)"
     r"|not a (multi-?modal|vision)|variant .?image_url|at most 0 image"
     r"|不支持.{0,12}(图|视觉|多模态)|(图片|图像|视觉|多模态).{0,12}不支持", re.IGNORECASE)
 _NO_MODEL = re.compile(r"model.{0,80}(not found|not exist|no such)|(no such|unknown|invalid) model|模型不存在", re.IGNORECASE | re.DOTALL)
@@ -531,37 +531,32 @@ class ChatGPTNotEligibleError(ChatGPTPlanError):
     code = "chatgpt_not_eligible"
 
 
-def _chatgpt_error(status: int | None, code: str | None, message: str) -> RuntimeError:
-    code = code or ""
+def _chatgpt_error(status: int | None, code: str | None, note: str = "") -> RuntimeError:
+    """What it said is left out: only its code, and a `note` of ours."""
+    code = str(code or "")
+    detail = " ".join(filter(None, (code, note)))
     if code == "subscription_sharing_usage_limit_exceeded":
-        return ChatGPTUsageLimitError(message or code)
+        return ChatGPTUsageLimitError(detail)
     if code == "subscription_sharing_user_not_eligible":
-        return ChatGPTNotEligibleError(message or code)
+        return ChatGPTNotEligibleError(detail)
     if status == 401 or code in ("subscription_sharing_invalid_user", "invalid_api_key", "token_expired"):
-        return ChatGPTAuthError(message or code or "unauthorized")
+        return ChatGPTAuthError(detail or "unauthorized")
     label = f"HTTP {status}" if status else "stream"
-    words = message if status and 300 <= status < 400 else ""  # of one that leads elsewhere: the status in words
-    return AnnotationError(f"ChatGPT {label}: {code or words or 'request failed'}",
+    return AnnotationError(f"ChatGPT {label}: {detail or 'request failed'}",
                            code="annotation_busy" if status == 429 else "annotation_service")
 
 
 def _chatgpt_http_error(status: int, body: bytes, request_id: str | None) -> RuntimeError:
     text = body.decode("utf-8", errors="replace")
-    code, message = None, text[:300]
     try:
-        payload = json.loads(text)
-    except json.JSONDecodeError:
-        payload = None
-    if isinstance(payload, dict):
-        error = payload.get("error")
-        if isinstance(error, dict):
-            code, message = error.get("code"), str(error.get("message") or "")
-        elif isinstance(payload.get("detail"), str):
-            # Direct-route admission answers {"detail": "..."} before a stream opens.
-            message = payload["detail"]
+        error = json.loads(text).get("error")
+    except (ValueError, AttributeError):
+        error = None
+    # Of one that leads elsewhere, `text` is the status in words (provider_http.py).
+    note = text[:300] if 300 <= status < 400 else ""
     if request_id:
-        message = f"{message} (request {request_id})"
-    return _chatgpt_error(status, code, message)
+        note = f"{note} (request {request_id})".strip()
+    return _chatgpt_error(status, error.get("code") if isinstance(error, dict) else None, note)
 
 
 def _chatgpt_event_error(event: dict[str, Any]) -> RuntimeError:
@@ -573,7 +568,7 @@ def _chatgpt_event_error(event: dict[str, Any]) -> RuntimeError:
     if event.get("type") == "response.incomplete":
         reason = (response.get("incomplete_details") or {}).get("reason") or "incomplete"
         return AnnotationError(f"ChatGPT response incomplete: {reason}", code="annotation_no_answer")
-    return _chatgpt_error(None, error.get("code"), str(error.get("message") or ""))
+    return _chatgpt_error(None, error.get("code"))
 
 
 def call_chatgpt(
@@ -667,17 +662,24 @@ _THOUGHTS_END = re.compile(r"</think(?:ing)?>", re.IGNORECASE)
 def parse_llm_json(text: str) -> dict[str, Any]:
     """The annotation in the model's response, whatever is around it: thoughts
     (some templates leave out the tag they begin with), a code fence, a sentence.
-    Thoughts that were cut off are none: what they have is a draft. The web build's parseLlmJson (src/api/browser/llm.js) does the same."""
+    Thoughts that were cut off are none: what they have is a draft. Of several the
+    last counts, as an example or a draft comes before the answer. The web build's parseLlmJson (src/api/browser/llm.js) does the same."""
     text = _THOUGHTS_BEGIN.split(_THOUGHTS_END.split(text)[-1])[0]
     decoder = json.JSONDecoder()
-    for brace in re.finditer(r"\{", text):
+    answer = None
+    brace = text.find("{")
+    while brace >= 0:
+        end = brace + 1
         try:
-            found, _ = decoder.raw_decode(text, brace.start())
+            found, after = decoder.raw_decode(text, brace)
+            if any(found.get(key) for key in ("caption", "tags", "location", "detected_text")):
+                answer, end = found, after
         except ValueError:
-            continue
-        if any(found.get(key) for key in ("caption", "tags", "location", "detected_text")):
-            return found
-    raise AnnotationError(code="annotation_no_answer")
+            pass
+        brace = text.find("{", end)
+    if answer is None:
+        raise AnnotationError(code="annotation_no_answer")
+    return answer
 
 
 def parse_tags(raw: Any, max_tags: int) -> tuple[list[str], dict[str, str]]:

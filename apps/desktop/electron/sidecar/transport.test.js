@@ -240,14 +240,16 @@ test("every sidecar process gets UTF-8 pipes and no console window", async () =>
   transport.stopResident();
 });
 
-test("a provider's models are asked for without a catalog too, and its address stays out of the log", async (t) => {
+test("a provider's models are asked for without a catalog too, and its address stays out of the log and the command line", async (t) => {
   let catalog = null;
   const { transport, calls } = recordingTransport({ getCatalogPath: () => catalog });
   const logged = [];
   for (const method of ["log", "error"]) t.mock.method(console, method, (...words) => logged.push(words.join(" ")));
   const pending = transport.callAsync(["list-ai-models", "--provider", "openai_compatible", "--api-key", "key", "--base-url", "https://service/secret"]);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(calls[0].args.slice(-5), ["list-ai-models", "--provider", "openai_compatible", "--base-url", "https://service/secret"]);
+  assert.deepEqual(calls[0].args.slice(-3), ["list-ai-models", "--provider", "openai_compatible"]);
+  assert.equal(calls[0].opts.env.MEDIA_WORKSPACE_API_KEY, "key");
+  assert.equal(calls[0].opts.env.MEDIA_WORKSPACE_BASE_URL, "https://service/secret");
   assert.equal(calls[0].args.includes("--catalog"), false);
   await assert.rejects(transport.callAsync(["summary"]), /No catalog is open/);
   assert.equal(calls.length, 1);

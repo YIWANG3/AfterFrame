@@ -81,7 +81,7 @@ describe("parseLlmJson", () => {
   it("finds the answer whatever is around it", () => {
     for (const answer of [
       good, `\`\`\`json\n${good}\n\`\`\``, `Using {subject}:\n${good}\nDone {ok}.`, `[${good}]`,
-      `<think>I need {caption, tags}.</think>${good}`, `Maybe {"caption": "no"}?</think>\n${good}`,
+      `<think>I need {caption, tags}.</think>${good}`, `Maybe {"caption": "no"}?</think>\n${good}`, `Example: {"caption": "..."}\nFinal: ${good}`,
     ]) expect(parseLlmJson(answer).caption, answer).toBe('A {garden} "gate"');
   });
 

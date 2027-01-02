@@ -41,7 +41,7 @@ export async function encodeImageForLlm(blob) {
   return await blobToBase64(jpeg);
 }
 
-// The object that begins at text[start], or null where none does.
+// The object that begins at text[start] and where it ends, or null where none does.
 function objectAt(text, start) {
   let depth = 0;
   let quoted = false;
@@ -53,20 +53,24 @@ function objectAt(text, start) {
     } else if (c === '"') quoted = true;
     else if (c === "{") depth++;
     else if (c === "}" && --depth === 0) {
-      try { return JSON.parse(text.slice(start, i + 1)); } catch { return null; }
+      try { return { found: JSON.parse(text.slice(start, i + 1)), end: i + 1 }; } catch { return null; }
     }
   }
   return null;
 }
 
-// Sidecar parse_llm_json: the annotation in the answer, whatever is around it.
+// Sidecar parse_llm_json: the last annotation in the answer, whatever is around it.
 export function parseLlmJson(answer) {
   const text = String(answer || "").split(/<\/think(?:ing)?>/i).at(-1).split(/<think(?:ing)?>/i)[0];
-  for (let start = text.indexOf("{"); start >= 0; start = text.indexOf("{", start + 1)) {
-    const found = objectAt(text, start);
-    if (found && ["caption", "tags", "location", "detected_text"].some((key) => filled(found[key]))) return found;
+  let last = null;
+  for (let start = text.indexOf("{"); start >= 0;) {
+    const { found, end } = objectAt(text, start) || {};
+    const usable = found && ["caption", "tags", "location", "detected_text"].some((key) => filled(found[key]));
+    if (usable) last = found;
+    start = text.indexOf("{", usable ? end : start + 1);
   }
-  throw new Error("annotation_no_answer");
+  if (!last) throw new Error("annotation_no_answer");
+  return last;
 }
 
 // What Python calls true: an empty list or object is not.

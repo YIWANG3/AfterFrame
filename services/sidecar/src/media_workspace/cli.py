@@ -1283,12 +1283,12 @@ def main(argv: list[str] | None = None) -> int:
         args.search = Found.read(sys.stdin.read() if args.found == "-" else args.found)
 
     # Secrets come via env, not argv (argv is visible to every local process
-    # through `ps`). The Electron transport strips --api-key into this var;
-    # an explicitly passed flag still wins for direct CLI use.
-    if getattr(args, "api_key", None) in (None, ""):
-        env_key = os.environ.get("MEDIA_WORKSPACE_API_KEY")
-        if env_key and hasattr(args, "api_key"):
-            args.api_key = env_key
+    # through `ps`). The Electron transport strips --api-key and --base-url into
+    # these; an explicitly passed flag still wins for direct CLI use.
+    for name in ("api_key", "base_url"):
+        value = os.environ.get(f"MEDIA_WORKSPACE_{name.upper()}")
+        if value and hasattr(args, name) and not getattr(args, name):
+            setattr(args, name, value)
 
     catalog_free = CATALOG_FREE_HANDLERS.get(args.command)
     if catalog_free is not None:

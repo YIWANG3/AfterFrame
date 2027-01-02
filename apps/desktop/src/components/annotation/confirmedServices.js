@@ -6,16 +6,17 @@ import { readPref, strings, writePref } from "../../utils/prefs";
 
 const KEY = "annotation.confirmedServices";
 
-// Without a name, a password and parameters, which can hold a key.
-function addressOf(baseUrl) {
-  if (!baseUrl) return "";
-  const { origin, pathname } = new URL(baseUrl);
-  return origin + pathname;
+// None for an address with a password or parameters: those can be a key, which
+// isn't kept here, so it is asked about each time.
+function nameOf({ type, baseUrl, account }) {
+  const url = baseUrl ? new URL(baseUrl) : null;
+  if (url && (url.username || url.password || url.search)) return null;
+  return [type, url ? url.origin + url.pathname : "", account || ""].join(" ");
 }
-const nameOf = ({ type, baseUrl, account }) => [type, addressOf(baseUrl), account || ""].join(" ");
 
 export const isConfirmed = (provider) => readPref(KEY, [], strings).includes(nameOf(provider));
 
 export function confirmService(provider) {
-  if (!isConfirmed(provider)) writePref(KEY, [...readPref(KEY, [], strings), nameOf(provider)]);
+  const name = nameOf(provider);
+  if (name && !isConfirmed(provider)) writePref(KEY, [...readPref(KEY, [], strings), name]);
 }
