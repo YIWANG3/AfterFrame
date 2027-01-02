@@ -90,7 +90,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // below browses it. Nothing reads status/filters/query as separate state
   // across an await any more — that is what let a background refresh, or an
   // older click, land last with a scope the user had already left (#68).
-  const [scope, drawScope] = useState(startScope);
+  // `visit`: how many times the gallery was taken to a place, were it the same one again.
+  const [{ scope, visit }, drawScope] = useState(() => ({ scope: startScope(), visit: 0 }));
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
   // The last one written, which React draws a moment later: until then `scope`
@@ -99,11 +100,13 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // The times what is written came to another choice of the user's: a place, a
   // text, or how it is asked.
   const movesRef = useRef(0);
+  const latestVisitRef = useRef(0);
   // The browse effect left the place on screen as it is, for one written since.
   const leftUnreadRef = useRef(false);
   const setScopeState = useCallback((write) => {
     const last = latestScopeRef.current;
     const next = typeof write === "function" ? write(last) : write;
+    if (next === write) latestVisitRef.current += 1;
     const key = scopeKeyOf(last);
     const isOther = scopeKeyOf(next) !== key;
     if (isOther || !isSameChoice(last, next)) movesRef.current += 1;
@@ -114,7 +117,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       if (undrawn && (key === loadedScopeRef.current || leftUnreadRef.current)) setNavigation((count) => count + 1);
     }
     latestScopeRef.current = next;
-    drawScope(next);
+    const at = latestVisitRef.current;
+    drawScope((drawn) => (drawn.scope === next && drawn.visit === at ? drawn : { scope: next, visit: at }));
   }, []);
   const updateScope = useCallback((patch) => setScopeState((current) => ({ ...current, ...patch })), [setScopeState]);
   const replaceScope = useCallback((next) => setScopeState({ ...DEFAULT_SCOPE, ...next }), [setScopeState]);
@@ -670,9 +674,13 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // so a count is never read for a view whose options are still on their way.
   const [facetsFor, setFacetsFor] = useState(null);
   // Reads only refs, so it is stable and refreshAll (not an effect) can call it too.
+  const facetsAskedRef = useRef(null);
   const loadFacetValues = useCallback(() => {
     const request = ++facetRequestRef.current;
     const key = scopeKeyOf(scopeRef.current);
+    // Back at the view the loaded ones are of, while another's are still out.
+    if (key !== facetsAskedRef.current) setFacetsFor(null);
+    facetsAskedRef.current = key;
     void api.getFacetValues(facetScopeOf(scopeRef.current))
       .then((values) => {
         if (request !== facetRequestRef.current) return;
@@ -1648,8 +1656,14 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     findAsList(listText(names), { filters });
   }
 
-  function applyFilters(nextFilters) {
-    updateScope({ filters: nextFilters && typeof nextFilters === "object" ? nextFilters : {} });
+  // `next`: the filters, or what makes them of the latest ones, drawn or not, and
+  // of the place's `visit`. As they are, too, they are a choice of the user's, who
+  // is moving a slider.
+  function applyFilters(next) {
+    const latest = latestScopeRef.current.filters;
+    const filters = typeof next === "function" ? next(latest, latestVisitRef.current) : next;
+    if (typeof next === "function" && filters === latest) movesRef.current += 1;
+    else updateScope({ filters: filters && typeof filters === "object" ? filters : {} });
   }
 
   // The filter bar's Clear: every condition and the search text, in one scope
@@ -1970,6 +1984,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     // A sidebar action can target a folder while All Assets is open.
     readIncludeDescendants,
     facetScope: facetScopeOf(scope),
+    visit,
     // Only photos whose original is missing: the relink / remove bar's views.
     showsMissingOnly: scopeShowsMissingOnly(scope),
     // Such a view's check of the disk is running (requestMissingSweep, or

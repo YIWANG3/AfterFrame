@@ -38,7 +38,7 @@ describe("viewportFilters", () => {
 describe("the filter and the map's reports", () => {
   let root, map, filters;
   const Host = ({ enabled }) => {
-    map = useMapViewportFilter({ enabled, filters, applyFilters: show });
+    map = useMapViewportFilter({ enabled, filters, applyFilters: (change) => show(change(filters)) });
     return null;
   };
   // The gallery's filters, as App has them: whoever changes them, the map is drawn with the new ones.
@@ -78,6 +78,14 @@ describe("the filter and the map's reports", () => {
     mapMoved(tokyo);
     wait(250);
     expect(filters).toEqual({ rating_min: 3, geo: areaOf(tokyo) });
+  });
+
+  it("is added to the filters as they are by then, drawn or not", () => {
+    userMoved(paris);
+    wait(200);
+    filters = { ...filters, iso_min: 400 };
+    wait(50);
+    expect(filters).toEqual({ rating_min: 3, iso_min: 400, geo: areaOf(paris) });
   });
 
   it("taken off, it stays off whatever the map does by itself, until the user moves the map", () => {
