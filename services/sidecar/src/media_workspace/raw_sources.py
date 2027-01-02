@@ -173,9 +173,8 @@ def remove_raw_source(connection: sqlite3.Connection, catalog_root: Path, path: 
         copies = {raw_id: copy for raw_id, copy in copies.items() if asset_id_at(connection, copy) == raw_id}
         photos_left = {raw_id: (same_id, at) for raw_id, (same_id, at) in photos_left.items() if raw_id not in copies and is_matched_at(connection, same_id, at)}
         for raw_id, copy in copies.items():
-            # One that was a photo is found again where that was.
-            stem, stays = Path(copy).stem, not is_only_a_sources(connection, raw_id)
-            move_raw(connection, raw_id, copy, stem=stem, normalized_stem=normalize_stem(stem), stem_key=stem_key(stem), stays=stays)
+            stem = Path(copy).stem
+            move_raw(connection, raw_id, copy, stem=stem, normalized_stem=normalize_stem(stem), stem_key=stem_key(stem))
         for raw_id, (same_id, at) in photos_left.items():
             pass_matches_on(connection, raw_id, same_id, at)
         others = [other for other in roots if other != root]

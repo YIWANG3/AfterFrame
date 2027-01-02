@@ -253,9 +253,10 @@ def _same_picture(connection: sqlite3.Connection, photo_id: str, twin_id: str) -
     and another photo be at its path now. Written over since, the file still
     says when it was taken, and with what, and which shot of a burst it is.
     Where it doesn't, its size tells (the same bytes elsewhere have their own
-    time), but for formats in which any two pictures can be of one size. Not
-    against what else is known: how large the two pictures are, and whether
-    the two files are one, where both were read to the end."""
+    time), but for formats in which any two pictures can be of one size. Its
+    size doesn't tell, nor does the time it was written, against what else is
+    known: how large the two pictures are, and whether the two files are one,
+    where both were read to the end."""
     one, other = connection.execute(
         "SELECT asset_id, file_size, modified_time, extension, json_extract(metadata_json, '$.capture_time') AS taken, json_extract(metadata_json, '$.camera_make') AS make, "
         "json_extract(metadata_json, '$.camera_model') AS camera, json_extract(metadata_json, '$.capture_ids') AS ids, "
@@ -267,17 +268,16 @@ def _same_picture(connection: sqlite3.Connection, photo_id: str, twin_id: str) -
     # A file has several times, and a reader that didn't look for these numbers
     # (an older version's) could take another one.
     alike = None in ids or None in (one["taken"], other["taken"]) or one["taken"] == other["taken"]
-    if alike and (one["file_size"], one["modified_time"]) == (other["file_size"], other["modified_time"]):
+    sizes = [{row["width"], row["height"]} for row in (one, other)]  # lying or upright: readers differ
+    whole = {row["fingerprint"] for row in (one, other) if row["fingerprint"] and row["asset_id"] != f"raw_{row['fingerprint'][:24]}"}
+    one_file = one["file_size"] == other["file_size"] and len(whole) < 2 and (None in sizes[0] | sizes[1] or sizes[0] == sizes[1])
+    if alike and one_file and one["modified_time"] == other["modified_time"]:
         return True
     if (one["taken"], one["camera"]) != (other["taken"], other["camera"]):
         return False
     if None not in (one["taken"], one["camera"]):
         return True
-    if one["file_size"] != other["file_size"] or one["extension"] in (".tif", ".tiff", ".bmp"):
-        return False
-    sizes = [{row["width"], row["height"]} for row in (one, other)]  # lying or upright: readers differ
-    whole = {row["fingerprint"] for row in (one, other) if row["fingerprint"] and row["asset_id"] != f"raw_{row['fingerprint'][:24]}"}
-    return (None in sizes[0] | sizes[1] or sizes[0] == sizes[1]) and len(whole) < 2
+    return one_file and one["extension"] not in (".tif", ".tiff", ".bmp")
 
 
 def _two_cameras(one: sqlite3.Row, other: sqlite3.Row) -> bool:

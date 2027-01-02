@@ -332,7 +332,7 @@ def claim_moved_original(
     hold(connection)
     if canonical_path_of(connection, asset_id) != was_at or asset_id_at(connection, new_str) != known:
         return None  # one of them was taken out of the library while the disk was looked at
-    if known is not None and (is_photo(connection, known) or matched_from_a_copy(connection, known, new_str)):
+    if known is not None and (is_of_another(connection, known, new_str) or matched_from_a_copy(connection, known, new_str)):
         # A source had a copy of that photo here, or of a RAW. It is somewhere
         # else, and this is another picture: the source reads it when it is scanned.
         for table in ("raw_metadata_cache", "asset_files"):
@@ -503,6 +503,19 @@ def is_only_a_sources(connection: sqlite3.Connection, asset_id: str) -> bool:
         "AND NOT EXISTS (SELECT 1 FROM image_lookup_registry WHERE image_asset_id = assets.asset_id) "
         "AND NOT EXISTS (SELECT 1 FROM people_asset_index WHERE asset_id = assets.asset_id)", (asset_id,),
     ).fetchone() is not None and not _user_made(connection, asset_id)
+
+
+def is_of_another(connection: sqlite3.Connection, asset_id: str, path: str) -> bool:
+    """Whether this record, which a source gave the file at `path`, is a
+    photo's whose file is another copy. Also one the library doesn't show any
+    more (up to 0.6.3, where the RAW it was matched to was removed), as long
+    as that file is there: an import of it finds what was written on it."""
+    if is_photo(connection, asset_id):
+        return True
+    was_at = canonical_path_of(connection, asset_id)
+    if was_at is None or was_at == path or is_only_a_sources(connection, asset_id):
+        return False
+    return bool(probe([was_at])[was_at][0] != "missing")
 
 
 def _held_elsewhere(connection: sqlite3.Connection, original: str, copy: str, copies: set[str]) -> bool:

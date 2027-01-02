@@ -18,7 +18,7 @@ from typing import Any, NamedTuple
 
 from ..models import ImageCandidate, RawMetadata
 from ..source_presence import probe_all
-from .core import hold
+from .core import hold, set_record_of
 from .files import asset_id_at
 from .folders import folder_clause
 from .raw_links import MADE_FROM_RAW, NOT_SOURCE_OF, UNLINKED
@@ -46,6 +46,31 @@ def _within_any(column: str, roots: list[str]) -> tuple[str, list[object]]:
 def active_roots(connection: sqlite3.Connection) -> list[sqlite3.Row]:
     """The import's list of folders: root_type, path."""
     return connection.execute("SELECT root_type, path FROM catalog_roots WHERE is_active = 1 ORDER BY path").fetchall()
+
+
+def in_a_source(connection: sqlite3.Connection, path: str) -> bool:
+    """Whether RAWs are matched from the folder this file is in. One that was
+    imported as photos is on that list as theirs: it is a source where any of
+    its files is matched from (_source_roots). One that was removed is none,
+    though the catalog may know files there."""
+    roots = [(str(row["path"]), row["root_type"]) for row in active_roots(connection)]
+    around = [root for root, _ in roots if _holds(root, path)]
+    if any(kind == "raw" for root, kind in roots if root in around):
+        return True
+    if not around:
+        return False
+    folder = max(around, key=len)
+    inner, params = _within_any("cache.path", [root for root, _ in roots if root != folder and _holds(folder, root)])
+    start = folder.rstrip("/\\") + ("\\" if "\\" in folder else "/")
+    return connection.execute(
+        f"SELECT 1 FROM raw_metadata_cache AS cache WHERE cache.path > ? AND cache.path < ? AND NOT {inner} LIMIT 1",
+        (start, start + "\U0010ffff", *params),
+    ).fetchone() is not None
+
+
+def _holds(root: str, path: str) -> bool:
+    inside = root.rstrip("/\\")
+    return path == root or path.startswith((inside + "/", inside + "\\"))
 
 
 def raws_outside(connection: sqlite3.Connection, roots: list[str]) -> list[str]:
@@ -200,6 +225,12 @@ def pass_matches_on(connection: sqlite3.Connection, raw_id: str, same_id: str, p
             "UPDATE OR REPLACE asset_links SET link_id = ?, parent_asset_id = ? WHERE link_id = ?",
             (link_id(same_id, str(link["child_asset_id"]), "source_of"), same_id, link["link_id"]),
         )
+    rule_out_too(connection, raw_id, same_id, path)
+
+
+def rule_out_too(connection: sqlite3.Connection, raw_id: str, same_id: str, path: str) -> None:
+    """What this RAW was ruled out for, so is another record of its bytes, at
+    `path`."""
     for link in connection.execute(
         "SELECT child_asset_id, recipe_json, confidence, confirmed_by, confirmed_at FROM asset_links "
         "WHERE parent_asset_id = ? AND relation_type = ? AND child_asset_id != ?", (raw_id, NOT_SOURCE_OF, same_id),
@@ -210,7 +241,7 @@ def pass_matches_on(connection: sqlite3.Connection, raw_id: str, same_id: str, p
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 link_id(same_id, child_id, NOT_SOURCE_OF), same_id, child_id, NOT_SOURCE_OF,
-                _note_renamed(link["recipe_json"], passed), link["confidence"], link["confirmed_by"], link["confirmed_at"],
+                _note_renamed(link["recipe_json"], {raw_id: (same_id, path)}), link["confidence"], link["confirmed_by"], link["confirmed_at"],
             ),
         )
 
@@ -277,14 +308,16 @@ def part_candidate(connection: sqlite3.Connection, raw_id: str, photo_id: str, p
 
 
 def move_raw(
-    connection: sqlite3.Connection, raw_id: str, path: str, *, stem: str, normalized_stem: str, stem_key: str, stays: bool = False,
+    connection: sqlite3.Connection, raw_id: str, path: str, *, stem: str, normalized_stem: str, stem_key: str,
 ) -> None:
     """To a copy of it. The record of a photo of the library stays where that
-    is, and so does one that `stays`."""
+    is, and so does one that was a photo: an import there finds it again."""
+    from .maintenance import is_only_a_sources
+
     connection.execute("DELETE FROM raw_metadata_cache WHERE path = ? AND raw_asset_id != ?", (path, raw_id))
     tables = [("raw_metadata_cache", "path", "raw_asset_id = ?")]
-    if not stays:
-        tables.append(("assets", "canonical_path", "asset_id = ? AND asset_id NOT IN (SELECT image_asset_id FROM image_lookup_registry)"))
+    if is_only_a_sources(connection, raw_id):
+        tables.append(("assets", "canonical_path", "asset_id = ?"))
     for table, column, which in tables:
         connection.execute(
             f"UPDATE {table} SET {column} = ?, stem = ?, normalized_stem = ?, stem_key = ? WHERE {which}",
@@ -324,14 +357,77 @@ def matched_from_a_copy(connection: sqlite3.Connection, raw_id: str, path: str) 
     return not is_as_read(connection, raw_id, path) and match_from_another_copy(connection, raw_id, path)
 
 
+def part_from_copies(connection: sqlite3.Connection, asset_id: str, path: str, fingerprint: str) -> None:
+    """The file at `path`, this record's, is about to be read again. Written
+    over since, it is no longer what sources have copies of: those go by a
+    record of their own, and what is matched to one of them goes along. Each
+    record is of one file's bytes, wherever they are."""
+    copies = [str(row[0]) for row in connection.execute(
+        "SELECT path FROM asset_files WHERE asset_id = ? AND path != ? AND path NOT IN (SELECT image_path FROM image_lookup_registry) ORDER BY path",
+        (asset_id, path),
+    )]
+    if not copies:
+        return
+    read = connection.execute(
+        "SELECT cache.path, cache.fingerprint, assets.fingerprint AS whole FROM raw_metadata_cache AS cache "
+        "JOIN assets ON assets.asset_id = cache.raw_asset_id WHERE cache.raw_asset_id = ?", (asset_id,),
+    ).fetchone()
+    if read is None or fingerprint in (read["fingerprint"], read["whole"]):
+        return
+    # Read to the end both times, it is another file; else its head and its size tell.
+    if read["whole"] == read["fingerprint"] and is_as_read(connection, asset_id, path):
+        return
+    states = probe_all(copies)
+    left = [copy for copy in copies if states[copy][0] != "missing" and (states[copy][0] != "present" or is_as_read(connection, asset_id, copy))]
+    if read["path"] != path and not left:
+        return  # where it was last known to be
+    for copy in set(copies) - set(left):  # another file by now: its source reads it again
+        connection.execute("DELETE FROM asset_files WHERE path = ?", (copy,))
+    if not left:
+        return
+    if read["path"] not in (path, *left):
+        match_at(connection, asset_id, left[0])
+        read = {**dict(read), "path": left[0]}
+    at = read["path"] if read["path"] != path else left[0]
+    of_its_own = _record_of_a_copy(connection, asset_id, at)
+    part_candidate(connection, asset_id, of_its_own, at, same=True)
+    if read["path"] == path:
+        rule_out_too(connection, asset_id, of_its_own, at)
+    for copy in left:
+        set_record_of(connection, copy, of_its_own)
+
+
+def _record_of_a_copy(connection: sqlite3.Connection, asset_id: str, path: str) -> str:
+    """A source's record of the file at `path`, as this RAW was read. The next
+    scan reads the rest of it: the numbers the camera wrote are missing."""
+    from ..metadata import normalize_stem, stable_asset_id, stem_key
+
+    fingerprint = connection.execute("SELECT fingerprint FROM raw_metadata_cache WHERE raw_asset_id = ?", (asset_id,)).fetchone()[0]
+    made, times = f"raw_{fingerprint[:24]}", 1
+    while connection.execute("SELECT 1 FROM assets WHERE asset_id = ?", (made,)).fetchone() is not None:
+        times += 1
+        made = stable_asset_id("raw", fingerprint, f"{path}#{times}")
+    file = PurePath(path)
+    connection.execute(
+        "INSERT INTO assets (asset_id, asset_type, canonical_path, stem, normalized_stem, stem_key, extension, fingerprint, file_size, modified_time, metadata_json) "
+        "SELECT ?, 'raw', ?, ?, ?, ?, ?, fingerprint, file_size, modified_time, json_object('capture_time', capture_time, 'camera_model', camera_model, "
+        "'lens_model', lens_model, 'width', width, 'height', height, 'file_size', file_size, 'modified_time', modified_time, "
+        "'metadata_level', metadata_level, 'fingerprint_level', fingerprint_level, 'enrichment_status', enrichment_status) "
+        "FROM raw_metadata_cache WHERE raw_asset_id = ?",
+        (made, path, file.stem, normalize_stem(file.stem), stem_key(file.stem), file.suffix.lower(), asset_id),
+    )
+    return made
+
+
 def match_from_another_copy(connection: sqlite3.Connection, raw_id: str, path: str) -> bool:
     """Have this RAW matched from a copy of the file at `path`, one that a
-    source has and is still that. Whether there is one."""
+    source has and is still that. Not from where a photo was whose source is
+    gone. Whether there is one."""
     copies = connection.execute(
         "SELECT path FROM asset_files WHERE asset_id = ? AND path != ? AND path NOT IN (SELECT image_path FROM image_lookup_registry) ORDER BY path",
         (raw_id, path),
     ).fetchall()
-    copy = next((str(row[0]) for row in copies if is_as_read(connection, raw_id, str(row[0]))), None)
+    copy = next((str(row[0]) for row in copies if is_as_read(connection, raw_id, str(row[0])) and in_a_source(connection, str(row[0]))), None)
     if copy is not None:
         match_at(connection, raw_id, copy)
     return copy is not None
