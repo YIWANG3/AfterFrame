@@ -3,7 +3,7 @@
 
 import { activeAnnotationProvider, annotationSettings, applyAnnotationProvider } from "../../../shared/annotationProviders.mjs";
 import { assets, emitCatalogChanged, folderAssetIds, jobStatus, normalizeTag, sessionTokens, showDescription, TOKENS_KEY } from "./state";
-import { buildAnnotationSystemPrompt, encodeImageForLlm, parseLlmJson, parseTags } from "./llm";
+import { buildAnnotationSystemPrompt, encodeImageForLlm, hasContent, parseLlmJson, parseTags } from "./llm";
 import { gearCheck } from "./annotationGear";
 import { ensureTag, groups as tagGroups, resolveTag, reuseHints, tagEntry, tagMethods } from "./tags";
 
@@ -65,63 +65,72 @@ async function setAssetAnnotation(assetId, annotation) {
   return annotation;
 }
 
+// The sidecar's codes (annotation.py), for what a page is told of a refusal: its status.
+const REFUSALS = { 401: "annotation_key", 402: "annotation_balance", 403: "annotation_key", 404: "annotation_model", 429: "annotation_busy", 503: "annotation_busy" };
+const refusal = (status) => new Error(`${REFUSALS[status] || "annotation_service"}: HTTP ${status}`);
+
+async function post(url, headers, body) {
+  try {
+    return await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  } catch {
+    throw new Error("annotation_unreachable");
+  }
+}
+
+async function answerOf(res) {
+  if (!res.ok) throw refusal(res.status);
+  const payload = await res.json().catch(() => null);
+  if (!payload) throw new Error("annotation_model: no JSON");
+  return payload;
+}
+
+// A message's text: a string, or the text among its parts.
+const textOf = (content) => (Array.isArray(content)
+  ? content.filter((part) => part?.type === "text").map((part) => part.text || "").join("") : content || "");
+
 async function callAnnotationProvider({ provider, model, baseUrl, apiKey, systemPrompt, promptText, imageB64 }) {
   if (provider === "anthropic") {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": apiKey || "",
-        "anthropic-version": "2023-06-01",
-        // Official opt-in for browser BYOK — the user's own key, stored locally.
-        "anthropic-dangerous-direct-browser-access": "true",
-      },
-      body: JSON.stringify({
-        model,
-        // As in the sidecar (annotation.py): thinking counts toward the limit,
-        // and before Claude 5 not every model takes the effort.
-        max_tokens: 8192,
-        ...(/^claude-[a-z]+-5\b/.test(model) ? { output_config: { effort: "low" } } : {}),
-        system: systemPrompt,
-        messages: [{
-          role: "user",
-          content: [
-            { type: "image", source: { type: "base64", media_type: "image/jpeg", data: imageB64 } },
-            { type: "text", text: promptText },
-          ],
-        }],
-      }),
-    });
-    if (!res.ok) throw new Error(`Anthropic API HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
-    const payload = await res.json();
-    const block = (payload.content || []).find((b) => b.type === "text");
-    if (!block?.text) throw new Error("Anthropic returned no text content.");
-    return block.text;
+    return textOf((await answerOf(await post("https://api.anthropic.com/v1/messages", {
+      "x-api-key": apiKey || "",
+      "anthropic-version": "2023-06-01",
+      // Official opt-in for browser BYOK — the user's own key, stored locally.
+      "anthropic-dangerous-direct-browser-access": "true",
+    }, {
+      model,
+      // As in the sidecar (annotation.py): thinking counts toward the limit,
+      // and before Claude 5 not every model takes the effort.
+      max_tokens: 8192,
+      ...(/^claude-[a-z]+-5\b/.test(model) ? { output_config: { effort: "low" } } : {}),
+      system: systemPrompt,
+      messages: [{
+        role: "user",
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/jpeg", data: imageB64 } },
+          { type: "text", text: promptText },
+        ],
+      }],
+    }))).content);
   }
   const base = String(baseUrl || "https://api.openai.com/v1").replace(/\/+$/, "");
-  const res = await fetch(`${base}/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
-    body: JSON.stringify({
-      model,
-      max_tokens: 1024,
-      messages: [
-        { role: "system", content: systemPrompt },
-        {
-          role: "user",
-          content: [
-            { type: "image_url", image_url: { url: `data:image/jpeg;base64,${imageB64}` } },
-            { type: "text", text: promptText },
-          ],
-        },
-      ],
-    }),
+  const ask = (maxTokens) => post(`${base}/chat/completions`, apiKey ? { authorization: `Bearer ${apiKey}` } : {}, {
+    model,
+    max_tokens: maxTokens,
+    messages: [
+      { role: "system", content: systemPrompt },
+      {
+        role: "user",
+        content: [
+          { type: "image_url", image_url: { url: `data:image/jpeg;base64,${imageB64}` } },
+          { type: "text", text: promptText },
+        ],
+      },
+    ],
   });
-  if (!res.ok) throw new Error(`OpenAI-compatible API HTTP ${res.status} at ${base}: ${(await res.text()).slice(0, 300)}`);
-  const payload = await res.json();
-  const text = payload?.choices?.[0]?.message?.content;
-  if (!text) throw new Error("Provider returned no content.");
-  return typeof text === "string" ? text : JSON.stringify(text);
+  const first = await ask(8192);
+  // More than the model has, or than the balance pays for (annotation.py).
+  let answer = [400, 402, 413, 422].includes(first.status) ? { error: true } : await answerOf(first);
+  if (answer.error && !answer.choices?.length) answer = await answerOf(await ask(1024));
+  return textOf(answer.choices?.[0]?.message?.content);
 }
 
 async function annotateOne(opts) {
@@ -143,6 +152,9 @@ async function annotateOne(opts) {
   const raw = await callAnnotationProvider({
     provider: opts.provider, model: opts.model, baseUrl: opts.baseUrl,
     apiKey, systemPrompt, promptText, imageB64,
+  }).catch((error) => {
+    // A service that runs one model may not need its name, so it is asked first.
+    throw !opts.model && /^annotation_(model|service)/.test(error.message) ? new Error("annotation_no_model") : error;
   });
   const parsed = parseLlmJson(raw);
   const now = new Date().toISOString();
@@ -163,6 +175,7 @@ async function annotateOne(opts) {
     ensureTag(resolved, fillable.has(groupsOf[raw]) ? groupsOf[raw] : null, { fillable });
     aiTags.push(resolved.tag);
   }
+  if (!hasContent(parsed, aiTags)) throw new Error("annotation_no_answer");
   // The run's tags join the photo's: the previous run's are replaced, the
   // user's stay (and an AI tag the user has is still the user's).
   const userTags = (asset.tags || []).filter((t) => !(asset.aiTags || []).includes(t));
@@ -197,12 +210,12 @@ async function probeAnnotationEndpoint({ providerId, provider, apiKey, baseUrl }
         "anthropic-dangerous-direct-browser-access": "true",
       },
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    if (!res.ok) throw refusal(res.status);
     return ((await res.json()).data || []).map((m) => ({ id: m.id, label: m.display_name || m.id }));
   }
   const base = String(baseUrl || "https://api.openai.com/v1").replace(/\/+$/, "");
   const res = await fetch(`${base}/models`, { headers: key ? { authorization: `Bearer ${key}` } : {} });
-  if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  if (!res.ok) throw refusal(res.status);
   const payload = await res.json();
   return (payload.data || payload.models || [])
     // Annotation needs a vision model — when the endpoint advertises input
@@ -215,13 +228,12 @@ async function probeAnnotationEndpoint({ providerId, provider, apiKey, baseUrl }
     .filter((m) => m.id);
 }
 
-// A fetch that dies before reaching the server ("Failed to fetch") is, on a
-// BYOK page, almost always a missing CORS header on the endpoint.
-function corsFriendlyError(e) {
-  const msg = e?.message || String(e);
-  return /failed to fetch|load failed|networkerror/i.test(msg)
-    ? "Request never reached the endpoint — it likely does not allow browser cross-origin requests (CORS), or the URL is unreachable."
-    : msg;
+// Why an endpoint didn't tell its models, as the sidecar's not_asked() has it. A
+// fetch that dies before reaching the server (a TypeError) is, on a BYOK page,
+// almost always a missing CORS header on the endpoint.
+function notAsked(e) {
+  const code = /^annotation_[a-z]+/.exec(e?.message)?.[0] || (e instanceof TypeError ? "annotation_cors" : "annotation_model");
+  return { ok: false, code, error: e?.message || String(e) };
 }
 
 // Payload fields AnnotationsSection sends for a single asset — the batch job
@@ -365,16 +377,23 @@ export const annotationMethods = {
     const shared = annotationOptsFromSettings(readAnnotationSettings()); // throws when unconfigured
     annotationJob = { jobId: `web-annotate-${Date.now()}`, running: true, active: true, status: "running", kind: "annotation", progress: 0, done: 0, failed: 0, total: targets.length };
     void (async () => {
+      const errors = [];
       for (const asset of targets) {
         try {
           await annotateOne({ ...shared, assetId: asset.asset_id, imagePath: asset.image_path });
-        } catch { annotationJob.failed += 1; }
+        } catch (error) {
+          annotationJob.failed += 1;
+          errors.push({ asset_id: asset.asset_id, error: error.message });
+        }
         annotationJob.done += 1;
         annotationJob.progress = annotationJob.total ? annotationJob.done / annotationJob.total : 1;
       }
       annotationJob.running = false;
       annotationJob.active = false;
-      annotationJob.status = "succeeded";
+      const { failed, total } = annotationJob;
+      annotationJob.status = failed && failed === total ? "failed" : "succeeded";
+      annotationJob.result = { total, succeeded: total - failed, failed, errors, reason: errors[0]?.error };
+      annotationJob.error = annotationJob.status === "failed" ? errors[0].error : null;
       annotationJob.finishedAt = Date.now();
       emitCatalogChanged("assets");
     })();
@@ -386,11 +405,11 @@ export const annotationMethods = {
   testAnnotationConnection: async (opts = {}) => {
     try {
       const models = await probeAnnotationEndpoint(opts);
-      return { ok: true, info: `${models.length} models` };
-    } catch (e) { return { ok: false, error: corsFriendlyError(e) }; }
+      return { ok: true, count: models.length };
+    } catch (e) { return notAsked(e); }
   },
   listAnnotationModels: async (opts = {}) => {
     try { return { ok: true, models: await probeAnnotationEndpoint(opts) }; }
-    catch (e) { return { ok: false, error: corsFriendlyError(e) }; }
+    catch (e) { return notAsked(e); }
   },
 };

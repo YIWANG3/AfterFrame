@@ -62,7 +62,7 @@ test("a provider that passes requests on is not followed to another address, and
     // On the server itself a redirect is followed.
     leadsTo = null;
     await editor.getByRole("button", { name: "Test connection" }).click();
-    await expect(editor.getByText("Reachable. Endpoint exposes 1 models.")).toBeVisible();
+    await expect(editor.getByText("Connected, 1 model")).toBeVisible();
     expect(service.asked.at(-1)).toBe("GET /moved");
     await editor.getByRole("button", { name: "Cancel", exact: true }).click();
     await settings.getByRole("navigation").getByRole("button", { name: "AI Repaint" }).click();

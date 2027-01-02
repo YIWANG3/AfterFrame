@@ -104,7 +104,7 @@ import StatsView from "./components/StatsView";
 import { isBinding, loadShortcuts, matchShortcut, shortcutLabel } from "./shortcuts/store";
 import useAnnotationJob from "./components/annotation/useAnnotationJob";
 import AnnotationConsent from "./components/annotation/AnnotationConsent";
-import { invalidateAnnotations } from "./components/annotation/annotationStore";
+import { batchEnded, forgetRuns, invalidateAnnotations } from "./components/annotation/annotationStore";
 import { invalidateTags } from "./components/annotation/tagStore";
 import WindowTitleBar from "./components/WindowTitleBar";
 import { isField, shouldIgnoreKey } from "./components/editor/keys";
@@ -118,7 +118,7 @@ import { folderName } from "./components/diskFolderTree";
 import ManagerTabs from "./components/ManagerTabs";
 import { SmartCollectionsPage } from "./components/ManagerPages";
 import DiskFoldersManager from "./components/DiskFoldersManager";
-import { chatgptErrorMessage } from "./utils/chatgptError";
+import { annotationErrorMessage } from "./utils/chatgptError";
 import { unavailableImportSource } from "./utils/importFailure";
 import { passOn } from "./utils/passOn";
 
@@ -575,6 +575,7 @@ export default function App() {
       setEditorItem(null);
       setLightboxOpen(false);
       invalidateAnnotations();
+      forgetRuns();
       invalidateTags();
     }
     lastCatalog.current = activeCatalogPath;
@@ -889,19 +890,22 @@ export default function App() {
       invalidateTags();
       void workspaceRef.current.reloadDetail?.();
       const r = fin.result || {};
+      batchEnded(r.errors);
       if (fin.status === "succeeded") {
         const failed = Number(r.failed || 0);
         pushToast?.({
           title: t("annotationComplete"),
           message: failed
-            ? t("annotationCompleteWithFailed", { count: Number(r.succeeded || 0), failed })
+            ? t("annotation:sentences", {
+              first: t("annotationCompleteWithFailed", { count: Number(r.succeeded || 0), failed }), second: annotationErrorMessage(t, r.reason),
+            })
             : t("annotationCompleteMsg", { count: Number(r.succeeded || 0) }),
           ttl: 5000,
         });
       } else if (fin.status === "cancelled") {
         pushToast?.({ title: t("annotationCancelled"), message: t("annotationKept"), ttl: 4000 });
       } else if (fin.status === "failed") {
-        pushToast?.({ title: t("annotationFailed"), message: chatgptErrorMessage(t, fin.error) || t("jobFailed"), ttl: 7000, tone: "error" });
+        pushToast?.({ title: t("annotationFailed"), message: annotationErrorMessage(t, fin.error), ttl: 7000, tone: "error" });
       }
     } else if (fin.jobType === "watched_scan") {
       // The synced folders' catch-up (with the catalog catch-ups above) found
@@ -2189,6 +2193,7 @@ export default function App() {
           {noCatalog ? (
             <WelcomeOverlay
               web={!!api.capabilities.web}
+              compact={compact}
               onSetup={() => setSetupComplete(false)}
               onCreate={handleCreateCatalog}
               onOpen={workspace.openCatalog}
@@ -2344,12 +2349,18 @@ export default function App() {
                   facetValues={workspace.facetValues}
                   facetsReady={workspace.facetsReady}
                   filters={workspace.filters}
-                  onChange={workspace.setFilters}
+                  onChange={(next) => {
+                    // A slider says that it moves before the filters change
+                    // (useFilterDraft); what does change them ends the search itself.
+                    if (typeof next === "function") imageSearch.cancel();
+                    workspace.setFilters(next);
+                  }}
                   searching={!!workspace.query.trim()}
                   onClear={workspace.clearRefinement}
                   personGroup={peopleGroup}
                   onPersonGroup={(group) => setPeopleGroup(group && { ...group, inFilterBar: true })}
                   facetScope={workspace.facetScope}
+                  visit={workspace.visit}
                   folders={manualFolders}
                   onEditGroups={() => setFilterGroupsOpen(true)}
                   // A list of names goes back to the search box.
@@ -2651,7 +2662,7 @@ export default function App() {
         }} />}
       {api.has("catalogHistory") && <CatalogHistory current={catalogPath} onShow={() => setSettingsOpen(false)} onSwitch={workspace.switchCatalog} />}
       {labelRequest && labelRequest.catalogPath === activeCatalogPath && (
-        <AnnotationConsent suspended={settingsOpen} request={labelRequest} onClose={dismissLabels} onConnect={(type) => openSettings("ai", type)}
+        <AnnotationConsent key={labelRequest.id} suspended={settingsOpen} request={labelRequest} onClose={dismissLabels} onConnect={(type) => openSettings("ai", type)}
           pokeJobs={workspace.pokeJobs} />
       )}
       <SettingsOverlay

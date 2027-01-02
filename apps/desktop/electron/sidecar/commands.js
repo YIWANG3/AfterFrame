@@ -897,6 +897,9 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       return callJson(argv).then((rows) => rows || []);
     },
 
+    // A process of its own: a service may take minutes, and what else the lane has
+    // to do would wait behind it. Its limit is above the service's (annotation.py
+    // HTTP_TIMEOUT), twice, as a service that refuses a long answer is asked again.
     annotateAsset({
       assetId, imagePath, provider, model, apiKey, baseUrl,
       languages, maxTags, maxCaptionChars, customInstructions, hint,
@@ -906,7 +909,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
         "--asset-id", String(assetId),
         "--image", String(imagePath),
         "--provider", String(provider),
-        "--model", String(model),
+        "--model", String(model || ""),
       ];
       if (apiKey) argv.push("--api-key", apiKey);
       if (baseUrl) argv.push("--base-url", String(baseUrl));
@@ -915,7 +918,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       if (Number.isFinite(maxCaptionChars)) argv.push("--max-caption-chars", String(maxCaptionChars));
       if (customInstructions) argv.push("--custom-instructions", String(customInstructions));
       if (hint) argv.push("--hint", String(hint));
-      return callJson(argv);
+      return callJsonOneShot(argv, 660_000);
     },
 
     // How many assets a batch annotation would touch, before starting it.

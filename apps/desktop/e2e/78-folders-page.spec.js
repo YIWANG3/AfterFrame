@@ -6,6 +6,8 @@
 
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, callTool: mcpTool, galleryCards } = require("./helpers/app");
+const { pauseForEver, endPauses, dragSlider } = require("./helpers/filterSliders");
+const { ignoreRealMouse } = require("./helpers/mouse");
 
 let ctx;
 const w = () => ctx.window;
@@ -111,6 +113,26 @@ test("the status facet keeps the empty folders, Clear brings the rest back", asy
   await expect(cards()).toHaveCount(3);
   await w().getByTestId("folders-filters-toggle").click();
   await expect(bar).toHaveCount(0);
+});
+
+test("the photo count's slider keeps the albums with that many", async () => {
+  await ignoreRealMouse(ctx);
+  await w().getByTestId("folders-filters-toggle").click();
+  const bar = w().getByTestId("folders-filter-bar");
+  const panel = w().locator("[data-popover-panel]");
+  await bar.getByRole("button", { name: "Photos", exact: true }).click();
+  const slider = panel.locator("input[type=range]").first();
+  await pauseForEver(w());
+  await dragSlider(w(), slider, 1);
+  await expect(slider).toHaveValue("2");
+  await expect.poll(names).toEqual(["Trip Tokyo"]);
+  await w().mouse.up();
+  await endPauses(w());
+  await w().keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await bar.getByRole("button", { name: /^Clear/ }).click();
+  await expect(cards()).toHaveCount(3);
+  await w().getByTestId("folders-filters-toggle").click();
 });
 
 test("the list view is a table with the same rows, sortable by its headers", async () => {

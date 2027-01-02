@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 const DEBOUNCE_MS = 250;
 
@@ -11,13 +11,12 @@ const sameBounds = (a, b) => !!a && !!b
 //   - A labelled geo filter is a place opened from Discover. It is a condition
 //     of its own, and only the user moving the map replaces it — never the
 //     camera settling as the drawer opens, resizes or frames that place.
-//   - Otherwise the filter engages on the user's first deliberate move, and
-//     from then on follows the viewport. Programmatic viewports (initial
-//     load, resize) never create it.
+//   - Without a geo filter only the user moving the map makes one. It follows
+//     the viewport from then on, until it is taken off. Programmatic viewports
+//     (initial load, resize, a fly-to) never create it.
 export function viewportFilters({ viewport, filters, userMove }) {
   const geo = filters?.geo;
-  if (geo?.label && !userMove) return null;
-  if (!viewport.interacted && !geo) return null;
+  if ((!geo || geo.label) && !userMove) return null;
   return {
     ...filters,
     geo: {
@@ -51,21 +50,30 @@ export default function useMapViewportFilter({ enabled, filters, applyFilters })
   const timerRef = useRef(null);
   const stateRef = useRef({});
   stateRef.current = { enabled, filters, applyFilters };
-  // A user move inside the debounce window counts even when a programmatic
-  // viewport (the drawer still resizing) lands after it.
-  const userMoveRef = useRef(false);
+  // When the user's last move began. One inside the debounce window counts even
+  // when a programmatic viewport (the drawer still resizing) lands after it.
+  const userMovedAtRef = useRef(0);
   const replacedRef = useRef(null);
 
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
+  // When the geo filter was last taken off, in whatever way (its chip, Clear,
+  // another view). A move that began before that doesn't bring it back, be it
+  // in the debounce window or still gliding to its end.
+  const removedAtRef = useRef(0);
+  const hasGeo = !!filters?.geo;
+  useLayoutEffect(() => {
+    if (!hasGeo) removedAtRef.current = performance.now();
+  }, [hasGeo]);
+
   function handleViewportChange(viewport) {
     const { enabled: isEnabled } = stateRef.current;
     if (!isEnabled || !viewport) return;
-    userMoveRef.current ||= !!viewport.userMove;
+    userMovedAtRef.current = viewport.userMovedAt || userMovedAtRef.current;
     clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
-      const userMove = userMoveRef.current;
-      userMoveRef.current = false;
+      const userMove = userMovedAtRef.current > removedAtRef.current;
+      userMovedAtRef.current = 0;
       const { filters: currentFilters, applyFilters: apply, enabled: stillEnabled } = stateRef.current;
       if (!stillEnabled) return;
       const next = viewportFilters({ viewport, filters: currentFilters, userMove });
@@ -74,14 +82,15 @@ export default function useMapViewportFilter({ enabled, filters, applyFilters })
       if (geo?.label) replacedRef.current = { place: geo, applied: next.geo };
       else if (replacedRef.current && sameBounds(geo, replacedRef.current.applied)) replacedRef.current.applied = next.geo;
       else replacedRef.current = null; // the chip was removed or replaced since
-      apply(next);
+      // Into the filters as they are by now, drawn or not: one may just have been let go of.
+      apply((latest) => ({ ...latest, geo: next.geo }));
     }, DEBOUNCE_MS);
   }
 
   // The map is closing: filters.geo as it should be afterwards.
   function geoOnClose(geo) {
     clearTimeout(timerRef.current);
-    userMoveRef.current = false;
+    userMovedAtRef.current = 0;
     const replaced = replacedRef.current;
     replacedRef.current = null;
     return geoAfterClose(geo, replaced);

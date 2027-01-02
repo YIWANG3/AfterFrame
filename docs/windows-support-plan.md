@@ -26,13 +26,13 @@
 | MCP server | ✅ | 监听 `127.0.0.1` 的 TCP 端口，没有 POSIX 专属代码 |
 | 缩略图、预览、主色 | ✅ | Pillow（#118） |
 | HEIC | ✅ | pillow-heif（#118、#125） |
-| RAW | ✅，JPEG XL 压缩的 DNG 例外 | LibRaw（#149）：内嵌预览、真实尺寸、按需全尺寸。JPEG XL 的 DNG 只能编辑内嵌预览，编辑器会提示（#193），见 12.3 |
+| RAW | ✅，JPEG XL 压缩的 DNG 例外 | LibRaw（#149）：内嵌预览、真实尺寸、按需全尺寸。套 15 台相机的平均明暗曲线，整张亮度照内嵌 JPEG 调（`raw_tone.py`），不再发灰。JPEG XL 的 DNG 只能编辑内嵌预览，编辑器会提示（#193），见 12.3 |
 | 照片元数据 | ✅ | ExifTool（#150），Windows 上用官方的 `exiftool.exe` |
 | 相似照片、近似重复 | ✅，只比感知哈希 | Mac 还比 Vision 的 feature print（#230）；Windows 的 DINOv2 向量没做（`docs/local-models-plan.md`） |
 | 深度感知文字 | ✅ | 同一个模型的 ONNX 版，在 sidecar 里用 ONNX Runtime 跑（`depth_model.py`）；Mac 用 CoreML（`native/compute-depth.swift`）。不能换自己的模型 |
 | 贴纸主体抠图 | ❌ 置灰，提示"目前仅 macOS 版支持"（#119；贴纸库本身能用） | Vision（`native/extract-sticker.swift`） |
 | 人物识别 | ❌ 同上 | Vision + CoreML 版 ArcFace（`native/people-worker.swift`） |
-| LUT 工具 | ✅，RAW 原图除外（2026-12-31） | RAW 的底图用的是 Apple 的 RAW 渲染，Windows 上的 LibRaw 渲染发灰（`docs/lut-plan.md`） |
+| LUT 工具 | ✅，RAW 原图除外（2026-12-31） | RAW 的底图用的是 Apple 的 RAW 渲染，Windows 上是 LibRaw 的渲染，套的是相机的平均明暗曲线（`raw_tone.py`），和 Apple 的不一样（`docs/lut-plan.md`） |
 | 视频 | ✅ | FFmpeg（#194）：封面、时长、拍摄时间、悬停帧条；HEVC 先转 1080p H.264 代理再播放 |
 | 用外部编辑器打开 | ✅ | 从开始菜单的快捷方式找编辑器（#193） |
 
@@ -314,7 +314,7 @@ services/sidecar/src/media_workspace/
 2. **架构**：只做 x64 吗？（建议先只做 x64。目前打出来的就是 x64。）最低支持哪个 Windows 版本？（建议 Win10 22H2 及以上，Mica 效果只在 Win11 上有。）
 3. **代码签名**：选 OV 证书，还是 Azure Trusted Signing？后者对个人开发者开放的地区有限，需要确认。签名之后 SmartScreen 的信誉也需要时间积累。**2026-10-03 决定暂不买证书**：安装包先不签名，下载页要教用户越过 SmartScreen。
 4. ~~**自动更新**：要不要同时给 Mac 加上 `electron-updater`？~~ 已定：两边一起加（2026-11-27，[auto-update.md](auto-update.md)）。
-5. ~~**RAW 一致性**~~：已定。预览用相机内嵌的 JPEG（#126），尺寸和全尺寸解码用 LibRaw（#149），两个平台一样。Mac 的全尺寸渲染优先用 Image I/O，所以颜色可能和 Windows 略有差别。
+5. ~~**RAW 一致性**~~：已定。预览用相机内嵌的 JPEG（#126），尺寸和全尺寸解码用 LibRaw（#149），两个平台一样。Mac 的全尺寸渲染优先用 Image I/O，所以颜色可能和 Windows 略有差别。LibRaw 的图原来又暗又灰，现在 Windows 上用 15 台相机平均出来的明暗曲线，再照相机内嵌的 JPEG 把整张调亮或调暗，幅度有上限：暗部最多约一档半，亮部不到一档（`raw_tone.py`）；反差和颜色不照 JPEG 来。
 6. **安装包体积**：ffmpeg 和 ONNX 模型加起来可能让 Windows 安装包比 Mac 大不少，体积上限定多少？
    - FFmpeg（LGPL 共享库版）让安装包大了约 42MB。0.5.11 到 0.5.13 的安装包都是 236MB，0.5.11 装好后 709MB。
    - 深度和抠图的 ONNX 模型全精度约 330MB，压缩版约 140MB（12.3）。没定。
@@ -523,7 +523,7 @@ Python 的 34 个：
 | ~~深度~~ | 2026-12-31 补上。Depth Anything V2 Small 的半精度 ONNX 版（50MB，Apache-2.0）打进安装包，sidecar 的 `compute-depth` 命令用 ONNX Runtime 在 CPU 上跑，输出和 Mac 的 `compute-depth` 一样：<br>• 六核台式机（i5-10500）上读图加推理约 0.8 秒，24MP 和 45MP 的照片也一样；每次另起一个进程，还要加载模型，在 app 里从发起到出图约 1.5 秒（打包后的程序在 GitHub 的 Windows 机器上是 1.8 秒）；内存多占约 260MB，用完就还；<br>• 99 张照片和 Mac 的深度图相比，平均差 0.36%；把图层依次放在 5 种深度上，遮挡差出一半以上的像素平均占 0.02%（在 Mac 的 CPU 上用 `depth_model.py` 算的；同一个模型在 Windows 和 Mac 的 CPU 上算出来只差 0.01%）；<br>• 编辑里不存深度图，换一台电脑打开时重新算，所以 Mac 和 Windows 存的编辑可以互相打开；<br>• 8 位的版本（27MB）快不到两成，深度图差一倍多，没用；发布的那份 int8 文件 ONNX Runtime 1.23.2 也加载不了 |
 | 抠图 | 2026-10-13 调研后暂缓。方案是：<br>• sidecar 新增子命令，输出和 Swift 程序一样（每个主体一张带透明边的 PNG，加一个清单）；<br>• ONNX Runtime 只用 CPU（约 15MB）。DirectML 已进入维护模式，不再加新功能；Windows ML 能从 Python 调用，但它装的显卡、NPU 加速要 Win11 24H2 及以上；<br>• 模型用 BiRefNet_lite（MIT），按连通区域拆成多个主体；<br>• 避开 RMBG-1.4/2.0、ZIM 这类非商用许可的模型。<br>没定的是模型怎么给用户（打进安装包，还是首次使用时下载），以及 CPU 上的速度（M1 Max 的 CPU 上约 4 秒一张） |
 | 人物 | 没开始。和深度、抠图共用 ONNX Runtime；先要确认人脸模型权重的许可证（5.5） |
-| LUT 套 RAW | 2026-12-31 放开了 LUT，RAW 原图还不行。难在 RAW 的底图：Mac 用 Apple 的渲染，Windows 只能用内嵌 JPEG 或 LibRaw，LibRaw 的渲染发灰，富士、哈苏、松下、大疆的效果会打折扣（`docs/lut-plan.md`） |
+| LUT 套 RAW | 2026-12-31 放开了 LUT，RAW 原图还不行。难在 RAW 的底图：Mac 用 Apple 的渲染，Windows 只能用内嵌 JPEG 或 LibRaw。LibRaw 的渲染现在有相机的平均明暗曲线（`raw_tone.py`），不再发灰，颜色和 Apple 的仍不一样（`docs/lut-plan.md`） |
 | 相似照片 | Windows 上只比感知哈希（#230），Mac 还比 Vision 的 feature print。Windows 的向量计划用 DINOv2-small（ONNX，约 45MB），和深度、抠图共用 ONNX Runtime（`docs/local-models-plan.md`） |
 | JPEG XL 压缩的 DNG | rawpy 自带的 LibRaw 0.22.1 没有编进 libjxl，编辑和导出只能用内嵌预览的尺寸（测试样例只有 256×144）。编辑器现在会说明这一点（#193），但还是解不了。DNG Converter 的有损压缩、部分 Lightroom 和 iPhone 的 DNG 会用到这种压缩。Mac 上有 Image I/O 兜底 |
 | HEVC 播放要等 | Windows 默认没有 HEVC 解码器，每段视频第一次打开时要先转码（结果有缓存）。开发机上一段 2 秒的 4K 片段要 23–35 秒，家用电脑上应该快得多，要等真机验收。装了微软的 HEVC 视频扩展的电脑上，Chromium 应该能直接解码原片，播放器发现有画面就不会转码，但这一点没实测过 |

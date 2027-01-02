@@ -28,7 +28,9 @@ export default function FilterGroupsDialog({ groups, folders, onApply, onClose }
     return () => { cancelled = true; };
   }, []);
 
-  const update = (key, filters) => setDraft((current) => current.map((group) => (group.key === key ? { ...group, filters } : group)));
+  // `next`: the group's filters, or what makes them of the latest ones.
+  const update = (key, next) => setDraft((current) => current.map((group) => (group.key === key
+    ? { ...group, filters: typeof next === "function" ? next(group.filters) : next } : group)));
   const remove = (key) => setDraft((current) => current.filter((group) => group.key !== key));
   const add = () => {
     const key = nextKey.current;
@@ -84,7 +86,7 @@ export default function FilterGroupsDialog({ groups, folders, onApply, onClose }
                 facetValues={facetValues}
                 facetsReady={facetValues != null}
                 filters={group.filters}
-                onChange={(filters) => update(group.key, filters)}
+                onChange={(next) => update(group.key, next)}
                 folders={folders}
               />
               {activeFilterCount(group.filters) === 0 && (

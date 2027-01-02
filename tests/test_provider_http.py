@@ -234,7 +234,7 @@ class ElsewhereTest(ProviderCase):
                     self.assert_without_secrets("".join(traceback.format_exception(raised.exception)))
             with self.subTest(link):
                 tested = annotation.test_connection(provider="openai_compatible", api_key=KEY, base_url=self.base)
-                self.assertEqual(tested, {"ok": False, "error": "HTTP 302: Found"})
+                self.assertEqual(tested, {"ok": False, "code": "annotation_model", "error": "HTTP 302: Found"})
         self.assertEqual(other.asked, [])
 
     def test_a_redirect_that_is_not_followed_is_told_by_its_status_only(self) -> None:

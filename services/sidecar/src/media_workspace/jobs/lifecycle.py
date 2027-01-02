@@ -111,8 +111,8 @@ def _run_single_phase_job(
     `{processed, total}`-shaped updates on the job row; its return value is
     the job result. A JobCancelled raised from the callback marks the job
     cancelled (after committing the work so far when `commit_on_cancel`, for
-    jobs that batch their own writes); any other error marks it failed and
-    re-raises.
+    jobs that batch their own writes); any other error marks it failed, with
+    its `result` if it has one, and re-raises.
     """
     phase = {"key": phase_key, "label": phase_label}
     payload = {
@@ -159,7 +159,7 @@ def _run_single_phase_job(
             connection.commit()
         return _mark_cancelled(connection, job_id, payload)
     except Exception as error:
-        update_job(connection, job_id, status="failed", payload=payload, result={}, progress=0.0, error_text=str(error))
+        update_job(connection, job_id, status="failed", payload=payload, result=getattr(error, "result", {}), progress=0.0, error_text=str(error))
         raise
 
 

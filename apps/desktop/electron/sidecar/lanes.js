@@ -77,7 +77,6 @@ const BACKGROUND_COMMANDS = new Set([
   // Every file in edit-assets looked at, once a library is opened.
   "gc-edit-assets",
   // Remote services.
-  "annotate-asset",
   "annotation-test-connection",
   "annotation-list-models",
   "list-ai-models",

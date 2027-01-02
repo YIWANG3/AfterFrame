@@ -211,6 +211,17 @@ export default function PhotoMap({
   }, [scrollZoom]);
   stateRef.current.points = points;
 
+  // The user takes the camera. Viewport filtering engages only on a deliberate
+  // user move — opening the drawer must never filter the gallery by the
+  // whole-world viewport. userMovedAt marks the move in progress as the user's
+  // own, by when it began, as opposed to the camera settling as the drawer
+  // opens or resizes, or a fly-to.
+  function userMoves() {
+    stateRef.current.interacted = true;
+    stateRef.current.userMovedAt = performance.now();
+    fitRef.current = null;
+  }
+
   // One-time map construction.
   useEffect(() => {
     const state = stateRef.current;
@@ -385,17 +396,12 @@ export default function PhotoMap({
       // Clusters have no place but their tile's: once the last zoom's tiles are
       // gone, theirs is exact.
       map.on("idle", updateMarkers);
-      // Viewport filtering engages only after a deliberate user move — opening
-      // the drawer must never filter the gallery by the whole-world viewport.
-      // userMove marks the move in progress as the user's own, as opposed to
-      // the camera settling as the drawer opens or resizes, or a fly-to.
+      // The two that come without their event are the user's too: a first, single
+      // notch of the wheel, and a zoom to the area drawn with Shift held.
       map.on("movestart", (event) => {
-        if (event.originalEvent) {
-          state.interacted = true;
-          state.userMove = true;
-          fitRef.current = null; // the user has taken the camera
-        }
+        if (event.originalEvent || map.scrollZoom.isZooming()) userMoves();
       });
+      map.on("boxzoomend", userMoves);
       // Marker add/remove and gallery-filter updates wait for moveend — during
       // the move MapLibre keeps existing marker transforms correct on its own.
       map.on("moveend", () => {
@@ -412,9 +418,7 @@ export default function PhotoMap({
       // timing-sensitive under automation. jumpTo counts as user interaction.
         window.__afterframeMapTest = {
         jumpTo(center, zoom) {
-          state.interacted = true;
-          state.userMove = true;
-          fitRef.current = null;
+          userMoves();
           map.jumpTo({ center, zoom });
         },
         getState() {
@@ -484,10 +488,9 @@ export default function PhotoMap({
         east: bounds.getEast(),
         north: bounds.getNorth(),
         zoom: map.getZoom(),
-        interacted: !!state.interacted,
-        userMove: !!state.userMove,
+        userMovedAt: state.userMovedAt || 0,
       });
-      state.userMove = false;
+      state.userMovedAt = 0;
     }
 
     function updateMarkers() {
@@ -585,8 +588,7 @@ export default function PhotoMap({
       if (!map || !data) return;
       state.interacted = true;
       if (data.type === "cluster") {
-        state.userMove = true;
-        fitRef.current = null;
+        userMoves();
         const source = map.getSource("photo-locations");
         source.getClusterExpansionZoom(data.clusterId)
           .then((zoom) => {
@@ -806,9 +808,7 @@ export default function PhotoMap({
                 onClick={() => {
                   const map = mapRef.current;
                   if (!map) return;
-                  stateRef.current.interacted = true;
-                  stateRef.current.userMove = true;
-                  fitRef.current = null;
+                  userMoves();
                   map.easeTo({ zoom: LEVEL_ZOOMS[level], duration: 600 });
                 }}
               >
