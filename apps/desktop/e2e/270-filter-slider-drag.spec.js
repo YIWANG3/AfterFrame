@@ -31,9 +31,11 @@ const withIso = (least) => Array.from({ length: PHOTOS }, (_, i) => 100 * (i + 1
 
 const libraryCount = () => w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 }).then((all) => all.length));
 
-// How often the gallery and the options' counts were asked for.
+// How often the gallery and the options' counts were asked for; `log`: the filters
+// the gallery was asked with each time, and when.
 const asked = () => ctx.app.evaluate(() => globalThis.__asked);
-const askedAnew = () => ctx.app.evaluate(() => { globalThis.__asked = { browse: 0, facets: 0, at: {} }; });
+const askedAnew = () => ctx.app.evaluate(() => { globalThis.__asked = { browse: 0, facets: 0, log: [] }; });
+const askedFor = async (key) => (await asked()).log.map(({ filters }) => filters[key]);
 // The filters the gallery was last asked with.
 const lastAsked = () => ctx.app.evaluate(() => globalThis.__lastFilters);
 const settled = () => expect(bar()).toHaveAttribute("data-facets-ready", "true");
@@ -67,7 +69,7 @@ test.beforeAll(async () => {
   await ignoreRealMouse(ctx);
   await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
   await ctx.app.evaluate(({ ipcMain }) => {
-    globalThis.__asked = { browse: 0, facets: 0, at: {} }; // `at`: when each filters were first asked with
+    globalThis.__asked = { browse: 0, facets: 0, log: [] };
     for (const [channel, name] of [["workspace:browse", "browse"], ["workspace:facet-values", "facets"]]) {
       const own = ipcMain._invokeHandlers.get(channel);
       ipcMain.removeHandler(channel);
@@ -75,7 +77,7 @@ test.beforeAll(async () => {
         globalThis.__asked[name] += 1;
         if (name === "browse") {
           globalThis.__lastFilters = args[1].filters;
-          globalThis.__asked.at[JSON.stringify(args[1].filters)] ??= Date.now();
+          globalThis.__asked.log.push({ filters: args[1].filters, at: Date.now() });
         }
         const answer = await own(...args);
         if (name === "facets") await globalThis.__optionsHeld;
@@ -179,8 +181,8 @@ test("while the options of the last stop are still out, the next stop waits for 
     expect(reached).toBeGreaterThanOrEqual(700);
     await expect.poll(lastAsked).toEqual({ iso_min: reached });
     await expect(bar()).toHaveAttribute("data-facets-ready", "false");
-    const { at } = await asked();
-    expect(at[JSON.stringify({ iso_min: reached })] - await w().evaluate(() => globalThis.__movedAt)).toBeGreaterThanOrEqual(950);
+    const { at } = (await asked()).log.find(({ filters }) => filters.iso_min === reached);
+    expect(at - await w().evaluate(() => globalThis.__movedAt)).toBeGreaterThanOrEqual(950);
   } finally {
     await ctx.app.evaluate(() => { globalThis.__giveOptions(); globalThis.__optionsHeld = undefined; });
   }
@@ -293,10 +295,9 @@ test("a number typed, dragged or stepped with the keys counts too, also when the
   await expect(chip("color")).toContainText("≥51%");
   await w().keyboard.up("ArrowRight");
   await expect.poll(async () => (await lastAsked()).color_share_min).toBe(0.51);
-  // Not for the step between, nor for the first digit of two.
-  const sharesAsked = async () => Object.keys((await asked()).at).map((filters) => JSON.parse(filters).color_share_min);
-  expect(await sharesAsked()).toEqual([0.51]);
+  // Once: not for the step between, nor for the first digit of two.
   await settled();
+  expect(await askedFor("color_share_min")).toEqual([0.51]);
   await number().click();
   await number().selectText();
   await askedAnew();
@@ -305,8 +306,8 @@ test("a number typed, dragged or stepped with the keys counts too, also when the
   expect(await waiting()).toBe(1);
   await chip("iso").getByRole("button").focus();
   await expect.poll(async () => (await lastAsked()).color_share_min).toBe(0.53);
-  expect(await sharesAsked()).toEqual([0.53]);
   await settled();
+  expect(await askedFor("color_share_min")).toEqual([0.53]);
 
   // One step for each pixel. A key pressed meanwhile, the focus elsewhere, finds the value there.
   const { x, y, width, height } = await number().boundingBox();
@@ -365,12 +366,14 @@ test("a button pressed with Space while the mouse holds a number is for the numb
   await save.focus();
   await press();
   await moveOn(4);
+  await askedAnew();
   await w().keyboard.down("Space");
   await moveOn(2);
   await w().keyboard.down("Space"); // held down, it repeats
   await moveOn(1);
   await expect(number()).toHaveValue("750");
-  expect((await lastAsked()).iso_min).toBe(600);
+  await settled();
+  expect(await askedFor("iso_min")).toEqual([600]);
   await w().keyboard.up("Space");
   await expect(w().locator("[data-smart-editing]")).toHaveCount(0);
   await w().mouse.up();

@@ -48,10 +48,12 @@ it("the share of a colour keeps the colours and their tolerance, written as pick
     .toStrictEqual({ color: "#1e88e5", color_tolerance: "loose", color_share_min: 0.4 });
 });
 
-it("another colour or tolerance leaves the share and the other filters, and no colour takes the share along", () => {
+it("another colour or tolerance leaves the share as it is shown and the other filters, and no colour takes the share along", () => {
   const filters = { rating_min: 3, color: "#e53935", color_share_min: 0.4 };
+  useFilterDraft.mockImplementation(() => ({ shown: filters, hold, settle, write }));
   const press = (key) => {
-    elementsOf(hookHost(ColorPopover, { filters }).tree).find((element) => element.key === key).props.onClick();
+    const { tree } = hookHost(ColorPopover, { filters: { ...filters, color_share_min: 0.1 } }); // it has been moved on since
+    elementsOf(tree).find((element) => element.key === key).props.onClick();
     return write.mock.lastCall[0];
   };
   expect(press("loose")).toStrictEqual({ ...filters, color_tolerance: "loose" });
