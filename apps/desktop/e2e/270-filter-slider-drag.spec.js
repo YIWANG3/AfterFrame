@@ -74,6 +74,8 @@ test.beforeAll(async () => {
       const own = ipcMain._invokeHandlers.get(channel);
       ipcMain.removeHandler(channel);
       ipcMain.handle(channel, async (...args) => {
+        // Not what covers and the Discover page read, which is ahead of time a while after the start.
+        if (name === "browse" && !("search" in args[1])) return own(...args);
         globalThis.__asked[name] += 1;
         if (name === "browse") {
           globalThis.__lastFilters = args[1].filters;
@@ -119,6 +121,7 @@ test("the share of a colour follows a drag to its end, and the gallery is asked 
   await expect(number()).toHaveValue(String(reached));
   expect(await waiting()).toBe(1);
   await expect(galleryCards(w())).toHaveCount(PHOTOS);
+  expect((await asked()).browse).toBe(0);
   await w().mouse.up();
 
   await expect(chip("color")).toContainText(`≥${reached}%`);
@@ -205,7 +208,9 @@ test("while the options of the last stop are still out, the next stop waits for 
     await expect.poll(lastAsked).toEqual({ iso_min: reached });
     await expect(bar()).toHaveAttribute("data-facets-ready", "false");
     const { at } = (await asked()).log.find(({ filters }) => filters.iso_min === reached);
-    expect(at - await w().evaluate(() => globalThis.__movedAt)).toBeGreaterThanOrEqual(950);
+    const waited = at - await w().evaluate(() => globalThis.__movedAt);
+    expect(waited).toBeGreaterThanOrEqual(950);
+    expect(waited).toBeLessThan(3_000); // a busy machine's time to ask included
   } finally {
     await ctx.app.evaluate(() => { globalThis.__giveOptions(); globalThis.__optionsHeld = undefined; });
   }
@@ -223,10 +228,13 @@ test("Escape in the middle of a drag closes the panel on the last value, and let
   await expect(chip("color")).toContainText(`≥${reached}%`);
   await expect(galleryCards(w())).toHaveCount(withShare(reached));
   await settled();
+  await askedAnew();
   const { x, y } = await galleryCards(w()).first().boundingBox();
   await w().mouse.move(x + 20, y + 20, { steps: 4 });
   await w().mouse.up();
   expect(await waiting()).toBe(0); // and so nothing is written later
+  await settled();
+  expect((await asked()).browse).toBe(0);
   await expect(chip("color")).toContainText(`≥${reached}%`);
   await expect(galleryCards(w())).toHaveCount(withShare(reached));
 });
@@ -456,6 +464,7 @@ test("a slider in a condition group is the group's as it is moved: no photos are
   const slider = panel().locator("input[type=range]").first();
   const noCondition = group.getByText("Pick at least one condition in a group");
   await expect(noCondition).toBeVisible();
+  await askedAnew();
   await pauseForEver();
   await dragTo(slider, 0.6);
   const reached = Number(await slider.inputValue());
@@ -480,6 +489,7 @@ test("a slider in a condition group is the group's as it is moved: no photos are
   expect(back).toBeLessThanOrEqual(500);
   await w().mouse.up();
   await w().keyboard.press("Escape");
+  expect((await asked()).browse).toBe(0);
   await dialog.locator("[data-filter-groups-apply]").click();
   await expect(dialog).toHaveCount(0);
   await expect.poll(lastAsked).toEqual({ any_of: [{ iso_min: back, rating_min: 1 }, { rating_min: 5 }] });
