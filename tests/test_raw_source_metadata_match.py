@@ -28,17 +28,9 @@ from media_workspace.db import (
 )
 from media_workspace.metadata import capture_ids, normalize_stem, stable_asset_id, stem_key
 from media_workspace.models import ImageCandidate, RawMetadata
-from media_workspace.reverse_lookup import (
-    CONFLICT,
-    SAME,
-    UNKNOWN,
-    rematch_unchanged_image,
-    resolve_image,
-    resolve_image_batch,
-    serial_relation,
-    shot_relation,
-)
+from media_workspace.reverse_lookup import rematch_unchanged_image, resolve_image, resolve_image_batch
 from media_workspace.scanner import scan_raw_directory
+from media_workspace.shot_ids import CONFLICT, SAME, UNKNOWN, serial_relation, shot_relation
 
 RENAMED = Path(__file__).resolve().parents[1] / "apps" / "desktop" / "e2e" / "fixtures" / "raw" / "renamed"
 
@@ -193,6 +185,45 @@ class MatchingTest(unittest.TestCase):
         self.raw_source("Kyoto_0043.ORF", model="OM-3", taken="2026-11-30T16:42:08")
         decision = self.photo("P1300042.JPG", model="OM-3")
         self.assertEqual((decision.status, decision.raw_asset_id), ("unmatched", None))
+
+    def test_the_cameras_jpg_beside_the_raw_is_no_second_candidate(self):
+        ids = {"serial": BODY, "shot_count": 18761, "subsec": "48"}
+        raw = self.raw_source("20261130_Kyoto_0042.NEF", ids=ids)
+        self.raw_source("20261130_Kyoto_0042.JPG", ids=ids)
+        alone = self.raw_source("20261130_Kyoto_0043.JPG", taken="2026-11-30T16:50:00", ids={**ids, "shot_count": 18762})
+        decision = self.photo("EZF_1261.JPG", ids=ids)
+        self.assertEqual((decision.status, decision.raw_asset_id), ("auto_bound", raw))
+        reject_match(self.connection, decision.image_path, raw, manual_review=0.7)
+        again = rematch_unchanged_image(self.connection, decision.image_path, decision.image_asset_id, refresh=True)
+        assert again is not None
+        self.assertEqual((again.status, again.raw_asset_id), ("unmatched", None))
+        # One without a RAW is what there is.
+        decision = self.photo("EZF_1262.JPG", taken="2026-11-30T16:50:00", ids={**ids, "shot_count": 18762})
+        self.assertEqual((decision.status, decision.raw_asset_id), ("auto_bound", alone))
+
+    def test_another_cameras_raw_of_the_same_name_does_not_rule_a_picture_out(self):
+        for number, (ext, model, taken, folder, found) in enumerate((
+            (".JPG", "Canon EOS R5", TAKEN, "", True), (".JPG", ZF, "2026-11-30T18:00:00", "", True), (".JPG", None, None, "", False),
+            (".JPG", ZF, TAKEN, "", False), (".HIF", ZF, TAKEN, "", False), (".TIF", ZF, TAKEN, "", True), (".jpg", ZF, TAKEN, "", False),
+            (".JPG", ZF, TAKEN, "RAW/", True),
+        )):
+            with self.subTest(ext, model=model, taken=taken, folder=folder):
+                name = f"EZF_20{number}0"
+                self.raw_source(f"{folder}{name}.NEF", model=model, taken=taken, ids={"serial": OTHER_BODY})
+                picture = self.raw_source(f"{name if ext.isupper() else name.lower()}{ext}", ids={"serial": BODY, "shot_count": 18761 + number})
+                self.assertEqual(
+                    picture in {row["raw_asset_id"] for row in reverse_lookup.rank_candidates(self.connection, self.candidate(f"{name}.JPG", BODY, 18761 + number))},
+                    found,
+                )
+
+    def candidate(self, name: str, serial: str, shot_count: int) -> ImageCandidate:
+        path = self.pictures / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+        return ImageCandidate(
+            **_fields(path, "image", capture_time=TAKEN, camera_model=ZF, width=6048, height=4032),
+            capture_ids={"serial": serial, "shot_count": shot_count},
+        )
 
     def test_more_than_two_seconds_apart_is_not_the_same_shot(self):
         self.raw_source("20261130_Kyoto_0042.NEF", taken="2026-11-30T16:42:10", ids={"serial": BODY, "shot_count": 18761})

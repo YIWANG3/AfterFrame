@@ -81,6 +81,7 @@ from .db import (
     set_person_group_name,
     set_person_group_state,
     set_person_groups_state,
+    source_twins,
     split_shared_asset_ids,
     summary,
     undo_asset_locations,
@@ -90,6 +91,7 @@ from .db import (
     verify_assets,
 )
 from .db.folders import list_folders, locate_folder
+from .db.raw_sources import candidates_of
 from .job_runner import (
     run_ai_repaint_job,
     run_annotation_job,
@@ -1343,6 +1345,7 @@ def _cmd_repair_resource_sets(args, connection, catalog, parser):
 
 
 def _cmd_split_shared_assets(args, connection, catalog, parser):
+    source_twins.repair(connection)
     count = split_shared_asset_ids(connection)
     raw_removed = remove_raw_from_resource_sets(connection)
     previews_deduped = dedupe_preview_entries(connection)
@@ -2500,7 +2503,7 @@ def _cmd_list_pending(args, connection, catalog, parser):
                 "image_path": row["image_path"],
                 "image_asset_id": row["image_asset_id"],
                 "score": row["score"],
-                "candidates": json.loads(row["candidate_json"]),
+                "candidates": candidates_of(connection, row["image_asset_id"], row["candidate_json"]),
             }
         )
     print(json.dumps(payload, indent=2))

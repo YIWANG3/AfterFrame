@@ -124,13 +124,12 @@ def set_mode(connection: sqlite3.Connection, mode: str, *, commit: bool = True) 
 # ── finding pairs ───────────────────────────────────────────────────────────
 
 def _side(row: sqlite3.Row) -> str | None:
-    """'raw', 'cover' or None for a photo that is neither."""
-    if row["asset_type"] == "raw":
-        return "raw"
+    """'raw', 'cover' or None for a photo that is neither. A picture a RAW
+    source left typed 'raw' is none of the RAWs (source_twins)."""
     fmt = formats.format_for(str(row["canonical_path"]))
-    if row["asset_type"] == "image" and fmt is not None and fmt.family in COVER_FAMILIES:
+    if fmt is not None and fmt.family in COVER_FAMILIES:
         return "cover"
-    return None
+    return "raw" if row["asset_type"] == "raw" and (fmt is None or fmt.kind != "image") else None
 
 
 def _capture(value: object) -> datetime | None:
@@ -150,18 +149,17 @@ _CANDIDATE_SQL = """
 """
 
 
-def pair_asset(connection: sqlite3.Connection, asset_id: str) -> bool:
-    """Pair this photo with its other half, if it has exactly one: same
-    folder, same name but for the case and the extension, one RAW and one
-    JPG/HEIF, shot within MAX_CAPTURE_GAP_SECONDS when both say when. A photo
-    already in a pair, or in one split by an earlier build, is left alone. True when a
-    pair was made. Does not commit."""
+def find_pair(connection: sqlite3.Connection, asset_id: str) -> tuple[str, str] | None:
+    """(JPG, RAW) of this photo and its other half, if it has exactly one:
+    same folder, same name but for the case and the extension, one RAW and
+    one JPG/HEIF, shot within MAX_CAPTURE_GAP_SECONDS when both say when.
+    None for a photo already in a pair, or in one split."""
     row = connection.execute(
         "SELECT asset_id, asset_type, canonical_path, stem, stem_key, meta_capture_time FROM assets WHERE asset_id = ?",
         (asset_id,),
     ).fetchone()
     if row is None or _side(row) is None:
-        return False
+        return None
     folder = Path(str(row["canonical_path"])).parent
     name = str(row["stem"]).casefold()
     raws: list[sqlite3.Row] = []
@@ -175,31 +173,114 @@ def pair_asset(connection: sqlite3.Connection, asset_id: str) -> bool:
         elif side == "cover":
             covers.append(candidate)
     if len(raws) != 1 or len(covers) != 1:
-        return False
+        return None
     raw, cover = raws[0], covers[0]
     taken = connection.execute(
         "SELECT 1 FROM raw_pairs WHERE image_asset_id IN (?, ?) OR raw_asset_id IN (?, ?)",
         (cover["asset_id"], raw["asset_id"], cover["asset_id"], raw["asset_id"]),
     ).fetchone()
     if taken is not None:
-        return False
+        return None
     raw_time, cover_time = _capture(raw["meta_capture_time"]), _capture(cover["meta_capture_time"])
     if raw_time and cover_time and abs((raw_time - cover_time).total_seconds()) > MAX_CAPTURE_GAP_SECONDS:
+        return None
+    return str(cover["asset_id"]), str(raw["asset_id"])
+
+
+def pair_asset(connection: sqlite3.Connection, asset_id: str, *, keep_both: bool = False) -> bool:
+    """Pair this photo with its other half, if it has one (find_pair). True
+    when a pair was made. Does not commit.
+
+    `keep_both`: where the user wrote one thing on one and another on the
+    other, they stay two photos, whatever is imported, rather than the JPG's
+    standing (reconcile). For those a version up to 0.6.3 kept from being a
+    pair: the repair asks for it, and a JPG it could not put right gets it
+    from any import."""
+    pair = find_pair(connection, asset_id)
+    if pair is None:
         return False
-    connection.execute(
-        "INSERT INTO raw_pairs (image_asset_id, raw_asset_id) VALUES (?, ?)",
-        (cover["asset_id"], raw["asset_id"]),
-    )
+    if (keep_both or _left_by_a_source(connection, pair[0])) and _keep_apart(connection, pair):
+        return False
+    connection.execute("INSERT INTO raw_pairs (image_asset_id, raw_asset_id) VALUES (?, ?)", pair)
     if is_merged(connection):
-        reconcile(connection, str(cover["asset_id"]), str(raw["asset_id"]))
+        reconcile(connection, *pair)
     return True
+
+
+def keep_both_apart(connection: sqlite3.Connection, asset_id: str) -> None:
+    """Before a JPG a source left typed 'raw' (_left_by_a_source) is made an
+    ordinary photo: it and its RAW stay two, where the user wrote one thing on
+    one and another on the other."""
+    pair = find_pair(connection, asset_id)
+    if pair is not None:
+        _keep_apart(connection, pair)
+
+
+def _keep_apart(connection: sqlite3.Connection, pair: tuple[str, str]) -> bool:
+    if values_differ(connection, *pair):
+        connection.execute("INSERT INTO raw_pairs (image_asset_id, raw_asset_id, state) VALUES (?, ?, 'split')", pair)
+        return True
+    # Whose they are decides which the two will share (reconcile).
+    connection.execute(f"UPDATE assets SET rating_origin = {RATING_ORIGIN}, flag_origin = {FLAG_ORIGIN} WHERE asset_id IN (?, ?)", pair)
+    return False
+
+
+def _left_by_a_source(connection: sqlite3.Connection, asset_id: str) -> bool:
+    """Whether this JPG of the library is as the scan of a RAW source left it
+    up to 0.6.3: typed 'raw', or recorded twice."""
+    return connection.execute(
+        "SELECT 1 FROM assets WHERE asset_id = ? AND asset_type = 'raw' UNION ALL "
+        "SELECT 1 FROM assets AS photo JOIN assets AS other ON other.stem_key = photo.stem_key "
+        "AND other.canonical_path = photo.canonical_path AND other.asset_id != photo.asset_id WHERE photo.asset_id = ?",
+        (asset_id, asset_id),
+    ).fetchone() is not None
+
+
+# Whose a record's stars and its flag are, for a query on `assets`. Up to 0.6.3
+# a record made of one that several files had (split_shared_asset_ids) had them
+# without that. They are the user's, where no file says so many stars: its own,
+# or its other half's, which a pair shares (reconcile). No file has a flag.
+RATING_ORIGIN = """
+    CASE WHEN assets.rating_origin IS NULL AND assets.app_rating IS NOT NULL
+        AND assets.app_rating IS NOT json_extract(assets.metadata_json, '$.rating')
+        AND NOT EXISTS (
+            SELECT 1 FROM assets AS half WHERE json_extract(half.metadata_json, '$.rating') = assets.app_rating AND half.asset_id IN (
+                SELECT raw_asset_id FROM raw_pairs WHERE image_asset_id = assets.asset_id
+                UNION SELECT image_asset_id FROM raw_pairs WHERE raw_asset_id = assets.asset_id
+            )
+        )
+    THEN 'user' ELSE assets.rating_origin END
+"""
+FLAG_ORIGIN = "CASE WHEN assets.flag_origin IS NULL AND assets.app_flag IS NOT NULL THEN 'user' ELSE assets.flag_origin END"
+
+
+def values_differ(connection: sqlite3.Connection, asset_id: str, other_id: str) -> bool:
+    """Whether the user gave these two records a different rating, flag,
+    description or place. One they cleared is their word too."""
+    places = {
+        tuple(row) for row in connection.execute(
+            "SELECT latitude, longitude, place_id FROM asset_locations WHERE asset_id IN (?, ?) AND source = 'manual'", (asset_id, other_id),
+        )
+    }
+    one, other = (
+        connection.execute(
+            f"SELECT app_rating, {RATING_ORIGIN} AS rating_origin, app_flag, {FLAG_ORIGIN} AS flag_origin, user_description FROM assets WHERE asset_id = ?", (which,)
+        ).fetchone() for which in (asset_id, other_id)
+    )
+    return len(places) > 1 or any(
+        one[origin] == other[origin] == "user" and (one[value] or 0) != (other[value] or 0)
+        for value, origin in (("app_rating", "rating_origin"), ("app_flag", "flag_origin"))
+    ) or (None not in (one["user_description"], other["user_description"]) and one["user_description"] != other["user_description"])
 
 
 def pair_all(connection: sqlite3.Connection) -> int:
     """Pair every photo in the library that has an unpaired other half (the
     upgrade to schema 15, and a catch-up). Only the RAW side is walked: a
-    pair always has one. Does not commit."""
-    made = 0
+    pair always has one. A JPG a RAW source's scan left typed 'raw', or
+    recorded twice, waits until that is put right (source_twins), after the
+    upgrades. Returns how many pairs there are, with those that wait. Does not
+    commit."""
+    found = 0
     rows = connection.execute(
         """
         SELECT assets.asset_id FROM assets
@@ -209,8 +290,10 @@ def pair_all(connection: sqlite3.Connection) -> int:
         """
     ).fetchall()
     for row in rows:
-        made += pair_asset(connection, str(row[0]))
-    return made
+        pair = find_pair(connection, str(row[0]))
+        if pair is not None:
+            found += _left_by_a_source(connection, pair[0]) or pair_asset(connection, pair[0])
+    return found
 
 
 # ── keeping a merged pair one photo ─────────────────────────────────────────

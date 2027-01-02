@@ -286,22 +286,10 @@ def _carry_over_decisions(
 ) -> None:
     """Give each user-decided old face's membership to the new face in its
     place: best overlaps first, one new face per old one."""
-    pairs: list[tuple[float, int, int]] = []
-    for old_index, old in enumerate(decided):
-        old_box = json.loads(old["bbox_json"])
-        for new_index, new in enumerate(inserted):
-            if new["subject"] != old["subject"]:
-                continue
-            overlap = _box_iou(old_box, new["bounding_box"])  # type: ignore[arg-type]
-            if overlap >= _CARRY_OVER_IOU:
-                pairs.append((overlap, old_index, new_index))
-    taken_old: set[int] = set()
-    taken_new: set[int] = set()
-    for _overlap, old_index, new_index in sorted(pairs, key=lambda pair: -pair[0]):
-        if old_index in taken_old or new_index in taken_new:
-            continue
-        taken_old.add(old_index)
-        taken_new.add(new_index)
+    for old_index, new_index in _in_the_same_place(
+        [(str(old["subject"]), json.loads(old["bbox_json"])) for old in decided],
+        [(str(new["subject"]), new["bounding_box"]) for new in inserted],  # type: ignore[misc]
+    ):
         old = decided[old_index]
         face_id = inserted[new_index]["face_id"]
         connection.execute(
@@ -315,6 +303,100 @@ def _carry_over_decisions(
             connection.execute(
                 "UPDATE person_groups SET cover_face_id = ? WHERE group_id = ?",
                 (face_id, old["group_id"]),
+            )
+
+
+def _in_the_same_place(
+    faces: list[tuple[str, list[float]]], others: list[tuple[str, list[float]]],
+) -> list[tuple[int, int]]:
+    """Which face is which of the others (each a subject and a box), by index:
+    best overlaps first, one to one."""
+    overlaps = sorted((
+        (_box_iou(box, other_box), index, other_index)
+        for index, (subject, box) in enumerate(faces)
+        for other_index, (other_subject, other_box) in enumerate(others) if other_subject == subject
+    ), key=lambda entry: -entry[0])
+    found: dict[int, int] = {}
+    for overlap, index, other_index in overlaps:
+        if overlap >= _CARRY_OVER_IOU and index not in found and other_index not in found.values():
+            found[index] = other_index
+    return list(found.items())
+
+
+# ── two records of one photo (source_twins) ─────────────────────────────────
+
+def _face_models(connection: sqlite3.Connection, asset_id: str) -> list[tuple[str, str]]:
+    return [(str(row[0]), str(row[1])) for row in connection.execute(
+        "SELECT model_id, model_version FROM people_asset_index WHERE asset_id = ?", (asset_id,)
+    )]
+
+
+def _faces(connection: sqlite3.Connection, asset_id: str, model: tuple[str, str]) -> list[sqlite3.Row]:
+    """Each face with the person it is in, whether the user has said so (that
+    it is or isn't them, or who they are), and whether it is their cover: that
+    may have been picked too."""
+    return connection.execute(
+        """
+        SELECT f.face_id, f.bbox_json, f.subject, pgf.group_id, pgf.membership_state, pgf.source, pgf.reviewed_at,
+               COALESCE(pgf.source != 'automatic' OR pgf.membership_state = 'rejected' OR pg.state != 'candidate' OR pg.name IS NOT NULL, 0) AS decided,
+               COALESCE(pg.cover_face_id = f.face_id, 0) AS is_cover
+        FROM asset_faces AS f
+        LEFT JOIN person_group_faces AS pgf ON pgf.face_id = f.face_id
+        LEFT JOIN person_groups AS pg ON pg.group_id = pgf.group_id
+        WHERE f.asset_id = ? AND f.model_id = ? AND f.model_version = ?
+        """, (asset_id, *model),
+    ).fetchall()
+
+
+def _same_faces(faces: list[sqlite3.Row], others: list[sqlite3.Row]) -> list[tuple[sqlite3.Row, sqlite3.Row]]:
+    places = ([(str(face["subject"]), json.loads(face["bbox_json"])) for face in some] for some in (faces, others))
+    return [(faces[index], others[other]) for index, other in _in_the_same_place(*places)]
+
+
+def faces_disagree(connection: sqlite3.Connection, asset_id: str, other_id: str) -> bool:
+    """Whether the user has said one thing about a face on a record, and
+    another on the other record of the photo; or something, on `asset_id`,
+    about a face the other one doesn't have. A person's cover may have been
+    picked, so it counts as something said."""
+    for model in set(_face_models(connection, asset_id)) & set(_face_models(connection, other_id)):
+        faces = _faces(connection, asset_id, model)
+        pairs = _same_faces(faces, _faces(connection, other_id, model))
+        if any(
+            (face["decided"] or face["is_cover"]) and (other["decided"] or other["is_cover"])
+            and (face["group_id"], face["membership_state"]) != (other["group_id"], other["membership_state"])
+            for face, other in pairs
+        ):
+            return True
+        if {face["face_id"] for face in faces if face["decided"] or face["is_cover"]} - {face["face_id"] for face, _ in pairs}:
+            return True
+    return False
+
+
+def take_over_faces(connection: sqlite3.Connection, from_id: str, to_id: str) -> None:
+    """The faces of a record that goes, for the one of the same photo that
+    stays. Where that one was never looked at, they become its own. Where it
+    was, it keeps its faces, and what the user has said of the other's only
+    goes with the face in the same place, as does a person's cover (they don't
+    disagree: faces_disagree). Does not commit."""
+    known = _face_models(connection, to_id)
+    for model in _face_models(connection, from_id):
+        if model not in known:
+            for table in ("people_asset_index", "asset_faces"):
+                connection.execute(
+                    f"UPDATE {table} SET asset_id = ? WHERE asset_id = ? AND model_id = ? AND model_version = ?", (to_id, from_id, *model),
+                )
+            continue
+        for face, same in _same_faces(_faces(connection, from_id, model), _faces(connection, to_id, model)):
+            if (face["decided"] or face["is_cover"]) and not same["decided"]:
+                connection.execute("DELETE FROM person_group_faces WHERE face_id IN (?, ?)", (face["face_id"], same["face_id"]))
+                connection.execute(
+                    "INSERT INTO person_group_faces (group_id, face_id, membership_state, source, reviewed_at) VALUES (?, ?, ?, ?, ?)",
+                    (face["group_id"], same["face_id"], face["membership_state"], face["source"], face["reviewed_at"]),
+                )
+            connection.execute(
+                "UPDATE person_groups SET cover_face_id = ? WHERE cover_face_id = ? "
+                "AND group_id = (SELECT group_id FROM person_group_faces WHERE face_id = ?)",
+                (same["face_id"], face["face_id"], same["face_id"]),
             )
 
 

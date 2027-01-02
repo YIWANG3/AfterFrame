@@ -9,7 +9,9 @@ import json
 import os
 import re
 import sqlite3
+import time
 import zlib
+from collections.abc import Callable
 from contextlib import closing, suppress
 from hashlib import sha1
 from pathlib import Path
@@ -182,8 +184,26 @@ def _backup_before_migration(connection: sqlite3.Connection) -> Path | None:
         return None
     source = Path(db_file)
     target = source.with_name(f"{source.name}.schema{int(version[0])}.bak")
-    if target.exists():
-        return target
+    if not target.exists():
+        _copy_database(source, target)
+    return target
+
+
+BACKUP_WAIT = 30.0  # seconds
+
+
+def _give_up_after(seconds: float) -> Callable[[int, int, int], None]:
+    """A copy waits for as long as another has the database locked: not for ever."""
+    until = time.monotonic() + seconds
+
+    def progress(status: int, _left: int, _total: int) -> None:
+        if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) and time.monotonic() > until:
+            raise TimeoutError("the catalog is locked")
+
+    return progress
+
+
+def _copy_database(source: Path, target: Path) -> None:
     partial = target.with_name(f"{target.name}.partial")
     _remove_database(partial)
     try:
@@ -192,11 +212,29 @@ def _backup_before_migration(connection: sqlite3.Connection) -> Path | None:
         # so a second one reads. Both are closed before the rename: Windows
         # does not rename a file that is open.
         with closing(sqlite3.connect(source, timeout=5.0)) as reader, closing(sqlite3.connect(partial)) as destination:
-            reader.backup(destination)
+            reader.backup(destination, progress=_give_up_after(BACKUP_WAIT))
         os.replace(partial, target)
     finally:
         _remove_database(partial)
-    return target
+
+
+def hold(connection: sqlite3.Connection) -> None:
+    """Nobody else writes from here to this connection's next commit: what is
+    read now still holds when it is written."""
+    if not connection.in_transaction:
+        connection.execute("BEGIN IMMEDIATE")
+
+
+def _repair_backup(connection: sqlite3.Connection) -> Path:
+    source = Path(connection.execute("PRAGMA database_list").fetchone()[2])
+    return source.with_name(f"{source.name}.before-raw-source-repair.bak")
+
+
+def backup_before_repair(connection: sqlite3.Connection) -> None:
+    """Copy the catalog as it was before the changes `connection` is about to
+    commit (source_twins) next to the database. The latest copy is kept until
+    the next schema upgrade has made its own, and has held (init_db)."""
+    _copy_database(Path(connection.execute("PRAGMA database_list").fetchone()[2]), _repair_backup(connection))
 
 
 def _remove_database(path: Path) -> None:
@@ -250,7 +288,7 @@ def init_db(connection: sqlite3.Connection) -> None:
 
     connection.execute("BEGIN IMMEDIATE")
     try:
-        _backup_before_migration(connection)
+        upgrade = _backup_before_migration(connection)
         tables = {
             row["name"]
             for row in connection.execute(
@@ -291,6 +329,9 @@ def init_db(connection: sqlite3.Connection) -> None:
         raise
     # Only once the upgrade has held: a failed one keeps every way back.
     _prune_schema_backups(connection)
+    if upgrade is not None:
+        with suppress(OSError):
+            _repair_backup(connection).unlink(missing_ok=True)
 
 
 def _reindex_computed_indexes(connection: sqlite3.Connection) -> list[str]:
@@ -443,6 +484,29 @@ def _json(value: object) -> str:
 def _file_id(asset_id: str, path: str) -> str:
     digest = sha1(path.encode("utf-8")).hexdigest()[:16]
     return f"file_{asset_id}_{digest}"
+
+
+def set_record_of(connection: sqlite3.Connection, path: str, asset_id: str) -> None:
+    """The file at `path` is this record's from now on, also as a file RAWs
+    are matched from. The row's id is made of the two. A record that was
+    relinked kept the id of the file it had first: given that one back, its
+    row for the other makes room, with an id that is nobody else's."""
+    file_id = _file_id(asset_id, path)
+    connection.execute("UPDATE asset_files SET file_id = 'file_' || lower(hex(randomblob(16))) WHERE file_id = ? AND path != ?", (file_id, path))
+    connection.execute(
+        """
+        INSERT INTO asset_files (file_id, asset_id, path, role)
+        VALUES (?, ?, ?, 'primary')
+        ON CONFLICT(path) DO UPDATE SET
+            file_id = excluded.file_id,
+            asset_id = excluded.asset_id,
+            role = excluded.role
+        """,
+        (file_id, asset_id, path),
+    )
+    if connection.execute("SELECT 1 FROM raw_metadata_cache WHERE path = ? AND raw_asset_id != ?", (path, asset_id)).fetchone() is not None:
+        connection.execute("DELETE FROM raw_metadata_cache WHERE raw_asset_id = ?", (asset_id,))
+        connection.execute("UPDATE raw_metadata_cache SET raw_asset_id = ? WHERE path = ?", (asset_id, path))
 
 
 def _preview_cache_key(asset_id: str, kind: str) -> str:

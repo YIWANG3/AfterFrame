@@ -18,11 +18,11 @@ from unittest import mock
 
 from media_workspace import cli
 from media_workspace.catalog import ensure_catalog
-from media_workspace.db import connect, create_job, get_job, init_db, request_job_cancel, upsert_image_asset
+from media_workspace.db import connect, create_job, get_job, init_db, request_job_cancel, upsert_image_asset, upsert_registry
 from media_workspace.jobs import lifecycle
 from media_workspace.jobs.lifecycle import _ProgressGate
 from media_workspace.jobs.watched_scan_job import run_watched_scan_job
-from media_workspace.models import ImageCandidate
+from media_workspace.models import ImageCandidate, MatchDecision
 
 
 def candidate(path: Path) -> ImageCandidate:
@@ -53,7 +53,8 @@ class WatchedScanJobTest(unittest.TestCase):
         for path in (self.known, self.exports / "new-1.jpg", self.phone / "new-2.jpg"):
             path.write_bytes(b"\xff\xd8\xff\xd9")
         (self.phone / "notes.txt").write_text("not a photo")
-        upsert_image_asset(self.connection, candidate(self.known))
+        asset_id = upsert_image_asset(self.connection, candidate(self.known))
+        upsert_registry(self.connection, MatchDecision(asset_id, self.known, "unmatched", 0.0, None, {}))
         self.connection.commit()
         # A watched folder on a drive that isn't connected.
         self.unplugged = self.root / "NAS" / "Shoot"

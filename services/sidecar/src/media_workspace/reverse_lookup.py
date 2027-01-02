@@ -37,6 +37,7 @@ from .db.files import (
     forget_removal,
     has_raw_assets,
     has_raw_sources,
+    is_in_library,
     present_states,
     removed_files,
     signature_at,
@@ -44,7 +45,8 @@ from .db.files import (
     stored_read,
 )
 from .db.maintenance import claim_moved_original
-from .db.raw_pairs import pair_asset
+from .db.raw_pairs import COVER_FAMILIES, pair_asset
+from .db.raw_sources import files_ruled_out, one_file
 from .file_types import in_catalog_pictures, is_ignored_path
 from .metadata import (
     camera_stem_token,
@@ -63,6 +65,7 @@ from .metadata import (
 )
 from .models import ImageCandidate, MatchDecision
 from .progress import ProgressCallback, report_progress
+from .shot_ids import CONFLICT, SAME, capture_ids_of, serial_relation, shot_relation, subsec_relation
 from .source_readiness import SourceNotReadyError, validate_source_ready
 from .video import is_video
 from .video import probe as probe_video
@@ -81,14 +84,17 @@ UNREADABLE_LISTED = 20
 RECALL_LIMIT = 200
 
 
-def _previous_asset_signature(connection, path: Path) -> tuple[str, int, str] | None:
+def _previous_asset_signature(connection, path: Path) -> tuple[str | None, int, str] | None:
+    """The file's fingerprint, size and modified time when it was last read.
+    One that only the scan of a RAW source has read counts as changed: the
+    scan takes in a rewritten file, and leaves the thumbnail of the old one."""
     row = signature_at(connection, str(path.resolve()))
     if row is None:
         return None
-    return str(row["fingerprint"]), int(row["file_size"]), str(row["modified_time"])
+    return str(row["fingerprint"]) if row["in_library"] else None, int(row["file_size"]), str(row["modified_time"])
 
 
-def _content_changed(previous: tuple[str, int, str] | None, fingerprint: str, file_size: int, modified_time: str) -> bool:
+def _content_changed(previous: tuple[str | None, int, str] | None, fingerprint: str, file_size: int, modified_time: str) -> bool:
     return previous is not None and previous != (str(fingerprint), int(file_size), str(modified_time))
 
 
@@ -143,15 +149,16 @@ def unchanged_asset_id(
     sidecars_by_dir: dict[Path, dict[str, Path]] | None = None,
 ) -> str | None:
     """The asset this file is when the catalog holds it as it is on disk:
-    present, the same size and mtime, its XMP sidecar as it was (Lightroom
-    re-rates a RAW by writing only the sidecar). An import has nothing to
-    read in such a file; a watched folder doesn't import it at all
-    (watched.changed_media). None for anything else, unreadable files too."""
+    a photo of the library, present, the same size and mtime, its XMP sidecar
+    as it was (Lightroom re-rates a RAW by writing only the sidecar). An
+    import has nothing to read in such a file; a watched folder doesn't
+    import it at all (watched.changed_media). None for anything else: a file
+    only the scan of a RAW source has read, and an unreadable one too."""
     if isinstance(known_row, _UnsetType):
         known: Row | None = state_at(connection, str(path))
     else:
         known = known_row
-    if known is None or int(known["exists_on_disk"]) != 1:
+    if known is None or int(known["exists_on_disk"]) != 1 or not known["in_library"]:
         return None
     if isinstance(stat_result, _UnsetType):
         try:
@@ -298,29 +305,38 @@ def score_candidate(export: ImageCandidate, raw: Row) -> tuple[float, dict[str, 
 
 
 def recall_candidates(connection, export: ImageCandidate) -> list[Row]:
-    rows = load_raw_candidates(connection, export.stem_key, limit=RECALL_LIMIT)
+    rows = _but_itself(connection, export, load_raw_candidates(connection, export.stem_key, limit=RECALL_LIMIT))
     if rows:
         return rows
     image_camera_token = camera_stem_token(export.stem)
     if image_camera_token:
-        rows = load_raw_candidates_by_camera_token(connection, image_camera_token, limit=RECALL_LIMIT)
-        if rows:
-            return rows
-        return []
+        return _but_itself(connection, export, load_raw_candidates_by_camera_token(connection, image_camera_token, limit=RECALL_LIMIT))
     if export.capture_time:
-        rows = load_raw_candidates_by_capture_window(
+        rows = _but_itself(connection, export, load_raw_candidates_by_capture_window(
             connection,
             export.capture_time,
             camera_model=export.camera_model,
             limit=RECALL_LIMIT,
-        )
+        ))
         if rows:
             return rows
     if export.camera_model:
-        rows = load_raw_candidates_by_camera(connection, export.camera_model, limit=RECALL_LIMIT)
+        rows = _but_itself(connection, export, load_raw_candidates_by_camera(connection, export.camera_model, limit=RECALL_LIMIT))
         if rows:
             return rows
-    return load_raw_cache(connection, limit=RECALL_LIMIT)
+    return _but_itself(connection, export, load_raw_cache(connection, limit=RECALL_LIMIT))
+
+
+def _but_itself(connection, export: ImageCandidate, rows: list[Row]) -> list[Row]:
+    """A photo of the library can be in a RAW source's folder, and is among
+    the candidates then: for other photos, never for itself, and neither is a
+    copy of it."""
+    itself = {str(row["raw_asset_id"]) for row in rows if row["raw_asset_id"] == export.asset_id or row["path"] == str(export.path)}
+    if not itself:
+        return rows
+    files = one_file(connection, rows)
+    own = {files[raw_id] for raw_id in itself}
+    return [row for row in rows if files[str(row["raw_asset_id"])] not in own]
 
 
 # ── Matching by camera body and shot (#416) ──
@@ -334,7 +350,6 @@ def recall_candidates(connection, export: ImageCandidate) -> list[Row]:
 # One release writes one capture time into both files; 2 s as RAW+JPG pairs.
 CAPTURE_WINDOW = timedelta(seconds=2)
 CAPTURE_RECALL_LIMIT = 50
-SAME, CONFLICT, UNKNOWN = "same", "conflict", "unknown"
 # On the name route's scale: auto-bind at 0.90, confirm from 0.70 (Thresholds).
 METADATA_SCORES = {
     "same_shot": 0.98,     # same body, same shot number
@@ -346,51 +361,6 @@ METADATA_SCORES = {
 # From here the metadata route says it is this very shot: such a candidate
 # ranks above any it doesn't say that of, whatever their names score.
 METADATA_CERTAIN = METADATA_SCORES["same_subsec"]
-
-
-def _ids(value: dict[str, Any] | None) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def serial_relation(image_ids: dict[str, Any], raw_ids: dict[str, Any]) -> str:
-    """One body or two. A public and an internal serial are different
-    numbers for the same body (a Lightroom export of a Sony RAW): unknown."""
-    image_serial, raw_serial = image_ids.get("serial"), raw_ids.get("serial")
-    if not image_serial or not raw_serial:
-        return UNKNOWN
-    image_kind, _, image_value = str(image_serial).partition(":")
-    raw_kind, _, raw_value = str(raw_serial).partition(":")
-    if image_kind != raw_kind:
-        return UNKNOWN
-    return SAME if image_value == raw_value else CONFLICT
-
-
-def shot_relation(image_ids: dict[str, Any], raw_ids: dict[str, Any]) -> str:
-    """One shot or two, by the numbers the body gives each shot. Lightroom's
-    aux:ImageNumber is the shutter count for some makes only: agreeing with
-    it says one shot, differing from it says nothing."""
-    same = False
-    for key in ("unique_id", "shot_count"):
-        image_value, raw_value = image_ids.get(key), raw_ids.get(key)
-        if image_value is None or raw_value is None:
-            continue
-        if image_value != raw_value:
-            return CONFLICT
-        same = True
-    for one, other in ((image_ids, raw_ids), (raw_ids, image_ids)):
-        number = one.get("aux_image_number")
-        if number is not None and number == other.get("shot_count"):
-            same = True
-    return SAME if same else UNKNOWN
-
-
-def subsec_relation(image_ids: dict[str, Any], raw_ids: dict[str, Any]) -> str:
-    """The capture time's fraction of a second, to the digits both wrote."""
-    image_subsec, raw_subsec = image_ids.get("subsec"), raw_ids.get("subsec")
-    if not image_subsec or not raw_subsec:
-        return UNKNOWN
-    digits = min(len(str(image_subsec)), len(str(raw_subsec)))
-    return SAME if str(image_subsec)[:digits] == str(raw_subsec)[:digits] else CONFLICT
 
 
 def taken_together(export: ImageCandidate, raw: Row) -> bool:
@@ -410,7 +380,7 @@ def metadata_score(
     more than CAPTURE_WINDOW apart, or another body or shot."""
     if not taken_together(export, raw):
         return None, {}
-    image_ids, source_ids = _ids(export.capture_ids), _ids(raw_ids)
+    image_ids, source_ids = capture_ids_of(export.capture_ids), capture_ids_of(raw_ids)
     body = serial_relation(image_ids, source_ids)
     shot = shot_relation(image_ids, source_ids)
     subsec = subsec_relation(image_ids, source_ids)
@@ -441,13 +411,40 @@ def recall_by_capture(connection, export: ImageCandidate) -> list[Row]:
     taken = _parse_time(export.capture_time)
     if taken is None or not export.camera_model:
         return []
-    return load_raw_candidates_taken_between(
+    return _but_itself(connection, export, load_raw_candidates_taken_between(
         connection,
         (taken - CAPTURE_WINDOW).isoformat(),
         (taken + CAPTURE_WINDOW + timedelta(seconds=1)).isoformat(),
         camera_model=export.camera_model,
         limit=CAPTURE_RECALL_LIMIT,
+    ))
+
+
+def _is_beside_its_raw(row: Row, recalled: list[Row]) -> bool:
+    """A JPG or HEIF the camera wrote along with a RAW: the two have one name
+    in one folder (raw_pairs.find_pair). Another camera's of that name, or
+    another time's, isn't."""
+    fmt, name = formats.format_for(row["path"]), _folder_and_name(row["path"])
+    return fmt is not None and fmt.family in COVER_FAMILIES and any(
+        _folder_and_name(other["path"]) == name and formats.kind_of(other["path"]) != "image"
+        and not (other["camera_model"] and row["camera_model"] and other["camera_model"].lower() != row["camera_model"].lower())
+        and not _taken_apart(other["capture_time"], row["capture_time"])
+        for other in recalled
     )
+
+
+def _is_read(row: Row) -> bool:
+    return bool(row["enrichment_status"] == "done")
+
+
+def _folder_and_name(path: str) -> tuple[str, str]:
+    folder, name = os.path.split(path)
+    return folder, os.path.splitext(name)[0].casefold()
+
+
+def _taken_apart(one: str | None, other: str | None) -> bool:
+    first, second = _parse_time(one), _parse_time(other)
+    return first is not None and second is not None and abs(first - second) > CAPTURE_WINDOW
 
 
 def rank_candidates(
@@ -461,15 +458,25 @@ def rank_candidates(
     doesn't outrank it. When the metadata route's best score is more than
     one candidate's (a burst no number tells apart, two bodies without a
     serial, two copies of one RAW), it can't tell which, and says nothing
-    for any of them: the names decide, as before."""
+    for any of them: the names decide, as before. Copies of the same bytes
+    that are photos of their own are one candidate, and ruled out together. And
+    of a RAW and the camera's JPG beside it, it is the RAW, or neither."""
     name_rows = recall_candidates(connection, export)
     by_name = {str(row["raw_asset_id"]) for row in name_rows}
-    rows: dict[str, Row] = {}
-    for row in [*name_rows, *recall_by_capture(connection, export)]:
-        # One the user ruled out (`rejected`) isn't a candidate at all: not
-        # even to tie with the one that is the shot.
-        if str(row["raw_asset_id"]) not in rejected:
-            rows.setdefault(str(row["raw_asset_id"]), row)
+    recalled = [*name_rows, *recall_by_capture(connection, export)]
+    # One the user ruled out (`rejected`) isn't a candidate at all: not even
+    # to tie with the one that is the shot. Nor is a copy of it, also where
+    # only that was recalled.
+    files = one_file(connection, [*recalled, *files_ruled_out(connection, rejected)])
+    ruled_out = {files[raw_id] for raw_id in files if raw_id in rejected}
+    one_each: dict[object, Row] = {}
+    for row in recalled:
+        file = files[str(row["raw_asset_id"])]
+        # Of copies, one that was read whole: a source just added has read
+        # only the head of it.
+        if file not in ruled_out and (file not in one_each or (_is_read(row) and not _is_read(one_each[file]))):
+            one_each[file] = row
+    rows = {str(row["raw_asset_id"]): row for row in one_each.values() if not _is_beside_its_raw(row, recalled)}
     # Only what was taken with the photo needs its capture_ids: name recall
     # brings up to RECALL_LIMIT rows, most of them from other times.
     together = [raw_asset_id for raw_asset_id, row in rows.items() if taken_together(export, row)]
@@ -624,6 +631,7 @@ def _match_image(
     """Score the photo against the RAW sources and record the decision. A
     manually confirmed match stands, and so does an automatic one unless
     `refresh`."""
+    export.asset_id = image_asset_id
     existing = get_registry(connection, export.path, resolved=resolved)
     preexisting = existing is not None
 
@@ -1113,13 +1121,12 @@ def index_raw_file(connection, path: Path, commit: bool = True) -> MatchDecision
     metadata = extract_raw_metadata(resolved, fingerprint_mode="head-tail", metadata_profile="full")
     claimed = claim_moved_original(connection, "raw", resolved, metadata.fingerprint) is not None
     previous_signature = _previous_asset_signature(connection, resolved)
-    existing = asset_id_at(connection, str(resolved))
-    preexisting = existing is not None
+    preexisting = is_in_library(connection, str(resolved))
     # A photo is one file, so key it by path like images and videos. Keyed by
     # content alone, byte-identical copies (a re-downloaded "x (1).3FR") were
     # one asset whose size and mtime matched only one of them: the other card
     # read as changed on disk, and the gallery repaired and re-rendered both
-    # in a loop. A path that already is a RAW asset keeps it (upsert_raw_asset).
+    # in a loop. A path that already has an asset keeps it (upsert_raw_asset).
     metadata.asset_id = stable_asset_id("raw", metadata.fingerprint, str(resolved))
     # Imported RAW is a browseable photo in its own right, NOT a reverse-lookup
     # source: a sibling JPG imported the same way won't bind it as its "raw

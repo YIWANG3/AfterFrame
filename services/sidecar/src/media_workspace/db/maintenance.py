@@ -6,15 +6,20 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
 from ..source_presence import gone, probe, probe_all, verify_all
 from .assets import name_after_path
 from .browse import count_summary_views
+from .core import hold, set_record_of
 from .edit_recipes import keep_recipes_of
+from .files import asset_id_at, canonical_path_of, is_in_library, is_photo
 from .locations import delete_asset_location
+from .raw_links import UNLINKED
 from .raw_pairs import files_of, hidden_raw_ids
+from .raw_sources import is_as_read, is_matched_at, match_from_another_copy, part_from
 from .resource_sets import get_resource_set_for_asset
 
 
@@ -237,11 +242,14 @@ def relink_asset(
         "UPDATE assets SET canonical_path = ?, exists_on_disk = 1, updated_at = CURRENT_TIMESTAMP WHERE asset_id = ?",
         (new_str, asset_id),
     )
-    # asset_files.path is UNIQUE; rewrite the row that pointed at the old path.
+    # asset_files.path is UNIQUE; rewrite the row that pointed at the old path,
+    # or drop it: the record can have the new one already (a copy of it that a
+    # RAW source read).
     connection.execute(
-        "UPDATE asset_files SET path = ? WHERE asset_id = ? AND path = ?",
+        "UPDATE OR IGNORE asset_files SET path = ? WHERE asset_id = ? AND path = ?",
         (new_str, asset_id, old_path),
     )
+    connection.execute("DELETE FROM asset_files WHERE asset_id = ? AND path = ? AND path != ?", (asset_id, old_path, new_str))
     # The gallery reads image_path from the registry, not assets.canonical_path,
     # so the registry's path (its PRIMARY KEY) has to move too. Imported RAWs
     # and videos ride the registry like photos do, so this is any type's.
@@ -250,14 +258,13 @@ def relink_asset(
         "WHERE image_asset_id = ? AND image_path = ?",
         (new_str, asset_id, old_path),
     )
-    # A RAW added as a source is a matching candidate under its path too
+    # A file of a RAW source is a matching candidate under its path too
     # (raw_metadata_cache.path is UNIQUE: a row already there keeps it).
-    if str(row["asset_type"]) == "raw":
-        connection.execute(
-            "UPDATE raw_metadata_cache SET path = ? WHERE raw_asset_id = ? AND path = ? "
-            "AND NOT EXISTS (SELECT 1 FROM raw_metadata_cache WHERE path = ?)",
-            (new_str, asset_id, old_path, new_str),
-        )
+    connection.execute(
+        "UPDATE raw_metadata_cache SET path = ? WHERE raw_asset_id = ? AND path = ? "
+        "AND NOT EXISTS (SELECT 1 FROM raw_metadata_cache WHERE path = ?)",
+        (new_str, asset_id, old_path, new_str),
+    )
     name_after_path(connection, asset_id, new_str)
 
     if commit:
@@ -291,9 +298,15 @@ def claim_moved_original(
     file name. A copy (old file still there) is not a move: it stays a new
     record. Nor is a file on a drive that isn't connected gone (#518): a NAS
     photo whose share is down keeps its record when a copy of it is imported.
+    A RAW source can have read the file at its new place first: the record it
+    made there goes (source_twins.give_back). One that was a photo of the
+    library itself does not: the import goes on with that.
     Returns the claimed asset_id, or None."""
+    from .source_twins import give_back
+
     new_str = str(path)
-    if connection.execute("SELECT 1 FROM asset_files WHERE path = ?", (new_str,)).fetchone():
+    known = asset_id_at(connection, new_str)
+    if known is not None and is_in_library(connection, new_str):
         return None
     # Many records of the same bytes (a folder of identical placeholders, a
     # library of copies) say nothing about which one moved, and checking each
@@ -314,7 +327,21 @@ def claim_moved_original(
         moved = [row for row in moved if os.path.basename(str(row["canonical_path"])).lower() == name]
     if len(moved) != 1:
         return None
-    asset_id = str(moved[0]["asset_id"])
+    asset_id, was_at = str(moved[0]["asset_id"]), str(moved[0]["canonical_path"])
+    if known == asset_id:
+        return None
+    hold(connection)
+    if canonical_path_of(connection, asset_id) != was_at or asset_id_at(connection, new_str) != known or is_in_library(connection, new_str):
+        return None  # one of them was taken out of the library, or put into it, while the disk was looked at
+    if known is not None and not goes_by(connection, known, new_str):
+        # A source had a copy of that photo here, or of a RAW. It is somewhere
+        # else. Another picture by now is read when the source is scanned.
+        part_from(connection, known, asset_id, new_str)
+        set_record_of(connection, new_str, asset_id)
+    elif known is not None:
+        if not is_only_a_sources(connection, known):
+            return None
+        give_back(connection, known, {new_str: asset_id})
     outcome = relink_asset(connection, asset_id, path, commit=False)
     return asset_id if outcome["status"] == "relinked" else None
 
@@ -463,6 +490,57 @@ _USER_MADE_SQL = """
 
 def _user_made(connection: sqlite3.Connection, asset_id: str) -> bool:
     return connection.execute(_USER_MADE_SQL, {"id": asset_id}).fetchone() is not None
+
+
+def is_only_a_sources(connection: sqlite3.Connection, asset_id: str) -> bool:
+    """Whether this is the record a RAW source's scan made of a file, and no
+    more: one that was a photo of the library can have been left behind (up to
+    0.6.3, where the RAW it was matched to was removed), with what the user
+    wrote on it. To clear a rating is to write one."""
+    return connection.execute(
+        "SELECT 1 FROM assets WHERE asset_id = ? AND asset_type = 'raw' "
+        "AND COALESCE(rating_origin, '') != 'user' AND COALESCE(flag_origin, '') != 'user' "
+        "AND NOT EXISTS (SELECT 1 FROM image_lookup_registry WHERE image_asset_id = assets.asset_id) "
+        "AND NOT EXISTS (SELECT 1 FROM people_asset_index WHERE asset_id = assets.asset_id)", (asset_id,),
+    ).fetchone() is not None and not _user_made(connection, asset_id)
+
+
+def is_of_another(connection: sqlite3.Connection, asset_id: str, path: str) -> bool:
+    """Whether this record, which a source gave the file at `path`, is a
+    photo's whose file is another copy. Also one the library doesn't show any
+    more (up to 0.6.3, where the RAW it was matched to was removed), as long
+    as that file is there: an import of it finds what was written on it."""
+    if is_photo(connection, asset_id):
+        return True
+    was_at = canonical_path_of(connection, asset_id)
+    if was_at is None or was_at == path or is_only_a_sources(connection, asset_id):
+        return False
+    return bool(probe([was_at])[was_at][0] != "missing")
+
+
+def goes_by(connection: sqlite3.Connection, asset_id: str, path: str) -> bool:
+    """Whether the file at `path` still goes by this record, which the catalog
+    has for it, and which the library doesn't show. What was a photo has its
+    own file, whatever was written to it since; anywhere else, it is that
+    while the file is the same. A source's goes by what was read: written over
+    since, that is a copy of it, where there is one (it is matched from that
+    then), and this is another."""
+    from ..metadata import quick_fingerprint
+
+    if is_of_another(connection, asset_id, path):
+        return False
+    if is_as_read(connection, asset_id, path):
+        return True
+    if is_only_a_sources(connection, asset_id):
+        return not is_matched_at(connection, asset_id) or (
+            is_matched_at(connection, asset_id, path) and not match_from_another_copy(connection, asset_id, path)
+        )
+    was_at, was = connection.execute("SELECT canonical_path, fingerprint FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()
+    if was_at == path:
+        return True
+    with suppress(OSError):
+        return not is_matched_at(connection, asset_id) and was in (quick_fingerprint(Path(path)), quick_fingerprint(Path(path), mode="head-only"))
+    return False
 
 
 def _held_elsewhere(connection: sqlite3.Connection, original: str, copy: str, copies: set[str]) -> bool:
@@ -721,6 +799,8 @@ def remove_photos(
         paths = [file["path"] for file in photos[asset_id]]
         if files is not None and sorted(files.get(asset_id, ())) != sorted(paths):
             return False
+        if connection.execute("SELECT COUNT(*) FROM image_lookup_registry WHERE image_asset_id = ?", (asset_id,)).fetchone()[0] > 1:
+            return False  # more photos than the one somebody was asked about (source_twins, when there is no room to put that right)
         if only == "rejected":
             return connection.execute("SELECT app_flag FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()[0] == -1
         found = {states[path][0] for path in paths} if only else set()
@@ -851,9 +931,10 @@ def delete_image_asset_from_catalog(
         (asset_id,),
     )
     connection.execute("DELETE FROM collection_items WHERE asset_id = ?", (asset_id,))
+    connection.execute("DELETE FROM image_lookup_registry WHERE image_asset_id = ?", (asset_id,))
+    # A photo linked to this RAW stays in the library, without one.
     connection.execute(
-        "DELETE FROM image_lookup_registry WHERE image_asset_id = ? OR raw_asset_id = ?",
-        (asset_id, asset_id),
+        f"UPDATE image_lookup_registry SET {UNLINKED}, candidate_json = '[]' WHERE raw_asset_id = ?", (asset_id,),
     )
     keep_recipes_of(connection, asset_id)
     connection.execute(

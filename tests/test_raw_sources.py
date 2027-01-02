@@ -389,7 +389,8 @@ class SourcesTest(Base):
         backup.mkdir()
         shutil.copy(moved, backup)
         self.source(backup)
-        self.assertEqual(self.raw_assets(), ["Backup/DSC_0001.NEF"])
+        # The record is the photo's, and stays with its file.
+        self.assertEqual(self.raw_assets(), ["Elsewhere/DSC_0001.NEF"])
         self.assertEqual(get_registry(self.connection, moved)["image_asset_id"], raw_id)
         self.assertEqual(originals_outside_roots(self.connection), [str(moved)])
 

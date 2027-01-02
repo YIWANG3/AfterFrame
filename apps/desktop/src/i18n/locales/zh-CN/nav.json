@@ -254,6 +254,7 @@
     "delete": "删除",
     "annotateFolder": "标注此合集中未标注的图片",
     "manageFolders": "管理合集",
+    "openingCatalog": "正在打开图库…",
     "noCatalog": "尚未创建图库",
     "noCatalogHint": "新建或打开一个图库开始",
     "noAssets": "尚未索引任何素材",

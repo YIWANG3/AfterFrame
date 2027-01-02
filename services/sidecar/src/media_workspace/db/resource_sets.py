@@ -6,16 +6,19 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Collection
 from functools import wraps
 from hashlib import sha1
 from pathlib import Path
 from uuid import uuid4
 
-from .core import _file_id, _json, _preview_cache_key
+from .. import formats
+from .core import _json, _preview_cache_key, set_record_of
 from .edit_recipes import _named, known_originals
+from .raw_links import TWINS_SQL
 
 
-def _link_id(parent_asset_id: str, child_asset_id: str, relation_type: str) -> str:
+def link_id(parent_asset_id: str, child_asset_id: str, relation_type: str) -> str:
     digest = sha1(f"{parent_asset_id}:{child_asset_id}:{relation_type}".encode()).hexdigest()[:20]
     return f"link_{digest}"
 
@@ -317,13 +320,19 @@ def reassign_asset_to_resource_set(
     return target_set
 
 
-def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) -> int:
+def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True, twins_too: Collection[str] = ()) -> int:
     """Fix assets where multiple registry entries share one asset_id (old format without path).
 
     For each duplicate group, the first entry keeps the original asset record;
     additional entries get a new asset record with a path-aware stable ID.
+
+    Not one a RAW source made of a JPG (typed 'raw', or of a photo that has a
+    record): that is source_twins' to put right, which says which (`twins_too`).
     """
     from ..metadata import stable_asset_id
+    from .assets import _unused_id, name_after_path
+    from .locations import copy_manual_location
+    from .raw_sources import is_matched_at, pass_matches_on
 
     dupes = connection.execute("""
         SELECT image_asset_id, COUNT(*) AS cnt
@@ -333,8 +342,11 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
     """).fetchall()
 
     split_count = 0
+    twins = {str(row["twin_id"]) for row in connection.execute(TWINS_SQL)} if dupes else set()
     for dupe in dupes:
         old_id = str(dupe["image_asset_id"])
+        if old_id in twins and old_id not in twins_too:
+            continue
         entries = connection.execute("""
             SELECT image_path, raw_asset_id, match_status, score,
                    resolver_version, feature_vector_json, candidate_json, confirmed_at
@@ -348,6 +360,8 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
         """, (old_id,)).fetchone()
         if not asset_row:
             continue
+        if old_id not in twins_too and asset_row["asset_type"] == "raw" and formats.kind_of(Path(asset_row["canonical_path"])) == "image":
+            continue
 
         # Keep first entry on original asset, split the rest
         canonical_path = str(asset_row["canonical_path"])
@@ -356,16 +370,19 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
             if entry_path == canonical_path:
                 continue  # Keep original
 
-            new_id = stable_asset_id("image", str(asset_row["fingerprint"]), entry_path)
-            if new_id == old_id:
-                continue  # Would collide, skip
+            fingerprint = str(asset_row["fingerprint"])
+            if old_id in twins:  # the photo has a record, which says something of its own
+                new_id = f"image_{uuid4().hex[:24]}"
+            else:
+                new_id = _unused_id(connection, stable_asset_id("image", fingerprint, entry_path), fingerprint, entry_path)
 
             # Create new asset record
             connection.execute("""
                 INSERT INTO assets (
                     asset_id, asset_type, canonical_path, stem, normalized_stem, stem_key,
-                    extension, fingerprint, file_size, modified_time, metadata_json, app_rating, app_flag
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    extension, fingerprint, file_size, modified_time, metadata_json, app_rating, app_flag,
+                    rating_origin, flag_origin, user_description
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(asset_id) DO NOTHING
             """, (
                 new_id,
@@ -381,7 +398,16 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
                 asset_row["metadata_json"],
                 asset_row["app_rating"],
                 asset_row["app_flag"],
+                asset_row["rating_origin"],
+                asset_row["flag_origin"],
+                asset_row["user_description"],
             ))
+            name_after_path(connection, new_id, entry_path)
+            connection.execute("""
+                INSERT OR IGNORE INTO asset_tags (asset_id, tag, source, created_at)
+                SELECT ?, tag, source, created_at FROM asset_tags WHERE asset_id = ?
+            """, (new_id, old_id))
+            copy_manual_location(connection, old_id, new_id)
 
             # Update registry to point to new asset
             connection.execute("""
@@ -390,11 +416,11 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
                 WHERE image_path = ? AND image_asset_id = ?
             """, (new_id, entry_path, old_id))
 
-            # Update asset_files
-            connection.execute("""
-                UPDATE asset_files SET asset_id = ?, file_id = ?
-                WHERE asset_id = ? AND path = ?
-            """, (new_id, _file_id(new_id, entry_path), old_id, entry_path))
+            # Update asset_files. Where RAWs are matched from this file, what
+            # is matched goes along.
+            if is_matched_at(connection, old_id, entry_path):
+                pass_matches_on(connection, old_id, new_id, entry_path)
+            set_record_of(connection, entry_path, new_id)
 
             # Update resource_set_items: create new membership for the split asset
             rsi = connection.execute("""
@@ -443,12 +469,15 @@ def split_shared_asset_ids(connection: sqlite3.Connection, commit: bool = True) 
 
 
 def remove_raw_from_resource_sets(connection: sqlite3.Connection, commit: bool = True) -> int:
-    """Remove raw assets from resource sets — raw linkage is via registry, not sets."""
-    removed = connection.execute("""
-        DELETE FROM resource_set_items
-        WHERE asset_id IN (SELECT asset_id FROM assets WHERE asset_type = 'raw')
-    """).rowcount
+    """Remove raw assets from resource sets — raw linkage is via registry, not sets.
+    Not a JPG a RAW source left typed 'raw': it is a photo (source_twins)."""
+    raws = [(row["asset_id"],) for row in connection.execute(
+        "SELECT items.asset_id, assets.canonical_path FROM resource_set_items AS items "
+        "JOIN assets ON assets.asset_id = items.asset_id WHERE assets.asset_type = 'raw'"
+    ) if formats.kind_of(Path(row["canonical_path"])) != "image"]
+    removed = len(raws)
     if removed:
+        connection.executemany("DELETE FROM resource_set_items WHERE asset_id = ?", raws)
         connection.execute("UPDATE resource_sets SET raw_asset_id = NULL WHERE raw_asset_id IS NOT NULL")
         # Clean up empty sets
         connection.execute("""
@@ -483,7 +512,7 @@ def link_assets(
             confirmed_at = CURRENT_TIMESTAMP
         """,
         (
-            _link_id(parent_asset_id, child_asset_id, relation_type),
+            link_id(parent_asset_id, child_asset_id, relation_type),
             parent_asset_id,
             child_asset_id,
             relation_type,

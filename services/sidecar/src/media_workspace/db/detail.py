@@ -26,6 +26,7 @@ from .colors import get_asset_colors
 from .edit_recipes import edit_source_summary
 from .locations import location_detail
 from .people import get_asset_people
+from .raw_sources import candidates_of
 
 
 def _preview_path(catalog_root: Path, relative: str | None) -> str | None:
@@ -110,7 +111,7 @@ def asset_detail(
         "pair_raw_path": row["pair_raw_path"],
         "pair_raw_file_size": row["pair_raw_file_size"],
         "feature_vector": json.loads(row["feature_vector_json"] or "{}"),
-        "candidates": json.loads(row["candidate_json"] or "[]"),
+        "candidates": candidates_of(connection, asset_id, row["candidate_json"]),
         "colors": get_asset_colors(connection, asset_id),
         "location": location_detail(connection, asset_id),
         "image_preview_path": _preview_path(catalog_root, row["image_preview_relative_path"]),

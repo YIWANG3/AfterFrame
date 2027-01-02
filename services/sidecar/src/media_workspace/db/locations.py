@@ -556,6 +556,15 @@ def _insert_location(connection: sqlite3.Connection, asset_id: str, row: dict) -
     _write_place_fields(connection, location_id)
 
 
+def copy_manual_location(connection: sqlite3.Connection, from_id: str, to_id: str) -> None:
+    """The place set by hand on one photo, as it is, for another that has none."""
+    rows = {row["asset_id"]: row for row in connection.execute(
+        f"SELECT asset_id, {', '.join(_SNAPSHOT_COLUMNS)} FROM asset_locations WHERE asset_id IN (?, ?) AND source = 'manual'", (from_id, to_id),
+    )}
+    if from_id in rows and to_id not in rows:
+        _insert_location(connection, to_id, {column: rows[from_id][column] for column in _SNAPSHOT_COLUMNS})
+
+
 def selection_locations(connection: sqlite3.Connection, asset_ids: list[str]) -> dict[str, int]:
     """What the photos of a selection have for a location (the effective one):
     {"total", "exif", "manual", "ai", "none"}."""

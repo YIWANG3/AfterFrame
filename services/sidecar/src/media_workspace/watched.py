@@ -21,7 +21,7 @@ from typing import Any
 
 from .catalog import CatalogPaths
 from .db import STALE_PREVIEW, list_assets_for_preview, mark_previews_stale, store_edit_recipe, upsert_image_asset
-from .db.files import is_known_path, known_paths, put_back_rating, record_at, removed_file, removed_paths
+from .db.files import is_in_library, is_known_path, library_paths, put_back_rating, record_at, removed_file, removed_paths
 from .file_types import is_ignored_path
 from .metadata import extract_image_candidate, read_metadata
 from .preview_service import PreviewService
@@ -34,15 +34,15 @@ def scan_new_media(
     directories: list[Path],
     progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    """Which media files under these folders are not yet in the catalog (and
-    not user-deleted). A directory walk plus indexed lookups; the caller
-    imports only `new_files`.
+    """Which media files under these folders are not yet in the library (and
+    not user-deleted): one that only a RAW source's scan has read isn't. A
+    directory walk plus indexed lookups; the caller imports only `new_files`.
 
     A folder at a time: `progress` is told after each one, {processed: the
     folders done, total, files: the files listed so far}. A folder that isn't
     there, its drive not connected, is passed over and named in
     `unreachable`."""
-    known = known_paths(connection)
+    known = library_paths(connection)
     tombstoned = removed_paths(connection)
     new_files: list[str] = []
     unreachable: list[str] = []
@@ -108,7 +108,7 @@ def changed_media(connection: sqlite3.Connection, paths: list[str]) -> dict[str,
             unchanged += 1
             present_asset_ids.append(asset_id)
             continue
-        known = is_known_path(connection, str(path))
+        known = is_in_library(connection, str(path))
         removed = removed_file(connection, str(path))
         if not known and removed is not None and (
             int(stat.st_size) == int(removed["file_size"]) and abs(stat.st_mtime - float(removed["mtime"])) < 2
