@@ -27,10 +27,16 @@ it("keeps why a photo's last run came to nothing, until it runs again or the lib
   runEnded("a");
   expect(getFailure("a")).toBeNull();
 
+  // A batch of other photos leaves it, and one that annotated this photo doesn't.
   batchEnded([{ asset_id: "b", error: "annotation_slow" }]);
-  expect(getFailure("b")).toBe("annotation_slow");
   batchEnded(undefined);
+  expect(getFailure("b")).toBe("annotation_slow");
+  const annotatedAt = (ms) => seedAnnotations([{ asset_id: "b", annotation: { caption: "Harbour", updated_at: new Date(Date.now() + ms).toISOString() } }]);
+  annotatedAt(-60_000);
+  expect(getFailure("b")).toBe("annotation_slow");
+  annotatedAt(1000);
   expect(getFailure("b")).toBeNull();
+  batchEnded([{ asset_id: "b", error: "annotation_slow" }]);
 
   runStarted("a");
   batchEnded([{ asset_id: "b", error: "annotation_slow" }]);

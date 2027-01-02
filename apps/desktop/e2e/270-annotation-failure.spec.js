@@ -112,13 +112,18 @@ test("the photo's menu tells the same reason, at the photo and in Background Act
   await expect(w.locator("body")).not.toContainText(SECRET);
   await w.keyboard.press("Escape");
 
-  // The next one from the menu goes to the same service without being asked about.
+  // The next ones from the menu go to the same service without being asked about.
+  // Another photo's leaves the reason where it is, and this photo's takes it away.
   answer = said(GOOD);
-  await card(0).click({ button: "right" });
-  await fromMenu("Annotate (skip done)");
-  await expect(w.getByTestId("inspector-tags").locator("[data-tag='garden']")).toBeVisible({ timeout: 20_000 });
-  await expect(dialog()).toHaveCount(0);
-  await expect(reason()).toHaveCount(0);
+  for (const n of [1, 0]) {
+    await card(n).click({ button: "right" });
+    await fromMenu("Annotate (skip done)");
+    await expect(w.getByTestId("inspector-tags").locator("[data-tag='garden']")).toBeVisible({ timeout: 20_000 });
+    await expect(dialog()).toHaveCount(0);
+    await expect(reason()).toHaveCount(0);
+    await card(0).click();
+    await expect(reason()).toHaveCount(n);
+  }
 });
 
 test("of several photos, the one that failed has its reason; several are asked about each time", async () => {

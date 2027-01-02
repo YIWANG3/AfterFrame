@@ -126,10 +126,11 @@ async function callAnnotationProvider({ provider, model, baseUrl, apiKey, system
       },
     ],
   });
-  let res = await ask(8192);
+  const first = await ask(8192);
   // More than the model has, or than the balance pays for (annotation.py).
-  if ([400, 402, 413, 422].includes(res.status)) res = await ask(1024);
-  return textOf((await answerOf(res)).choices?.[0]?.message?.content);
+  let answer = [400, 402, 413, 422].includes(first.status) ? { error: true } : await answerOf(first);
+  if (answer.error && !answer.choices?.length) answer = await answerOf(await ask(1024));
+  return textOf(answer.choices?.[0]?.message?.content);
 }
 
 async function annotateOne(opts) {

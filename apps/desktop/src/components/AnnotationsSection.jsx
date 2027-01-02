@@ -89,7 +89,7 @@ function useAnnotationState(assetId) {
     ann: cached === undefined ? null : cached,
     known: cached !== undefined,
     running: isRunning(assetId),
-    failure: getFailure(assetId),
+    failure: cached === undefined ? null : getFailure(assetId), // an annotation that is yet to be read may be newer
   };
 }
 

@@ -150,8 +150,13 @@ class EveryPhotoError(AnnotationError):
 _NO_BALANCE = re.compile(
     r"insufficient.{0,20}(balance|quota|credit|fund)|(balance|credit|quota).{0,30}(insufficient|too low|exceeded|exhausted)"
     r"|exceeded.{0,20}quota|arrear|overdue|余额|欠费", re.IGNORECASE)
+_PER_MINUTE = re.compile(r"per.?minute|rate.?limit", re.IGNORECASE)
+# Of the model. That a service won't have one picture ("图片包含敏感内容") is another matter.
 _NO_IMAGES = re.compile(
-    r"image_url|image input|multi-?modal|modalit|support.{0,20}(image|vision)|image(s|\(s\))? may be provided|图片|图像", re.IGNORECASE)
+    r"\b(no|not|\w+n.t)\b.{0,30}(support|accept|allow).{0,30}(image|vision|multi-?modal|modalit)"
+    r"|(image|vision|multi-?modal|modalit).{0,40}(not (supported|allowed|enabled)|unsupported|only supported)"
+    r"|not a (multi-?modal|vision)|variant .?image_url|at most 0 image"
+    r"|不支持.{0,12}(图|视觉|多模态)|(图片|图像|视觉|多模态).{0,12}不支持", re.IGNORECASE)
 _NO_MODEL = re.compile(r"model.{0,80}(not found|not exist|no such)|(no such|unknown|invalid) model|模型不存在", re.IGNORECASE | re.DOTALL)
 
 
@@ -167,6 +172,8 @@ def _refusal(status: int | None, body: str) -> AnnotationError:
     if status and 300 <= status < 400:  # led elsewhere, and not followed: `body` is the status in words
         return EveryPhotoError(f"HTTP {status}: {body}", code="annotation_model")
     detail = f"HTTP {status}" if status else ""
+    if status == 429 and _PER_MINUTE.search(words):  # Google calls this a quota too
+        return AnnotationError(detail, code="annotation_busy")
     if status == 402 or _NO_BALANCE.search(words):
         return EveryPhotoError(detail, code="annotation_balance")
     if status in (401, 403):
@@ -463,26 +470,27 @@ def call_openai_compatible(
         headers["authorization"] = f"Bearer {api_key}"
     url = f"{base_url.rstrip('/')}/chat/completions"
 
-    def ask() -> dict[str, Any]:
-        return _ask(urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST"))
-
-    try:
-        payload = ask()
-    except urllib.error.HTTPError as e:
-        refusal = _refusal(e.code, _words_of(e))
-        # So many tokens may be more than the model has, or than the balance pays
-        # for, and not every service says that it is about them.
-        if e.code not in (400, 402, 413, 422) or body.get("max_tokens") != MAX_ANSWER_TOKENS:
-            raise refusal from None
-        body["max_tokens"] = SHORT_ANSWER_TOKENS
+    def ask() -> tuple[dict[str, Any], tuple[int | None, str] | None]:
+        """The answer, and the status and the words of a refusal."""
         try:
-            payload = ask()
-        except urllib.error.HTTPError as again:
-            raise _refusal(again.code, _words_of(again)) from None
-        _SHORT_ANSWERS.add((base_url, model))
+            payload = _ask(urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST"))
+        except urllib.error.HTTPError as e:
+            return {}, (e.code, _words_of(e))
+        if not payload.get("choices") and payload.get("error"):  # refused, with the status of a success
+            return {}, (None, json.dumps(payload, ensure_ascii=False))
+        return payload, None
+
+    payload, refused = ask()
+    # So many tokens may be more than the model has, or than the balance pays
+    # for, and not every service says that it is about them.
+    if refused and refused[0] in (None, 400, 402, 413, 422) and body.get("max_tokens") == MAX_ANSWER_TOKENS:
+        body["max_tokens"] = SHORT_ANSWER_TOKENS
+        payload, refused = ask()
+        if not refused:
+            _SHORT_ANSWERS.add((base_url, model))
+    if refused:
+        raise _refusal(*refused)
     choices = payload.get("choices")
-    if not choices and payload.get("error"):  # refused, with the status of a success
-        raise _refusal(None, json.dumps(payload, ensure_ascii=False))
     message = choices[0].get("message") if isinstance(choices, list) and choices and isinstance(choices[0], dict) else None
     return _text_of(message.get("content")) if isinstance(message, dict) else ""
 
@@ -532,7 +540,8 @@ def _chatgpt_error(status: int | None, code: str | None, message: str) -> Runtim
     if status == 401 or code in ("subscription_sharing_invalid_user", "invalid_api_key", "token_expired"):
         return ChatGPTAuthError(message or code or "unauthorized")
     label = f"HTTP {status}" if status else "stream"
-    return AnnotationError(f"ChatGPT {label}: {code or message or 'request failed'}",
+    words = message if status and 300 <= status < 400 else ""  # of one that leads elsewhere: the status in words
+    return AnnotationError(f"ChatGPT {label}: {code or words or 'request failed'}",
                            code="annotation_busy" if status == 429 else "annotation_service")
 
 
@@ -651,14 +660,15 @@ def read_api_key_file(path: Path) -> str:
 
 # ── Response parsing ─────────────────────────────────────────────────────────
 
+_THOUGHTS_BEGIN = re.compile(r"<think(?:ing)?>", re.IGNORECASE)
 _THOUGHTS_END = re.compile(r"</think(?:ing)?>", re.IGNORECASE)
 
 
 def parse_llm_json(text: str) -> dict[str, Any]:
     """The annotation in the model's response, whatever is around it: thoughts
     (some templates leave out the tag they begin with), a code fence, a sentence.
-    The web build's parseLlmJson (src/api/browser/llm.js) does the same."""
-    text = _THOUGHTS_END.split(text)[-1]
+    Thoughts that were cut off are none: what they have is a draft. The web build's parseLlmJson (src/api/browser/llm.js) does the same."""
+    text = _THOUGHTS_BEGIN.split(_THOUGHTS_END.split(text)[-1])[0]
     decoder = json.JSONDecoder()
     for brace in re.finditer(r"\{", text):
         try:
@@ -1128,8 +1138,7 @@ def not_asked(error: Exception) -> dict[str, Any]:
     if isinstance(error, SentElsewhereError):
         return {"ok": False, "reason": "elsewhere", "address": error.address, "error": str(error)}
     if isinstance(error, urllib.error.HTTPError):
-        words = _words_of(error)
-        return {"ok": False, "code": _refusal(error.code, words).code, "error": f"HTTP {error.code}: {words[:200] or error.reason}"}
+        return {"ok": False, "code": _refusal(error.code, _words_of(error)).code, "error": f"HTTP {error.code}: {error.reason}"}
     if isinstance(error, OSError | HTTPException):
         return {"ok": False, "code": "annotation_unreachable", "error": f"Cannot reach endpoint: {getattr(error, 'reason', error)}"}
     # No list of models, as where the address is a web page's.

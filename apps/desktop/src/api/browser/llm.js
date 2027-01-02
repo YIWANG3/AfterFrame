@@ -61,7 +61,7 @@ function objectAt(text, start) {
 
 // Sidecar parse_llm_json: the annotation in the answer, whatever is around it.
 export function parseLlmJson(answer) {
-  const text = String(answer || "").split(/<\/think(?:ing)?>/i).at(-1);
+  const text = String(answer || "").split(/<\/think(?:ing)?>/i).at(-1).split(/<think(?:ing)?>/i)[0];
   for (let start = text.indexOf("{"); start >= 0; start = text.indexOf("{", start + 1)) {
     const found = objectAt(text, start);
     if (found && ["caption", "tags", "location", "detected_text"].some((key) => filled(found[key]))) return found;

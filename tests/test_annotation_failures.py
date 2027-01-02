@@ -107,6 +107,7 @@ class AnswerTest(ServiceTest):
             "no text at all": said(None),
             "only thoughts": said("", "length", reasoning_content="Let me see"),
             "thoughts cut off": said("<think>I should look at", "length"),
+            "a draft in thoughts cut off": said('<think>Try {"caption": "a beach"} or {"caption": "a pool"}? I', "length"),
             "prose": said("A nice garden."),
             "cut off": said(GOOD[:30], "length"),
             "blank fields": said('{"caption": "", "tags": []}'),
@@ -135,6 +136,11 @@ class AnswerTest(ServiceTest):
                 self.annotate()
                 self.assertEqual([body["max_tokens"] for body in self.asked], [8192, 1024, 1024])
 
+    def test_also_where_it_refuses_with_the_status_of_a_success(self):
+        self.answer = lambda body: (200, {"error": {"message": "max_tokens must be less than or equal to 2048"}}) if (
+            body["max_tokens"] > 1024) else said(GOOD)
+        self.assertEqual(self.annotate().caption, "A garden")
+
 
 class RefusalTest(ServiceTest):
     def test_each_refusal_has_its_reason(self):
@@ -149,6 +155,7 @@ class RefusalTest(ServiceTest):
             (403, "Arrearage: access denied", "annotation_balance"),
             (403, "AccountOverdueError", "annotation_balance"),
             (429, "Rate limit reached", "annotation_busy"),
+            (429, "You exceeded your current quota. Quota exceeded for metric: requests per minute", "annotation_busy"),
             (503, "server busy, please try again", "annotation_busy"),
             (404, "model 'vision' not found", "annotation_model"),
             (400, "Model does not exist. Please check it carefully.", "annotation_model"),
@@ -156,6 +163,12 @@ class RefusalTest(ServiceTest):
             (400, "this model does not support image input", "annotation_images"),
             (404, "No endpoints found that support image input", "annotation_images"),
             (400, "unknown variant `image_url`, expected `text`", "annotation_images"),
+            (400, "Invalid content type. image_url is only supported by certain models.", "annotation_images"),
+            (400, "vision is not a multimodal model", "annotation_images"),
+            (400, "At most 0 image(s) may be provided in one request.", "annotation_images"),
+            (400, "该模型不支持图片输入", "annotation_images"),
+            (400, "图片包含敏感内容，请更换图片", "annotation_service"),
+            (400, "Invalid image_url: the image is too small", "annotation_service"),
             (500, "image input is not supported", "annotation_images"),
             (500, "internal error", "annotation_service"),
             (400, "something else", "annotation_service"),
@@ -300,7 +313,7 @@ class WhereItIsToldTest(ServiceTest):
 
     def test_what_every_photo_would_end_with_ends_the_batch(self):
         for status, words, code in ((401, "no", "annotation_key"), (402, "no", "annotation_balance"),
-                                    (404, "no", "annotation_model"), (400, "no image input", "annotation_images")):
+                                    (404, "no", "annotation_model"), (400, "image input is not supported", "annotation_images")):
             with self.subTest(code):
                 self.asked.clear()
                 self.answer = refused(status, words)
@@ -316,6 +329,11 @@ class WhereItIsToldTest(ServiceTest):
         self.assertEqual((job["status"], job["error"]), ("failed", "annotation_no_answer"))
         self.assertEqual((job["result"]["succeeded"], job["result"]["failed"]), (0, 4))
         self.assertEqual({error["error"] for error in job["result"]["errors"]}, {"annotation_no_answer"})
+
+    def test_a_photo_the_service_will_not_have_leaves_the_others_their_answers(self):
+        self.answer = lambda _body: refused(400, "图片包含敏感内容，请更换图片") if len(self.asked) <= 2 else said(GOOD)
+        result = self.batch()["result"]
+        self.assertEqual((result["succeeded"], result["failed"], result["reason"]), (3, 1, "annotation_service: HTTP 400"))
 
     def test_one_bad_photo_leaves_the_others_their_answers(self):
         (self.root / "photo2.jpg").write_bytes(b"not a picture")

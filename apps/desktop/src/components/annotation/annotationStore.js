@@ -7,6 +7,7 @@
 
 import api from "../../api";
 import { activeAnnotationProvider } from "../../../shared/annotationProviders.mjs";
+import { parseStamp } from "../../utils/dates";
 
 const subscribers = new Set();
 let cachedHasProvider = null; // null = unknown, boolean = known
@@ -19,7 +20,7 @@ const annotationInflight = new Map(); // assetId -> Promise
 // nothing (the error's text; utils/chatgptError.js words it). Here and not in the
 // Inspector, which shows another photo as soon as the user looks at one.
 const running = new Set();
-const failures = new Map(); // assetId -> error text
+const failures = new Map(); // assetId -> { text, at }
 
 // Bump on any state change. useSyncExternalStore consumers read this as their
 // snapshot, then pull live values via the getters — avoids the cost (and
@@ -89,7 +90,14 @@ export function setCachedAnnotation(assetId, value) {
 }
 
 export const isRunning = (assetId) => running.has(assetId);
-export const getFailure = (assetId) => failures.get(assetId) ?? null;
+
+// None once the photo was annotated after it, by a batch for one: which photos
+// that annotated isn't known here, but the annotation says when.
+export function getFailure(assetId) {
+  const failure = failures.get(assetId);
+  if (!failure) return null;
+  return parseStamp(annotationCache.get(assetId)?.updated_at, { zoneless: "utc" }) > failure.at ? null : failure.text;
+}
 
 export function runStarted(assetId) {
   running.add(assetId);
@@ -99,15 +107,13 @@ export function runStarted(assetId) {
 
 export function runEnded(assetId, failure = null) {
   running.delete(assetId);
-  if (failure !== null) failures.set(assetId, failure);
+  if (failure !== null) failures.set(assetId, { text: failure, at: Date.now() });
   notify();
 }
 
-// A batch is over: `errors` ([{ asset_id, error }]) are its failures. Which photos
-// it did annotate isn't known here, so what was said before is dropped.
+// A batch is over: `errors` ([{ asset_id, error }]) are its failures.
 export function batchEnded(errors) {
-  failures.clear();
-  for (const { asset_id: assetId, error } of errors || []) failures.set(assetId, error);
+  for (const { asset_id: assetId, error } of errors || []) failures.set(assetId, { text: error, at: Date.now() });
   notify();
 }
 

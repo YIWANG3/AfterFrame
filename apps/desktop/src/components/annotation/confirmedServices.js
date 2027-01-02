@@ -6,8 +6,13 @@ import { readPref, strings, writePref } from "../../utils/prefs";
 
 const KEY = "annotation.confirmedServices";
 
-// Only the host of an address: the rest can hold a key.
-const nameOf = ({ type, baseUrl, account }) => [type, baseUrl ? new URL(baseUrl).host : "", account || ""].join(" ");
+// Without a name, a password and parameters, which can hold a key.
+function addressOf(baseUrl) {
+  if (!baseUrl) return "";
+  const { origin, pathname } = new URL(baseUrl);
+  return origin + pathname;
+}
+const nameOf = ({ type, baseUrl, account }) => [type, addressOf(baseUrl), account || ""].join(" ");
 
 export const isConfirmed = (provider) => readPref(KEY, [], strings).includes(nameOf(provider));
 

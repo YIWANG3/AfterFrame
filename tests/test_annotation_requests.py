@@ -88,7 +88,7 @@ class AnnotationRequestTest(unittest.TestCase):
         refused = HTTPError("https://api.anthropic.com/v1/models", 401, "Unauthorized", None, io.BytesIO(b"invalid x-api-key"))
         with patch.object(annotation, "ask_provider", side_effect=refused):
             self.assertEqual(annotation.test_connection(provider="anthropic", api_key="k"),
-                             {"ok": False, "code": "annotation_key", "error": "HTTP 401: invalid x-api-key"})
+                             {"ok": False, "code": "annotation_key", "error": "HTTP 401: Unauthorized"})
 
 
 if __name__ == "__main__":

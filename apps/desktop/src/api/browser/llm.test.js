@@ -86,7 +86,7 @@ describe("parseLlmJson", () => {
   });
 
   it("says when there is none", () => {
-    for (const answer of ["", null, "A nice garden.", good.slice(0, 30), '{"caption": "", "tags": []}', "<think>I should"]) {
+    for (const answer of ["", null, "A nice garden.", good.slice(0, 30), '{"caption": "", "tags": []}', "<think>I should", '<think>Try {"caption": "no"}? I']) {
       expect(() => parseLlmJson(answer), String(answer)).toThrow("annotation_no_answer");
     }
   });
