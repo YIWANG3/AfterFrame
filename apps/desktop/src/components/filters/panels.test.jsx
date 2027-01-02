@@ -1,0 +1,43 @@
+// What the sliders in the filters' panels make of the conditions there are.
+import { beforeEach, expect, it, vi } from "vitest";
+import { elementsOf, hookHost } from "../../testing/hookHost";
+import ColorPopover from "./ColorPopover";
+import RangePopover from "./RangePopover";
+import useFilterDraft from "./useFilterDraft";
+
+vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../testing/hookHost")).hooks }));
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }), initReactI18next: { type: "3rdParty", init() {} } }));
+vi.mock("./useFilterDraft", () => ({ default: vi.fn() }));
+
+const hold = vi.fn();
+const settle = vi.fn();
+beforeEach(() => {
+  vi.clearAllMocks();
+  useFilterDraft.mockImplementation(({ filters }) => ({ shown: filters, hold, settle, write: vi.fn() }));
+});
+// What the slider `label` holds once it is at `value`: made of the filters as they are by then.
+function move(Panel, props, label, value, filters = props.filters) {
+  const slider = elementsOf(hookHost(Panel, props).tree).find((element) => element.props.label === label && element.props.onCommit);
+  slider.props.onChange(value);
+  expect(slider.props.onCommit).toBe(settle);
+  return hold.mock.lastCall[0](filters);
+}
+
+it("one end of a range leaves the other, and stops at it", () => {
+  const range = { label: "ISO", bounds: { min: 100, max: 1300 }, step: 50, minKey: "iso_min", maxKey: "iso_max", filters: { iso_min: 200, iso_max: 600 } };
+  expect(move(RangePopover, range, "filter.min", 400)).toEqual({ iso_min: 400, iso_max: 600 });
+  expect(move(RangePopover, range, "filter.min", 900)).toEqual({ iso_min: 600, iso_max: 600 });
+  expect(move(RangePopover, range, "filter.min", 100)).toEqual({ iso_min: undefined, iso_max: 600 });
+  expect(move(RangePopover, range, "filter.max", 500)).toEqual({ iso_min: 200, iso_max: 500 });
+  expect(move(RangePopover, range, "filter.max", 150)).toEqual({ iso_min: 200, iso_max: 200 });
+  expect(move(RangePopover, range, "filter.max", 1300)).toEqual({ iso_min: 200, iso_max: undefined });
+  expect(move(RangePopover, range, "filter.max", 500, { iso_min: 300 })).toEqual({ iso_min: 300, iso_max: 500 });
+});
+
+it("the share of a colour keeps the colours and their tolerance, written as picking one writes them", () => {
+  const share = (filters, percent) => move(ColorPopover, { filters }, "filter.colorShare", percent);
+  expect(share({ color: ["E53935", "#1e88e5"], color_tolerance: "strict" }, 40))
+    .toEqual({ color: ["#e53935", "#1e88e5"], color_tolerance: "strict", color_share_min: 0.4 });
+  expect(share({ color: ["E53935"], color_tolerance: "normal", color_share_min: 0.4 }, 0))
+    .toEqual({ color: "#e53935", color_tolerance: undefined, color_share_min: undefined });
+});

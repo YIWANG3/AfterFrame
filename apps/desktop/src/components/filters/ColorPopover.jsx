@@ -23,22 +23,28 @@ const isHex = (value) => /^#?[0-9a-fA-F]{6}$/.test(String(value || "").trim());
 
 const normalizeHex = (value) => `#${String(value).trim().replace(/^#/, "").toLowerCase()}`;
 
+// What the panel shows of the filters. `least`: how much of the picture the colour
+// covers at least, in percent; 0 is any dominant swatch, as it is without the condition.
+const picksOf = (filters) => ({
+  picked: toList(filters.color).map(normalizeHex),
+  tolerance: filters.color_tolerance || "normal",
+  least: Math.round((Number(filters.color_share_min) || 0) * 100),
+});
+// And back.
+const conditionsOf = (colors, tolerance, least) => ({
+  color: fromList(colors),
+  color_tolerance: colors.length && tolerance !== "normal" ? tolerance : undefined,
+  color_share_min: colors.length && least > 0 ? least / 100 : undefined,
+});
+
 // `visit`, `isAnswered`: useFilterDraft.
 export default function ColorPopover({ filters, onChange, emptyNote, visit, isAnswered }) {
   const { t } = useTranslation("nav");
   const { shown, hold, settle, write } = useFilterDraft({ filters, onChange, keys: COLOR_KEYS, visit, isAnswered });
-  const picked = toList(shown.color).map(normalizeHex);
-  const tolerance = shown.color_tolerance || "normal";
-  // How much of the picture the colour covers at least, in percent; 0 is any
-  // dominant swatch, as it is without the condition.
-  const least = Math.round((Number(shown.color_share_min) || 0) * 100);
+  const { picked, tolerance, least } = picksOf(shown);
   const [draft, setDraft] = useState("");
-  const shareOf = (percent) => (percent > 0 ? percent / 100 : undefined);
-  const set = (colors, nextTolerance = tolerance) => {
-    let next = setOrDelete(shown, "color", fromList(colors));
-    next = setOrDelete(next, "color_tolerance", colors.length && nextTolerance !== "normal" ? nextTolerance : undefined);
-    write(setOrDelete(next, "color_share_min", colors.length ? shareOf(least) : undefined));
-  };
+  const set = (colors, nextTolerance = tolerance) => write(Object.entries(conditionsOf(colors, nextTolerance, least))
+    .reduce((next, [key, value]) => setOrDelete(next, key, value), shown));
   const toggle = (hex) => set(picked.includes(hex) ? picked.filter((c) => c !== hex) : [...picked, hex]);
   const summary = picked.length ? (
     <span className="flex items-center gap-1">
@@ -119,7 +125,7 @@ export default function ColorPopover({ filters, onChange, emptyNote, visit, isAn
       {picked.length > 0 && (
         <SliderRow layout="stacked" className="mt-2.5" label={t("filter.colorShare")} ariaLabel={t("filter.colorShare")}
           min={0} max={90} inputMax={100} value={least} suffix="%" testId="color-share"
-          onChange={(percent) => hold(() => ({ color_share_min: shareOf(percent) }))} onCommit={settle} />
+          onChange={(percent) => hold((current) => conditionsOf(picksOf(current).picked, picksOf(current).tolerance, percent))} onCommit={settle} />
       )}
     </Popover>
   );

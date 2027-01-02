@@ -9,7 +9,7 @@ const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, callToolOk, galleryCards, showFacet } = require("./helpers/app");
 const sliders = require("./helpers/filterSliders");
-const { keepingFocus } = require("./helpers/focus");
+const { ignoreRealMouse } = require("./helpers/mouse");
 const { sqlite } = require("./helpers/sqlite");
 
 // One app across the file; each test starts from a cleared bar.
@@ -64,6 +64,7 @@ test.beforeAll(async () => {
           WHERE asset_id IN (SELECT asset_id FROM photos);`);
     },
   });
+  await ignoreRealMouse(ctx);
   await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
   await ctx.app.evaluate(({ ipcMain }) => {
     globalThis.__asked = { browse: 0, facets: 0, at: {} }; // `at`: when each filters were first asked with
@@ -104,9 +105,8 @@ async function startOver() {
   await settled();
 }
 test.afterEach(startOver);
-const dragTest = (name, part) => test(name, () => keepingFocus(ctx, part, startOver));
 
-dragTest("the share of a colour follows a drag to its end, and the gallery is asked a few times, not for every value", async () => {
+test("the share of a colour follows a drag to its end, and the gallery is asked a few times, not for every value", async () => {
   const slider = await openColour();
   await pauseForEver();
   await askedAnew();
@@ -131,7 +131,7 @@ dragTest("the share of a colour follows a drag to its end, and the gallery is as
   expect(await chipOrder()).toEqual(order);
 });
 
-dragTest("so does ISO, whose photos show where the drag stops, the button still down", async () => {
+test("so does ISO, whose photos show where the drag stops, the button still down", async () => {
   await chip("iso").getByRole("button").click();
   const slider = panel().locator("input[type=range]").first();
   await askedAnew();
@@ -163,7 +163,7 @@ dragTest("so does ISO, whose photos show where the drag stops, the button still 
   expect(await chipOrder()).toEqual(order);
 });
 
-dragTest("while the options of the last stop are still out, the next stop waits for them, but no longer than a second", async () => {
+test("while the options of the last stop are still out, the next stop waits for them, but no longer than a second", async () => {
   await chip("iso").getByRole("button").click();
   const slider = panel().locator("input[type=range]").first();
   await slider.evaluate((el) => el.addEventListener("input", () => { globalThis.__movedAt = Date.now(); }));
@@ -188,7 +188,7 @@ dragTest("while the options of the last stop are still out, the next stop waits 
   await expect(galleryCards(w())).toHaveCount(withIso(reached));
 });
 
-dragTest("Escape in the middle of a drag closes the panel on the last value, and letting go changes nothing", async () => {
+test("Escape in the middle of a drag closes the panel on the last value, and letting go changes nothing", async () => {
   const slider = await openColour();
   await pauseForEver();
   await dragTo(slider, 0.4);
@@ -206,7 +206,7 @@ dragTest("Escape in the middle of a drag closes the panel on the last value, and
   await expect(galleryCards(w())).toHaveCount(withShare(reached));
 });
 
-dragTest("so it does with the far end of a range", async () => {
+test("so it does with the far end of a range", async () => {
   await chip("iso").getByRole("button").click();
   await pauseForEver();
   const slider = panel().locator("input[type=range]").last();
@@ -232,9 +232,17 @@ dragTest("so it does with the far end of a range", async () => {
   await expect.poll(lastAsked).toEqual({ iso_max: less });
   await expect(panel()).toBeVisible();
   await expect(galleryCards(w())).toHaveCount(PHOTOS - withIso(less + 1));
+
+  // The near end leaves it where it is.
+  await dragTo(panel().locator("input[type=range]").first(), 0.1);
+  const least = Number(await panel().locator("input[type=range]").first().inputValue());
+  expect(least).toBeGreaterThan(100);
+  expect(least).toBeLessThan(less);
+  await w().mouse.up();
+  await expect.poll(lastAsked).toEqual({ iso_min: least, iso_max: less });
 });
 
-dragTest("a number typed, dragged or stepped with the keys counts too, also when the panel is closed at once", async () => {
+test("a number typed, dragged or stepped with the keys counts too, also when the panel is closed at once", async () => {
   const slider = await openColour();
   await pauseForEver();
   await number().click();
@@ -260,6 +268,19 @@ dragTest("a number typed, dragged or stepped with the keys counts too, also when
   await settled();
   expect(await waiting()).toBe(0);
 
+  // And closed with its own chip.
+  await chip("color").getByRole("button").click();
+  await slider.focus();
+  for (let i = 0; i < 3; i += 1) await w().keyboard.down("ArrowRight");
+  await expect(number()).toHaveValue("49");
+  await chip("color").getByRole("button").click();
+  await expect(panel()).toHaveCount(0);
+  expect(await waiting()).toBe(0);
+  await expect(chip("color")).toContainText("≥49%");
+  await w().keyboard.up("ArrowRight");
+  await expect(galleryCards(w())).toHaveCount(withShare(49));
+  await settled();
+
   // One step for each pixel.
   await chip("color").getByRole("button").click();
   const { x, y, width, height } = await number().boundingBox();
@@ -267,11 +288,11 @@ dragTest("a number typed, dragged or stepped with the keys counts too, also when
   await w().mouse.down();
   await w().mouse.move(x + width / 2 + 10, y + height / 2, { steps: 10 });
   await w().mouse.up();
-  await expect(number()).toHaveValue("56");
-  await expect(galleryCards(w())).toHaveCount(withShare(56));
+  await expect(number()).toHaveValue("59");
+  await expect(galleryCards(w())).toHaveCount(withShare(59));
 });
 
-dragTest("a slider in a condition group is the group's when it is let go of", async () => {
+test("a slider in a condition group is the group's when it is let go of", async () => {
   await bar().getByRole("button", { name: "Add filter", exact: true }).click();
   await w().locator("[data-filter-groups-entry]").click();
   const dialog = w().locator("[data-filter-groups-dialog]");
@@ -297,7 +318,7 @@ dragTest("a slider in a condition group is the group's when it is let go of", as
   await expect(galleryCards(w())).toHaveCount(withIso(reached));
 });
 
-dragTest("a slider still held when an agent opens another page has its last value", async () => {
+test("a slider still held when an agent opens another page has its last value", async () => {
   await chip("iso").getByRole("button").click();
   await pauseForEver();
   const slider = panel().locator("input[type=range]").first();
@@ -334,7 +355,7 @@ async function searchByImage() {
   };
 }
 
-dragTest("a slider moved while an image is searched by is the later choice: its photos stay", async () => {
+test("a slider moved while an image is searched by is the later choice: its photos stay", async () => {
   const answer = await searchByImage();
   await chip("iso").getByRole("button").click();
   await pauseForEver();
@@ -371,7 +392,7 @@ test("what leaves the filters as they are leaves a search by an image out", asyn
 
 // An agent shows the user a photo that the range leaves out: the view is cleared for it.
 for (const [when, isFiltered] of [["whose photos show", true], ["that is still on its way to the gallery", false]]) {
-  dragTest(`a slider ${when} gives way to a photo an agent shows, and letting go of it does not hide the photo`, async () => {
+  test(`a slider ${when} gives way to a photo an agent shows, and letting go of it does not hide the photo`, async () => {
     const [asset] = await w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", filters: { iso_max: 100 }, limit: 1 }));
     const all = await libraryCount();
     await chip("iso").getByRole("button").click();

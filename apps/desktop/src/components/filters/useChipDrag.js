@@ -58,6 +58,8 @@ export default function useChipDrag({ ids, rowRef, onMove, enabled = true }) {
         const current = press.current;
         if (!current || current.pointerId !== event.pointerId) return;
         if (!current.moved) {
+          // Let go of where the chip didn't hear of it.
+          if (!event.buttons) { press.current = null; return; }
           if (Math.abs(event.clientX - current.x) < DRAG_THRESHOLD) return;
           current.moved = true;
           event.currentTarget.setPointerCapture(event.pointerId);

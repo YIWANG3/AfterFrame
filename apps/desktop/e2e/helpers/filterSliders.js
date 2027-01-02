@@ -24,7 +24,7 @@ const endPauses = (window) => window.evaluate(() => globalThis.__pauses?.end());
 const waitingSliders = (window) => window.evaluate(() => globalThis.__pauses.waiting.size);
 
 // Presses the thumb and takes it to `to` of the track (0 to 1) without a stop.
-// The button stays down. In a `keepingFocus` (./focus.js).
+// The button stays down. After `ignoreRealMouse` (./mouse.js).
 async function dragSlider(window, slider, to, moves = 24) {
   const { x, y, width, height } = await slider.boundingBox();
   const from = await slider.evaluate((el) => (el.value - el.min) / (el.max - el.min));
