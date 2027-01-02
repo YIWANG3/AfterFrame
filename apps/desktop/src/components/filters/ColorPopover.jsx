@@ -20,11 +20,11 @@ const isHex = (value) => /^#?[0-9a-fA-F]{6}$/.test(String(value || "").trim());
 
 const normalizeHex = (value) => `#${String(value).trim().replace(/^#/, "").toLowerCase()}`;
 
-// `place`, `isAnswered`: useFilterDraft.
-export default function ColorPopover({ filters, onChange, emptyNote, place, isAnswered }) {
+// `visit`, `isAnswered`: useFilterDraft.
+export default function ColorPopover({ filters, onChange, emptyNote, visit, isAnswered }) {
   const { t } = useTranslation("nav");
   // The share is of the colours picked: it goes when they do.
-  const { shown, hold, settle, write } = useFilterDraft({ filters, onChange, keys: ["color", "color_share_min"], place, isAnswered });
+  const { shown, hold, settle, write } = useFilterDraft({ filters, onChange, keys: ["color", "color_share_min"], visit, isAnswered });
   const picked = toList(shown.color).map(normalizeHex);
   const tolerance = shown.color_tolerance || "normal";
   // How much of the picture the colour covers at least, in percent; 0 is any

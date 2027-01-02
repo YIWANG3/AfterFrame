@@ -17,13 +17,12 @@
 // someone else (Reset, another colour), or the gallery is taken elsewhere, what
 // is held is dropped.
 //
-// The gallery is told of each move, with the filters as they are, and tells how
-// many places it has been to (`visit`, useWorkspace's applyFilters). So a search
-// by an image that was still out doesn't take it away from under the slider, and
-// what was moved at one place is not written at another.
-//
-// `place`: what the gallery shows, whatever it is narrowed by; none where the
-// filters are not the gallery's (the condition groups, the Folders page).
+// `visit`: how many times the gallery was taken to a place; none where the
+// filters are not the gallery's (the condition groups, the Folders page). The
+// gallery is told of each move, with its filters as they are, and tells where it
+// is by then (useWorkspace's applyFilters). So a search by an image that was
+// still out doesn't take it away from under the slider, and what was moved at one
+// place is not written at another.
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import api from "../../api";
@@ -35,17 +34,19 @@ export const UNANSWERED_PAUSE_MS = 1000;
 const withValues = (filters, values) => Object.entries(values)
   .reduce((next, [key, value]) => setOrDelete(next, key, value), filters);
 
-export default function useFilterDraft({ filters, onChange, keys, place, isAnswered = true }) {
+export default function useFilterDraft({ filters, onChange, keys, visit, isAnswered = true }) {
   const own = (of) => JSON.stringify(keys.map((key) => of[key]));
-  const ground = JSON.stringify([place, own(filters)]);
-  const [draft, setDraft] = useState(null); // { values, ground, visit, hasStopped }
+  // What is moved stands on: once it is another, what is held is dropped.
+  const groundOf = (of, at) => JSON.stringify([at, own(of)]);
+  const ground = groundOf(filters, visit);
+  const [draft, setDraft] = useState(null); // { values, ground, hasStopped }
   const held = draft?.ground === ground ? draft : null;
   if (draft && !held) setDraft(null);
   // As it is now, not as it was drawn: a number being dragged calls what it was
   // given when the button went down, and one that is left changes its value and
   // commits it at once.
   const now = useRef(null);
-  now.current = { filters, place, ground, held, onChange, isAnswered };
+  now.current = { filters, visit, ground, held, onChange, isAnswered };
   const shownNow = () => {
     const last = now.current;
     return last.held ? withValues(last.filters, last.held.values) : last.filters;
@@ -54,48 +55,50 @@ export default function useFilterDraft({ filters, onChange, keys, place, isAnswe
   // `valuesOf`: from the filters as the panel shows them, the values to hold.
   const hold = (valuesOf) => {
     const last = now.current;
-    const next = { values: valuesOf(shownNow()), ground: last.ground, hasStopped: false };
-    last.held = next;
-    setDraft(next);
-    if (last.place === undefined) return;
-    last.onChange((latest, visit) => {
-      next.visit = visit;
-      return latest;
-    });
+    if (last.visit !== undefined) {
+      last.onChange((latest, at) => {
+        const stood = last.ground;
+        Object.assign(last, { filters: latest, visit: at, ground: groundOf(latest, at) });
+        if (last.ground !== stood) last.held = null;
+        return latest;
+      });
+    }
+    last.held = { values: valuesOf(shownNow()), ground: last.ground, hasStopped: false };
+    setDraft(last.held);
   };
   // What is held goes: `next` was made from `shown`, which has it.
   const write = (next, change = next) => {
     const last = now.current;
-    now.current = { ...last, filters: next, ground: JSON.stringify([last.place, own(next)]), held: null };
+    now.current = { ...last, filters: next, ground: groundOf(next, last.visit), held: null };
     setDraft(null);
     last.onChange(change);
   };
   const settle = () => {
     const last = now.current;
     if (!last.held) return;
-    const { values, visit } = last.held;
-    const before = own(last.filters);
+    const { values, ground: stood } = last.held;
     const next = shownNow();
-    if (own(next) !== before) {
-      write(next, (latest, now) => (now === visit && own(latest) === before ? withValues(latest, values) : latest));
+    if (own(next) !== own(last.filters)) {
+      write(next, (latest, at) => (groundOf(latest, at) === stood ? withValues(latest, values) : latest));
       return;
     }
     last.held = null;
     setDraft(null);
   };
 
-  const onSettle = useEffectEvent(settle);
-  const onStop = useEffectEvent(() => {
+  // `one`: what was held as its time began, which may have moved on meanwhile.
+  const onStop = useEffectEvent((one) => {
     const last = now.current;
-    if (!last.held) return;
-    last.held.hasStopped = true;
+    if (last.held !== one) return;
+    one.hasStopped = true;
     if (last.isAnswered) settle();
   });
+  const onLimit = useEffectEvent((one) => { if (now.current.held === one) settle(); });
   const onAnswer = useEffectEvent(() => { if (now.current.held?.hasStopped) settle(); });
   useEffect(() => {
     if (!held) return undefined;
-    const stop = setTimeout(() => onStop(), PAUSE_MS);
-    const limit = setTimeout(() => onSettle(), UNANSWERED_PAUSE_MS);
+    const stop = setTimeout(() => onStop(held), PAUSE_MS);
+    const limit = setTimeout(() => onLimit(held), UNANSWERED_PAUSE_MS);
     return () => {
       clearTimeout(stop);
       clearTimeout(limit);
@@ -104,9 +107,10 @@ export default function useFilterDraft({ filters, onChange, keys, place, isAnswe
   useEffect(() => { if (isAnswered) onAnswer(); }, [isAnswered]);
 
   // An agent opens another page, and the bar goes without having been left.
-  const ofGallery = place !== undefined;
+  const onLeave = useEffectEvent(settle);
+  const ofGallery = visit !== undefined;
   useEffect(() => (ofGallery
-    ? api.onAgentRender(({ kind }) => { if (kind === "open_view") onSettle(); })
+    ? api.onAgentRender(({ kind }) => { if (kind === "open_view") onLeave(); })
     : undefined), [ofGallery]);
 
   return { shown: shownNow(), hold, settle, write };

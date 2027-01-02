@@ -7,6 +7,7 @@
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, callTool: mcpTool, galleryCards } = require("./helpers/app");
 const { pauseForEver, endPauses, waitingSliders, dragSlider } = require("./helpers/filterSliders");
+const { keepingFocus } = require("./helpers/focus");
 
 let ctx;
 const w = () => ctx.window;
@@ -117,23 +118,27 @@ test("the status facet keeps the empty folders, Clear brings the rest back", asy
 test("the photo count's slider keeps the albums with that many", async () => {
   await w().getByTestId("folders-filters-toggle").click();
   const bar = w().getByTestId("folders-filter-bar");
-  await bar.getByRole("button", { name: "Photos", exact: true }).click();
-  const slider = w().locator("[data-popover-panel] input[type=range]").first();
-  await pauseForEver(w());
-  try {
+  const panel = w().locator("[data-popover-panel]");
+  const startOver = async () => {
+    await w().mouse.up();
+    await endPauses(w());
+    while (await panel.count()) await w().keyboard.press("Escape");
+    const clear = bar.getByRole("button", { name: /^Clear/ });
+    if (await clear.count()) await clear.click();
+    await expect(cards()).toHaveCount(3);
+  };
+  await keepingFocus(ctx, async () => {
+    await bar.getByRole("button", { name: "Photos", exact: true }).click();
+    const slider = panel.locator("input[type=range]").first();
+    await pauseForEver(w());
     await dragSlider(w(), slider, 1);
     await expect(slider).toHaveValue("2");
     await expect(cards()).toHaveCount(3);
     expect(await waitingSliders(w())).toBe(1);
     await w().mouse.up();
     await expect.poll(names).toEqual(["Trip Tokyo"]);
-  } finally {
-    await w().mouse.up();
-    await endPauses(w());
-    await w().keyboard.press("Escape");
-  }
-  await bar.getByRole("button", { name: /^Clear/ }).click();
-  await expect(cards()).toHaveCount(3);
+  }, startOver);
+  await startOver();
   await w().getByTestId("folders-filters-toggle").click();
 });
 

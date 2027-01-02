@@ -6,6 +6,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import api from "../api";
+import useFilterDraft from "../components/filters/useFilterDraft";
 import useWorkspace from "./useWorkspace";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
@@ -20,7 +21,7 @@ vi.mock("../api", () => {
       getFacetValues: async () => ({}), getAssetDetailById: nothing,
       getActiveJobs: async () => [], getImportStatus: async (jobId) => ({ jobId, status: "succeeded" }),
       getVerifyStatus: async () => ({ status: "succeeded" }),
-      getPreviewSettings: nothing, onCatalogChanged: none, onMenuAction: none,
+      getPreviewSettings: nothing, onCatalogChanged: none, onMenuAction: none, onAgentRender: none,
       pickCatalog: nothing, switchCatalog: async () => ({ importJobId: null }),
       getSummary: nothing, browseImages: nothing, locateImageAsset: async () => ({ index: 399 }),
     },
@@ -395,6 +396,36 @@ it("tells who filters whether the gallery has been taken somewhere since, be it 
   act(() => workspace.openSmartCollection({ collection_id: "a", rules: { status: "rated", filters: {} } }));
   await settle();
   expect(visit()).not.toBe(second);
+});
+
+it("has what a slider is moved to in the place it was moved at, drawn or not", async () => {
+  let slider;
+  const moveTo = (least) => slider.hold(() => ({ iso_min: least }));
+  const collection = (id) => ({ collection_id: id, rules: { status: "rated", filters: { camera: id } } });
+  function WithSlider() {
+    workspace = useWorkspace({ dense: false, pushToast });
+    slider = useFilterDraft({ filters: workspace.filters, visit: workspace.visit, onChange: workspace.setFilters, keys: ["iso_min"] });
+    return null;
+  }
+  await act(async () => root.render(<WithSlider />));
+  await settle();
+  act(() => workspace.setFilters({ iso_min: 400 }));
+  await settle();
+  act(() => moveTo(500));
+  act(() => {
+    workspace.openSmartCollection(collection("a"));
+    moveTo(550);
+  });
+  expect(slider.shown).toEqual({ iso_min: 550 });
+  act(() => slider.settle());
+  expect(workspace.filters).toEqual({ iso_min: 550 });
+  act(() => moveTo(600));
+  act(() => {
+    workspace.openSmartCollection(collection("b"));
+    slider.settle();
+  });
+  expect(workspace.filters).toEqual({});
+  await settle();
 });
 
 it("stays with the filters when one has begun to move since a photo was to be shown in All Assets", async () => {

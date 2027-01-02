@@ -2336,6 +2336,7 @@ export default function App() {
                   personGroup={peopleGroup}
                   onPersonGroup={setPeopleGroup}
                   facetScope={workspace.facetScope}
+                  visit={workspace.visit}
                   folders={manualFolders}
                   onEditGroups={() => setFilterGroupsOpen(true)}
                   // A list of names goes back to the search box.

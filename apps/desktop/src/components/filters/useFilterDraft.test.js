@@ -13,12 +13,13 @@ describe("a slider of the filter bar", () => {
     draft = useFilterDraft({ ...props, keys: KEYS });
     return null;
   };
-  // The gallery as App has it: whoever changes its filters, the panel is drawn with the new
-  // ones, some time after they are the `latest`.
-  function show(patch) {
+  // The gallery as App has it: `latest` are its filters and `visit` its place, at once. The
+  // panel is drawn with them some time after, and with whatever else there is to draw.
+  const draw = () => root.render(createElement(StrictMode, null, createElement(Panel, { ...view, filters: latest, visit })));
+  function show({ filters = latest, ...patch }) {
     view = { ...view, ...patch };
-    latest = view.filters;
-    act(() => root.render(createElement(StrictMode, null, createElement(Panel, view))));
+    latest = filters;
+    act(draw);
   }
   const onChange = (change) => {
     const filters = typeof change === "function" ? change(latest, visit) : change;
@@ -29,7 +30,10 @@ describe("a slider of the filter bar", () => {
     written.push(filters);
     show({ filters });
   };
-  const moveTo = (share) => act(() => draft.hold(() => ({ color_share_min: share || undefined })));
+  const moveTo = (share) => act(() => {
+    draft.hold(() => ({ color_share_min: share || undefined }));
+    draw();
+  });
   const settle = () => act(() => draft.settle());
   const wait = (ms) => act(() => vi.advanceTimersByTime(ms));
 
@@ -49,7 +53,7 @@ describe("a slider of the filter bar", () => {
     root = createRoot({ ...events, nodeType: 1, nodeName: "DIV", tagName: "DIV", ownerDocument: document });
     written = [];
     visit = told = 0;
-    view = { onChange, place: "all" };
+    view = { onChange };
     show({ filters: red });
   });
   afterEach(() => {
@@ -168,7 +172,8 @@ describe("a slider of the filter bar", () => {
 
   it("does not follow to another view, even to one with the same filters", () => {
     moveTo(0.5);
-    show({ place: "a collection" });
+    visit += 1;
+    show({});
     expect(draft.shown).toEqual(red);
     wait(10_000);
     expect(written).toEqual([]);
@@ -187,16 +192,34 @@ describe("a slider of the filter bar", () => {
     settle();
     expect(draft.shown).toEqual({});
     expect(written).toEqual([]);
-    moveTo(0.7);
+  });
+
+  it("is the later choice where it is moved on at another place, also before that is drawn", () => {
+    show({ filters: { ...red, color_share_min: 0.4 } });
+    moveTo(0.5);
     visit += 1;
-    moveTo(0.8);
+    latest = {};
+    moveTo(0.6);
+    expect(draft.shown).toEqual({ color_share_min: 0.6 });
     settle();
-    expect(written).toEqual([{ color_share_min: 0.8 }]);
+    expect(written).toEqual([{ color_share_min: 0.6 }]);
+  });
+
+  it("is not written by the pause of the move before it", () => {
+    moveTo(0.5);
+    act(() => {
+      draft.hold(() => ({ color_share_min: 0.6 }));
+      vi.advanceTimersByTime(PAUSE_MS);
+    });
+    expect(written).toEqual([]);
+    wait(PAUSE_MS);
+    expect(written).toEqual([{ ...red, color_share_min: 0.6 }]);
   });
 
   it("is the group's or the page's own where the filters are not the gallery's", () => {
-    show({ place: undefined });
     visit = undefined;
+    show({});
+    told = 0;
     moveTo(0.5);
     expect([told, agents.size]).toEqual([0, 0]);
     settle();

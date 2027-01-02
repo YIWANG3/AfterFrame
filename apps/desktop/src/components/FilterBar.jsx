@@ -56,7 +56,7 @@ const capable = (id) => {
 // preferences, and has no actions, map chip or groups of its own.
 // `searching`: the toolbar's search box narrows the view too, so Clear counts
 // it as one more condition and `onClear` empties it along with the filters.
-export default function FilterBar({ facetValues, facetsReady = true, filters, onChange, searching = false, onClear, personGroup, onPersonGroup, facetScope, smart, folders = [], onEditGroups, onEditNames, embedded = false }) {
+export default function FilterBar({ facetValues, facetsReady = true, filters, onChange, searching = false, onClear, personGroup, onPersonGroup, facetScope, visit, smart, folders = [], onEditGroups, onEditNames, embedded = false }) {
   const { t, i18n } = useTranslation("nav");
   const f = filters || {};
   const cameras = facetValues?.cameras || [];
@@ -192,12 +192,8 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
     focal: t("filter.focal"), date: t("filter.date"), rating: t("filter.rating"), flag: t("filter.flag"), orientation: t("filter.orientation.label"),
   })[id];
 
-  // For the panels with a slider (filters/useFilterDraft.js): where the view is,
-  // whatever it is narrowed by, and whether its last change has been answered.
-  const drafting = {
-    place: embedded ? undefined : JSON.stringify({ ...facetScope, search: undefined, filters: undefined }),
-    isAnswered: facetsReady,
-  };
+  // For the panels with a slider (filters/useFilterDraft.js).
+  const drafting = { visit: embedded ? undefined : visit, isAnswered: facetsReady };
 
   const scrollRef = useRef(null);
   // The user's own chips can be dragged along the main bar to reorder them;

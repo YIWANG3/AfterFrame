@@ -90,7 +90,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // below browses it. Nothing reads status/filters/query as separate state
   // across an await any more — that is what let a background refresh, or an
   // older click, land last with a scope the user had already left (#68).
-  const [scope, drawScope] = useState(startScope);
+  // `visit`: how many times the gallery was taken to a place, were it the same one again.
+  const [{ scope, visit }, drawScope] = useState(() => ({ scope: startScope(), visit: 0 }));
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
   // The last one written, which React draws a moment later: until then `scope`
@@ -99,14 +100,13 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // The times what is written came to another choice of the user's: a place, a
   // text, or how it is asked.
   const movesRef = useRef(0);
-  // And the times the gallery was taken to a place, were it the same one again.
-  const visitsRef = useRef(0);
+  const latestVisitRef = useRef(0);
   // The browse effect left the place on screen as it is, for one written since.
   const leftUnreadRef = useRef(false);
   const setScopeState = useCallback((write) => {
     const last = latestScopeRef.current;
     const next = typeof write === "function" ? write(last) : write;
-    if (next === write) visitsRef.current += 1;
+    if (next === write) latestVisitRef.current += 1;
     const key = scopeKeyOf(last);
     const isOther = scopeKeyOf(next) !== key;
     if (isOther || !isSameChoice(last, next)) movesRef.current += 1;
@@ -117,7 +117,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       if (undrawn && (key === loadedScopeRef.current || leftUnreadRef.current)) setNavigation((count) => count + 1);
     }
     latestScopeRef.current = next;
-    drawScope(next);
+    const at = latestVisitRef.current;
+    drawScope((drawn) => (drawn.scope === next && drawn.visit === at ? drawn : { scope: next, visit: at }));
   }, []);
   const updateScope = useCallback((patch) => setScopeState((current) => ({ ...current, ...patch })), [setScopeState]);
   const replaceScope = useCallback((next) => setScopeState({ ...DEFAULT_SCOPE, ...next }), [setScopeState]);
@@ -1656,7 +1657,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // is moving a slider.
   function applyFilters(next) {
     const latest = latestScopeRef.current.filters;
-    const filters = typeof next === "function" ? next(latest, visitsRef.current) : next;
+    const filters = typeof next === "function" ? next(latest, latestVisitRef.current) : next;
     movesRef.current += 1;
     if (filters !== latest) updateScope({ filters: filters && typeof filters === "object" ? filters : {} });
   }
@@ -1979,6 +1980,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     // A sidebar action can target a folder while All Assets is open.
     readIncludeDescendants,
     facetScope: facetScopeOf(scope),
+    visit,
     // Only photos whose original is missing: the relink / remove bar's views.
     showsMissingOnly: scopeShowsMissingOnly(scope),
     // Such a view's check of the disk is running (requestMissingSweep, or

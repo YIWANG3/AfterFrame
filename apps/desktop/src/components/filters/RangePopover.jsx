@@ -19,10 +19,10 @@ export const rangeOffers = (bounds) => {
 // collection's ISO rule over photos all shot at one ISO), the chip offers
 // only Reset, so what narrows the grid can be seen and undone.
 // Ticked on the bar but idle, it opens on `emptyNote` alone.
-// `place`, `isAnswered`: useFilterDraft.
-export default function RangePopover({ label, bounds, step, minKey, maxKey, filters, onChange, prefix = "", suffix = "", decimals = 0, emptyNote, place, isAnswered }) {
+// `visit`, `isAnswered`: useFilterDraft.
+export default function RangePopover({ label, bounds, step, minKey, maxKey, filters, onChange, prefix = "", suffix = "", decimals = 0, emptyNote, visit, isAnswered }) {
   const { t } = useTranslation("nav");
-  const { shown, hold, settle, write } = useFilterDraft({ filters, onChange, keys: [minKey, maxKey], place, isAnswered });
+  const { shown, hold, settle, write } = useFilterDraft({ filters, onChange, keys: [minKey, maxKey], visit, isAnswered });
   const active = shown[minKey] != null || shown[maxKey] != null;
   const spread = rangeOffers(bounds);
   const lo = Number(bounds?.min);

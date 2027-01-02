@@ -9,6 +9,7 @@ const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, callToolOk, galleryCards, showFacet } = require("./helpers/app");
 const sliders = require("./helpers/filterSliders");
+const { keepingFocus } = require("./helpers/focus");
 const { sqlite } = require("./helpers/sqlite");
 
 // One app across the file; each test starts from a cleared bar.
@@ -83,17 +84,22 @@ test.afterAll(async () => {
   if (ctx) await closeApp(ctx.app, ctx.userDataDir);
 });
 
-test.afterEach(async () => {
+// The gallery with the bar above it and nothing it is narrowed by, from wherever a test has left.
+async function startOver() {
   await w().mouse.up();
   await sliders.endPauses(w());
-  if (await panel().count()) await w().keyboard.press("Escape");
+  const open = w().locator("[data-popover-panel], [data-filter-groups-dialog]");
+  while (await open.count()) await w().keyboard.press("Escape");
+  if (!(await bar().isVisible())) await w().getByRole("button", { name: /^All Assets/ }).click();
   const clear = bar().getByRole("button", { name: /^Clear/ });
   if (await clear.count()) await clear.click();
   await expect(clear).toHaveCount(0);
   await settled();
-});
+}
+test.afterEach(startOver);
+const dragTest = (name, part) => test(name, () => keepingFocus(ctx, part, startOver));
 
-test("the share of a colour follows a drag to its end, and the gallery is asked a few times, not for every value", async () => {
+dragTest("the share of a colour follows a drag to its end, and the gallery is asked a few times, not for every value", async () => {
   const slider = await openColour();
   const order = await chipOrder();
   await pauseForEver();
@@ -119,7 +125,7 @@ test("the share of a colour follows a drag to its end, and the gallery is asked 
   expect(await chipOrder()).toEqual(order);
 });
 
-test("so does ISO, whose photos show where the drag stops, the button still down", async () => {
+dragTest("so does ISO, whose photos show where the drag stops, the button still down", async () => {
   await chip("iso").getByRole("button").click();
   const slider = panel().locator("input[type=range]").first();
   const order = await chipOrder();
@@ -146,7 +152,7 @@ test("so does ISO, whose photos show where the drag stops, the button still down
   expect(await chipOrder()).toEqual(order);
 });
 
-test("Escape in the middle of a drag closes the panel on the last value, and letting go changes nothing", async () => {
+dragTest("Escape in the middle of a drag closes the panel on the last value, and letting go changes nothing", async () => {
   const slider = await openColour();
   await pauseForEver();
   await dragTo(slider, 0.4);
@@ -164,7 +170,7 @@ test("Escape in the middle of a drag closes the panel on the last value, and let
   await expect(galleryCards(w())).toHaveCount(withShare(reached));
 });
 
-test("so it does with the far end of a range", async () => {
+dragTest("so it does with the far end of a range", async () => {
   await chip("iso").getByRole("button").click();
   await pauseForEver();
   const slider = panel().locator("input[type=range]").last();
@@ -181,7 +187,7 @@ test("so it does with the far end of a range", async () => {
   expect(await waiting()).toBe(0);
 });
 
-test("a number typed, dragged or stepped with the keys counts too, also when the panel is closed at once", async () => {
+dragTest("a number typed, dragged or stepped with the keys counts too, also when the panel is closed at once", async () => {
   const slider = await openColour();
   await pauseForEver();
   await number().click();
@@ -218,7 +224,7 @@ test("a number typed, dragged or stepped with the keys counts too, also when the
   await expect(galleryCards(w())).toHaveCount(withShare(56));
 });
 
-test("a slider in a condition group is the group's when it is let go of", async () => {
+dragTest("a slider in a condition group is the group's when it is let go of", async () => {
   await bar().getByRole("button", { name: "Add filter", exact: true }).click();
   await w().locator("[data-filter-groups-entry]").click();
   const dialog = w().locator("[data-filter-groups-dialog]");
@@ -244,7 +250,7 @@ test("a slider in a condition group is the group's when it is let go of", async 
   await expect(galleryCards(w())).toHaveCount(withIso(reached));
 });
 
-test("a slider still held when an agent opens another page has its last value", async () => {
+dragTest("a slider still held when an agent opens another page has its last value", async () => {
   await chip("iso").getByRole("button").click();
   await pauseForEver();
   const slider = panel().locator("input[type=range]").first();
@@ -259,7 +265,7 @@ test("a slider still held when an agent opens another page has its last value", 
   await expect(bar()).toBeVisible();
 });
 
-test("a slider moved while an image is searched by is the later choice: its photos stay", async () => {
+dragTest("a slider moved while an image is searched by is the later choice: its photos stay", async () => {
   // The search answers when it is told to.
   await ctx.app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler("workspace:search-reference");
@@ -291,7 +297,7 @@ test("a slider moved while an image is searched by is the later choice: its phot
 
 // An agent shows the user a photo that the range leaves out: the view is cleared for it.
 for (const [when, isFiltered] of [["whose photos show", true], ["that is still on its way to the gallery", false]]) {
-  test(`a slider ${when} gives way to a photo an agent shows, and letting go of it does not hide the photo`, async () => {
+  dragTest(`a slider ${when} gives way to a photo an agent shows, and letting go of it does not hide the photo`, async () => {
     const [asset] = await w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", filters: { iso_max: 100 }, limit: 1 }));
     const all = await libraryCount();
     await chip("iso").getByRole("button").click();

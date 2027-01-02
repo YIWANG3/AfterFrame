@@ -23,41 +23,15 @@ const endPauses = (window) => window.evaluate(() => globalThis.__pauses?.end());
 // How many hold a value that is not written yet.
 const waitingSliders = (window) => window.evaluate(() => globalThis.__pauses.waiting.size);
 
-const GOES = 3;
-
 // Presses the thumb and takes it to `to` of the track (0 to 1) without a stop.
-// The button stays down.
-//
-// Where another window takes the focus meanwhile (a spec beside this one starting
-// its app), Windows ends the drag, and the thumb stays where it had come to: 30
-// of 89 with a window opened in the middle (GitHub's Windows, 2027-01-01). That
-// says nothing of the slider: the button is let go of and the drag goes on from
-// there, GOES times at the most. A drag that stops for any other reason is not
-// tried again.
+// The button stays down. In a `keepingFocus` (./focus.js).
 async function dragSlider(window, slider, to, moves = 24) {
-  const lost = await slider.evaluateHandle((el) => {
-    const seen = { blurs: 0 };
-    const onBlur = () => { seen.blurs += 1; };
-    el.ownerDocument.defaultView.addEventListener("blur", onBlur);
-    seen.stop = () => el.ownerDocument.defaultView.removeEventListener("blur", onBlur);
-    return seen;
-  });
-  try {
-    for (let go = 1; ; go += 1) {
-      const { x, y, width, height } = await slider.boundingBox();
-      const from = await slider.evaluate((el) => (el.value - el.min) / (el.max - el.min));
-      const at = (part) => x + 8 + (width - 16) * part;
-      await window.mouse.move(at(from), y + height / 2);
-      await lost.evaluate((seen) => { seen.blurs = 0; });
-      await window.mouse.down();
-      await window.mouse.move(at(to), y + height / 2, { steps: moves });
-      if (go === GOES || !(await lost.evaluate((seen) => seen.blurs))) return;
-      await window.mouse.up();
-    }
-  } finally {
-    await lost.evaluate((seen) => seen.stop());
-    await lost.dispose();
-  }
+  const { x, y, width, height } = await slider.boundingBox();
+  const from = await slider.evaluate((el) => (el.value - el.min) / (el.max - el.min));
+  const at = (part) => x + 8 + (width - 16) * part;
+  await window.mouse.move(at(from), y + height / 2);
+  await window.mouse.down();
+  await window.mouse.move(at(to), y + height / 2, { steps: moves });
 }
 
 module.exports = { pauseForEver, endPauses, waitingSliders, dragSlider };
