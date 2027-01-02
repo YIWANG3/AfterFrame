@@ -152,6 +152,9 @@ async function annotateOne(opts) {
   const raw = await callAnnotationProvider({
     provider: opts.provider, model: opts.model, baseUrl: opts.baseUrl,
     apiKey, systemPrompt, promptText, imageB64,
+  }).catch((error) => {
+    // A service that runs one model may not need its name, so it is asked first.
+    throw !opts.model && /^annotation_(model|service)/.test(error.message) ? new Error("annotation_no_model") : error;
   });
   const parsed = parseLlmJson(raw);
   const now = new Date().toISOString();

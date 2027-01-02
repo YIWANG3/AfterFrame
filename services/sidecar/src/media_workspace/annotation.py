@@ -489,7 +489,11 @@ def call_openai_compatible(
         if not refused:
             _SHORT_ANSWERS.add((base_url, model))
     if refused:
-        raise _refusal(*refused)
+        refusal = _refusal(*refused)
+        # A service that runs one model may not need its name, so it is asked first.
+        if not model and refusal.code in ("annotation_model", "annotation_service"):
+            raise EveryPhotoError(code="annotation_no_model")
+        raise refusal
     choices = payload.get("choices")
     message = choices[0].get("message") if isinstance(choices, list) and choices and isinstance(choices[0], dict) else None
     return _text_of(message.get("content")) if isinstance(message, dict) else ""
@@ -659,6 +663,15 @@ _THOUGHTS_BEGIN = re.compile(r"<think(?:ing)?>", re.IGNORECASE)
 _THOUGHTS_END = re.compile(r"</think(?:ing)?>", re.IGNORECASE)
 
 
+def _says_something(value: Any) -> bool:
+    """Not the blank form: {"country": null, "confidence": 0}, {"weather": []}, " "."""
+    if isinstance(value, dict):
+        return any(_says_something(item) for key, item in value.items() if key != "confidence")
+    if isinstance(value, list):
+        return any(map(_says_something, value))
+    return bool(value.strip() if isinstance(value, str) else value)
+
+
 def parse_llm_json(text: str) -> dict[str, Any]:
     """The annotation in the model's response, whatever is around it: thoughts
     (some templates leave out the tag they begin with), a code fence, a sentence.
@@ -672,7 +685,7 @@ def parse_llm_json(text: str) -> dict[str, Any]:
         end = brace + 1
         try:
             found, after = decoder.raw_decode(text, brace)
-            if any(found.get(key) for key in ("caption", "tags", "location", "detected_text")):
+            if any(_says_something(found.get(key)) for key in ("caption", "tags", "location", "detected_text")):
                 answer, end = found, after
         except ValueError:
             pass
@@ -745,6 +758,8 @@ def annotate(
     existing_tags = existing_tags or []
     if not image_paths:
         raise RuntimeError("no frames to annotate")
+    if not model and provider != "openai_compatible":
+        raise EveryPhotoError(code="annotation_no_model")
 
     try:
         images = [encode_image_for_llm(p) for p in image_paths]

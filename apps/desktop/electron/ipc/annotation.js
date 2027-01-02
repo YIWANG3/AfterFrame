@@ -201,7 +201,6 @@ function register({
     if (!opts.assetId) throw new Error("assetId is required");
     if (!opts.imagePath) throw new Error("imagePath is required");
     if (!opts.provider) throw new Error("provider is required");
-    if (!opts.model) throw new Error("model is required");
 
     let apiKey;
     let baseUrl = opts.baseUrl;

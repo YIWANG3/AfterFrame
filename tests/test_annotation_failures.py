@@ -113,6 +113,7 @@ class AnswerTest(ServiceTest):
             "prose": said("A nice garden."),
             "cut off": said(GOOD[:30], "length"),
             "blank fields": said('{"caption": "", "tags": []}'),
+            "a blank form": said('{"caption": "", "tags": {"weather": []}, "location": {"country": null, "confidence": 0}, "detected_text": null}'),
             "no choices": (200, {"choices": []}),
         }.items():
             with self.subTest(name):
@@ -178,6 +179,14 @@ class RefusalTest(ServiceTest):
         ):
             with self.subTest(f"{status} {words}"):
                 self.assertEqual(self.fails(refused(status, words)).code, code)
+
+    def test_a_model_is_asked_for_where_the_service_needs_one(self):
+        for status, words in ((400, "model is required"), (404, "The model `` does not exist.")):
+            self.assertEqual(self.fails(refused(status, words), model="").code, "annotation_no_model")
+        self.assertEqual(self.fails(refused(401, "no"), model="").code, "annotation_key")
+        self.answer = said(GOOD)  # as of a server that runs one model
+        self.assertEqual(self.annotate(model="").caption, "A garden")
+        self.assertEqual(self.fails(provider="anthropic", model="").code, "annotation_no_model")
 
     def test_a_refusal_sent_as_a_success(self):
         self.assertEqual(self.fails((200, {"error": {"message": "Insufficient Balance", "code": 1113}})).code, "annotation_balance")

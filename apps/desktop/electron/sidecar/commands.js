@@ -909,7 +909,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
         "--asset-id", String(assetId),
         "--image", String(imagePath),
         "--provider", String(provider),
-        "--model", String(model),
+        "--model", String(model || ""),
       ];
       if (apiKey) argv.push("--api-key", apiKey);
       if (baseUrl) argv.push("--base-url", String(baseUrl));

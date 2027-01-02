@@ -92,6 +92,7 @@
     "annotation_balance": "这个服务的余额或额度用完了。请充值，或在 设置 → AI 里换一个服务。",
     "annotation_busy": "服务现在太忙。请过一会儿再试。",
     "annotation_model": "服务那边没有这个模型，或者地址不对。请在 设置 → AI 里检查。",
+    "annotation_no_model": "还没有选模型。请在 设置 → AI 里选一个。",
     "annotation_images": "这个模型看不了图片。请在 设置 → AI 里换一个能看图的模型。",
     "annotation_unreachable": "连不上这个服务。请检查网络和服务地址；本地模型要先启动。",
     "annotation_moved": "这个服务换了地址，照片没有发到新地址。请在 设置 → AI 里更新地址。",

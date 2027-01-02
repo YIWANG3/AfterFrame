@@ -27,9 +27,9 @@ const card = (n) => galleryCards(w).and(w.locator('[data-asset-id^="image_"]')).
 const dialog = () => w.getByTestId("annotation-consent");
 const reason = () => w.getByTestId("annotation-error");
 const annotateButton = () => w.getByRole("button", { name: "Annotate with AI", exact: true }).first();
-const useService = (host) => w.evaluate((baseUrl) => window.mediaWorkspace.saveAnnotationSettings({
-  maxWorkers: 1, activeProviderId: "s", providers: [{ id: "s", name: "Studio", type: "openai_compatible", baseUrl, model: "fixture" }],
-}), `http://${host}:${server.address().port}/v1`);
+const useService = (host, model = "fixture") => w.evaluate((service) => window.mediaWorkspace.saveAnnotationSettings({
+  maxWorkers: 1, activeProviderId: "s", providers: [{ id: "s", name: "Studio", type: "openai_compatible", ...service }],
+}), { baseUrl: `http://${host}:${server.address().port}/v1`, model });
 const shot = async (testInfo, name) => testInfo.attach(name, {
   body: await w.screenshot({ path: testInfo.outputPath(`${name}.png`) }), contentType: "image/png",
 });
@@ -124,6 +124,18 @@ test("the photo's menu tells the same reason, at the photo and in Background Act
     await card(0).click();
     await expect(reason()).toHaveCount(n);
   }
+});
+
+test("a service that was saved without a model says from both that one has to be chosen", async () => {
+  const NO_MODEL = "No model is chosen yet. Choose one in Settings → AI.";
+  await useService("127.0.0.1", "");
+  answer = refused(400, "model is required");
+  await annotateButton().click();
+  await dialog().getByRole("button", { name: "Annotate", exact: true }).click();
+  await expect(reason()).toHaveText(NO_MODEL);
+  await card(1).click({ button: "right" });
+  await fromMenu("Annotate (skip done)");
+  await expect(reason()).toHaveText(NO_MODEL, { timeout: 20_000 });
 });
 
 test("of several photos, the one that failed has its reason; several are asked about each time", async () => {

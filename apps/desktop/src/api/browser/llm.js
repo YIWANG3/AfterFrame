@@ -65,7 +65,7 @@ export function parseLlmJson(answer) {
   let last = null;
   for (let start = text.indexOf("{"); start >= 0;) {
     const { found, end } = objectAt(text, start) || {};
-    const usable = found && ["caption", "tags", "location", "detected_text"].some((key) => filled(found[key]));
+    const usable = found && ["caption", "tags", "location", "detected_text"].some((key) => saysSomething(found[key]));
     if (usable) last = found;
     start = text.indexOf("{", usable ? end : start + 1);
   }
@@ -73,8 +73,11 @@ export function parseLlmJson(answer) {
   return last;
 }
 
-// What Python calls true: an empty list or object is not.
-const filled = (value) => (value && typeof value === "object" ? Object.keys(value).length > 0 : !!value);
+// Sidecar _says_something: not the blank form.
+function saysSomething(value) {
+  if (value && typeof value === "object") return Object.entries(value).some(([key, item]) => key !== "confidence" && saysSomething(item));
+  return !!(typeof value === "string" ? value.trim() : value);
+}
 
 // Sidecar annotation._has_cjk: a CJK ideograph marks a Chinese tag.
 const hasCjk = (text) => /[\u4e00-\u9fff]/.test(text);
