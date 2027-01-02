@@ -13,7 +13,7 @@ const { keepingFocus } = require("./helpers/focus");
 const { sqlite } = require("./helpers/sqlite");
 
 // One app across the file; each test starts from a cleared bar.
-test.describe.configure({ mode: "serial" });
+test.describe.configure({ mode: "default" });
 
 const PHOTOS = 13;
 const BLUE = "#395aa3";
