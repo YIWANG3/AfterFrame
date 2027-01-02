@@ -284,6 +284,7 @@ test("a number typed, dragged or stepped with the keys counts too, also when the
   // And with the focus gone on before the key is up.
   await chip("color").getByRole("button").click();
   await slider.focus();
+  await askedAnew();
   for (let i = 0; i < 2; i += 1) await w().keyboard.down("ArrowRight");
   await expect(number()).toHaveValue("51");
   expect(await waiting()).toBe(1);
@@ -291,6 +292,9 @@ test("a number typed, dragged or stepped with the keys counts too, also when the
   expect(await waiting()).toBe(0);
   await expect(chip("color")).toContainText("≥51%");
   await w().keyboard.up("ArrowRight");
+  await expect.poll(async () => (await lastAsked()).color_share_min).toBe(0.51);
+  // Not for the step between.
+  expect(Object.keys((await asked()).at).map((filters) => JSON.parse(filters).color_share_min)).toEqual([0.51]);
 
   // One step for each pixel. A key pressed meanwhile, the focus elsewhere, finds the value there.
   const { x, y, width, height } = await number().boundingBox();
@@ -308,6 +312,76 @@ test("a number typed, dragged or stepped with the keys counts too, also when the
   expect(await waiting()).toBe(0);
   await expect.poll(async () => (await lastAsked()).color_share_min).toBe(0.65);
   await expect(galleryCards(w())).toHaveCount(withShare(65));
+});
+
+test("a button pressed with Space while the mouse holds a number is for the number as it is then", async () => {
+  await chip("iso").getByRole("button").click();
+  await number().fill("200");
+  await number().press("Enter");
+  await expect(galleryCards(w())).toHaveCount(withIso(200));
+  await w().getByRole("button", { name: "Save as smart collection" }).click();
+  const name = w().locator("[data-smart-name-input] input");
+  await name.fill("Above an ISO");
+  await name.press("Enter");
+  const saved = w().locator("[data-smart-collection]").filter({ hasText: "Above an ISO" });
+  await saved.click({ button: "right" });
+  await w().locator("[data-menu-item='edit-rules']").click();
+  await expect(w().locator("[data-smart-editing]")).toContainText("Above an ISO");
+
+  // The mouse takes the number on by `steps` of 50 each, and `button` has the focus.
+  let at;
+  const press = async () => {
+    const { x, y, width, height } = await number().boundingBox();
+    at = { x: x + width / 2, y: y + height / 2 };
+    await w().mouse.move(at.x, at.y);
+    await w().mouse.down();
+  };
+  const moveOn = async (steps) => {
+    at.x += steps;
+    await w().mouse.move(at.x, at.y, { steps });
+  };
+  const actions = w().locator("[data-filter-actions]");
+  await chip("iso").getByRole("button").click();
+  await settled();
+  await pauseForEver();
+  await press();
+  await moveOn(4);
+  await expect(number()).toHaveValue("400");
+  await w().mouse.up();
+  const save = actions.getByRole("button", { name: "Save", exact: true });
+  await expect(save).toBeEnabled();
+  await save.focus();
+  await press();
+  await moveOn(4);
+  await w().keyboard.down("Space");
+  await moveOn(3);
+  await expect(number()).toHaveValue("750");
+  await w().keyboard.up("Space");
+  await expect(w().locator("[data-smart-editing]")).toHaveCount(0);
+  await w().mouse.up();
+  const rules = () => w().evaluate(() => window.mediaWorkspace.listCollections().then((all) => all.find((one) => one.name === "Above an ISO").rules));
+  expect((await rules()).filters).toEqual({ iso_min: 750 });
+
+  // Clear is the last word, also once the mouse lets go.
+  await sliders.endPauses(w());
+  await w().getByRole("button", { name: /^All Assets/ }).click();
+  await w().getByTitle("Rating ≥ 1").click();
+  const clear = bar().getByRole("button", { name: /^Clear/ });
+  await expect(clear).toBeVisible();
+  await settled();
+  await chip("iso").getByRole("button").click();
+  await pauseForEver();
+  await clear.focus();
+  await press();
+  await w().keyboard.down("Space");
+  await moveOn(4);
+  await expect(number()).toHaveValue("300");
+  await w().keyboard.up("Space");
+  await expect(clear).toHaveCount(0);
+  await w().mouse.up();
+  expect(await waiting()).toBe(0);
+  await expect(chip("iso")).toHaveText("ISO");
+  await expect(galleryCards(w())).toHaveCount(await libraryCount());
 });
 
 test("a slider in a condition group is the group's as it is moved: no photos are read for it", async () => {

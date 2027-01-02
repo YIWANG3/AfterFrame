@@ -20,8 +20,9 @@
 // is held is dropped.
 //
 // `visit`: how many times the gallery was taken to a place; none where the
-// filters are not the gallery's (the condition groups, the Folders page). Nothing
-// is read for those, and each value is written as it is passed. The gallery is told of each move, with its filters as they are, and tells where it
+// filters are not the gallery's (the condition groups, the Folders page). No
+// photos are read for those, and each value is written as it is passed. The
+// gallery is told of each move, with its filters as they are, and tells where it
 // is by then (useWorkspace's applyFilters). So a search by an image that was
 // still out doesn't take it away from under the slider, what was moved at one
 // place is not written at another, and what is moved after a change that is not

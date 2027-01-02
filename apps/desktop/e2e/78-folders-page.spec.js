@@ -6,7 +6,7 @@
 
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, callTool: mcpTool, galleryCards } = require("./helpers/app");
-const { dragSlider } = require("./helpers/filterSliders");
+const { pauseForEver, endPauses, dragSlider } = require("./helpers/filterSliders");
 const { ignoreRealMouse } = require("./helpers/mouse");
 
 let ctx;
@@ -122,10 +122,12 @@ test("the photo count's slider keeps the albums with that many", async () => {
   const panel = w().locator("[data-popover-panel]");
   await bar.getByRole("button", { name: "Photos", exact: true }).click();
   const slider = panel.locator("input[type=range]").first();
+  await pauseForEver(w());
   await dragSlider(w(), slider, 1);
   await expect(slider).toHaveValue("2");
   await expect.poll(names).toEqual(["Trip Tokyo"]);
   await w().mouse.up();
+  await endPauses(w());
   await w().keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
   await bar.getByRole("button", { name: /^Clear/ }).click();

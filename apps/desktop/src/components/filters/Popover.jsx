@@ -22,7 +22,8 @@ export const FACET_ITEM = "facet-item inline-flex h-5 items-center gap-1 rounded
 // under the trigger, so it can't be clipped or covered by sibling panels
 // (e.g. the Inspector) regardless of stacking context. `onSettle`: the user is
 // closing it, and what it shows is still there, leaves one of its controls, or
-// presses a key elsewhere, which may use what is being moved here.
+// uses something elsewhere with a key, which may be for what is being moved here:
+// Enter presses a button as it goes down, Space as it comes up (`click`).
 export default function Popover({ label, active, summary, children, width = 220, excluded = false, onSettle }) {
   const [open, setOpen] = useState(false);
   const Marker = excluded ? CircleMinus : Check;
@@ -61,12 +62,16 @@ export default function Popover({ label, active, summary, children, width = 220,
   }, [open, width]);
 
   useDismiss([btnRef, panelRef], close, { enabled: open });
-  const onKey = useEffectEvent((event) => { if (!panelRef.current?.contains(event.target)) onSettle?.(); });
+  const onUse = useEffectEvent((event) => { if (!event.repeat && !panelRef.current?.contains(event.target)) onSettle?.(); });
   useEffect(() => {
     if (!open) return undefined;
-    const heard = (event) => onKey(event);
+    const heard = (event) => onUse(event);
     window.addEventListener("keydown", heard, true);
-    return () => window.removeEventListener("keydown", heard, true);
+    window.addEventListener("click", heard, true);
+    return () => {
+      window.removeEventListener("keydown", heard, true);
+      window.removeEventListener("click", heard, true);
+    };
   }, [open]);
 
   return (
