@@ -426,6 +426,37 @@ it("has what a slider is moved to in the place it was moved at, drawn or not", a
   await settle();
 });
 
+it("shows a photo in All Assets though the map says the same area again meanwhile", async () => {
+  const filters = { geo: { mode: "bounds", west: 1 } };
+  act(() => workspace.setFilters(filters));
+  await settle();
+  const locating = hold("locateImageAsset");
+  act(() => { void workspace.revealInAllAssets("photo-1"); });
+  await settle();
+  expect(locating.asked).toHaveBeenCalledTimes(1);
+  act(() => workspace.setFilters((latest) => ({ ...latest, geo: { ...filters.geo } })));
+  await locating.release();
+  await settle();
+  expect(workspace.filters).toEqual({});
+  expect(workspace.revealAssetRequest).not.toBeNull();
+});
+
+it("has the options of a view it went back to once they are in, not while another's are out", async () => {
+  await settle();
+  expect(workspace.facetsReady).toBe(true);
+  const [other, own] = [hold("getFacetValues"), hold("getFacetValues")];
+  act(() => workspace.setFilters({ iso_min: 500 }));
+  await settle();
+  expect(workspace.facetsReady).toBe(false);
+  act(() => workspace.setFilters({}));
+  await settle();
+  expect(workspace.facetsReady).toBe(false);
+  await other.release();
+  expect(workspace.facetsReady).toBe(false);
+  await own.release();
+  expect(workspace.facetsReady).toBe(true);
+});
+
 it("stays with the filters when one has begun to move since a photo was to be shown in All Assets", async () => {
   act(() => workspace.setFilters({ camera: "X" }));
   await settle();

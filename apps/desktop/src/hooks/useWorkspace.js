@@ -674,9 +674,13 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // so a count is never read for a view whose options are still on their way.
   const [facetsFor, setFacetsFor] = useState(null);
   // Reads only refs, so it is stable and refreshAll (not an effect) can call it too.
+  const facetsAskedRef = useRef(null);
   const loadFacetValues = useCallback(() => {
     const request = ++facetRequestRef.current;
     const key = scopeKeyOf(scopeRef.current);
+    // Back at the view the loaded ones are of, while another's are still out.
+    if (key !== facetsAskedRef.current) setFacetsFor(null);
+    facetsAskedRef.current = key;
     void api.getFacetValues(facetScopeOf(scopeRef.current))
       .then((values) => {
         if (request !== facetRequestRef.current) return;
@@ -1658,8 +1662,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   function applyFilters(next) {
     const latest = latestScopeRef.current.filters;
     const filters = typeof next === "function" ? next(latest, latestVisitRef.current) : next;
-    movesRef.current += 1;
-    if (filters !== latest) updateScope({ filters: filters && typeof filters === "object" ? filters : {} });
+    if (typeof next === "function" && filters === latest) movesRef.current += 1;
+    else updateScope({ filters: filters && typeof filters === "object" ? filters : {} });
   }
 
   // The filter bar's Clear: every condition and the search text, in one scope

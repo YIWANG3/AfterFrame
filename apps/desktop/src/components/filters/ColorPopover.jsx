@@ -24,7 +24,7 @@ const normalizeHex = (value) => `#${String(value).trim().replace(/^#/, "").toLow
 export default function ColorPopover({ filters, onChange, emptyNote, visit, isAnswered }) {
   const { t } = useTranslation("nav");
   // The share is of the colours picked: it goes when they do.
-  const { shown, hold, settle, write } = useFilterDraft({ filters, onChange, keys: ["color", "color_share_min"], visit, isAnswered });
+  const { shown, hold, settle, write } = useFilterDraft({ filters, onChange, keys: ["color", "color_tolerance", "color_share_min"], visit, isAnswered });
   const picked = toList(shown.color).map(normalizeHex);
   const tolerance = shown.color_tolerance || "normal";
   // How much of the picture the colour covers at least, in percent; 0 is any

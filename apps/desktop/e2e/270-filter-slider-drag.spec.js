@@ -144,8 +144,12 @@ dragTest("so does ISO, whose photos show where the drag stops, the button still 
   const box = await slider.boundingBox();
   await w().mouse.move(box.x + 8 + (box.width - 16) * 0.3, box.y + box.height / 2, { steps: 12 });
   const back = Number(await slider.inputValue());
-  expect(back).toBeLessThan(reached);
+  expect(back).toBeGreaterThanOrEqual(400);
+  expect(back).toBeLessThanOrEqual(500);
+  expect(await waiting()).toBe(1);
   await w().mouse.up();
+  expect(await waiting()).toBe(0);
+  await expect.poll(lastAsked).toEqual({ iso_min: back });
   await expect(galleryCards(w())).toHaveCount(withIso(back));
   await settled();
   expect((await asked()).browse).toBeLessThanOrEqual(8);

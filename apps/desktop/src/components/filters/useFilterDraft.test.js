@@ -4,8 +4,8 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import useFilterDraft, { PAUSE_MS, UNANSWERED_PAUSE_MS } from "./useFilterDraft";
 
-const KEYS = ["color", "color_share_min"];
-const red = { color: "#e53935" };
+const KEYS = ["color", "color_tolerance", "color_share_min"];
+const red = { color: "#e53935", color_tolerance: "strict" };
 
 describe("a slider of the filter bar", () => {
   let root, draft, view, latest, visit, written, told, agents;
@@ -108,9 +108,16 @@ describe("a slider of the filter bar", () => {
     show({ isAnswered: true });
     expect(written).toEqual([{ ...red, color_share_min: 0.1 }]);
     show({ isAnswered: false });
+    moveTo(0.3);
+    wait(PAUSE_MS - 1);
+    show({ isAnswered: true }); // is not a move
+    expect(written).toHaveLength(1);
+    wait(1);
+    expect(written).toHaveLength(2);
+    show({ isAnswered: false });
     moveTo(0.2);
     wait(UNANSWERED_PAUSE_MS);
-    expect(written).toHaveLength(2);
+    expect(written).toHaveLength(3);
   });
 
   it("moved out and back changes nothing", () => {
@@ -208,6 +215,17 @@ describe("a slider of the filter bar", () => {
     expect(written).toHaveLength(1);
     settle();
     expect(written[1]).toEqual({ ...red, rating_min: 3, color_share_min: 0.7 });
+  });
+
+  it.each([
+    ["the gallery was taken to a place with the same filters", {}, {}, 1],
+    ["the condition was changed where the gallery is", { ...red, color_share_min: 0.4 }, red, 0],
+  ])("goes in at once where %s, which is not drawn yet", (_, before, after, visits) => {
+    show({ filters: before });
+    latest = after;
+    visit += visits;
+    act(() => draft.hold(() => ({ color_share_min: 0.6 })));
+    expect(written).toEqual([{ ...after, color_share_min: 0.6 }]);
   });
 
   it("is not written by the pause of the move before it", () => {
