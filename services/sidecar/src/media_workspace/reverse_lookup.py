@@ -432,7 +432,8 @@ def rank_candidates(
     one candidate's (a burst no number tells apart, two bodies without a
     serial, two copies of one RAW), it can't tell which, and says nothing
     for any of them: the names decide, as before. Copies of the same bytes
-    that are photos of their own are one candidate, and ruled out together."""
+    that are photos of their own are one candidate, and ruled out together. And
+    of a RAW and the camera's JPG beside it, it is the RAW, or neither."""
     name_rows = recall_candidates(connection, export)
     by_name = {str(row["raw_asset_id"]) for row in name_rows}
     recalled = [*name_rows, *recall_by_capture(connection, export)]
@@ -446,6 +447,11 @@ def rank_candidates(
         raw_asset_id = str(row["raw_asset_id"])
         if raw_asset_id not in rejected and seen.setdefault(files[raw_asset_id], raw_asset_id) == raw_asset_id:
             rows.setdefault(raw_asset_id, row)
+    raws = {os.path.splitext(row["path"])[0] for row in recalled if formats.kind_of(row["path"]) != "image"}
+    rows = {
+        raw_asset_id: row for raw_asset_id, row in rows.items()
+        if formats.kind_of(row["path"]) != "image" or os.path.splitext(row["path"])[0] not in raws
+    }
     # Only what was taken with the photo needs its capture_ids: name recall
     # brings up to RECALL_LIMIT rows, most of them from other times.
     together = [raw_asset_id for raw_asset_id, row in rows.items() if taken_together(export, row)]

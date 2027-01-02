@@ -161,7 +161,7 @@ class Base(unittest.TestCase):
             row = self.record(path)
             self.assertIsNotNone(row, f"{path.name} is not in the library")
             self.assertEqual(row["canonical_path"], str(path))
-            self.assertEqual(row["asset_type"], "raw" if path.suffix in (".CR3", ".DNG") else "image", path.name)
+            self.assertEqual(row["asset_type"], "raw" if path.suffix in (".CR3", ".DNG", ".NEF") else "image", path.name)
             self.assertEqual(self.holder(path), row["asset_id"], path.name)
         self.assertEqual(self.count("assets"), len(files))
         self.assertEqual(self.connection.execute(
@@ -1794,6 +1794,111 @@ class SourceAfterImportTest(Base):
         self.assertNotIn(self.lone_jpg.name, self.sources())
         self.assertIsNone(self.holder(self.lone_jpg))
         self.assertEqual(self.connection.execute("SELECT COUNT(*) FROM raw_metadata_cache WHERE enrichment_status = 'done'").fetchone()[0], 3)
+
+
+class MixedFolderTest(Base):
+    """One folder, or one above several, where part of the files is in the
+    library: what is imported and what is a source goes file by file."""
+
+    ORDERS = ("import first", "source first")
+
+    def setUp(self) -> None:
+        super().setUp()
+        shutil.rmtree(self.trip)
+
+    def both(self, order: str, source: Path, imported: Path, rated: Path) -> None:
+        """In a new library, add the one and import the other, and the source
+        once more after."""
+        self.catalog = ensure_catalog(source / "demo.afcatalog")
+        self.connection = connect(self.catalog.db_path)
+        self.addCleanup(self.connection.close)
+        init_db(self.connection)
+        set_catalog_path(self.connection, self.catalog.root)
+        if order == "source first":
+            self.add_source(source, library=())
+            self.assertEqual(self.shown(), [])
+        self.import_folder(imported)
+        set_asset_rating(self.connection, [self.id_of(rated)], 5)
+        self.was = self.records()
+        self.add_source(source, library=(imported,))
+
+    def records(self) -> dict[str, tuple]:
+        return {row[0]: tuple(row)[1:] for row in self.connection.execute(
+            "SELECT registry.image_path, assets.asset_id, assets.asset_type, assets.app_rating "
+            "FROM image_lookup_registry AS registry JOIN assets ON assets.asset_id = registry.image_asset_id"
+        )}
+
+    def check(self, library: list[Path], matches: dict[Path, Path | None]) -> None:
+        """Just these are in the library, each with one record of its own kind,
+        those of before as they were; and matched to these."""
+        now = self.records()
+        self.assertEqual(sorted(now), sorted(map(str, library)))
+        self.assertEqual({path: now[path] for path in self.was}, self.was)
+        self.assertEqual({path: row[1] for path, row in now.items()}, {str(path): "image" if path.suffix == ".JPG" else "raw" for path in library})
+        self.assertEqual({str(path): self.holder(path) for path in library}, {path: row[0] for path, row in now.items()})
+        self.assertEqual(len({row[0] for row in now.values()}), len(library))
+        # Nothing else is a photo with a second record: no look-alikes of itself.
+        self.assertEqual(self.connection.execute("SELECT COUNT(*) FROM assets GROUP BY canonical_path HAVING COUNT(*) > 1").fetchall(), [])
+        at = {raw_id: path for path, raw_id in self.connection.execute("SELECT path, raw_asset_id FROM raw_metadata_cache")}
+        self.assertEqual({path: at.get(self.match_of(path)[0]) for path in matches}, {path: None if found is None else str(found) for path, found in matches.items()})
+
+    def test_the_folder_above_of_which_one_is_in_the_library(self) -> None:
+        for order in self.ORDERS:
+            with self.subTest(order):
+                shoot = self.root / order
+                files = [make(shoot / day / f"IMG_0{day}0{n}{ext}") for day in ("1", "2") for n in (1, 2) for make, ext in ((jpeg, ".JPG"), (raw, ".NEF"))]
+                one, one_raw, two, two_raw = files[:4]
+                self.both(order, shoot, shoot / "1", one)
+                self.check([one, one_raw, two, two_raw], {one: one_raw, two: two_raw})
+
+    def test_files_put_in_the_folder_since(self) -> None:
+        """Adding a source goes over the library's folders again, and what is
+        new in those comes in: RAWs too, as from a folder that isn't a source."""
+        for order in self.ORDERS:
+            with self.subTest(order):
+                trip = self.root / order
+                one, one_raw = jpeg(trip / "IMG_0001.JPG", 10), raw(trip / "IMG_0001.NEF")
+                self.both(order, trip, trip, one)
+                two, two_raw = jpeg(trip / "IMG_0002.JPG", 90), raw(trip / "IMG_0002.NEF")
+                alone, raw_alone = jpeg(trip / "IMG_0003.JPG", 170), raw(trip / "IMG_0004.NEF")
+                self.add_source(trip, library=(trip,))
+                self.check([one, one_raw, two, two_raw, alone, raw_alone], {one: one_raw, two: two_raw, alone: None})
+
+    def test_raws_and_jpgs_in_folders_of_their_own(self) -> None:
+        for order, whole in itertools.product(self.ORDERS, (False, True)):
+            with self.subTest(order, whole=whole):
+                shoot = self.root / f"{order} {whole}"
+                one, two, no_raw = (jpeg(shoot / "JPG" / f"IMG_000{n}.JPG", n * 60) for n in (1, 2, 4))
+                one_raw, two_raw, no_jpg = (raw(shoot / "RAW" / f"IMG_000{n}.NEF") for n in (1, 2, 3))
+                self.both(order, shoot, shoot if whole else shoot / "JPG", one)
+                self.check([one, two, no_raw, *([one_raw, two_raw, no_jpg] if whole else [])], {one: one_raw, two: two_raw, no_raw: None})
+
+    def test_some_raws_have_a_sidecar(self) -> None:
+        """0.6.3 took just those into the library where the source was first."""
+        for order in self.ORDERS:
+            with self.subTest(order):
+                trip = self.root / order
+                one, one_raw, two, two_raw = (make(trip / f"IMG_000{n}{ext}") for n in (1, 2) for make, ext in ((jpeg, ".JPG"), (raw, ".NEF")))
+                more = [raw(trip / f"IMG_000{n}.NEF") for n in (3, 4)]
+                for path in (one_raw, more[0]):
+                    path.with_suffix(".xmp").write_text(
+                        '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+                        '<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4"/></rdf:RDF></x:xmpmeta>'
+                    )
+                self.both(order, trip, trip, more[1])
+                self.check([one, one_raw, two, two_raw, *more], {one: one_raw, two: two_raw})
+                self.assertEqual([self.record(path)["app_rating"] for path in more], [4, 5])
+
+    def test_exports_elsewhere_are_made_from_the_raw_and_not_the_jpg_beside_it(self) -> None:
+        for order, ext in itertools.product(self.ORDERS, (".NEF", ".CR3")):
+            with self.subTest(order, ext=ext):
+                card, exports = self.root / f"{order} {ext}" / "Card", self.root / f"{order} {ext}" / "Exports"
+                raws = {n: raw(card / f"IMG_000{n}{ext}", f"{order} {ext} {n}") for n in (1, 2, 3)}
+                beside = {n: jpeg(card / f"IMG_000{n}.JPG", n * 50) for n in (1, 2, 4)}
+                made = {n: jpeg(exports / f"IMG_000{n}.JPG", n * 50 + 20) for n in (1, 2, 3, 4)}
+                self.both(order, card, exports, made[1])
+                # The one without a RAW there is made from the camera's JPG.
+                self.check(list(made.values()), {made[n]: raws.get(n) or beside[n] for n in made})
 
 
 class WatchedFolderTest(Base):
