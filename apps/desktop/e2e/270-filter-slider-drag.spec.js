@@ -27,6 +27,8 @@ const chipOrder = () => bar().locator("[data-facet-chip]").evaluateAll((all) => 
 const withShare = (percent) => Array.from({ length: PHOTOS }, (_, i) => 5 * (i + 1)).filter((share) => share >= percent).length;
 const withIso = (least) => Array.from({ length: PHOTOS }, (_, i) => 100 * (i + 1)).filter((iso) => iso >= least).length;
 
+const libraryCount = () => w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 }).then((all) => all.length));
+
 // How often the gallery and the options' counts were asked for.
 const asked = () => ctx.app.evaluate(() => globalThis.__asked);
 const askedAnew = () => ctx.app.evaluate(() => { globalThis.__asked = { browse: 0, facets: 0 }; });
@@ -162,6 +164,23 @@ test("Escape in the middle of a drag closes the panel on the last value, and let
   await expect(galleryCards(w())).toHaveCount(withShare(reached));
 });
 
+test("so it does with the far end of a range", async () => {
+  await chip("iso").getByRole("button").click();
+  await pauseForEver();
+  const slider = panel().locator("input[type=range]").last();
+  await dragTo(slider, 0.45);
+  const reached = Number(await slider.inputValue());
+  expect(reached).toBeLessThanOrEqual(800);
+  expect(await waiting()).toBe(1);
+  await expect(galleryCards(w())).toHaveCount(await libraryCount());
+  await w().keyboard.press("Escape");
+  await expect(panel()).toHaveCount(0);
+  await expect.poll(lastAsked).toEqual({ iso_max: reached });
+  await w().mouse.up();
+  await expect(galleryCards(w())).toHaveCount(PHOTOS - withIso(reached + 1));
+  expect(await waiting()).toBe(0);
+});
+
 test("a number typed, dragged or stepped with the keys counts too, also when the panel is closed at once", async () => {
   const slider = await openColour();
   await pauseForEver();
@@ -273,9 +292,8 @@ test("a slider moved while an image is searched by is the later choice: its phot
 // An agent shows the user a photo that the range leaves out: the view is cleared for it.
 for (const [when, isFiltered] of [["whose photos show", true], ["that is still on its way to the gallery", false]]) {
   test(`a slider ${when} gives way to a photo an agent shows, and letting go of it does not hide the photo`, async () => {
-    const browse = (options) => w().evaluate((sent) => window.mediaWorkspace.browseImages({ status: "all", ...sent }), options);
-    const [asset] = await browse({ filters: { iso_max: 100 }, limit: 1 });
-    const all = (await browse({ limit: 100 })).length;
+    const [asset] = await w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", filters: { iso_max: 100 }, limit: 1 }));
+    const all = await libraryCount();
     await chip("iso").getByRole("button").click();
     const slider = panel().locator("input[type=range]").first();
     if (!isFiltered) await pauseForEver();
@@ -286,7 +304,8 @@ for (const [when, isFiltered] of [["whose photos show", true], ["that is still o
     if (isFiltered) await pauseForEver();
     else expect(await waiting()).toBe(1);
     await callToolOk(ctx.mcpPort, "show_in_app", { asset_ids: [asset.asset_id] });
-    await expect(slider).toHaveValue("100");
+    await expect(galleryCards(w())).toHaveCount(all);
+    await expect(bar().getByRole("button", { name: /^Clear/ })).toHaveCount(0);
     await w().mouse.up();
     await settled();
     expect(await waiting()).toBe(0);

@@ -378,6 +378,25 @@ it("filters by what is made of the latest filters, also of those not drawn yet",
   await settle();
 });
 
+it("tells who filters whether the gallery has been taken somewhere since, be it to the same place", async () => {
+  const visit = () => {
+    let seen;
+    act(() => workspace.setFilters((latest, at) => { seen = at; return latest; }));
+    return seen;
+  };
+  const first = visit();
+  act(() => workspace.setFilters({ camera: "X" }));
+  act(() => workspace.setFilters({}));
+  await settle();
+  expect(visit()).toBe(first);
+  await reveal("photo-390");
+  const second = visit();
+  expect(second).not.toBe(first);
+  act(() => workspace.openSmartCollection({ collection_id: "a", rules: { status: "rated", filters: {} } }));
+  await settle();
+  expect(visit()).not.toBe(second);
+});
+
 it("stays with the filters when one has begun to move since a photo was to be shown in All Assets", async () => {
   act(() => workspace.setFilters({ camera: "X" }));
   await settle();

@@ -120,14 +120,18 @@ test("the photo count's slider keeps the albums with that many", async () => {
   await bar.getByRole("button", { name: "Photos", exact: true }).click();
   const slider = w().locator("[data-popover-panel] input[type=range]").first();
   await pauseForEver(w());
-  await dragSlider(w(), slider, 1);
-  await expect(slider).toHaveValue("2");
-  await expect(cards()).toHaveCount(3);
-  expect(await waitingSliders(w())).toBe(1);
-  await w().mouse.up();
-  await expect.poll(names).toEqual(["Trip Tokyo"]);
-  await endPauses(w());
-  await w().keyboard.press("Escape");
+  try {
+    await dragSlider(w(), slider, 1);
+    await expect(slider).toHaveValue("2");
+    await expect(cards()).toHaveCount(3);
+    expect(await waitingSliders(w())).toBe(1);
+    await w().mouse.up();
+    await expect.poll(names).toEqual(["Trip Tokyo"]);
+  } finally {
+    await w().mouse.up();
+    await endPauses(w());
+    await w().keyboard.press("Escape");
+  }
   await bar.getByRole("button", { name: /^Clear/ }).click();
   await expect(cards()).toHaveCount(3);
   await w().getByTestId("folders-filters-toggle").click();

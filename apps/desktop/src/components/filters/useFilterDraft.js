@@ -14,12 +14,13 @@
 // It is written into the filters as they are by then, which may not have been
 // drawn yet: `onChange` is given what makes the next ones of them. So a change to
 // other filters meanwhile is kept. When the panel's own `keys` are changed by
-// someone else (Reset, another colour), or the bar goes on to another `place`,
-// what is held is dropped.
+// someone else (Reset, another colour), or the gallery is taken elsewhere, what
+// is held is dropped.
 //
-// That something is being moved is said at once, with the filters as they are: a
-// search by an image, or a photo being looked up, that is still out when the user
-// turns to a filter no longer takes the gallery there.
+// The gallery is told of each move, with the filters as they are, and tells how
+// many places it has been to (`visit`, useWorkspace's applyFilters). So a search
+// by an image that was still out doesn't take it away from under the slider, and
+// what was moved at one place is not written at another.
 //
 // `place`: what the gallery shows, whatever it is narrowed by; none where the
 // filters are not the gallery's (the condition groups, the Folders page).
@@ -31,21 +32,20 @@ import { setOrDelete } from "./filterValues";
 export const PAUSE_MS = 180;
 export const UNANSWERED_PAUSE_MS = 1000;
 
-const asTheyAre = (latest) => latest;
 const withValues = (filters, values) => Object.entries(values)
   .reduce((next, [key, value]) => setOrDelete(next, key, value), filters);
 
 export default function useFilterDraft({ filters, onChange, keys, place, isAnswered = true }) {
   const own = (of) => JSON.stringify(keys.map((key) => of[key]));
   const ground = JSON.stringify([place, own(filters)]);
-  const [draft, setDraft] = useState(null); // { values, ground }
+  const [draft, setDraft] = useState(null); // { values, ground, visit, hasStopped }
   const held = draft?.ground === ground ? draft : null;
   if (draft && !held) setDraft(null);
   // As it is now, not as it was drawn: a number being dragged calls what it was
   // given when the button went down, and one that is left changes its value and
   // commits it at once.
   const now = useRef(null);
-  now.current = { filters, place, ground, held, onChange };
+  now.current = { filters, place, ground, held, onChange, isAnswered };
   const shownNow = () => {
     const last = now.current;
     return last.held ? withValues(last.filters, last.held.values) : last.filters;
@@ -54,14 +54,14 @@ export default function useFilterDraft({ filters, onChange, keys, place, isAnswe
   // `valuesOf`: from the filters as the panel shows them, the values to hold.
   const hold = (valuesOf) => {
     const last = now.current;
-    const isFirst = !last.held;
-    last.held = { values: valuesOf(shownNow()), ground: last.ground };
-    setDraft(last.held);
-    if (isFirst) last.onChange(asTheyAre);
-  };
-  const drop = () => {
-    now.current.held = null;
-    setDraft(null);
+    const next = { values: valuesOf(shownNow()), ground: last.ground, hasStopped: false };
+    last.held = next;
+    setDraft(next);
+    if (last.place === undefined) return;
+    last.onChange((latest, visit) => {
+      next.visit = visit;
+      return latest;
+    });
   };
   // What is held goes: `next` was made from `shown`, which has it.
   const write = (next, change = next) => {
@@ -73,33 +73,41 @@ export default function useFilterDraft({ filters, onChange, keys, place, isAnswe
   const settle = () => {
     const last = now.current;
     if (!last.held) return;
-    const { values } = last.held;
+    const { values, visit } = last.held;
     const before = own(last.filters);
     const next = shownNow();
-    if (own(next) === before) drop();
-    else write(next, (latest) => (own(latest) === before ? withValues(latest, values) : latest));
+    if (own(next) !== before) {
+      write(next, (latest, now) => (now === visit && own(latest) === before ? withValues(latest, values) : latest));
+      return;
+    }
+    last.held = null;
+    setDraft(null);
   };
 
   const onSettle = useEffectEvent(settle);
-  // An agent shows the user a photo, and the gallery is emptied of its filters
-  // for it. Dropped as the agent asks: the filters may have been empty before,
-  // and the slider may be let go of before they are drawn so. Or it opens another
-  // page, and the bar goes without having been left.
-  const ofGallery = place !== undefined;
-  useEffect(() => {
-    if (!ofGallery) return undefined;
-    const stops = [
-      api.onAgentRevealAssets(drop),
-      api.onAgentRender(({ kind }) => { if (kind === "open_view") onSettle(); }),
-    ];
-    return () => stops.forEach((stop) => stop?.());
-  }, [ofGallery]);
-
+  const onStop = useEffectEvent(() => {
+    const last = now.current;
+    if (!last.held) return;
+    last.held.hasStopped = true;
+    if (last.isAnswered) settle();
+  });
+  const onAnswer = useEffectEvent(() => { if (now.current.held?.hasStopped) settle(); });
   useEffect(() => {
     if (!held) return undefined;
-    const timer = setTimeout(() => onSettle(), isAnswered ? PAUSE_MS : UNANSWERED_PAUSE_MS);
-    return () => clearTimeout(timer);
-  }, [held, isAnswered]);
+    const stop = setTimeout(() => onStop(), PAUSE_MS);
+    const limit = setTimeout(() => onSettle(), UNANSWERED_PAUSE_MS);
+    return () => {
+      clearTimeout(stop);
+      clearTimeout(limit);
+    };
+  }, [held]);
+  useEffect(() => { if (isAnswered) onAnswer(); }, [isAnswered]);
+
+  // An agent opens another page, and the bar goes without having been left.
+  const ofGallery = place !== undefined;
+  useEffect(() => (ofGallery
+    ? api.onAgentRender(({ kind }) => { if (kind === "open_view") onSettle(); })
+    : undefined), [ofGallery]);
 
   return { shown: shownNow(), hold, settle, write };
 }

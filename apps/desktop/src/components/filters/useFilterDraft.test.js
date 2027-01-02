@@ -8,7 +8,7 @@ const KEYS = ["color", "color_share_min"];
 const red = { color: "#e53935" };
 
 describe("a slider of the filter bar", () => {
-  let root, draft, view, latest, written, begun, agents;
+  let root, draft, view, latest, visit, written, told, agents;
   const Panel = (props) => {
     draft = useFilterDraft({ ...props, keys: KEYS });
     return null;
@@ -21,9 +21,9 @@ describe("a slider of the filter bar", () => {
     act(() => root.render(createElement(StrictMode, null, createElement(Panel, view))));
   }
   const onChange = (change) => {
-    const filters = typeof change === "function" ? change(latest) : change;
+    const filters = typeof change === "function" ? change(latest, visit) : change;
     if (filters === latest) {
-      begun += 1;
+      told += 1;
       return;
     }
     written.push(filters);
@@ -37,17 +37,18 @@ describe("a slider of the filter bar", () => {
     vi.useFakeTimers();
     const events = { addEventListener() {}, removeEventListener() {} };
     const document = { ...events, nodeType: 9 };
-    agents = { reveal: new Set(), render: new Set() };
-    const on = (callbacks) => (callback) => {
-      callbacks.add(callback);
-      return () => callbacks.delete(callback);
+    agents = new Set();
+    const mediaWorkspace = {
+      onAgentRender(callback) {
+        agents.add(callback);
+        return () => agents.delete(callback);
+      },
     };
-    const mediaWorkspace = { onAgentRevealAssets: on(agents.reveal), onAgentRender: on(agents.render) };
     vi.stubGlobal("window", { ...events, document, HTMLIFrameElement: class {}, mediaWorkspace });
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     root = createRoot({ ...events, nodeType: 1, nodeName: "DIV", tagName: "DIV", ownerDocument: document });
     written = [];
-    begun = 0;
+    visit = told = 0;
     view = { onChange, place: "all" };
     show({ filters: red });
   });
@@ -91,12 +92,16 @@ describe("a slider of the filter bar", () => {
     expect(written).toEqual([{ ...red, color_share_min: 0.2 }]);
   });
 
-  it("asks once the gallery has answered, and after a while also without an answer", () => {
+  it("asks as the gallery answers if it has stopped by then, and after a while also without an answer", () => {
     show({ isAnswered: false });
     moveTo(0.1);
-    wait(PAUSE_MS * 2);
     show({ isAnswered: true });
+    wait(PAUSE_MS - 1);
+    expect(written).toEqual([]);
+    show({ isAnswered: false });
     wait(PAUSE_MS);
+    expect(written).toEqual([]);
+    show({ isAnswered: true });
     expect(written).toEqual([{ ...red, color_share_min: 0.1 }]);
     show({ isAnswered: false });
     moveTo(0.2);
@@ -169,48 +174,41 @@ describe("a slider of the filter bar", () => {
     expect(written).toEqual([]);
   });
 
-  // The gallery is emptied of its filters for the photo, which none of them may show when
-  // what is held had not been one of them yet.
-  const reveal = () => agents.reveal.forEach((callback) => callback({}));
-  it("gives way to a photo an agent shows, also where no filter changes for it", () => {
+  // To show a photo an agent asks for, to open another library or a smart collection just
+  // saved: it may be told apart by nothing that is drawn.
+  it("is not written at another place the gallery was taken to meanwhile, unless moved on there", () => {
     show({ filters: {} });
     moveTo(0.5);
-    act(reveal);
+    visit += 1;
+    wait(PAUSE_MS);
     expect(draft.shown).toEqual({});
+    moveTo(0.6);
+    visit += 1;
     settle();
-    wait(10_000);
+    expect(draft.shown).toEqual({});
     expect(written).toEqual([]);
-    moveTo(0.6); // moved on
+    moveTo(0.7);
+    visit += 1;
+    moveTo(0.8);
     settle();
-    expect(written).toEqual([{ color_share_min: 0.6 }]);
+    expect(written).toEqual([{ color_share_min: 0.8 }]);
   });
 
-  it("gives way to it also when let go of before the gallery is drawn without its filters", () => {
-    show({ filters: { ...red, rating_min: 3 } });
-    moveTo(0.5);
-    act(() => {
-      reveal();
-      draft.settle();
-    });
-    show({ filters: {}, place: "everything" });
-    wait(10_000);
-    expect(written).toEqual([]);
-  });
-
-  it("stays where the filters are not the gallery's, which is all an agent changes", () => {
+  it("is the group's or the page's own where the filters are not the gallery's", () => {
     show({ place: undefined });
+    visit = undefined;
     moveTo(0.5);
-    act(reveal);
+    expect([told, agents.size]).toEqual([0, 0]);
     settle();
     expect(written).toEqual([{ ...red, color_share_min: 0.5 }]);
   });
 
   it("is written as an agent opens another page, which takes the bar away", () => {
     moveTo(0.5);
-    act(() => agents.render.forEach((callback) => callback({ kind: "render_collage" })));
+    act(() => agents.forEach((callback) => callback({ kind: "render_collage" })));
     expect(written).toEqual([]);
     act(() => {
-      agents.render.forEach((callback) => callback({ kind: "open_view" }));
+      agents.forEach((callback) => callback({ kind: "open_view" }));
       root.render(null);
     });
     expect(written).toEqual([{ ...red, color_share_min: 0.5 }]);
@@ -219,20 +217,15 @@ describe("a slider of the filter bar", () => {
   it("is gone with its bar: the gallery has gone on, and may have the same filters there", () => {
     moveTo(0.5);
     act(() => root.render(null));
-    expect([...agents.reveal, ...agents.render]).toEqual([]);
+    expect(agents.size).toBe(0);
     wait(10_000);
     expect(written).toEqual([]);
   });
 
-  it("says at once that it is being moved, once for each time", () => {
+  it("tells the gallery of each move", () => {
     moveTo(0.1);
-    expect(begun).toBe(1);
     moveTo(0.2);
-    expect(begun).toBe(1);
-    settle();
-    moveTo(0.3);
-    expect(begun).toBe(2);
-    expect(written).toEqual([{ ...red, color_share_min: 0.2 }]);
+    expect([told, written]).toEqual([2, []]);
   });
 
   it("another change in the panel takes it along, and is the only one", () => {

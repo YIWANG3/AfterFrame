@@ -99,11 +99,14 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // The times what is written came to another choice of the user's: a place, a
   // text, or how it is asked.
   const movesRef = useRef(0);
+  // And the times the gallery was taken to a place, were it the same one again.
+  const visitsRef = useRef(0);
   // The browse effect left the place on screen as it is, for one written since.
   const leftUnreadRef = useRef(false);
   const setScopeState = useCallback((write) => {
     const last = latestScopeRef.current;
     const next = typeof write === "function" ? write(last) : write;
+    if (next === write) visitsRef.current += 1;
     const key = scopeKeyOf(last);
     const isOther = scopeKeyOf(next) !== key;
     if (isOther || !isSameChoice(last, next)) movesRef.current += 1;
@@ -1648,15 +1651,14 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     findAsList(listText(names), { filters });
   }
 
-  // `next`: the filters, or what makes them of the latest ones, drawn or not. As
-  // they are, too, is a choice of the user's, who has begun to move a slider.
+  // `next`: the filters, or what makes them of the latest ones, drawn or not, and
+  // of the place's `visit`. As they are, too, they are a choice of the user's, who
+  // is moving a slider.
   function applyFilters(next) {
+    const latest = latestScopeRef.current.filters;
+    const filters = typeof next === "function" ? next(latest, visitsRef.current) : next;
     movesRef.current += 1;
-    setScopeState((current) => {
-      const filters = typeof next === "function" ? next(current.filters) : next;
-      if (filters === current.filters) return current;
-      return { ...current, filters: filters && typeof filters === "object" ? filters : {} };
-    });
+    if (filters !== latest) updateScope({ filters: filters && typeof filters === "object" ? filters : {} });
   }
 
   // The filter bar's Clear: every condition and the search text, in one scope
