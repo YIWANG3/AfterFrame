@@ -338,6 +338,9 @@ def upsert_raw_asset(
         upsert_asset_location_from_metadata(connection, metadata.asset_id, asset_metadata)
     elif of_photo:
         part_from_copies(connection, metadata.asset_id, str(metadata.path), metadata.fingerprint)
+        if _matched_from_its_own(connection, metadata.asset_id, str(metadata.path)):
+            # What was here before, another RAW: its place isn't the photo's.
+            connection.execute("DELETE FROM raw_metadata_cache WHERE path = ? AND raw_asset_id != ?", (str(metadata.path), metadata.asset_id))
         set_record_of(connection, str(metadata.path), metadata.asset_id)
         connection.execute(
             "UPDATE assets SET exists_on_disk = 1 WHERE asset_id = ? AND canonical_path = ? AND exists_on_disk != 1",

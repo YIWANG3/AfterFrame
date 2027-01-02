@@ -45,7 +45,7 @@ from .db.files import (
     stored_read,
 )
 from .db.maintenance import claim_moved_original
-from .db.raw_pairs import pair_asset
+from .db.raw_pairs import COVER_FAMILIES, pair_asset
 from .db.raw_sources import files_ruled_out, one_file
 from .file_types import in_catalog_pictures, is_ignored_path
 from .metadata import (
@@ -420,6 +420,23 @@ def recall_by_capture(connection, export: ImageCandidate) -> list[Row]:
     ))
 
 
+def _is_beside_its_raw(row: Row, recalled: list[Row]) -> bool:
+    """A JPG or HEIF the camera wrote along with a RAW: the two have one name
+    in one folder. Another camera's of that name, or another time's, isn't."""
+    fmt, name = formats.format_for(row["path"]), os.path.splitext(row["path"])[0]
+    return fmt is not None and fmt.family in COVER_FAMILIES and any(
+        os.path.splitext(other["path"])[0] == name and formats.kind_of(other["path"]) != "image"
+        and not (other["camera_model"] and row["camera_model"] and other["camera_model"].lower() != row["camera_model"].lower())
+        and not _taken_apart(other["capture_time"], row["capture_time"])
+        for other in recalled
+    )
+
+
+def _taken_apart(one: str | None, other: str | None) -> bool:
+    first, second = _parse_time(one), _parse_time(other)
+    return first is not None and second is not None and abs(first - second) > CAPTURE_WINDOW
+
+
 def rank_candidates(
     connection, export: ImageCandidate, *, rejected: set[str] | frozenset[str] = frozenset(),
 ) -> list[dict[str, Any]]:
@@ -447,11 +464,7 @@ def rank_candidates(
         raw_asset_id = str(row["raw_asset_id"])
         if raw_asset_id not in rejected and seen.setdefault(files[raw_asset_id], raw_asset_id) == raw_asset_id:
             rows.setdefault(raw_asset_id, row)
-    raws = {os.path.splitext(row["path"])[0] for row in recalled if formats.kind_of(row["path"]) != "image"}
-    rows = {
-        raw_asset_id: row for raw_asset_id, row in rows.items()
-        if formats.kind_of(row["path"]) != "image" or os.path.splitext(row["path"])[0] not in raws
-    }
+    rows = {raw_asset_id: row for raw_asset_id, row in rows.items() if not _is_beside_its_raw(row, recalled)}
     # Only what was taken with the photo needs its capture_ids: name recall
     # brings up to RECALL_LIMIT rows, most of them from other times.
     together = [raw_asset_id for raw_asset_id, row in rows.items() if taken_together(export, row)]

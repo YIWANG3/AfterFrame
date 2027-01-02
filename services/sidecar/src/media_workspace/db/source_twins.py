@@ -43,7 +43,7 @@ from .people import faces_disagree, take_over_faces
 from .raw_links import NOT_SOURCE_OF, TWINS_SQL, UNLINKED
 from .raw_pairs import find_pair, is_merged, merged_raws, pair_asset, reconcile, values_differ
 from .raw_sources import delete_raw_records, part_candidate, rows_with_candidates, set_candidates
-from .resource_sets import get_resource_set_for_asset, link_id, split_shared_asset_ids
+from .resource_sets import get_resource_set_for_asset, link_assets, link_id, split_shared_asset_ids
 from .visual import measure_again
 
 log = logging.getLogger(__name__)
@@ -404,22 +404,26 @@ def _forget_itself(connection: sqlite3.Connection, twin_id: str, photos: dict[st
     to another that had the same one: that is a copy of it. But for one the
     user said is made from that copy, where the record is the copy's."""
     by_hand = {
-        str(row[0]) for row in connection.execute(
-            "SELECT registry.image_asset_id FROM image_lookup_registry AS registry "
+        str(row[0]): float(row[1]) for row in connection.execute(
+            "SELECT registry.image_path, registry.score FROM image_lookup_registry AS registry "
             "JOIN raw_metadata_cache AS cache ON cache.raw_asset_id = registry.raw_asset_id "
             "WHERE registry.raw_asset_id = ? AND registry.match_status = 'manual_confirmed' "
             "AND cache.path NOT IN (SELECT value FROM json_each(?))", (twin_id, json.dumps(list(photos))),
-        )
-    } - {twin_id}
-    ids = [asset_id for asset_id in (twin_id, *photos.values()) if asset_id not in by_hand]
+        ) if row[0] in photos
+    }
+    ids = [twin_id, *photos.values()]
     connection.executemany(
         "DELETE FROM asset_links WHERE parent_asset_id = ? AND child_asset_id = ? AND relation_type IN (?, ?)",
         [(twin_id, asset_id, *_MATCHES) for asset_id in ids],
     )
+    for path, score in by_hand.items():
+        link_assets(connection, twin_id, photos[path], "source_of", max(score, 0.7), "user")  # as confirm_match
     for row in connection.execute(
         "SELECT image_path, raw_asset_id, candidate_json FROM image_lookup_registry WHERE image_asset_id IN (SELECT value FROM json_each(?))",
         (json.dumps(ids),),
     ).fetchall():
+        if row["image_path"] in by_hand:
+            continue
         if row["raw_asset_id"] == twin_id:
             connection.execute(f"UPDATE image_lookup_registry SET {UNLINKED} WHERE image_path = ?", (row["image_path"],))
         _drop_candidates(connection, row, {twin_id})

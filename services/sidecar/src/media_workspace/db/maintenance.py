@@ -331,8 +331,8 @@ def claim_moved_original(
     if known == asset_id:
         return None
     hold(connection)
-    if canonical_path_of(connection, asset_id) != was_at or asset_id_at(connection, new_str) != known:
-        return None  # one of them was taken out of the library while the disk was looked at
+    if canonical_path_of(connection, asset_id) != was_at or asset_id_at(connection, new_str) != known or is_in_library(connection, new_str):
+        return None  # one of them was taken out of the library, or put into it, while the disk was looked at
     if known is not None and not goes_by(connection, known, new_str):
         # A source had a copy of that photo here, or of a RAW. It is somewhere
         # else. Another picture by now is read when the source is scanned.

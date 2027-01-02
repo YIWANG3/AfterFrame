@@ -70,6 +70,10 @@ test.describe("a folder that is both imported and a RAW source", () => {
     // grouped with them).
     expect(catalog("SELECT COUNT(*) FROM raw_pairs WHERE state = 'paired'")).toBe("2");
     expect(catalog("SELECT COUNT(*) FROM image_lookup_registry")).toBe("6");
+    // The source was read: exports are matched from all six.
+    expect(catalog(
+      "SELECT COUNT(*) FROM raw_metadata_cache AS cache JOIN image_lookup_registry ON image_path = path AND image_asset_id = cache.raw_asset_id",
+    )).toBe("6");
     await expect.poll(() => catalog(
       "SELECT COUNT(*) FROM image_lookup_registry JOIN asset_visual ON asset_id = image_asset_id WHERE phash != 12345",
     ), { timeout: 60_000 }).toBe("6");

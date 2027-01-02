@@ -201,6 +201,29 @@ class MatchingTest(unittest.TestCase):
         decision = self.photo("EZF_1262.JPG", taken="2026-11-30T16:50:00", ids={**ids, "shot_count": 18762})
         self.assertEqual((decision.status, decision.raw_asset_id), ("auto_bound", alone))
 
+    def test_another_cameras_raw_of_the_same_name_does_not_rule_a_picture_out(self):
+        for number, (ext, model, taken, found) in enumerate((
+            (".JPG", "Canon EOS R5", TAKEN, True), (".JPG", ZF, "2026-11-30T18:00:00", True), (".JPG", None, None, False),
+            (".JPG", ZF, TAKEN, False), (".HIF", ZF, TAKEN, False), (".TIF", ZF, TAKEN, True),
+        )):
+            with self.subTest(ext, model=model, taken=taken):
+                name = f"EZF_20{number}0"
+                self.raw_source(f"{name}.NEF", model=model, taken=taken, ids={"serial": OTHER_BODY})
+                picture = self.raw_source(f"{name}{ext}", ids={"serial": BODY, "shot_count": 18761 + number})
+                self.assertEqual(
+                    picture in {row["raw_asset_id"] for row in reverse_lookup.rank_candidates(self.connection, self.candidate(f"{name}.JPG", BODY, 18761 + number))},
+                    found,
+                )
+
+    def candidate(self, name: str, serial: str, shot_count: int) -> ImageCandidate:
+        path = self.pictures / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+        return ImageCandidate(
+            **_fields(path, "image", capture_time=TAKEN, camera_model=ZF, width=6048, height=4032),
+            capture_ids={"serial": serial, "shot_count": shot_count},
+        )
+
     def test_more_than_two_seconds_apart_is_not_the_same_shot(self):
         self.raw_source("20261130_Kyoto_0042.NEF", taken="2026-11-30T16:42:10", ids={"serial": BODY, "shot_count": 18761})
         decision = self.photo("EZF_1261.JPG", ids={"serial": BODY, "shot_count": 18761})

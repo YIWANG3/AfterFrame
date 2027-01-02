@@ -22,7 +22,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from media_workspace import cli, raw_decode, raw_sources, scanner
+from media_workspace import cli, raw_decode, raw_sources, reverse_lookup, scanner
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import (
     add_collection_items,
@@ -877,6 +877,25 @@ class ImportAfterSourceTest(Base):
         self.assertNotEqual(self.holder(copy), held)
         self.assertEqual(self.match_of(export), (held, "manual_confirmed"))
 
+    def test_a_copy_written_over_with_another_photo_doesnt_take_what_is_matched_to_that(self) -> None:
+        one, two = raw(self.root / "A" / "IMG_0012.CR3"), raw(self.root / "D" / "IMG_0011.CR3", "another, and longer")
+        backup = self.root / "Backup" / one.name
+        backup.parent.mkdir()
+        shutil.copy2(one, backup)
+        for path in (one, two):
+            self.add_source(path.parent, library=())
+            self.import_folder(path.parent)
+        one.unlink()
+        self.add_source(backup.parent, library=())
+        export = jpeg(self.root / "Exports" / "IMG_0011.JPG", 75)
+        self.import_folder(export.parent)
+        confirm_match(self.connection, export, self.id_of(two))
+        shutil.copy2(two, backup)
+        self.add_source(backup.parent, library=())
+        self.assertEqual(self.sources()["IMG_0011.CR3"], self.id_of(two))
+        remove_raw_source(self.connection, self.catalog.root, str(backup.parent))
+        self.assertEqual(self.match_of(export), (self.id_of(two), "manual_confirmed"))
+
     def test_of_three_copies_one_is_written_over_and_the_last_has_the_match(self) -> None:
         original, copy, export = self.copies_matched("IMG_0003.CR3")
         last = raw(self.root / "Zip" / copy.name)
@@ -1716,6 +1735,31 @@ class SourceAfterImportTest(Base):
             self.assertEqual((linked["raw_asset_id"], linked["match_status"], linked["candidate_json"]), (None, "unmatched", "[]"))
         self.assertEqual(scan_new_media(self.connection, [self.trip])["new_files"], [])
 
+    def test_a_file_that_came_in_meanwhile_is_not_claimed_for_one_that_moved(self) -> None:
+        copy = self.root / "Backup" / self.lone_jpg.name
+        copy.parent.mkdir()
+        shutil.copy2(self.lone_jpg, copy)
+        self.add_source(copy.parent, library=())
+        other = connect(self.catalog.db_path)
+        self.addCleanup(other.close)
+        hold, came_in = maintenance.hold, []
+
+        def meanwhile(connection):
+            if not came_in:
+                # It found the photo still there, and made this one of its own.
+                with patch.object(reverse_lookup, "claim_moved_original", return_value=None):
+                    came_in.append(reverse_lookup.resolve_image_batch(other, [copy.parent])["newly_added"])
+                other.commit()
+            hold(connection)
+
+        self.lone_jpg.unlink()
+        with patch.object(maintenance, "hold", side_effect=meanwhile):
+            claimed = maintenance.claim_moved_original(self.connection, "image", copy, quick_fingerprint(copy))
+        self.connection.commit()
+        self.assertEqual((claimed, came_in), (None, [1]))
+        self.assertEqual(self.id_of(self.lone_jpg), self.ids[self.lone_jpg])
+        self.assertNotEqual(self.id_of(copy), self.ids[self.lone_jpg])
+
     def test_a_photo_is_not_removed_while_a_scan_writes_it(self) -> None:
         other = connect(self.catalog.db_path)
         self.addCleanup(other.close)
@@ -2034,26 +2078,28 @@ class RepairTest(Base):
     def test_a_copy_with_the_same_record_confirmed_by_hand_stays_the_original(self) -> None:
         """The source with the copy was read last: one record for both files,
         matched from the copy."""
-        for shade, by in enumerate(("user", "system")):
-            with self.subTest(by):
-                path, copy = (self.root / by / folder / "Harbour.JPG" for folder in ("Trip", "Backup"))
+        for shade, (by, imported_since) in enumerate(itertools.product(("user", "system"), (False, True))):
+            with self.subTest(by, imported_since=imported_since):
+                path, copy = (self.root / f"{by} {imported_since}" / folder / "Harbour.JPG" for folder in ("Trip", "Backup"))
                 jpeg(path, 30 + 40 * shade)
                 copy.parent.mkdir()
                 shutil.copy2(path, copy)
                 self.import_folder(path.parent)
-                photo, twin = self.id_of(path), self.second_record(path, register=False)
+                photo, twin = self.id_of(path), self.second_record(path, register=imported_since)
                 self.connection.execute("UPDATE assets SET canonical_path = ? WHERE asset_id = ?", (str(copy), twin))
-                self.connection.execute("INSERT INTO asset_files (file_id, asset_id, path, role) VALUES (?, ?, ?, 'primary')", (by, twin, str(copy)))
+                self.connection.execute("INSERT INTO asset_files (file_id, asset_id, path, role) VALUES (?, ?, ?, 'primary')", (str(shade), twin, str(copy)))
                 self.connection.execute("UPDATE raw_metadata_cache SET path = ? WHERE raw_asset_id = ?", (str(copy), twin))
-                confirm_match(self.connection, path, twin)
-                if by == "system":
-                    self.connection.execute("UPDATE image_lookup_registry SET match_status = 'auto_bound' WHERE raw_asset_id = ?", (twin,))
-                    self.connection.execute("UPDATE asset_links SET confirmed_by = 'system'")
+                shown = self.id_of(path)
+                link_assets(self.connection, twin, shown, "source_of", 0.94, by)
+                self.connection.execute(
+                    "UPDATE image_lookup_registry SET raw_asset_id = ?, match_status = ? WHERE image_path = ?",
+                    (twin, "manual_confirmed" if by == "user" else "auto_bound", str(path)),
+                )
                 self.reopen()
                 self.assertEqual([self.holder(path) for path in (path, copy)], [photo, twin])
                 self.assertEqual(self.match_of(path), (twin, "manual_confirmed") if by == "user" else (None, "unmatched"))
-                links = self.connection.execute("SELECT parent_asset_id FROM asset_links WHERE relation_type = 'source_of' AND child_asset_id = ?", (photo,))
-                self.assertEqual([row[0] for row in links], [twin] if by == "user" else [])
+                links = self.connection.execute("SELECT parent_asset_id, child_asset_id, confirmed_by FROM asset_links WHERE parent_asset_id = ?", (twin,))
+                self.assertEqual([tuple(row) for row in links], [(twin, photo, "user")] if by == "user" else [])
 
     def test_dngs_beside_their_jpgs_with_the_two_shown_apart(self) -> None:
         """What a user with 15,379 files did, who got 4,347 photos so far and
