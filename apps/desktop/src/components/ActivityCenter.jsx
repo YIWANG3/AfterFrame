@@ -77,7 +77,7 @@ function FinishedRow({ job }) {
     <div className="flex items-center gap-2 px-2.5 py-1.5 text-[11px] text-muted2" data-testid="activity-finished">
       <Icon className={`h-4 w-4 shrink-0 ${tone}`} />
       <div className="min-w-0 flex-1">
-        <div className="truncate" title={job.result?.failed_sources?.join("\n")}>{finishedLine(job, t)}</div>
+        <span className="block truncate" title={job.result?.failed_sources?.join("\n")}>{finishedLine(job, t)}</span>
         {why && <div className="text-[10px] leading-snug">{annotationErrorMessage(t, why)}</div>}
       </div>
     </div>
