@@ -253,6 +253,38 @@ class ImportAfterSourceTest(Base):
             self.assertEqual(self.sources()[target.name], ids[path])
         self.assert_one_record_a_file([self.pair_jpg, self.pair_raw, *renamed.values()])
 
+    def test_a_photo_confirmed_by_hand_as_made_from_its_copy_stays_so_when_renamed(self) -> None:
+        # The copy is only a source's, or a photo too. A source can read the
+        # photo at its new place first, and have the two matched from there.
+        for shade, (also_imported, read) in enumerate(itertools.product((False, True), ("", "read", "matched"))):
+            with self.subTest(also_imported=also_imported, read=read):
+                photo, copy = (self.root / f"{also_imported} {read}" / folder / name for folder, name in (("A", "Holiday.JPG"), ("B", "IMG_1234.JPG")))
+                jpeg(photo, 21 + 35 * shade)
+                copy.parent.mkdir()
+                shutil.copy2(photo, copy)
+                self.import_folder(photo.parent)
+                self.add_source(copy.parent, library=())
+                if also_imported:
+                    self.import_folder(copy.parent)
+                ids = self.id_of(photo), self.holder(copy)
+                self.connection.execute(
+                    "UPDATE image_lookup_registry SET candidate_json = json_array(json_object('raw_asset_id', ?, 'path', ?, 'score', 0.9)) WHERE image_path = ?",
+                    (ids[1], str(copy), str(photo)),
+                )
+                confirm_match(self.connection, photo, ids[1])
+                renamed = photo.rename(photo.with_name("Vacation.JPG"))
+                if read:
+                    self.add_source(photo.parent, library=())
+                if read == "matched" and not also_imported:
+                    self.assertEqual(self.holder(renamed), ids[1])
+                    self.connection.execute("UPDATE raw_metadata_cache SET path = ? WHERE raw_asset_id = ?", (str(renamed), ids[1]))
+                self.import_folder(photo.parent)
+                self.assertEqual((self.id_of(renamed), self.holder(copy)), ids)
+                self.assertEqual(self.match_of(renamed), (ids[1], "manual_confirmed"))
+                link = self.connection.execute("SELECT confirmed_by FROM asset_links WHERE relation_type = 'source_of' AND parent_asset_id = ? AND child_asset_id = ?", (ids[1], ids[0]))
+                self.assertEqual([row[0] for row in link], ["user"])
+                self.assertTrue(db_raw_sources.is_matched_at(self.connection, ids[1], str(copy)))
+
     def test_a_file_of_a_source_renamed_before_it_is_imported_is_still_a_candidate(self) -> None:
         self.add_source(library=())
         renamed = self.trip / "DSC_4600.JPG"
@@ -3668,6 +3700,48 @@ class RepairTest(Base):
                         self.assertEqual(self.match_of(copy), (None, "unmatched"))
                     self.add_source(copy.parent, library=(photo.parent,))
                     self.assertEqual(self.match_of(photo), (self.holder(copy), "manual_confirmed"))
+                self.assertEqual(self.connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_one_confirmed_as_made_from_its_copy_though_a_third_file_became_one(self) -> None:
+        # A source read that last. It shows as the photo it was all along.
+        for shade, (shared, copy_gone) in enumerate(((True, False), (False, False), (True, True))):
+            with self.subTest(shared=shared, copy_gone=copy_gone):
+                photo, copy, third = (self.root / f"{shared} {copy_gone}" / folder / name for folder, name in (("A", "Holiday.JPG"), ("B", "IMG_1234.JPG"), ("D", "Other.JPG")))
+                jpeg(photo, 21 + 50 * shade)
+                jpeg(third, 30 + 50 * shade)
+                copy.parent.mkdir()
+                shutil.copy2(photo, copy)
+                self.import_folder(third.parent, *(() if shared else (photo.parent,)))
+                other = self.id_of(third)
+                self.connection.execute("UPDATE assets SET metadata_json = json_set(metadata_json, '$.capture_time', '2026-08-09T10:11:12') WHERE asset_id = ?", (other,))
+                self.add_source(copy.parent, library=())
+                twin = self.holder(copy)
+                if shared:
+                    self.add_source(photo.parent, library=())
+                    self.connection.execute(
+                        "INSERT INTO image_lookup_registry (image_path, image_asset_id, match_status, score, resolver_version, feature_vector_json, candidate_json) "
+                        "VALUES (?, ?, 'unmatched', 0, 'x', '{}', '[]')", (str(photo), twin),
+                    )
+                    self.connection.execute("UPDATE assets SET canonical_path = ? WHERE asset_id = ?", (str(photo), twin))
+                else:
+                    self.connection.execute("UPDATE asset_files SET asset_id = ? WHERE path = ?", (twin, str(photo)))
+                    self.connection.execute("UPDATE image_lookup_registry SET image_asset_id = ? WHERE image_path = ?", (twin, str(photo)))
+                self.connection.execute("UPDATE asset_files SET asset_id = ? WHERE path = ?", (twin, str(third)))
+                self.connection.execute("UPDATE raw_metadata_cache SET path = ? WHERE raw_asset_id = ?", (str(third), twin))
+                self.connection.execute(
+                    "UPDATE image_lookup_registry SET raw_asset_id = ?, match_status = 'manual_confirmed', score = 0.9, "
+                    "candidate_json = json_array(json_object('raw_asset_id', ?, 'path', ?, 'score', 0.9)) WHERE image_path = ?", (twin, twin, str(copy), str(photo)),
+                )
+                link_assets(self.connection, twin, twin, "source_of", 0.9, "user")
+                shutil.copyfile(photo, third)
+                if copy_gone:
+                    copy.unlink()
+                for _ in range(2):
+                    self.reopen()
+                    self.assertEqual(self.id_of(third), other)
+                    self.assertNotEqual(self.id_of(photo), self.holder(copy))
+                    self.assertEqual(self.match_of(photo), (self.holder(copy), "manual_confirmed"))
+                    self.assertTrue(db_raw_sources.is_matched_at(self.connection, self.holder(copy), str(copy)))
                 self.assertEqual(self.connection.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_one_confirmed_as_made_from_a_copy_that_is_something_else_by_now(self) -> None:

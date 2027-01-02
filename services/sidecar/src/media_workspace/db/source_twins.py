@@ -27,6 +27,7 @@ import json
 import logging
 import re
 import sqlite3
+from collections.abc import Collection
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -180,7 +181,7 @@ def _repair(connection: sqlite3.Connection, plan: _Plan) -> list[str] | None:
         connection.execute("UPDATE assets SET canonical_path = ? WHERE asset_id = ?", (path, photo_id))
         name_after_path(connection, photo_id, path)
     confirmed = _confirmed_as_itself(connection, [*photos, *plan.itself])
-    by_hand = _made_from_their_copies(connection, confirmed)
+    by_hand = {path: copy for path, record_id in confirmed.items() if (copy := _made_from_its_copy(connection, path, record_id)) is not None}
     photos += _make_photos(connection, plan.typed, [confirmed[path] for path in by_hand])
     for path, copy in by_hand.items():
         _match_to_its_copy(connection, path, copy)
@@ -425,21 +426,25 @@ def _forget_itself(connection: sqlite3.Connection, twin_id: str, photos: dict[st
     user said is made from that copy, where that is the `same` picture still:
     to the other photo, or the record, where that is another copy's. Two that
     are both the record's are for when that is a photo (_match_to_its_copy)."""
-    shown = [str(row[0]) for row in connection.execute("SELECT image_path FROM image_lookup_registry WHERE image_asset_id = ?", (twin_id,))]
-    by_hand = {
-        path: copy for path, copy in _made_from_their_copies(connection, dict.fromkeys([*photos, *shown], twin_id)).items()
-        if copy in same or copy not in photos
-    }
-    for path, copy in by_hand.items():
-        if path in photos and copy not in photos and is_matched_at(connection, twin_id, path):
-            match_at(connection, twin_id, copy)
     ids = [twin_id, *photos.values()]
+    shown = dict(connection.execute(  # a photo that was moved is where it was before (maintenance.claim_moved_original)
+        "SELECT image_path, image_asset_id FROM image_lookup_registry WHERE image_asset_id IN (SELECT value FROM json_each(?))", (json.dumps(ids),),
+    ))
+    by_hand = {}
+    for path, asset_id in shown.items():
+        photo_id = photos.get(path, asset_id)
+        copy = _made_from_its_copy(connection, path, twin_id, {at for at in photos if at not in same or photos[at] == photo_id})
+        if copy is None:
+            continue
+        by_hand[path] = copy
+        if copy not in photos and any(is_matched_at(connection, twin_id, at) for at in photos):
+            match_at(connection, twin_id, copy)
     connection.executemany(
         "DELETE FROM asset_links WHERE parent_asset_id = ? AND child_asset_id = ? AND relation_type IN (?, ?)",
         [(twin_id, asset_id, *_MATCHES) for asset_id in ids],
     )
     for path, copy in by_hand.items():
-        _confirm(connection, path, photos.get(path, twin_id), twin_id, photos.get(copy, twin_id), copy)
+        _confirm(connection, path, photos.get(path, shown[path]), twin_id, photos.get(copy, twin_id), copy)
     for row in connection.execute(
         "SELECT image_path, raw_asset_id, candidate_json FROM image_lookup_registry WHERE image_asset_id IN (SELECT value FROM json_each(?))",
         (json.dumps(ids),),
@@ -661,24 +666,21 @@ def _confirmed_as_itself(connection: sqlite3.Connection, photo_ids: list[str]) -
     ).fetchall())
 
 
-def _made_from_their_copies(connection: sqlite3.Connection, photos: dict[str, str]) -> dict[str, str]:
-    """Photos that were one record with the copies of them, this one: where
-    the copy is that the user said one is made from, by the photo's path."""
-    found = {}
-    for path, record_id in photos.items():
-        row = connection.execute(
-            "SELECT registry.candidate_json, cache.path FROM image_lookup_registry AS registry "
-            "JOIN raw_metadata_cache AS cache ON cache.raw_asset_id = registry.raw_asset_id "
-            "WHERE registry.image_path = ? AND registry.raw_asset_id = ? AND registry.match_status = 'manual_confirmed'", (path, record_id),
-        ).fetchone()
-        if row is None:
-            continue
-        # Where that is matched from, or was then: a source read since can have taken it along.
-        then = [entry.get("path") for entry in _candidates(row) if entry.get("raw_asset_id") == record_id]
-        copy = next((str(at) for at in (row["path"], *then) if at and at != path), None)
-        if copy is not None and asset_id_at(connection, copy) == record_id:
-            found[path] = copy
-    return found
+def _made_from_its_copy(connection: sqlite3.Connection, path: str, record_id: str, but: Collection[str] = ()) -> str | None:
+    """Where the copy is that the user said the photo at `path` is made from,
+    when the two were one record, this one. None of those in `but`."""
+    row = connection.execute(
+        "SELECT registry.candidate_json, cache.path FROM image_lookup_registry AS registry "
+        "JOIN raw_metadata_cache AS cache ON cache.raw_asset_id = registry.raw_asset_id "
+        "WHERE registry.image_path = ? AND registry.raw_asset_id = ? AND registry.match_status = 'manual_confirmed'", (path, record_id),
+    ).fetchone()
+    if row is None:
+        return None
+    # Where that is matched from, or was then: a source read since can have taken it along.
+    then = [entry.get("path") for entry in _candidates(row) if entry.get("raw_asset_id") == record_id]
+    return next((
+        str(at) for at in (row["path"], *then) if at and at != path and at not in but and asset_id_at(connection, at) == record_id
+    ), None)
 
 
 def _match_to_its_copy(connection: sqlite3.Connection, path: str, copy: str) -> None:
