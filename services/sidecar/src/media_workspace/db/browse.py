@@ -32,7 +32,7 @@ from .facets import (
     pet_sql,
 )
 from .facets import FACET_OWN_KEYS as _FACET_OWN_KEYS
-from .raw_links import RAW_LINK_COLUMNS
+from .raw_links import RAW_LINK_COLUMNS, RAW_PATH
 from .raw_pairs import HIDDEN_RAW_CLAUSE, MERGED_RAW_ID_SQL
 from .tags import list_tag_groups, literal_like
 
@@ -98,7 +98,7 @@ _BROWSE_SELECT_COLUMNS = f"""\
             registry.score,
             registry.raw_asset_id,
 {RAW_LINK_COLUMNS},
-            raw_assets.canonical_path AS raw_path,
+            {RAW_PATH} AS raw_path,
             raw_assets.metadata_json AS raw_metadata_json,
             pair_raw.asset_id AS pair_raw_asset_id,
             pair_raw.canonical_path AS pair_raw_path,
@@ -1143,7 +1143,7 @@ def _detail_select_columns(image_path: str) -> str:
 {RAW_LINK_COLUMNS},
             registry.feature_vector_json,
             registry.candidate_json,
-            raw_assets.canonical_path AS raw_path,
+            {RAW_PATH} AS raw_path,
             raw_assets.metadata_json AS raw_metadata_json,
             pair_raw.asset_id AS pair_raw_asset_id,
             pair_raw.canonical_path AS pair_raw_path,

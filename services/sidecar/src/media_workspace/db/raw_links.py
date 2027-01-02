@@ -27,6 +27,12 @@ TWINS_SQL = """
     WHERE photo.asset_type = 'image' AND files.asset_id GLOB 'raw_*'
     ORDER BY photo.created_at, photo.asset_id
 """
+# Where a photo's RAW is, for a query that has it as `raw_assets`: where it is
+# matched from. Its own file, where it is a photo of the library too, can be
+# gone, and a source have a copy of it.
+RAW_PATH = (
+    "COALESCE((SELECT cache.path FROM raw_metadata_cache AS cache WHERE cache.raw_asset_id = raw_assets.asset_id), raw_assets.canonical_path)"
+)
 # For a gallery or detail row (needs `assets` too): whether its RAW was found
 # by matching, so it can be unlinked; and whether, without a RAW, one was
 # ruled out for it, so matching from scratch could find it again.

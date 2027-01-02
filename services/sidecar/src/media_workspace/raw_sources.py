@@ -20,6 +20,7 @@ from typing import Any
 from .config import Thresholds
 from .db import rejected_raw_sources
 from .db.collection_scope import subtree_ids
+from .db.maintenance import user_made
 from .db.raw_links import NOT_SOURCE_OF
 from .db.raw_sources import (
     active_roots,
@@ -29,6 +30,7 @@ from .db.raw_sources import (
     delete_raw_records,
     drop_link,
     drop_root,
+    forget_copies,
     forget_ruled_out,
     forget_unlinks_of_gone_raws,
     gone_raw_ids,
@@ -109,17 +111,17 @@ def _copies_left(connection: sqlite3.Connection, root: str, roots: list[str]) ->
     return {raw_id: path for raw_id, path in found.items() if states[path][0] != "missing"}
 
 
-def _photos_left(connection: sqlite3.Connection, root: str, roots: list[str]) -> dict[str, str]:
+def _photos_left(connection: sqlite3.Connection, root: str, roots: list[str]) -> dict[str, tuple[str, str]]:
     """RAWs in `root` of which another source has a copy that is a photo of
-    the library on its own, or the other way round: that one's id. A head and
+    the library on its own, or the other way round: that one's id and path. A head and
     a size that are the same don't say it is one: where the library hasn't
     read both files to the end, they are read here, and have to be there."""
     found = photos_in(connection, root, [other for other in roots if other != root])
     states = probe_all([copy.path for copy in found])
-    left: dict[str, str] = {}
+    left: dict[str, tuple[str, str]] = {}
     for copy in found:
         if copy.of_id not in left and states[copy.path][0] != "missing" and (copy.certain or _same_bytes(Path(copy.path), Path(copy.of_path))):
-            left[copy.of_id] = copy.raw_id
+            left[copy.of_id] = copy.raw_id, copy.path
     return left
 
 
@@ -166,15 +168,17 @@ def remove_raw_source(connection: sqlite3.Connection, catalog_root: Path, path: 
         for raw_id, copy in copies.items():
             stem = Path(copy).stem
             move_raw(connection, raw_id, copy, stem=stem, normalized_stem=normalize_stem(stem), stem_key=stem_key(stem))
-        for raw_id, same_id in photos_left.items():
+        for raw_id, (same_id, path) in photos_left.items():
             if raw_id not in copies:
-                pass_matches_on(connection, raw_id, same_id)
-        raws = list_gone_raws(connection, root, [other for other in roots if other != root])
+                pass_matches_on(connection, raw_id, same_id, path)
+        others = [other for other in roots if other != root]
+        raws = list_gone_raws(connection, root, others)
         photos = photos_of_gone_raws(connection)
         unlink_gone_raws(connection)
         _drop_candidates(connection)
         forget_unlinks_of_gone_raws(connection)
         stop_matching_gone_raws(connection)
+        forget_copies(connection, root, others)
         # The app shows files only under a folder on the import's list: one
         # that holds photos of the library stays there, as theirs.
         if holds_photos(connection, root):
@@ -203,7 +207,7 @@ def _forget_raws(connection: sqlite3.Connection, catalog_root: Path) -> None:
     matched from. One imported as a photo, or that anything still names (an
     edit made from it, a photo it was ruled out for), keeps its record. No
     tombstone: the user removed a source, not these files."""
-    orphans = unused_gone_raws(connection)
+    orphans = [raw_id for raw_id in unused_gone_raws(connection) if not user_made(connection, raw_id)]
     for start in range(0, len(orphans), 500):
         previews = delete_raw_records(connection, orphans[start:start + 500])
         connection.commit()

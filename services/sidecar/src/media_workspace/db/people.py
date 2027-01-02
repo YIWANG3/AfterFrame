@@ -338,7 +338,7 @@ def _faces(connection: sqlite3.Connection, asset_id: str, model: tuple[str, str]
     return connection.execute(
         """
         SELECT f.face_id, f.bbox_json, f.subject, pgf.group_id, pgf.membership_state, pgf.source, pgf.reviewed_at,
-               COALESCE(pgf.source != 'automatic' OR pgf.membership_state = 'rejected' OR pg.state != 'candidate', 0) AS decided,
+               COALESCE(pgf.source != 'automatic' OR pgf.membership_state = 'rejected' OR pg.state != 'candidate' OR pg.name IS NOT NULL, 0) AS decided,
                COALESCE(pg.cover_face_id = f.face_id, 0) AS is_cover
         FROM asset_faces AS f
         LEFT JOIN person_group_faces AS pgf ON pgf.face_id = f.face_id

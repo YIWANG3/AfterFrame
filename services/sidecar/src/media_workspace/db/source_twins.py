@@ -313,6 +313,7 @@ def give_back(connection: sqlite3.Connection, twin_id: str, photos: dict[str, st
     photo of the library, or of one that only the source has. Does not
     commit."""
     measure_again(connection, [twin_id])
+    _forget_itself(connection, twin_id, photos)
     for path, photo_id in photos.items():
         part_candidate(connection, twin_id, photo_id, path, same=True)
     for path, photo_id in photos.items():
@@ -339,9 +340,7 @@ def give_back(connection: sqlite3.Connection, twin_id: str, photos: dict[str, st
         "SELECT cache.path FROM raw_metadata_cache AS cache JOIN asset_files AS files "
         "ON files.path = cache.path AND files.asset_id = cache.raw_asset_id WHERE cache.raw_asset_id = ?", (twin_id,),
     ).fetchone()
-    if source is not None:
-        _leave_matches(connection, twin_id, photo_id)
-    else:
+    if source is None:
         connection.execute("UPDATE image_lookup_registry SET raw_asset_id = ? WHERE raw_asset_id = ?", (photo_id, twin_id))
     _replace(connection, twin_id, photo_id)
     copies = [str(row[0]) for row in connection.execute("SELECT path FROM asset_files WHERE asset_id = ?", (twin_id,))]
@@ -354,21 +353,21 @@ def give_back(connection: sqlite3.Connection, twin_id: str, photos: dict[str, st
     return _Done(photo_id, True, delete_raw_records(connection, [twin_id]))
 
 
-def _leave_matches(connection: sqlite3.Connection, twin_id: str, photo_id: str) -> None:
-    """The copy the source has is what other photos are matched to, as it was.
-    Only the photo itself isn't, nor is it a candidate for it."""
-    row = connection.execute(
-        "SELECT image_path, raw_asset_id, candidate_json FROM image_lookup_registry WHERE image_asset_id = ?", (photo_id,)
-    ).fetchone()
-    connection.execute(
-        "DELETE FROM asset_links WHERE parent_asset_id = ? AND child_asset_id IN (?, ?) AND relation_type IN (?, ?)",
-        (twin_id, twin_id, photo_id, *_MATCHES),
+def _forget_itself(connection: sqlite3.Connection, twin_id: str, photos: dict[str, str]) -> None:
+    """These photos were matched to their own second record. None of them is
+    to another that had the same one: that is a copy of it."""
+    ids = [twin_id, *photos.values()]
+    connection.executemany(
+        "DELETE FROM asset_links WHERE parent_asset_id = ? AND child_asset_id = ? AND relation_type IN (?, ?)",
+        [(twin_id, asset_id, *_MATCHES) for asset_id in ids],
     )
-    if row is None:
-        return
-    if row["raw_asset_id"] == twin_id:
-        connection.execute(f"UPDATE image_lookup_registry SET {UNLINKED} WHERE image_path = ?", (row["image_path"],))
-    _drop_candidates(connection, row, {twin_id})
+    for row in connection.execute(
+        "SELECT image_path, raw_asset_id, candidate_json FROM image_lookup_registry WHERE image_asset_id IN (SELECT value FROM json_each(?))",
+        (json.dumps(ids),),
+    ).fetchall():
+        if row["raw_asset_id"] == twin_id:
+            connection.execute(f"UPDATE image_lookup_registry SET {UNLINKED} WHERE image_path = ?", (row["image_path"],))
+        _drop_candidates(connection, row, {twin_id})
 
 
 def _leave_to_the_source(connection: sqlite3.Connection, twin_id: str, path: str, copies: list[str]) -> list[str]:

@@ -14,7 +14,7 @@ from .assets import name_after_path
 from .browse import count_summary_views
 from .core import set_record_of
 from .edit_recipes import keep_recipes_of
-from .files import asset_id_at, is_in_library, is_photo
+from .files import asset_id_at, is_in_library, is_only_a_sources, is_photo
 from .locations import delete_asset_location
 from .raw_links import UNLINKED
 from .raw_pairs import files_of, hidden_raw_ids
@@ -297,7 +297,8 @@ def claim_moved_original(
     record. Nor is a file on a drive that isn't connected gone (#518): a NAS
     photo whose share is down keeps its record when a copy of it is imported.
     A RAW source can have read the file at its new place first: the record it
-    made there goes (source_twins.give_back).
+    made there goes (source_twins.give_back). One that was a photo of the
+    library itself does not: the import goes on with that.
     Returns the claimed asset_id, or None."""
     from .source_twins import give_back
 
@@ -334,6 +335,8 @@ def claim_moved_original(
             connection.execute(f"DELETE FROM {table} WHERE path = ?", (new_str,))
         set_record_of(connection, new_str, asset_id)
     elif known is not None:
+        if not is_only_a_sources(connection, known) or user_made(connection, known):
+            return None
         give_back(connection, known, {new_str: asset_id})
     outcome = relink_asset(connection, asset_id, path, commit=False)
     return asset_id if outcome["status"] == "relinked" else None
@@ -350,7 +353,7 @@ def fold_copies(connection: sqlite3.Connection, catalog_root: Path, asset_ids: l
     Only a sure match is folded: the record's file is gone; one other record
     of the same type and content is present, imported after it (a copy that
     was there first is a copy kept on purpose), and the user made nothing on
-    it (_user_made) that nothing but itself depends on (_held_elsewhere). A
+    it (user_made) that nothing but itself depends on (_held_elsewhere). A
     photo's paired RAW is looked at with it, since the two can go in different
     batches. Returns the ids of the records that took their copy's place.
     Does not commit."""
@@ -395,7 +398,7 @@ def fold_copies(connection: sqlite3.Connection, catalog_root: Path, asset_ids: l
         kept = {
             original: copy
             for original, copy in plan.items()
-            if not _user_made(connection, copy) and not _held_elsewhere(connection, original, copy, copies)
+            if not user_made(connection, copy) and not _held_elsewhere(connection, original, copy, copies)
         }
         if len(kept) == len(plan):
             break
@@ -481,7 +484,8 @@ _USER_MADE_SQL = """
 """
 
 
-def _user_made(connection: sqlite3.Connection, asset_id: str) -> bool:
+def user_made(connection: sqlite3.Connection, asset_id: str) -> bool:
+    """Whether the user has given this record anything."""
     return connection.execute(_USER_MADE_SQL, {"id": asset_id}).fetchone() is not None
 
 

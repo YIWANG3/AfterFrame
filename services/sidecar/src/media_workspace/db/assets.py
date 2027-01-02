@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from contextlib import suppress
 from hashlib import sha1, sha256
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -19,7 +20,7 @@ from .files import asset_id_at, canonical_path_of, is_photo
 from .locations import upsert_asset_location_from_metadata
 from .raw_links import NOT_SOURCE_OF
 from .raw_pairs import HIDDEN_RAW_CLAUSE, keep_both_apart
-from .raw_sources import candidates_of, match_from, part_candidate
+from .raw_sources import candidates_of, match_at, match_from, part_candidate
 from .resource_sets import get_resource_set_for_asset, link_assets, repaint_jobs, repaint_origin
 from .visual import measure_again
 
@@ -152,9 +153,19 @@ def _upsert_asset_row(
     )
     if known not in (None, file.asset_id) and is_photo(connection, str(known)):
         # Of a source's copy of another photo, a photo of its own.
-        same = connection.execute("SELECT COUNT(DISTINCT fingerprint) FROM assets WHERE asset_id IN (?, ?)", (known, file.asset_id)).fetchone()[0] == 1
-        part_candidate(connection, str(known), file.asset_id, file.path, same=same)
+        part_candidate(connection, str(known), file.asset_id, file.path, same=_is_as_read(connection, str(known), file.path))
     set_record_of(connection, file.path, file.asset_id)
+
+
+def _is_as_read(connection: sqlite3.Connection, raw_id: str, path: str) -> bool:
+    """Whether the file at `path` is still what a source read as this RAW.
+    That reads its head (two uncompressed RAWs can have one head and one size)."""
+    from ..metadata import quick_fingerprint
+
+    row = connection.execute("SELECT fingerprint, file_size FROM raw_metadata_cache WHERE raw_asset_id = ?", (raw_id,)).fetchone()
+    with suppress(OSError):
+        return row is not None and tuple(row) == (quick_fingerprint(Path(path), mode="head-only"), Path(path).stat().st_size)
+    return False
 
 
 def name_after_path(connection: sqlite3.Connection, asset_id: str, path: str) -> None:
@@ -192,12 +203,17 @@ def _record_to_import(connection: sqlite3.Connection, path: str, fingerprint: st
         "SELECT image_path FROM image_lookup_registry WHERE image_asset_id = ?", (known,),
     )]
     if not photos:
+        at = connection.execute("SELECT path FROM raw_metadata_cache WHERE raw_asset_id = ?", (known,)).fetchone()
+        if at is not None and at[0] != path and not _is_as_read(connection, str(known), path):
+            return None  # another was written over it since: the record is the copy's
+        match_at(connection, str(known), path)
         return known
     if len(photos) == 1 and probe(photos)[photos[0]][0] == "missing":
         was = connection.execute("SELECT fingerprint FROM assets WHERE asset_id = ?", (known,)).fetchone()[0]
         if was in (fingerprint, quick_fingerprint(Path(path), mode="head-only")):  # an import's, or a source's
             connection.execute("UPDATE image_lookup_registry SET image_path = ? WHERE image_path = ?", (path, photos[0]))
             connection.execute("DELETE FROM asset_files WHERE path = ?", (photos[0],))
+            match_at(connection, str(known), path)
             return known
     return None
 
@@ -214,7 +230,12 @@ def _source_record(connection: sqlite3.Connection, metadata: RawMetadata) -> tup
     known = asset_id_at(connection, path)
     if known is not None and not is_photo(connection, known):
         return known, connection.execute("SELECT asset_type FROM assets WHERE asset_id = ?", (known,)).fetchone()[0] != "raw"
-    return metadata.asset_id, is_photo(connection, metadata.asset_id)
+    if not is_photo(connection, metadata.asset_id):
+        return metadata.asset_id, False
+    size = connection.execute("SELECT file_size FROM assets WHERE asset_id = ?", (metadata.asset_id,)).fetchone()[0]
+    if size != metadata.file_size:  # the photo was written over since, and this is a copy of what it was
+        return _unused_id(connection, metadata.asset_id, metadata.fingerprint, path), False
+    return metadata.asset_id, True
 
 
 def _matched_from_its_own(connection: sqlite3.Connection, asset_id: str, path: str) -> bool:
