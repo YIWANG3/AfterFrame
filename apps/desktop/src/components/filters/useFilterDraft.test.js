@@ -151,6 +151,15 @@ describe("a slider of the filter bar", () => {
     expect(draft.shown).toEqual(red);
   });
 
+  it("moved back to its end it is a condition no more", () => {
+    show({ filters: { ...red, rating_min: 3, color_share_min: 0.4 } });
+    moveTo(0);
+    expect(draft.shown).toStrictEqual({ ...red, rating_min: 3 });
+    settle();
+    expect(written).toStrictEqual([{ ...red, rating_min: 3 }]);
+    expect(draft.shown).toBe(written[0]);
+  });
+
   it("changed and let go of before it is drawn, as a number that is left: the last one counts", () => {
     act(() => {
       draft.hold(() => ({ color_share_min: 0.9 }));

@@ -35,7 +35,7 @@ const libraryCount = () => w().evaluate(() => window.mediaWorkspace.browseImages
 // the gallery was asked with each time, and when.
 const asked = () => ctx.app.evaluate(() => globalThis.__asked);
 const askedAnew = () => ctx.app.evaluate(() => { globalThis.__asked = { browse: 0, facets: 0, log: [] }; });
-const askedFor = async (key) => (await asked()).log.map(({ filters }) => filters[key]);
+const askedFor = async (key) => (await asked()).log.map(({ filters }) => filters?.[key]);
 // The filters the gallery was last asked with.
 const lastAsked = () => ctx.app.evaluate(() => globalThis.__lastFilters);
 const settled = () => expect(bar()).toHaveAttribute("data-facets-ready", "true");
@@ -131,6 +131,16 @@ test("the share of a colour follows a drag to its end, and the gallery is asked 
   expect((await asked()).facets).toBeLessThanOrEqual(2);
   // The chip whose panel this is has not been moved along the bar.
   expect(await chipOrder()).toEqual(order);
+
+  // Back to nothing it is no condition any more, and the colour still is.
+  await askedAnew();
+  await dragTo(slider, -0.1);
+  await expect(number()).toHaveValue("0");
+  await w().mouse.up();
+  await expect(galleryCards(w())).toHaveCount(PHOTOS);
+  await expect(chip("color")).not.toContainText("%");
+  await settled();
+  expect((await asked()).log.map(({ filters }) => filters)).toEqual([{ color: BLUE }]);
 });
 
 test("so does ISO, whose photos show where the drag stops, the button still down", async () => {
@@ -163,6 +173,14 @@ test("so does ISO, whose photos show where the drag stops, the button still down
   await settled();
   expect((await asked()).browse).toBeLessThanOrEqual(8);
   expect(await chipOrder()).toEqual(order);
+
+  // Back to its end it is no condition any more.
+  await dragTo(slider, -0.1);
+  await expect(number()).toHaveValue("100");
+  await w().mouse.up();
+  await expect.poll(lastAsked).toBeUndefined();
+  await expect(chip("iso")).toHaveText("ISO");
+  await expect(galleryCards(w())).toHaveCount(await libraryCount());
 });
 
 test("while the options of the last stop are still out, the next stop waits for them, but no longer than a second", async () => {
