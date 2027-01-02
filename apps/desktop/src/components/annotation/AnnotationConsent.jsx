@@ -145,6 +145,7 @@ export default function AnnotationConsent({ request, suspended, onClose, onConne
   const provider = quiet ? null : review?.provider;
   const canSend = provider && review.count > 0 && !error && !trial;
   const title = t("consent.title");
+  const cost = t(provider?.type === "chatgpt" ? "consent.plan" : "consent.fees");
   return (
     <Modal portal z="confirm" onClose={sending ? undefined : onClose} size="w-full max-w-[420px]"
       cardProps={{ role: "dialog", "aria-label": title, "data-testid": "annotation-consent", [TOP_LAYER_ATTR]: "true" }}>
@@ -162,7 +163,7 @@ export default function AnnotationConsent({ request, suspended, onClose, onConne
                   </div>}
                   <p className="break-words font-medium text-text">{t(one ? "consent.recipientOne" : "consent.recipient", { name: review.recipient, count: review.count })}</p>
                   {!one && <p>{t(payload.onlyMissing ? "consent.missing" : "consent.replace")}</p>}
-                  <p>{!api.capabilities.web && t("consent.gps")} {t(provider.type === "chatgpt" ? "consent.plan" : "consent.fees")}</p>
+                  <p>{api.capabilities.web ? cost : t("sentences", { first: t("consent.gps"), second: cost })}</p>
                 </>
               )}
         <div className="flex flex-wrap justify-end gap-2">

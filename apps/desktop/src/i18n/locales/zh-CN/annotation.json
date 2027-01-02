@@ -86,6 +86,7 @@
     "failedFallback": "失败",
     "tagEditFailed": "无法修改标签"
   },
+  "sentences": "{{first}}{{second}}",
   "errors": {
     "annotation_key": "服务没有接受密钥。请在 设置 → AI 里检查密钥。",
     "annotation_balance": "这个服务的余额或额度用完了。请充值，或在 设置 → AI 里换一个服务。",

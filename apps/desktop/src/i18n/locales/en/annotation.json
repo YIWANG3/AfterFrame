@@ -88,6 +88,7 @@
     "failedFallback": "Failed",
     "tagEditFailed": "Could not change the tag"
   },
+  "sentences": "{{first}} {{second}}",
   "errors": {
     "annotation_key": "The service didn’t accept the key. Check it in Settings → AI.",
     "annotation_balance": "This service’s balance or quota is used up. Top it up, or choose another service in Settings → AI.",

@@ -881,7 +881,9 @@ export default function App() {
         pushToast?.({
           title: t("annotationComplete"),
           message: failed
-            ? t("annotationCompleteWithFailed", { count: Number(r.succeeded || 0), failed }) + " " + annotationErrorMessage(t, r.reason)
+            ? t("annotation:sentences", {
+              first: t("annotationCompleteWithFailed", { count: Number(r.succeeded || 0), failed }), second: annotationErrorMessage(t, r.reason),
+            })
             : t("annotationCompleteMsg", { count: Number(r.succeeded || 0) }),
           ttl: 5000,
         });

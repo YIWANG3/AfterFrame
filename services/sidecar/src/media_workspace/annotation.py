@@ -1054,16 +1054,16 @@ def annotate_batch(
             # Requests already in flight finish (and are dropped); queued ones never start.
             pool.shutdown(wait=False, cancel_futures=True)
 
-    result = {"total": total, "succeeded": succeeded, "failed": failed, "errors": errors}
+    outcome: dict[str, Any] = {"total": total, "succeeded": succeeded, "failed": failed, "errors": errors}
     if reasons:
-        result["reason"] = reasons.most_common(1)[0][0]
+        outcome["reason"] = reasons.most_common(1)[0][0]
     if stopped is None and not succeeded:
-        code, _, detail = result["reason"].partition(": ")
+        code, _, detail = outcome["reason"].partition(": ")
         stopped = EveryPhotoError(detail, code=code)
     if stopped is not None:
-        stopped.result = result
+        stopped.result = outcome
         raise stopped
-    return result
+    return outcome
 
 
 def get_annotation(connection: sqlite3.Connection, asset_id: str) -> dict[str, Any] | None:
