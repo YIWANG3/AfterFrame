@@ -58,11 +58,15 @@ function readRenderer(render) {
   }
 }
 
+// The same of one whose note was lost: what there is on this system.
+const rendererOf = (render) => readRenderer(render) ?? (process.platform === "darwin" ? "image-io" : "libraw");
+
 function writeRenderer(render, renderer) {
   try {
     fs.writeFileSync(rendererNote(render), JSON.stringify({ renderer }));
   } catch {
-    // Only a label is lost.
+    // Only what it was rendered by is lost: a label, and the notice where an edit of it is
+    // opened on the other system.
   }
 }
 
@@ -138,7 +142,7 @@ function createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir, si
     if (fs.existsSync(target)) {
       const now = new Date();
       fs.utimesSync(target, now, now); // most recently used
-      renderer = readRenderer(target);
+      renderer = rendererOf(target);
     } else {
       try {
         if (!rendering.has(target)) {
@@ -217,4 +221,4 @@ function createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir, si
   return { rawEditSource, editSourceFor };
 }
 
-module.exports = { CACHE_GRACE_MS, RAW_RENDER_VERSION, cacheName, createRawEditSource, fullRenderNeeded, pruneCache, readRenderer, writeRenderer };
+module.exports = { CACHE_GRACE_MS, RAW_RENDER_VERSION, cacheName, createRawEditSource, fullRenderNeeded, pruneCache, readRenderer, rendererOf, writeRenderer };

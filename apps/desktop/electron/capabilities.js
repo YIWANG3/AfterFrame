@@ -9,10 +9,6 @@
 // HEVC proxy need the macOS helper. Nor is scene depth on Windows, where the
 // sidecar runs its model (./ipc/depth.js).
 //
-// A LUT goes on a RAW on Apple's rendering of it (docs/lut-plan.md, RAW). There is LibRaw's
-// alone off macOS, which was flat beside the camera's own picture when this was decided, so a
-// RAW takes none there (`lutRaw`). Everything else does, a repaint or a new version of that RAW too.
-//
 // JPEG XL is decoded by macOS itself, from macOS 14 on, whichever build runs
 // there, and on Windows by the FFmpeg the app brings
 // (services/sidecar/src/media_workspace/jxl_image.py).
@@ -41,7 +37,7 @@ function handWrittenCapabilities(platform, hasHelper, osRelease) {
     if (Number.parseInt(osRelease, 10) < MACOS_14) missing.push("jxl");
     return Object.fromEntries(missing.map((flag) => [flag, false]));
   }
-  return { ...(platform !== "win32" && { depth: false, jxl: false }), people: false, lutRaw: false };
+  return { ...(platform !== "win32" && { depth: false, jxl: false }), people: false };
 }
 
 function desktopCapabilities(platform, { hasHelper = () => true, osRelease = os.release() } = {}) {

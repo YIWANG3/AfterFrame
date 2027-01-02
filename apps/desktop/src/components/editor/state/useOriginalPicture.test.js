@@ -190,6 +190,26 @@ describe("while a picture made of it is on the stage", () => {
       expect(dress).not.toHaveBeenCalled(); // whoever prepared it did that
     });
 
+    // A RAW whose own JPEG is small is edited from a render, and a LUT grades it on the same one:
+    // one file for both. What is stored of the edit tells them apart (docs/edit-document.md, 3.2).
+    it("is the LUT's render in a file that is another rendition's too", async () => {
+      const render = { path: "/render.jpg", version: "raw 1" };
+      makes.full = { ...render, full: true };
+      const one = mount({ source: RAW });
+      await shown(one);
+      expect(one.result).toMatchObject({ path: "/render.jpg", rendition: "raw-render" });
+      one.render({ onOriginal: false });
+      void one.result.prepare({ graded: true, isWanted: () => true });
+      makes.neutral = { ...render, renderer: "libraw" };
+      one.render();
+      await settled();
+      one.render({ onOriginal: true });
+      await settled();
+      expect(one.result).toMatchObject({ path: "/render.jpg", rendition: "raw-neutral", waiting: false });
+      one.render({ onOriginal: false });
+      expect(one.result).toMatchObject({ rendition: "raw-neutral" });
+    });
+
     it("stays on it where the render can't be read", async () => {
       files.loadPicture.mockRejectedValue(new Error("no picture"));
       back();

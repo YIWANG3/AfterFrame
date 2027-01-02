@@ -66,16 +66,18 @@ export function previewOnlyNotice(result, rawSize) {
     : { key: "overlay.rawPreviewOnlyUnknownSize", values: {} };
 }
 
-// The RAW rendered by Apple's RAW engine at full size, never the camera's
-// embedded JPEG: what a LUT grades (docs/lut-plan.md). { path, renderer, version }
-// once made ("image-io", or "libraw" where Image I/O failed; the version as above),
+const UNASKED = { key: null, value: undefined };
+
+// The RAW rendered at full size, never the camera's embedded JPEG: what a LUT
+// grades (docs/lut-plan.md). { path, renderer, version } once made ("image-io", or
+// "libraw" on Windows and where Image I/O failed; the version as above),
 // undefined while rendering, null when there is nothing to ask or the render failed.
 // `opening` as above.
 export function useNeutralRawRender({ item, opening = "", enabled }) {
   const rawPath = enabled && item?.asset_type === "raw" && item.exists_on_disk !== false ? item.image_path : null;
   const askable = Boolean(rawPath && api.has?.("rawEditSource"));
   const key = askable ? `${opening}|${rawPath}` : null;
-  const [answer, setAnswer] = useState({ key: null, value: undefined });
+  const [answer, setAnswer] = useState(UNASKED);
 
   useEffect(() => {
     if (!key) return undefined;
@@ -86,7 +88,10 @@ export function useNeutralRawRender({ item, opening = "", enabled }) {
         setAnswer({ key, value: result?.full && result.path ? { path: result.path, renderer: result.renderer || null, version: result.version } : null });
       })
       .catch(() => { if (!cancelled) setAnswer({ key, value: null }); });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      setAnswer(UNASKED); // the same opened again goes by what there is then, not by this
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 

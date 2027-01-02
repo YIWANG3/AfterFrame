@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { CACHE_GRACE_MS, cacheName, createRawEditSource, fullRenderNeeded, pruneCache, readRenderer, writeRenderer } = require("./rawEditSource");
+const { CACHE_GRACE_MS, cacheName, createRawEditSource, fullRenderNeeded, pruneCache, readRenderer, rendererOf, writeRenderer } = require("./rawEditSource");
 
 test("a RAW whose HD is the camera's smaller embedded JPEG gets a full render", () => {
   // Fuji GFX 100S: 4000×3000 embedded in 11648×8735.
@@ -43,6 +43,8 @@ test("a render remembers its renderer, and pruning drops the note with it", () =
     writeRenderer(fresh, "image-io");
     assert.equal(readRenderer(fresh), "image-io");
     assert.equal(readRenderer(path.join(dir, "none.jpg")), null);
+    // A recipe says whose render its edit is on: of one without a note, what there is here.
+    assert.deepEqual([old, fresh, path.join(dir, "none.jpg")].map(rendererOf), ["libraw", "image-io", process.platform === "darwin" ? "image-io" : "libraw"]);
     pruneCache(dir, 1);
     assert.deepEqual(fs.readdirSync(dir).sort(), ["fresh.jpg", "fresh.json"]);
   } finally {

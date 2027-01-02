@@ -7,7 +7,9 @@
 // what it is drawn with now, so it is not said before that has come: the LUTs' list, the
 // logos, the EXIF, the depth. Where the edit is another by opening it (its crop was reset, its
 // LUT's file or the picture of its photo is another) the file holds nothing of it, and there
-// is something to overwrite it with at once.
+// is something to overwrite it with at once. Not so where the photo is a RAW on its neutral
+// render and that is another computer's, or can't be made here: it looks otherwise then, but
+// nobody changed it, and the file stays as it is until somebody does.
 //
 // Of a photo that is opened as it is, nothing here does anything.
 

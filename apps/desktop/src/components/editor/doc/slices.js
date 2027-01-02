@@ -160,17 +160,26 @@ export function sliceWindows(region, count, size) {
  * them passes the same one on), or did not change the artboard's shape, is left as it is.
  * `after` itself where nothing changes.
  * @param {(doc: object) => object} layoutOf  doc/layout.js's of a document
+ * @param {object} options
+ *   openedAs: the document the edit was opened as, where its region was dragged on an artboard
+ *     of another shape (editHistory.open), which was no step. The region counts as it reads on
+ *     that one too, so that the 0.5% are the steps' own: it stays where either is within them.
+ *     It is not written as that: an edit that is saved and goes back has it as it was dragged
  */
-export function keepSlices(before, after, layoutOf) {
+export function keepSlices(before, after, layoutOf, { openedAs = null } = {}) {
   const slices = boardOf(after).slices;
   if (!before || !slices || !isDragged(slices) || boardOf(before).slices !== slices) return after;
-  const was = sliceInputsOf(before, layoutOf(before)).aspect;
-  const is = sliceInputsOf(after, layoutOf(after)).aspect;
-  if (!(was > 0 && is > 0) || was === is) return after;
+  const inputsOf = (doc) => sliceInputsOf(doc, layoutOf(doc));
+  const was = inputsOf(before).aspect;
+  const is = inputsOf(after).aspect;
+  if (!(was > 0 && is > 0) || Math.abs(is / was - 1) < FLOAT) return after;
   const p = panelAspectOf(slices);
-  const count = slices.count == null ? countOfRegion(slices.region, was, p) : countOn(was, p, slices.count, false);
-  const off = (slices.region.w * is) / slices.region.h / (p * count) - 1;
-  return Math.abs(off) > KEEP_WITHIN ? patchBoard(after, { slices: { ...slices, auto: true, region: null } }) : after;
+  const isOff = (region, aspect) => {
+    const count = slices.count == null ? countOfRegion(region, aspect, p) : countOn(was, p, slices.count, false);
+    return Math.abs((region.w * is) / region.h / (p * count) - 1) > KEEP_WITHIN + FLOAT;
+  };
+  const stays = !isOff(slices.region, was) || (openedAs && !isOff(slicesAsRead(slices, inputsOf(openedAs)).region, inputsOf(openedAs).aspect));
+  return stays ? after : patchBoard(after, { slices: { ...slices, auto: true, region: null } });
 }
 
 // ── Commands ─────────────────────────────────────────────────────────────────

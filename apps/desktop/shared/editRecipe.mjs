@@ -64,7 +64,10 @@ const isSha1 = (value) => typeof value === "string" && /^[0-9a-f]{40}$/.test(val
  *  back on. That is no word of its own: opened again the photo is asked for in the same
  *  way, and its HD is the better one if there is one by then. "raw-render" and
  *  "raw-neutral" are one file, the RAW rendered at full size; the first is asked for where
- *  the camera's own JPEG is too small, the second (a LUT's) whatever that is. */
+ *  the camera's own JPEG is too small, the second (a LUT's) whatever that is. Each system
+ *  renders a RAW its own way, so a source that is "raw-neutral" has its `renderer` as well:
+ *  "image-io" (a Mac's) or "libraw" (Windows'). One without was saved before Windows had
+ *  them, on a Mac. */
 export const RENDITIONS = /* @__PURE__ */ Object.freeze(["original", "raw-hd", "raw-render", "raw-neutral", "transcode"]);
 
 // By the word an agent's edit has for it: rawEditSource.js editSourceFor's `source`, and

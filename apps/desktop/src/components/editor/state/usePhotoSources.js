@@ -65,8 +65,6 @@ export function rowStateOf({ isAsked, isGone, isHeld, stored }) {
  *     knowSource, knownSources }
  *   setOriginalSize({ w, h }): the size of the photo itself, which was never shown yet
  *   lookFor(doc, picture): photoLook.lookOf's; tools: { lutTool, depth, plain }, what makes it
- *   keepsOff(doc): whether what is on the edit can't go on the photo itself: a LUT, where a RAW
- *     takes none. Until it is taken off, there is no way back to that
  *   wantsRender(): whether a RAW that is gone back to is to be the LUT's render of it
  *   isLaidOut(sid): whether what the artboard is laid out with knows that picture
  *   isIdle(): nothing is in hand: no drag, no slider, no typing, no save
@@ -76,8 +74,7 @@ export function rowStateOf({ isAsked, isGone, isHeld, stored }) {
  *     another than the edit was made on, said once of each in an opening
  * @returns {object}
  *   rows: photoSources.sourceRowsOf's, with `size` ({ w, h } of the file, null where that is not
- *     known), `state` and `canUse` (rowStateOf; "lut" of the photo itself where that keepsOff);
- *     none before the edit has begun
+ *     known), `state` and `canUse` (rowStateOf); none before the edit has begun
  *   unreadable: those that turned out in this opening not to be there to be read, each once it
  *     was asked for: a version of the edit, whose row says so, by its sid; one that only the
  *     library has by its asset
@@ -108,7 +105,6 @@ export function usePhotoSources(o) {
   };
   const unreadable = failed.stay === stay ? failed.names : NONE;
   const inUse = sourceIdOf(doc);
-  const isBarred = (sid, of) => sid === ORIGINAL && latest.current.keepsOff(of);
 
   // ── What is known of them ──────────────────────────────────────────────────
 
@@ -135,18 +131,16 @@ export function usePhotoSources(o) {
     // Of a RAW whose file is away there is the app's own picture.
     const isRendered = sid === ORIGINAL && original.isRaw && !!original.comparePath;
     const held = file && pictures.heldOf(file);
-    const isKeptOff = sid !== inUse && isBarred(sid, doc);
-    const said = rowStateOf({
-      isAsked: (asked?.stay === stay && asked.sid === sid) || (sid === inUse && loadState === "loading"),
-      isGone: unreadable.includes(sid) || !!pictures.stateOf(file)?.error?.isGone,
-      isHeld: !!held,
-      stored: isRendered ? null : recipe?.sources?.[sid] ?? null,
-    });
     return {
       ...row,
       path: sid === ORIGINAL ? row.path : file,
       size: held ? sizeOf(held) : keptOf(stay).sizes.get(sid) ?? null,
-      ...(isKeptOff && said.canUse ? { state: "lut", canUse: false } : said),
+      ...rowStateOf({
+        isAsked: (asked?.stay === stay && asked.sid === sid) || (sid === inUse && loadState === "loading"),
+        isGone: unreadable.includes(sid) || !!pictures.stateOf(file)?.error?.isGone,
+        isHeld: !!held,
+        stored: isRendered ? null : recipe?.sources?.[sid] ?? null,
+      }),
     };
   });
 
@@ -284,7 +278,7 @@ export function usePhotoSources(o) {
     if (pickRef.current?.about === about) return pickRef.current.answer;
     drop();
     settle();
-    const isWanted = () => !pick.isDropped && isOpen(here) && (!pick.head || pick.head === headNow()) && !isBarred(sid, docNow());
+    const isWanted = () => !pick.isDropped && isOpen(here) && (!pick.head || pick.head === headNow());
     const pick = { about, head: null, isDropped: false, isWanted, answer: null };
     pickRef.current = pick;
     setAsked({ stay: here, sid });

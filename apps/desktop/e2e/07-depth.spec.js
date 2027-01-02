@@ -228,10 +228,9 @@ test.describe("Scene depth", () => {
     expect(cachedMaps()).toEqual(maps);
   });
 
-  // The editor opens a RAW on its preview, and the LUTs put Apple's render
-  // in its place for as long as their page is open: two pictures, each with a map of its
-  // own. This one's are of nothing alike, so their masks tell which is shown.
-  // Where a RAW takes no LUT (Windows) there is the preview's map only, kept and found again.
+  // The editor opens a RAW on its preview, and the LUTs put this computer's own
+  // render in its place, which stays until the editor is closed: two pictures, each with a map
+  // of its own. This one's are of nothing alike, so their masks tell which is shown.
   test("a RAW's depth stays when the LUTs show another rendering of it, and that one's is back when it is opened again", async () => {
     test.skip(lacks("depth"), "this build has no scene depth");
     test.setTimeout(300_000);
@@ -282,16 +281,6 @@ test.describe("Scene depth", () => {
     await expect(readyButton()).toBeVisible({ timeout: 90_000 });
     await expect.poll(mask).not.toBe(null);
     const ofPreview = await mask();
-    if (lacks("lutRaw")) {
-      const files = mapFiles();
-      await closeEditor(window);
-      await openRaw();
-      await expect(readyButton()).toBeVisible();
-      await expect.poll(mask).toEqual(ofPreview);
-      expect(files).toHaveLength(maps + 1);
-      expect(mapFiles()).toEqual(files);
-      return;
-    }
 
     // No map of the render: the preview's goes on, the same way round.
     await throughLut();
@@ -308,6 +297,7 @@ test.describe("Scene depth", () => {
       ofRender = await mask();
       return !!ofRender && ofRender.url !== ofPreview.url;
     }).toBe(true);
+    const files = mapFiles();
 
     await closeEditor(window);
     await openRaw();
@@ -317,6 +307,7 @@ test.describe("Scene depth", () => {
     await expect(readyButton()).toBeVisible();
     await expect.poll(mask).toEqual(ofRender);
     await closeEditor(window);
-    expect(cachedMaps()).toHaveLength(maps + 2);
+    expect(files).toHaveLength(maps + 2);
+    expect(mapFiles()).toEqual(files); // found again, and none made anew
   });
 });

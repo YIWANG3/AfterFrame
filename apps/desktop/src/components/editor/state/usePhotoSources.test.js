@@ -105,7 +105,7 @@ beforeEach(async () => {
     stay, isOpen: (about) => about === host.props.stay, begun: true, loadState: "ready", recipe: null,
     original: { path: PHOTO, comparePath: PHOTO, isRaw: false, version: "v", rendition: "original", prepare: vi.fn(async () => ({ path: PHOTO, rendition: "original" })) },
     tools, lookFor: (doc, picture) => lookOf(doc, { picture, pixelPath: picture.path, wantsColors: false }),
-    keepsOff: () => false, wantsRender: () => false, isLaidOut: () => true, isIdle: () => true, settle: () => {}, whenFramed: async () => {}, setOriginalSize: vi.fn(),
+    wantsRender: () => false, isLaidOut: () => true, isIdle: () => true, settle: () => {}, whenFramed: async () => {}, setOriginalSize: vi.fn(),
     onUnreadable: () => said.push("unreadable"), onChanged: (via) => said.push(`changed ${via}`),
   };
   host = null;
@@ -187,52 +187,6 @@ describe("what is said of a picture", () => {
     expect(rowOf("s1")).toMatchObject({ state: "offline", canUse: false });
     host.render({ original: { ...props.original, path: null, isRaw: true, comparePath: "/preview.jpg" } });
     expect(rowOf("s1")).toMatchObject({ state: "ready", canUse: true });
-  });
-});
-
-describe("the photo itself, where what is on the edit can't go on it", () => {
-  // A RAW that takes no LUT.
-  const keepsOff = (now) => !!lutOf(photoOf(now).adjustments);
-
-  it("is not gone back to until that is taken off, and says so in place of its size", async () => {
-    const a = await taken("a");
-    host.render({ keepsOff });
-    expect(rowOf("s1")).toMatchObject({ state: "ready", canUse: true });
-    record(lut("k"));
-    expect([rowOf("s1"), rowOf(a)]).toMatchObject([{ state: "lut", canUse: false }, { state: "ready", canUse: true }]);
-    const steps = at();
-    const used = outcome(host.result.use("s1"));
-    await tick();
-    expect([used.is, inUse(), at()]).toEqual([false, "/a.png", steps]);
-
-    does(() => edits.undo());
-    expect(rowOf("s1")).toMatchObject({ state: "ready", canUse: true });
-    const again = outcome(host.result.use("s1"));
-    await tick();
-    expect([again.is, inUse()]).toEqual([true, PHOTO]);
-  });
-
-  it("is not gone back to where that came while it was on its way, be it no step yet", async () => {
-    await taken("a");
-    const prepared = {};
-    const prepare = () => new Promise((resolve) => { prepared.is = () => resolve({ path: PHOTO, rendition: "raw-hd" }); });
-    host.render({ keepsOff, original: { ...props.original, isRaw: true, prepare } });
-    const used = outcome(host.result.use("s1"));
-    await tick();
-    does(() => edits.apply(having(lut("k"))));
-    prepared.is();
-    await tick();
-    expect([used.is, inUse()]).toEqual([false, "/a.png"]);
-  });
-
-  it("is what it is where its file is away, and no matter while it is in use", async () => {
-    host.render({ keepsOff: () => true });
-    expect(rowOf("s1")).toMatchObject({ state: "ready", canUse: true, inUse: true });
-    await taken("a");
-    host.render({ recipe: { sources: { s1: { state: "offline", changed: null } } } });
-    pictures.trim({ needed: ["/a.png"], known: [] });
-    host.render();
-    expect(rowOf("s1")).toMatchObject({ state: "offline", canUse: false });
   });
 });
 

@@ -57,9 +57,9 @@ const recipeOf = (doc, { slice = null, format = "jpeg", maskKeys = { s1: { rendi
  *   `sources`, what became of the pictures made of the original
  *   refusal: the renderer's word on whether the frame can be replaced; cannot: what it
  *   answers for one it couldn't draw; more: other assets, { [id]: { recipe, source } };
- *   made: what of its answer for one it drew is otherwise; platform: what it runs on
+ *   made: what of its answer for one it drew is otherwise
  */
-async function server(t, { recipe = recipeOf(docOf("original")), answer = {}, refusal = null, cannot = null, view = null, more = {}, made = null, platform = "darwin" } = {}) {
+async function server(t, { recipe = recipeOf(docOf("original")), answer = {}, refusal = null, cannot = null, view = null, more = {}, made = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-mcp-again-"));
   const file = (name) => path.join(dir, name);
   fs.writeFileSync(file("raw.dng"), "a RAW");
@@ -89,7 +89,7 @@ async function server(t, { recipe = recipeOf(docOf("original")), answer = {}, re
       renderRawFull: async (_raw, target) => { fs.writeFileSync(target, "a render"); return { renderer: "libraw" }; },
     },
     tasks: {},
-    platform,
+    platform: "darwin",
     nativeBin: dir,
     getUserDataPath: () => file("user-data"),
     media: { isAllowedMediaPathLoaded: async (at) => at.startsWith(dir) },
@@ -438,42 +438,6 @@ test("a RAW is drawn from its neutral render where the recipe was made on that, 
   fs.rmSync(path.join(dir, "raw.dng"));
   assert.match((await call("edit_asset", { asset_id: "raw", recipe: doc })).error, /the RAW could not be rendered for its LUT/);
   assert.equal(drawn().length, 1);
-});
-
-test("on Windows a LUT is refused on a RAW, whoever put it there, and goes on a picture made of it", async (t) => {
-  const graded = (doc) => {
-    doc.artboards[0].children[0].adjustments = [{ id: "lut-1", kind: "lut", v: 1, enabled: true, mask: null, strength: 0.7, lut: { id: "k2383", name: "Kodak 2383", input: "display", hash: HASH } }];
-    return doc;
-  };
-  const off = (doc) => {
-    doc.artboards[0].children[0].adjustments[0].enabled = false;
-    return doc;
-  };
-  const stored = recipeOf(madeOf("s3", graded(docOf("raw"))), { maskKeys: null });
-  const { call, drawn, assets } = await server(t, { platform: "win32", recipe: stored, answer: { source: { assetId: "raw", state: "present", changed: false } } });
-  const refusal = /^recipe\.artboards\[0\]\.children\[0\]\.adjustments\[0\]: on Windows a LUT does not go on a RAW yet\./;
-  assert.match((await call("edit_asset", { asset_id: "raw", recipe: graded(docOf("raw")) })).error, refusal);
-  assert.match((await call("edit_asset", { asset_id: "raw", recipe: graded(docOf("other")) })).error, refusal);
-  // The saved file's own recipe, turned to the RAW.
-  assert.match((await call("edit_asset", { asset_id: "out", recipe: useOf(stored.doc, "s1") })).error, refusal);
-  assert.deepEqual(drawn(), []);
-
-  for (const [asset_id, recipe, file] of [
-    ["out", stored.doc, assets.repainted], ["other", graded(docOf("other")), assets.other],
-    ["raw", docOf("raw"), null], ["raw", off(graded(docOf("raw"))), null],
-  ]) {
-    assert.equal((await call("edit_asset", { asset_id, recipe })).error, undefined);
-    if (file) assert.equal(drawn().at(-1).pixelPath, file.image_path);
-  }
-  assert.equal(drawn().length, 4);
-
-  // Made on a Mac on the render a LUT is graded on, with none on it.
-  const onRender = docOf("raw");
-  onRender.sources.s1.rendition = "raw-neutral";
-  assert.match((await call("edit_asset", { asset_id: "raw", recipe: onRender })).error, /^The recipe was made on macOS's rendering of the RAW/);
-  delete onRender.sources.s1.rendition;
-  assert.equal((await call("edit_asset", { asset_id: "raw", recipe: onRender })).error, undefined);
-  assert.deepEqual([drawn().length, drawn().at(-1).neutral], [5, undefined]);
 });
 
 test("a RAW that was saved with its LUT on the camera's own picture is drawn on that again; one that gets a LUT is not", async (t) => {

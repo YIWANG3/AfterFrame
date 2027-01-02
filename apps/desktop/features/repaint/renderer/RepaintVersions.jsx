@@ -10,7 +10,7 @@ import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Columns2, Info, Loader2, Rows2 } from "lucide-react";
 import { showCell } from "../../../src/components/editor/components/showCell";
-import { canCompare, versionNameOf, whyNotUsed } from "../../../src/components/editor/inspect/versionNames";
+import { canCompare, versionNameOf } from "../../../src/components/editor/inspect/versionNames";
 import cx from "../../../src/ui/cx";
 import { fileName, localFileUrl } from "../../../src/utils/format";
 
@@ -145,7 +145,7 @@ export default function RepaintVersions({ rows, isMaking = false, onUse, compare
   const cells = rows.map((row) => {
     const { key, sid, inUse, canUse, state, path, at: when } = row;
     const isComing = pressed === key || state === "preparing";
-    const hint = !sid ? [when && inFull(when, i18n.language), fileName(path)] : [versionNameOf(row, ofEditor), !inUse && canUse && t("useVersion"), whyNotUsed(row, ofEditor)];
+    const hint = !sid ? [when && inFull(when, i18n.language), fileName(path)] : [versionNameOf(row, ofEditor), !inUse && canUse && t("useVersion")];
     return (
       <VersionCell
         key={key}

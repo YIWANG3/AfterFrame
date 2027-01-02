@@ -599,32 +599,6 @@ test("what this build cannot do is read-only too", () => {
   assert.equal(normalizeDoc(unused, { capabilities: { depth: false } }).readOnly, null);
 });
 
-test("a LUT on a RAW is read-only where a RAW takes none, and on any other picture it is not", () => {
-  const capabilities = { lutRaw: false };
-  const at = "artboards[0].children[0].adjustments[0]";
-  const readOnly = (change, flags = capabilities) => normalizeDoc(changed(change), { capabilities: flags }).readOnly;
-  const of = (rendition) => (d) => { d.sources.s1.rendition = rendition; };
-  for (const rendition of ["raw-hd", "raw-render", "raw-neutral"]) {
-    assert.deepEqual(readOnly(of(rendition)), { reason: "no-executor", at }, rendition);
-    for (const flags of [{}, { lutRaw: true }, null]) assert.equal(readOnly(of(rendition), flags), null);
-    // None on it, or one that is turned off and draws nothing: only the render that is a LUT's is
-    // not to be had.
-    const without = rendition === "raw-neutral" ? { reason: "no-executor", at: "artboards[0].children[0].source" } : null;
-    for (const off of [(d) => { photo(d).adjustments = []; }, (d) => { photo(d).adjustments[0].enabled = false; }]) {
-      assert.deepEqual(readOnly((d) => { of(rendition)(d); off(d); }), without, rendition);
-      assert.equal(readOnly((d) => { of(rendition)(d); off(d); }, { lutRaw: true }), null);
-    }
-    // On a picture made of the RAW, which is there still.
-    assert.equal(readOnly((d) => {
-      of(rendition)(d);
-      d.sources.s2 = { ...d.sources.s1, rendition: "original" };
-      photo(d).source = { kind: "source", sid: "s2" };
-      photo(d).sourceVersions = [{ source: { kind: "source", sid: "s2" }, via: "repaint" }];
-    }), null);
-  }
-  for (const rendition of ["original", "transcode", undefined]) assert.equal(readOnly(of(rendition)), null);
-});
-
 // The render executors choose by the same function (render/executors/index.js).
 test("why an adjustment cannot be drawn is one function's answer", () => {
   const lut = { kind: "lut", v: 1, enabled: true };
