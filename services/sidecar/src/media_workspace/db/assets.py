@@ -20,7 +20,7 @@ from .files import asset_id_at, canonical_path_of, is_photo
 from .locations import upsert_asset_location_from_metadata
 from .raw_links import NOT_SOURCE_OF
 from .raw_pairs import HIDDEN_RAW_CLAUSE, keep_both_apart
-from .raw_sources import candidates_of, is_as_read, match_at, match_from, part_candidate, read_candidate_again
+from .raw_sources import candidates_of, is_as_read, match_at, match_from, matched_from_a_copy, part_candidate, read_candidate_again
 from .resource_sets import get_resource_set_for_asset, link_assets, repaint_jobs, repaint_origin
 from .visual import measure_again
 
@@ -193,7 +193,7 @@ def _record_to_import(connection: sqlite3.Connection, path: str, fingerprint: st
     )]
     if not photos:
         at = connection.execute("SELECT path FROM raw_metadata_cache WHERE raw_asset_id = ?", (known,)).fetchone()
-        if at is not None and at[0] != path and not is_as_read(connection, str(known), path):
+        if at is not None and not is_as_read(connection, str(known), path) and (at[0] != path or matched_from_a_copy(connection, str(known), path)):
             return None  # another was written over it since: the record is the copy's
         match_at(connection, str(known), path)
         return known
@@ -219,28 +219,28 @@ def _source_record(connection: sqlite3.Connection, metadata: RawMetadata) -> tup
     known = asset_id_at(connection, path)
     if known is not None and not is_photo(connection, known):
         return known, connection.execute("SELECT asset_type FROM assets WHERE asset_id = ?", (known,)).fetchone()[0] != "raw"
-    if not is_photo(connection, metadata.asset_id):
-        return metadata.asset_id, False
-    if not _is_a_copy(connection, metadata):  # the photo was written over since, and this is a copy of what it was
+    if not _is_a_copy(connection, metadata):  # the other file was written over since, and this is a copy of what it was
         return _unused_id(connection, metadata.asset_id, metadata.fingerprint, path), False
-    return metadata.asset_id, True
+    return metadata.asset_id, is_photo(connection, metadata.asset_id)
 
 
 def _is_a_copy(connection: sqlite3.Connection, metadata: RawMetadata) -> bool:
-    """Whether this file, read by a source, is one with the photo that has the
-    id its head makes: that was the photo's when it got its record. It can
-    have been written over since, by something of its size as well."""
+    """Whether this file, read by a source, is one with the file that has the
+    id its head makes, if any: that was the other's when it got its record. It
+    can have been written over since, by something of its size as well."""
     from ..metadata import quick_fingerprint
 
-    photo = connection.execute(
+    other = connection.execute(
         "SELECT file_size, modified_time, fingerprint FROM assets WHERE asset_id = ?", (metadata.asset_id,),
     ).fetchone()
-    if photo["file_size"] != metadata.file_size:
+    if other is None:
+        return True
+    if other["file_size"] != metadata.file_size:
         return False
-    if photo["modified_time"] == metadata.modified_time or photo["fingerprint"] == metadata.fingerprint:
+    if other["modified_time"] == metadata.modified_time or other["fingerprint"] == metadata.fingerprint:
         return True
     with suppress(OSError):
-        return bool(photo["fingerprint"] == quick_fingerprint(metadata.path))
+        return bool(other["fingerprint"] == quick_fingerprint(metadata.path))
     return False
 
 

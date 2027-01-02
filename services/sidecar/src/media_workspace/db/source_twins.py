@@ -38,6 +38,7 @@ from .assets import mark_previews_stale, name_after_path
 from .core import backup_before_repair, set_record_of
 from .edit_recipes import RELATION as EDIT_RECIPE
 from .locations import copy_manual_location, delete_asset_location
+from .maintenance import is_only_a_sources
 from .people import faces_disagree, take_over_faces
 from .raw_links import NOT_SOURCE_OF, TWINS_SQL, UNLINKED
 from .raw_pairs import find_pair, is_merged, merged_raws, pair_asset, reconcile, values_differ
@@ -182,8 +183,8 @@ def _plan(connection: sqlite3.Connection) -> _Plan:
     # What the library shows a file as is the file's record, whatever it says.
     # One it doesn't show was taken out of it, and is a source's now. And a
     # photo it shows as another file is that one's: its record went to a copy.
-    # But where the second record is another photo's too, the file can have
-    # been that picture for a while.
+    # But where the second record is, or was, another photo's too, the file can
+    # have been that picture for a while.
     shown = dict(connection.execute("SELECT image_path, image_asset_id FROM image_lookup_registry")) if twice else {}
     photos_shown = set(shown.values())
     found: dict[str, dict[str, str]] = {}
@@ -196,7 +197,7 @@ def _plan(connection: sqlite3.Connection) -> _Plan:
     for twin_id, photos in found.items():
         try:
             certain = all(
-                ((shown.get(path) == photo_id and twin_id not in photos_shown) or _same_picture(connection, photo_id, twin_id))
+                ((shown.get(path) == photo_id and is_only_a_sources(connection, twin_id)) or _same_picture(connection, photo_id, twin_id))
                 and not _disagree(connection, photo_id, twin_id, raws.get(photo_id))
                 for path, photo_id in photos.items()
             )
@@ -255,7 +256,7 @@ def _same_picture(connection: sqlite3.Connection, photo_id: str, twin_id: str) -
         "json_extract(metadata_json, '$.camera_model') AS camera, json_extract(metadata_json, '$.capture_ids') AS ids FROM assets WHERE asset_id IN (?, ?)", (photo_id, twin_id),
     ).fetchall()
     ids = [None if row["ids"] is None else json.loads(row["ids"]) for row in (one, other)]
-    if two_shots(*ids) or _two_names(one["make"], other["make"]) or _two_names(one["camera"], other["camera"]):
+    if two_shots(*ids) or _two_cameras(one, other):
         return False
     # A file has several times, and a reader that didn't look for these numbers
     # (an older version's) could take another one.
@@ -269,12 +270,15 @@ def _same_picture(connection: sqlite3.Connection, photo_id: str, twin_id: str) -
     )
 
 
-def _two_names(one: str | None, other: str | None) -> bool:
-    """Of two cameras, or makers. Readers don't all write one in full."""
-    if not one or not other:
-        return False
-    one, other = one.strip().lower(), other.strip().lower()
-    return one not in other and other not in one
+def _two_cameras(one: sqlite3.Row, other: sqlite3.Row) -> bool:
+    """Readers don't all write a maker in full, and some put it before the model."""
+    makes, models = (
+        [str(row[key] or "").lower().split() for row in (one, other)] for key in ("make", "camera")
+    )
+    if all(makes) and makes[0][0] != makes[1][0]:
+        return True
+    short, long = sorted(models, key=len)
+    return bool(short) and long[-len(short):] != short
 
 
 def _disagree(connection: sqlite3.Connection, photo_id: str, twin_id: str, raw_id: str | None) -> bool:
@@ -491,8 +495,9 @@ def _rename_links(connection: sqlite3.Connection, twin_id: str, photo_id: str) -
 
 
 def _name_in_json(connection: sqlite3.Connection, replaced: dict[str, str]) -> None:
-    """An edit's document and a linked catalog's last sync name photos too."""
-    for table, column in (("asset_links", "recipe_json"), ("catalog_source_items", "data_json")):
+    """An edit's document, a linked catalog's last sync, and a job (which an
+    AI repaint was made by) name photos too."""
+    for table, column in (("asset_links", "recipe_json"), ("catalog_source_items", "data_json"), ("jobs", "payload_json"), ("jobs", "result_json")):
         for row in connection.execute(f"SELECT rowid, {column} FROM {table} WHERE {column} GLOB '*\"raw_*'").fetchall():
             text = re.sub(r'"(raw_[^"]*)"', lambda name: f'"{replaced.get(name[1], name[1])}"', row[1])
             if text != row[1]:

@@ -101,18 +101,18 @@ def source_counts(connection: sqlite3.Connection, root: str, others: list[str]) 
     }
 
 
-def copies_in(connection: sqlite3.Connection, root: str, others: list[str]) -> dict[str, str]:
-    """RAWs the catalog has under `root` alone, but knows a file of in one of
-    the `others` as well: that file's path, by the RAW's id."""
+def copies_in(connection: sqlite3.Connection, root: str, others: list[str]) -> list[tuple[str, str]]:
+    """RAWs the catalog has under `root` alone, but knows files of in the
+    `others` as well: the RAW's id and that file's path, for each."""
     inside, params = _within("cache.path", root)
     elsewhere, other_params = _within_any("cache.path", others)
     copies, copy_params = _within_any("files.path", others)
-    return {str(row[0]): str(row[1]) for row in connection.execute(
+    return [(str(row[0]), str(row[1])) for row in connection.execute(
         "SELECT cache.raw_asset_id, files.path FROM raw_metadata_cache AS cache "
         "JOIN asset_files AS files ON files.asset_id = cache.raw_asset_id "
-        f"WHERE {inside} AND NOT {elsewhere} AND {copies}",
+        f"WHERE {inside} AND NOT {elsewhere} AND {copies} ORDER BY files.path DESC",
         [*params, *other_params, *copy_params],
-    )}
+    )]
 
 
 class Copy(NamedTuple):
@@ -456,13 +456,28 @@ def unlink_gone_raws(connection: sqlite3.Connection) -> None:
 
 
 def forget_unlinks_of_gone_raws(connection: sqlite3.Connection) -> None:
-    """An unlink of one of them can't be undone any more; that the user ruled
+    """An unlink of one of them can't be undone any more, where no other
+    record of that RAW is matched from (pass_matches_on); that the user ruled
     it out for a photo stands, should the folder come back."""
-    connection.execute(
-        "UPDATE asset_links SET recipe_json = '{}' WHERE relation_type = ? AND recipe_json != '{}' "
-        "AND parent_asset_id IN (SELECT asset_id FROM gone_raws)",
-        (NOT_SOURCE_OF,),
-    )
+    ruled: dict[tuple[str, str], list[sqlite3.Row]] = {}
+    for link in connection.execute(
+        "SELECT link_id, child_asset_id, recipe_json, parent_asset_id IN (SELECT asset_id FROM gone_raws) AS gone, "
+        "parent_asset_id IN (SELECT raw_asset_id FROM raw_metadata_cache) AS matched FROM asset_links WHERE relation_type = ? AND recipe_json != '{}' "
+        "AND child_asset_id IN (SELECT child_asset_id FROM asset_links WHERE parent_asset_id IN (SELECT asset_id FROM gone_raws) AND relation_type = ?)",
+        (NOT_SOURCE_OF, NOT_SOURCE_OF),
+    ).fetchall():
+        ruled.setdefault((str(link["child_asset_id"]), _batch_of(link["recipe_json"])), []).append(link)
+    connection.executemany("UPDATE asset_links SET recipe_json = '{}' WHERE link_id = ?", [
+        (link["link_id"],) for links in ruled.values()
+        if not any(link["matched"] and not link["gone"] for link in links) for link in links
+    ])
+
+
+def _batch_of(recipe_json: str) -> str:
+    try:
+        return str(json.loads(recipe_json).get("unlinked"))
+    except (ValueError, AttributeError):
+        return ""
 
 
 def stop_matching_gone_raws(connection: sqlite3.Connection) -> None:

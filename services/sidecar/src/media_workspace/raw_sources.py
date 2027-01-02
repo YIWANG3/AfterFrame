@@ -111,8 +111,8 @@ def _copies_left(connection: sqlite3.Connection, root: str, roots: list[str]) ->
     found = copies_in(connection, root, left)
     # A path is kept after its file is gone. One on a drive that isn't
     # connected may well be there.
-    states = probe_all(list(found.values()))
-    return {raw_id: path for raw_id, path in found.items() if states[path][0] != "missing"}
+    states = probe_all([path for _, path in found])
+    return {raw_id: path for raw_id, path in found if states[path][0] != "missing"}
 
 
 def _photos_left(connection: sqlite3.Connection, root: str, roots: list[str]) -> dict[str, tuple[str, str]]:
@@ -216,8 +216,7 @@ def _forget_raws(connection: sqlite3.Connection, catalog_root: Path) -> None:
     """Drop the records of the RAWs that were in the library only to be
     matched from. One imported as a photo, now or before, or that anything
     still names (an edit made from it, a photo it was ruled out for), keeps
-    its record. No
-    tombstone: the user removed a source, not these files."""
+    its record. No tombstone: the user removed a source, not these files."""
     gone = sorted(gone_raw_ids(connection))
     for start in range(0, len(gone), 500):
         hold(connection)  # an import can have begun since, and made photos of them

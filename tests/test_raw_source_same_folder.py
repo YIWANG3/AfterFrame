@@ -608,6 +608,37 @@ class ImportAfterSourceTest(Base):
         self.import_folder(other.parent)
         self.assertEqual((self.id_of(other), self.match_of(export)), (held, (held, "manual_confirmed")))
 
+    def test_where_no_copy_of_it_is_left_the_place_is_what_is_matched(self) -> None:
+        other, copy = (raw(self.root / folder / "IMG_0009.CR3") for folder in ("Card", "NAS"))
+        self.import_folder()
+        photo = self.id_of(self.lone_raw)
+        for folder in (other.parent, copy.parent):
+            self.add_source(folder, library=())
+        other.write_bytes(b"no RAW any more.")
+        export = jpeg(self.root / "Exports" / "IMG_0009-2.jpg", 150)
+        self.import_folder(export.parent)
+        confirm_match(self.connection, export, self.holder(copy))
+        os.replace(self.lone_raw, copy)
+        self.import_folder(copy.parent)
+        self.assertEqual((self.id_of(copy), self.match_of(export)), (photo, (photo, "manual_confirmed")))
+
+    def test_one_of_two_copies_that_moved_is_found_where_a_source_read_the_other(self) -> None:
+        backup = self.root / "Backup" / "Harbour.JPG"
+        backup.parent.mkdir()
+        backup.write_bytes(self.lone_jpg.read_bytes())
+        self.add_source(library=())
+        self.import_folder(self.trip, backup.parent)
+        photo, moved = self.id_of(self.lone_jpg), self.id_of(backup)
+        set_asset_rating(self.connection, [moved], 4)
+        there = self.root / "NAS" / backup.name
+        there.parent.mkdir()
+        backup.rename(there)
+        self.add_source(there.parent, library=())
+        self.assertEqual(self.holder(there), photo)
+        self.import_folder(there.parent)
+        self.assertEqual((self.id_of(there), self.record(there)["app_rating"]), (moved, 4))
+        self.assertEqual((self.id_of(self.lone_jpg), self.sources()[self.lone_jpg.name]), (photo, photo))
+
     def test_a_raw_written_over_and_imported_again_is_one_with_its_new_copy(self) -> None:
         for name in ("IMG_0003.CR3", "IMG_0002.JPG"):
             with self.subTest(name):
@@ -648,24 +679,25 @@ class ImportAfterSourceTest(Base):
             self.assertEqual(self.match_of(export), (None, "unmatched"))
 
     def test_an_unlink_of_a_raw_with_two_records_is_undone_once(self) -> None:
+        self.assert_back_from_two_records(lambda _, batch: self.assertEqual(undo_unlink_raws(self.connection, batch), {"restored": 1}))
+
+    def test_so_is_it_by_matching_again(self) -> None:
+        self.assert_back_from_two_records(lambda export, _: self.assertEqual(rematch_raws(self.connection, [export])["linked"], 1))
+
+    def assert_back_from_two_records(self, back: Callable[[str, str], None]) -> None:
         original, copy, export = self.copies_matched("IMG_0003.CR3")
         self.add_source(copy.parent, library=())
         self.import_folder(copy.parent, export.parent)
         self.add_source(library=())
         remove_raw_source(self.connection, self.catalog.root, str(copy.parent))
-        for undo in (undo_unlink_raws, None):
-            with self.subTest(rematch=undo is None):
-                held = self.sources()["IMG_0003.CR3"]
-                confirm_match(self.connection, export, held)
-                batch = unlink_raws(self.connection, asset_ids=[self.id_of(export)])["batch"]
-                if undo is not None:
-                    self.import_folder()  # the one it is matched from is a photo of its own
-                    self.assertNotEqual(self.id_of(original), held)
-                    self.assertEqual(undo(self.connection, batch), {"restored": 1})
-                else:
-                    self.assertEqual(rematch_raws(self.connection, [self.id_of(export)])["linked"], 1)
-                self.assertEqual(self.match_of(export), (self.id_of(original), "manual_confirmed"))
-                self.assertEqual(assets.rejected_raw_sources(self.connection, self.id_of(export)), set())
+        held = self.sources()["IMG_0003.CR3"]
+        confirm_match(self.connection, export, held)
+        batch = unlink_raws(self.connection, asset_ids=[self.id_of(export)])["batch"]
+        self.import_folder()  # the one it is matched from is a photo of its own
+        self.assertNotEqual(self.id_of(original), held)
+        back(self.id_of(export), batch)
+        self.assertEqual(self.match_of(export), (self.id_of(original), "manual_confirmed"))
+        self.assertEqual(assets.rejected_raw_sources(self.connection, self.id_of(export)), set())
 
     def test_what_is_at_a_gone_candidates_place_now_is_no_candidate(self) -> None:
         self.add_source(library=())
@@ -721,6 +753,66 @@ class ImportAfterSourceTest(Base):
         self.assertEqual(self.match_of(export), (self.id_of(copy), "pending_confirmation"))
         detail = asset_detail(self.connection, self.catalog.root, asset_id=self.id_of(export))
         self.assertEqual([entry["raw_asset_id"] for entry in detail["candidates"]], [self.id_of(copy)])
+        self.assertEqual(assets.rejected_raw_sources(self.connection, self.id_of(export)), set())
+
+    def test_an_unlink_is_not_undone_once_no_source_has_the_raw(self) -> None:
+        original, copy, export = self.copies_matched("IMG_0003.CR3")
+        folders = (self.trip, copy.parent)
+        for folder in folders:
+            self.add_source(folder, library=())
+        self.import_folder(*folders)
+        self.import_folder(export.parent)
+        raws = {self.id_of(original), self.id_of(copy)}
+        confirm_match(self.connection, export, self.id_of(original))
+        batch = unlink_raws(self.connection, asset_ids=[self.id_of(export)])["batch"]
+        for folder in folders:
+            remove_raw_source(self.connection, self.catalog.root, str(folder))
+        self.assertEqual(undo_unlink_raws(self.connection, batch), {"restored": 0})
+        self.assertEqual(assets.rejected_raw_sources(self.connection, self.id_of(export)), raws)
+
+    def test_each_unlink_is_undone_on_its_own(self) -> None:
+        _, _, export = self.copies_matched("IMG_0003.CR3")
+        other = raw(self.root / "Card" / "IMG_0008.CR3", "another shot")
+        for folder in (self.trip, other.parent):
+            self.add_source(folder, library=())
+        self.import_folder(export.parent)
+        batches = []
+        for path in (self.lone_raw, other):
+            confirm_match(self.connection, export, self.holder(path))
+            batches.append(unlink_raws(self.connection, asset_ids=[self.id_of(export)])["batch"])
+        remove_raw_source(self.connection, self.catalog.root, str(self.trip))
+        self.assertEqual([undo_unlink_raws(self.connection, batch) for batch in batches], [{"restored": 0}, {"restored": 1}])
+        self.assertEqual(self.match_of(export), (self.holder(other), "manual_confirmed"))
+
+    def test_a_copy_of_what_a_sources_file_was_is_a_raw_of_its_own(self) -> None:
+        for text in ("developed again, and longer", "img_0003.cr3"):
+            with self.subTest(text):
+                self.lone_raw.write_bytes(b"raw IMG_0003.CR3")
+                self.add_source(library=())
+                copy = raw(self.root / text / self.lone_raw.name)
+                raw(self.lone_raw, text)
+                for folder in (self.trip, copy.parent):
+                    self.add_source(folder, library=())
+                rows = self.connection.execute("SELECT path, raw_asset_id FROM raw_metadata_cache WHERE path GLOB '*IMG_0003*'").fetchall()
+                self.assertEqual(dict(rows), {str(path): self.holder(path) for path in (self.lone_raw, copy)})
+                self.assertEqual(len({row[1] for row in rows}), 2)
+                for folder in (self.trip, copy.parent):
+                    remove_raw_source(self.connection, self.catalog.root, str(folder))
+
+    def test_of_several_copies_one_that_is_there_is_matched_from(self) -> None:
+        original, copy, export = self.copies_matched("IMG_0003.CR3")
+        others = [raw(self.root / folder / copy.name) for folder in ("Backup", "Zip")]
+        for path in (*others, copy, original):
+            self.add_source(path.parent, library=())
+        self.import_folder(export.parent)
+        confirm_match(self.connection, export, self.holder(original))
+        copies = raw_sources.copies_in(self.connection, str(self.trip), [str(path.parent) for path in (*others, copy)])
+        self.assertEqual({path for _, path in copies}, {str(path) for path in (*others, copy)})
+        for gone in (copies[0][1], copies[-1][1]):
+            Path(gone).unlink()
+        remove_raw_source(self.connection, self.catalog.root, str(self.trip))
+        self.assertEqual(self.match_of(export), (self.holder(Path(copies[1][1])), "manual_confirmed"))
+        self.assertEqual(self.connection.execute("SELECT path FROM raw_metadata_cache WHERE raw_asset_id = ?", (copies[1][0],)).fetchone()[0], copies[1][1])
 
     def test_a_copy_takes_the_place_of_a_candidate_that_goes(self) -> None:
         original, copy, export = self.copies_matched("IMG_0003.CR3")
@@ -825,7 +917,7 @@ class ImportAfterSourceTest(Base):
 
         with patch.object(raw_sources, "copies_in", side_effect=found):
             remove_raw_source(self.connection, self.catalog.root, str(self.trip))
-        self.assertEqual(done, [{self.id_of(original): str(copy)}])
+        self.assertEqual(done, [[(self.id_of(original), str(copy))]])
         self.assertEqual(self.sources()["IMG_0003.CR3"], self.id_of(copy))
 
     def test_a_photo_taken_out_while_its_copy_is_imported(self) -> None:
@@ -842,21 +934,26 @@ class ImportAfterSourceTest(Base):
         self.assertEqual(len(self.taken), 1)
         self.assertEqual(self.holder(copy), made)
 
-    def test_a_photo_taken_out_while_it_is_to_be_matched_from(self) -> None:
-        self.import_folder()
-        copy = self.root / "NAS" / self.lone_raw.name
-        raw(copy)
-        self.add_source(copy.parent, library=())
-        photo = self.id_of(self.lone_raw)
-        # Read at the copy as the photo it is one with.
-        self.connection.execute("UPDATE raw_metadata_cache SET raw_asset_id = ? WHERE path = ?", (photo, str(copy)))
-        core.set_record_of(self.connection, str(copy), photo)
+    def test_a_source_removed_while_it_is_to_be_matched_from(self) -> None:
+        original, copy, _ = self.copies_matched("IMG_0003.CR3")
+        for folder in (self.trip, copy.parent):
+            self.add_source(folder, library=())
+        held = self.holder(original)
         self.connection.commit()
-        self.meanwhile(db_raw_sources, "probe_all", self.lone_raw)
-        db_raw_sources.match_from(self.connection, str(self.trip))
+        look, done = db_raw_sources.probe_all, []
+
+        def looked(paths, *args, **kwargs):
+            if not done:
+                done.append(paths)
+                with closing(connect(self.catalog.db_path)) as other:
+                    remove_raw_source(other, self.catalog.root, str(self.trip))
+            return look(paths, *args, **kwargs)
+
+        with patch.object(db_raw_sources, "probe_all", side_effect=looked):
+            db_raw_sources.match_from(self.connection, str(self.trip))
         self.connection.commit()
-        self.assertEqual(self.taken, [True])
-        self.assertNotIn("IMG_0003.CR3", self.sources())
+        self.assertIn([str(original)], done)
+        self.assertEqual([tuple(row) for row in self.connection.execute("SELECT raw_asset_id, path FROM raw_metadata_cache WHERE path GLOB '*IMG_0003*'")], [(held, str(copy))])
 
     def test_a_photo_taken_out_while_the_source_of_its_copy_is_removed(self) -> None:
         original, copy, export = self.copies_matched("IMG_0003.CR3")
@@ -906,10 +1003,13 @@ class ImportAfterSourceTest(Base):
 
     def test_a_raw_written_over_leaves_its_record_to_the_copy_a_source_has(self) -> None:
         original, copy, export = self.copies_matched("IMG_0003.CR3")
-        cases = itertools.product(((self.trip,), (original,)), ("developed again, and longer", "img_0003.cr3"))  # the folder, or the one file
-        for photos, text in cases:
-            with self.subTest(photos=photos, text=text):
-                for folder in (self.trip, copy.parent):
+        cases = itertools.product(
+            ((self.trip,), (original,)),  # the folder, or the one file
+            ("developed again, and longer", "img_0003.cr3"), ((self.trip, copy.parent), (copy.parent, self.trip)),
+        )
+        for photos, text, folders in cases:
+            with self.subTest(photos=photos, text=text, folders=folders):
+                for folder in folders:
                     self.add_source(folder, library=())
                 self.import_folder(export.parent)
                 held = self.holder(copy)
@@ -1328,7 +1428,7 @@ class RepairTest(Base):
             (twin, *(photo[column] for column in columns)),
         )
         self.connection.execute("UPDATE asset_files SET asset_id = ? WHERE path = ?", (twin, str(path)))
-        self.connection.execute("DELETE FROM raw_metadata_cache WHERE raw_asset_id = ?", (twin,))
+        self.connection.execute("DELETE FROM raw_metadata_cache WHERE raw_asset_id = ? OR path = ?", (twin, str(path)))
         self.connection.execute(
             """
             INSERT INTO raw_metadata_cache (raw_asset_id, path, stem, normalized_stem, stem_key, file_size, modified_time, fingerprint)
@@ -2384,6 +2484,7 @@ class RepairTest(Base):
     def test_of_another_camera_is_another_picture_whatever_its_size(self) -> None:
         for one, other, same in (
             (("Canon", "EOS R6"), ("NIKON CORPORATION", "NIKON D7500"), False), (("", "EOS R6"), (None, "EOS R5"), False),
+            (("Canon", "Canon EOS R"), ("Canon", "Canon EOS R5"), False), (("", "EOS R"), ("", "Canon EOS R5"), False),
             (("Canon", "EOS R6"), ("Canon Inc.", "Canon EOS R6"), True), (("Canon", None), (None, "EOS R6"), True),
         ):
             with self.subTest(one=one, other=other):
@@ -2401,6 +2502,56 @@ class RepairTest(Base):
                     self.reopen()
                 self.assertEqual((self.id_of(path), self.record(path)["app_rating"]), (photo, 5) if same else (twin, None))
                 remove_photos(self.connection, self.catalog.root, [self.id_of(path)])
+
+    def test_nor_what_one_left_behind_was_given(self) -> None:
+        other = jpeg(self.root / "Card" / "IMG_0009.JPG", 20)
+        Image.new("RGB", (90, 90), (20, 90, 160)).save(other, "JPEG")
+        self.import_folder(self.trip, other.parent)
+        photo, left = self.id_of(self.lone_jpg), self.second_record(other)
+        set_asset_rating(self.connection, [left], 5)
+        add_asset_tags(self.connection, [left], ["private"])
+        # Taken out of the library with the RAW it was matched to; then a
+        # source read its copy, where the photo is back now.
+        self.connection.execute("DELETE FROM image_lookup_registry WHERE image_path = ?", (str(other),))
+        self.connection.execute("UPDATE asset_files SET asset_id = ? WHERE path = ?", (left, str(self.lone_jpg)))
+        with self.assertLogs(source_twins.log, "WARNING"):
+            self.reopen()
+        for _ in range(2):
+            self.assertEqual((self.id_of(self.lone_jpg), self.record(self.lone_jpg)["app_rating"], get_asset_tags(self.connection, photo)), (photo, None, []))
+            self.assertEqual((self.rating_of(left), get_asset_tags(self.connection, left)), (5, ["private"]))
+            self.import_folder(self.trip)
+
+    def rating_of(self, asset_id: str) -> int | None:
+        return self.connection.execute("SELECT app_rating FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()[0]
+
+    def test_ai_repaints_of_the_second_record_are_the_photos(self) -> None:
+        repaint = jpeg(self.root / "Repaints" / "IMG_0002_repaint.JPG", 210)
+        self.import_folder(self.trip, repaint.parent)
+        copy = self.root / "NAS" / self.lone_jpg.name
+        for copied in (True, False):  # the record stays as a copy's in a source; or goes
+            with self.subTest(copied=copied):
+                photo, twin = self.id_of(self.lone_jpg), self.second_record(self.lone_jpg)
+                if copied:
+                    copy.parent.mkdir()
+                    shutil.copy2(self.lone_jpg, copy)
+                    self.add_source(copy.parent, library=())
+                    self.connection.execute("UPDATE raw_metadata_cache SET path = ? WHERE raw_asset_id = ?", (str(copy), twin))  # as 0.6.3 has it
+                made = self.id_of(repaint)
+                job = create_job(self.connection, "ai_repaint", payload={"origin_asset_id": twin, "origin_path": str(self.lone_jpg), "prompt": "at night"})
+                self.connection.execute(
+                    "UPDATE jobs SET status = 'succeeded', result_json = ? WHERE job_id = ?",
+                    (json.dumps({"asset_id": made if copied else self.second_record(repaint)}), job["job_id"]),
+                )
+                self.reopen()
+                self.assertEqual(self.id_of(self.lone_jpg), photo)
+                self.assertEqual(self.holder(copy), twin if copied else None)
+                entry, = assets.list_repaint_history(self.connection, str(self.lone_jpg))
+                self.assertEqual((entry["asset_id"], entry["parent_asset_id"], entry["prompt"]), (made, photo, "at night"))
+                self.connection.execute("DELETE FROM jobs WHERE job_id = ?", (job["job_id"],))
+                self.connection.commit()
+                if copied:
+                    self.assertEqual(assets.list_repaint_history(self.connection, str(copy)), [])
+                    remove_raw_source(self.connection, self.catalog.root, str(copy.parent))
 
     def test_a_file_that_was_another_picture_for_a_while_does_not_get_what_that_was_given(self) -> None:
         other = jpeg(self.root / "Card" / "IMG_0009.JPG", 20)
