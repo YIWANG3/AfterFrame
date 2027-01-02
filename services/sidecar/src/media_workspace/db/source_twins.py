@@ -147,10 +147,10 @@ def _repair(connection: sqlite3.Connection, plan: _Plan) -> list[str] | None:
             done = give_back(connection, twin_id, files)
         except (sqlite3.IntegrityError, ValueError, LookupError) as error:
             connection.execute("ROLLBACK TO source_twin")
+            connection.execute("RELEASE source_twin")
             log.warning("%s stays as it is, recorded twice: %s", next(iter(files)), error)
             continue
-        finally:
-            connection.execute("RELEASE source_twin")
+        connection.execute("RELEASE source_twin")
         photos += files.values()
         previews += done.previews
         if done.photo_id is None:
@@ -186,19 +186,22 @@ def _plan(connection: sqlite3.Connection) -> _Plan:
     # But where the second record is, or was, another photo's too, the file can
     # have been that picture for a while.
     shown = dict(connection.execute("SELECT image_path, image_asset_id FROM image_lookup_registry")) if twice else {}
-    photos_shown = set(shown.values())
+    shown_at: dict[str, set[str]] = {}
+    for path, asset_id in shown.items():
+        shown_at.setdefault(asset_id, set()).add(path)
     found: dict[str, dict[str, str]] = {}
     for row in twice:
         at = shown.get(row["path"])
-        if at == row["photo_id"] or (at == row["twin_id"] and row["photo_id"] not in photos_shown):
+        if at == row["photo_id"] or (at == row["twin_id"] and row["photo_id"] not in shown_at):
             found.setdefault(str(row["twin_id"]), {})[str(row["path"])] = str(row["photo_id"])
     raws = merged_raws(connection, [photo_id for photos in found.values() for photo_id in photos.values()])
     twins, unsure = {}, []
     for twin_id, photos in found.items():
         try:
+            anothers = not shown_at.get(twin_id, set()) <= photos.keys()
             certain = all(
-                ((shown.get(path) == photo_id and is_only_a_sources(connection, twin_id)) or _same_picture(connection, photo_id, twin_id))
-                and not _disagree(connection, photo_id, twin_id, raws.get(photo_id))
+                (shown.get(path) == photo_id and (anothers or is_only_a_sources(connection, twin_id)))
+                or (_same_picture(connection, photo_id, twin_id) and not _disagree(connection, photo_id, twin_id, raws.get(photo_id)))
                 for path, photo_id in photos.items()
             )
         except (ValueError, LookupError, TypeError):  # something in them can't be read
@@ -250,10 +253,13 @@ def _same_picture(connection: sqlite3.Connection, photo_id: str, twin_id: str) -
     and another photo be at its path now. Written over since, the file still
     says when it was taken, and with what, and which shot of a burst it is.
     Where it doesn't, its size tells (the same bytes elsewhere have their own
-    time), but for formats in which any two pictures can be of one size."""
+    time), but for formats in which any two pictures can be of one size. Not
+    against what else is known: how large the two pictures are, and whether
+    the two files are one, where both were read to the end."""
     one, other = connection.execute(
-        "SELECT file_size, modified_time, extension, json_extract(metadata_json, '$.capture_time') AS taken, json_extract(metadata_json, '$.camera_make') AS make, "
-        "json_extract(metadata_json, '$.camera_model') AS camera, json_extract(metadata_json, '$.capture_ids') AS ids FROM assets WHERE asset_id IN (?, ?)", (photo_id, twin_id),
+        "SELECT asset_id, file_size, modified_time, extension, json_extract(metadata_json, '$.capture_time') AS taken, json_extract(metadata_json, '$.camera_make') AS make, "
+        "json_extract(metadata_json, '$.camera_model') AS camera, json_extract(metadata_json, '$.capture_ids') AS ids, "
+        "json_extract(metadata_json, '$.width') AS width, json_extract(metadata_json, '$.height') AS height, fingerprint FROM assets WHERE asset_id IN (?, ?)", (photo_id, twin_id),
     ).fetchall()
     ids = [None if row["ids"] is None else json.loads(row["ids"]) for row in (one, other)]
     if two_shots(*ids) or _two_cameras(one, other):
@@ -265,9 +271,13 @@ def _same_picture(connection: sqlite3.Connection, photo_id: str, twin_id: str) -
         return True
     if (one["taken"], one["camera"]) != (other["taken"], other["camera"]):
         return False
-    return None not in (one["taken"], one["camera"]) or (
-        one["file_size"] == other["file_size"] and one["extension"] not in (".tif", ".tiff", ".bmp")
-    )
+    if None not in (one["taken"], one["camera"]):
+        return True
+    if one["file_size"] != other["file_size"] or one["extension"] in (".tif", ".tiff", ".bmp"):
+        return False
+    sizes = [{row["width"], row["height"]} for row in (one, other)]  # lying or upright: readers differ
+    whole = {row["fingerprint"] for row in (one, other) if row["fingerprint"] and row["asset_id"] != f"raw_{row['fingerprint'][:24]}"}
+    return (None in sizes[0] | sizes[1] or sizes[0] == sizes[1]) and len(whole) < 2
 
 
 def _two_cameras(one: sqlite3.Row, other: sqlite3.Row) -> bool:
@@ -327,8 +337,14 @@ def give_back(connection: sqlite3.Connection, twin_id: str, photos: dict[str, st
     """Give these files back to their photos (one for each copy of the file:
     to a source, the same bytes are one record). The second record goes, or
     stays as what it is besides: the one record of yet another copy that is a
-    photo of the library, or of one that only the source has. Does not
-    commit."""
+    photo of the library, or of one that only the source has. What that other
+    photo has is its own: one the library shows with its own record all along
+    gets none of it. Does not commit."""
+    shown = dict(connection.execute(
+        "SELECT image_path, image_asset_id FROM image_lookup_registry WHERE image_asset_id IN (SELECT value FROM json_each(?))",
+        (json.dumps([twin_id, *photos.values()]),),
+    ))
+    anothers = any(asset_id == twin_id and path not in photos for path, asset_id in shown.items())
     measure_again(connection, [twin_id])
     _forget_itself(connection, twin_id, photos)
     for path, photo_id in photos.items():
@@ -337,7 +353,8 @@ def give_back(connection: sqlite3.Connection, twin_id: str, photos: dict[str, st
         if _read_at_different_times(connection, photo_id, twin_id):
             mark_previews_stale(connection, photo_id)
             measure_again(connection, [photo_id])
-        _merge_values(connection, photo_id, twin_id)
+        if not anothers or shown.get(path) != photo_id:
+            _merge_values(connection, photo_id, twin_id)
         set_record_of(connection, path, photo_id)
         connection.execute(
             "UPDATE image_lookup_registry SET image_asset_id = ? WHERE image_path = ? AND image_asset_id = ?",
@@ -494,12 +511,20 @@ def _rename_links(connection: sqlite3.Connection, twin_id: str, photo_id: str) -
             )
 
 
+# Where JSON names photos: "assetId": "…", "origin_asset_id": "…", "asset": "…",
+# "asset_ids": ["…", …]. Not in what the user typed, where a quote is escaped.
+_NAMES_PHOTOS = re.compile(r'"(?:\w*asset_?id|asset)"\s*:\s*"[^"\\]*"|"\w*asset_?ids"\s*:\s*\[[^\]{}:]*', re.IGNORECASE)
+
+
 def _name_in_json(connection: sqlite3.Connection, replaced: dict[str, str]) -> None:
     """An edit's document, a linked catalog's last sync, and a job (which an
     AI repaint was made by) name photos too."""
+    def renamed(found: re.Match[str]) -> str:
+        return re.sub(r'"(raw_[^"\\]*)"', lambda name: f'"{replaced.get(name[1], name[1])}"', found[0])
+
     for table, column in (("asset_links", "recipe_json"), ("catalog_source_items", "data_json"), ("jobs", "payload_json"), ("jobs", "result_json")):
         for row in connection.execute(f"SELECT rowid, {column} FROM {table} WHERE {column} GLOB '*\"raw_*'").fetchall():
-            text = re.sub(r'"(raw_[^"]*)"', lambda name: f'"{replaced.get(name[1], name[1])}"', row[1])
+            text = _NAMES_PHOTOS.sub(renamed, row[1])
             if text != row[1]:
                 connection.execute(f"UPDATE {table} SET {column} = ? WHERE rowid = ?", (text, row[0]))
 

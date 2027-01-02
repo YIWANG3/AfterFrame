@@ -46,7 +46,7 @@ from .db.files import (
 )
 from .db.maintenance import claim_moved_original
 from .db.raw_pairs import pair_asset
-from .db.raw_sources import candidates_by_id, one_file
+from .db.raw_sources import files_ruled_out, one_file
 from .file_types import in_catalog_pictures, is_ignored_path
 from .metadata import (
     camera_stem_token,
@@ -439,7 +439,7 @@ def rank_candidates(
     # One the user ruled out (`rejected`) isn't a candidate at all: not even
     # to tie with the one that is the shot. Nor is a copy of it, also where
     # only that was recalled.
-    files = one_file(connection, [*recalled, *candidates_by_id(connection, rejected)])
+    files = one_file(connection, [*recalled, *files_ruled_out(connection, rejected)])
     seen = {files[raw_id]: "" for raw_id in files if raw_id in rejected}
     rows: dict[str, Row] = {}
     for row in recalled:

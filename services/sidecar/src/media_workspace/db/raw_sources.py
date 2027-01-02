@@ -143,11 +143,19 @@ def photos_in(connection: sqlite3.Connection, root: str, others: list[str]) -> l
     )]
 
 
-def candidates_by_id(connection: sqlite3.Connection, raw_ids: set[str] | frozenset[str]) -> list[sqlite3.Row]:
+def files_ruled_out(connection: sqlite3.Connection, raw_ids: set[str] | frozenset[str]) -> list[sqlite3.Row]:
+    """The id, the fingerprint and the size of each of these RAWs, which were
+    ruled out for a photo. Of one whose source is gone, what that read
+    (forget_unlinks_of_gone_raws): a copy of it is ruled out as well."""
     if not raw_ids:
         return []
     return connection.execute(
-        "SELECT * FROM raw_metadata_cache WHERE raw_asset_id IN (SELECT value FROM json_each(?))", (_ids(sorted(raw_ids)),),
+        "WITH ruled AS (SELECT value AS raw_asset_id FROM json_each(?)) "
+        "SELECT raw_asset_id, fingerprint, file_size FROM raw_metadata_cache WHERE raw_asset_id IN ruled UNION ALL "
+        "SELECT parent_asset_id, MAX(json_extract(recipe_json, '$.file[0]')), json_extract(recipe_json, '$.file[1]') FROM asset_links "
+        "WHERE relation_type = ? AND parent_asset_id IN ruled AND parent_asset_id NOT IN (SELECT raw_asset_id FROM raw_metadata_cache) "
+        "AND CASE WHEN json_valid(recipe_json) THEN json_extract(recipe_json, '$.file[0]') END IS NOT NULL GROUP BY parent_asset_id",
+        (_ids(sorted(raw_ids)), NOT_SOURCE_OF),
     ).fetchall()
 
 
@@ -269,14 +277,15 @@ def part_candidate(connection: sqlite3.Connection, raw_id: str, photo_id: str, p
 
 
 def move_raw(
-    connection: sqlite3.Connection, raw_id: str, path: str, *, stem: str, normalized_stem: str, stem_key: str,
+    connection: sqlite3.Connection, raw_id: str, path: str, *, stem: str, normalized_stem: str, stem_key: str, stays: bool = False,
 ) -> None:
-    """To a copy of it. The record of a photo of the library stays where that is."""
+    """To a copy of it. The record of a photo of the library stays where that
+    is, and so does one that `stays`."""
     connection.execute("DELETE FROM raw_metadata_cache WHERE path = ? AND raw_asset_id != ?", (path, raw_id))
-    for table, column, which in (
-        ("raw_metadata_cache", "path", "raw_asset_id = ?"),
-        ("assets", "canonical_path", "asset_id = ? AND asset_id NOT IN (SELECT image_asset_id FROM image_lookup_registry)"),
-    ):
+    tables = [("raw_metadata_cache", "path", "raw_asset_id = ?")]
+    if not stays:
+        tables.append(("assets", "canonical_path", "asset_id = ? AND asset_id NOT IN (SELECT image_asset_id FROM image_lookup_registry)"))
+    for table, column, which in tables:
         connection.execute(
             f"UPDATE {table} SET {column} = ?, stem = ?, normalized_stem = ?, stem_key = ? WHERE {which}",
             (path, stem, normalized_stem, stem_key, raw_id),
@@ -312,9 +321,16 @@ def matched_from_a_copy(connection: sqlite3.Connection, raw_id: str, path: str) 
     """Another file was written over what a source read as this RAW at `path`:
     have it matched from a copy, where the catalog knows one that is there.
     Whether it is."""
-    if is_as_read(connection, raw_id, path):
-        return False
-    copies = connection.execute("SELECT path FROM asset_files WHERE asset_id = ? AND path != ? ORDER BY path", (raw_id, path)).fetchall()
+    return not is_as_read(connection, raw_id, path) and match_from_another_copy(connection, raw_id, path)
+
+
+def match_from_another_copy(connection: sqlite3.Connection, raw_id: str, path: str) -> bool:
+    """Have this RAW matched from a copy of the file at `path`, one that a
+    source has and is still that. Whether there is one."""
+    copies = connection.execute(
+        "SELECT path FROM asset_files WHERE asset_id = ? AND path != ? AND path NOT IN (SELECT image_path FROM image_lookup_registry) ORDER BY path",
+        (raw_id, path),
+    ).fetchall()
     copy = next((str(row[0]) for row in copies if is_as_read(connection, raw_id, str(row[0]))), None)
     if copy is not None:
         match_at(connection, raw_id, copy)
@@ -457,27 +473,27 @@ def unlink_gone_raws(connection: sqlite3.Connection) -> None:
 
 def forget_unlinks_of_gone_raws(connection: sqlite3.Connection) -> None:
     """An unlink of one of them can't be undone any more, where no other
-    record of that RAW is matched from (pass_matches_on); that the user ruled
-    it out for a photo stands, should the folder come back."""
+    record of that RAW is matched from (pass_matches_on). That the user ruled
+    it out for a photo stands, should the folder come back, or a copy of it
+    be read elsewhere: which file it was is noted."""
     ruled: dict[tuple[str, str], list[sqlite3.Row]] = {}
     for link in connection.execute(
         "SELECT link_id, child_asset_id, recipe_json, parent_asset_id IN (SELECT asset_id FROM gone_raws) AS gone, "
-        "parent_asset_id IN (SELECT raw_asset_id FROM raw_metadata_cache) AS matched FROM asset_links WHERE relation_type = ? AND recipe_json != '{}' "
+        "parent_asset_id IN (SELECT raw_asset_id FROM raw_metadata_cache) AS matched FROM asset_links WHERE relation_type = ? "
+        "AND CASE WHEN json_valid(recipe_json) THEN json_extract(recipe_json, '$.unlinked') END IS NOT NULL "
         "AND child_asset_id IN (SELECT child_asset_id FROM asset_links WHERE parent_asset_id IN (SELECT asset_id FROM gone_raws) AND relation_type = ?)",
         (NOT_SOURCE_OF, NOT_SOURCE_OF),
     ).fetchall():
-        ruled.setdefault((str(link["child_asset_id"]), _batch_of(link["recipe_json"])), []).append(link)
-    connection.executemany("UPDATE asset_links SET recipe_json = '{}' WHERE link_id = ?", [
+        ruled.setdefault((str(link["child_asset_id"]), str(json.loads(link["recipe_json"])["unlinked"])), []).append(link)
+    connection.executemany("UPDATE asset_links SET recipe_json = json_remove(recipe_json, '$.unlinked', '$.at', '$.was') WHERE link_id = ?", [
         (link["link_id"],) for links in ruled.values()
         if not any(link["matched"] and not link["gone"] for link in links) for link in links
     ])
-
-
-def _batch_of(recipe_json: str) -> str:
-    try:
-        return str(json.loads(recipe_json).get("unlinked"))
-    except (ValueError, AttributeError):
-        return ""
+    connection.execute(
+        "UPDATE asset_links SET recipe_json = json_set(CASE WHEN json_valid(recipe_json) THEN recipe_json ELSE '{}' END, '$.file', json(("
+        "SELECT json_array(cache.fingerprint, cache.file_size) FROM raw_metadata_cache AS cache WHERE cache.raw_asset_id = parent_asset_id))) "
+        "WHERE relation_type = ? AND parent_asset_id IN (SELECT asset_id FROM gone_raws)", (NOT_SOURCE_OF,),
+    )
 
 
 def stop_matching_gone_raws(connection: sqlite3.Connection) -> None:

@@ -281,6 +281,7 @@
     "delete": "Delete",
     "annotateFolder": "Annotate un-annotated in this collection",
     "manageFolders": "Manage collections",
+    "openingCatalog": "Opening catalog…",
     "noCatalog": "No catalog yet",
     "noCatalogHint": "Create or open a catalog to begin",
     "noAssets": "No indexed assets yet",

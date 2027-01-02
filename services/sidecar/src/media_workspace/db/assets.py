@@ -20,7 +20,17 @@ from .files import asset_id_at, canonical_path_of, is_photo
 from .locations import upsert_asset_location_from_metadata
 from .raw_links import NOT_SOURCE_OF
 from .raw_pairs import HIDDEN_RAW_CLAUSE, keep_both_apart
-from .raw_sources import candidates_of, is_as_read, match_at, match_from, matched_from_a_copy, part_candidate, read_candidate_again
+from .raw_sources import (
+    candidates_of,
+    is_as_read,
+    is_matched_at,
+    match_at,
+    match_from,
+    match_from_another_copy,
+    matched_from_a_copy,
+    part_candidate,
+    read_candidate_again,
+)
 from .resource_sets import get_resource_set_for_asset, link_assets, repaint_jobs, repaint_origin
 from .visual import measure_again
 
@@ -152,8 +162,13 @@ def _upsert_asset_row(
         ),
     )
     if known not in (None, file.asset_id) and is_photo(connection, str(known)):
-        # Of a source's copy of another photo, a photo of its own.
-        part_candidate(connection, str(known), file.asset_id, file.path, same=is_as_read(connection, str(known), file.path))
+        # Of a source's copy of another photo, a photo of its own. That one is
+        # matched from a third copy, where there is one: with the source of
+        # that alone left, it still is.
+        same = is_as_read(connection, str(known), file.path)
+        if same and is_matched_at(connection, str(known), file.path):
+            match_from_another_copy(connection, str(known), file.path)
+        part_candidate(connection, str(known), file.asset_id, file.path, same=same)
     set_record_of(connection, file.path, file.asset_id)
 
 
@@ -195,7 +210,8 @@ def _record_to_import(connection: sqlite3.Connection, path: str, fingerprint: st
         at = connection.execute("SELECT path FROM raw_metadata_cache WHERE raw_asset_id = ?", (known,)).fetchone()
         if at is not None and not is_as_read(connection, str(known), path) and (at[0] != path or matched_from_a_copy(connection, str(known), path)):
             return None  # another was written over it since: the record is the copy's
-        match_at(connection, str(known), path)
+        if canonical_path_of(connection, str(known)) != path:  # else its source is gone, and it is matched from a copy (remove_raw_source)
+            match_at(connection, str(known), path)
         return known
     if len(photos) == 1 and probe(photos)[photos[0]][0] == "missing":
         was = connection.execute("SELECT fingerprint FROM assets WHERE asset_id = ?", (known,)).fetchone()[0]

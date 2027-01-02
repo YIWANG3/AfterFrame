@@ -438,10 +438,12 @@ export default function Sidebar({
     );
   };
   const entryRows = {};
+  // No `info`: the library is still being opened. That can take a while, for
+  // one that is upgraded or put right first, and is no time to say it is empty.
   for (const item of browse) {
     if (item.key !== "all" && hidden.has(item.key)) continue;
     entryRows[item.key] = entryRow(item.key, {
-      icon: ICON_MAP[item.icon], label: t(`browse.${item.key}`, item.label), count: item.count,
+      icon: ICON_MAP[item.icon], label: t(`browse.${item.key}`, item.label), count: info ? item.count : undefined,
       active: browseActive(item.key), onClick: () => setStatus(item.key),
     });
   }
@@ -480,11 +482,11 @@ export default function Sidebar({
         <CatalogSwitcher current={info.catalogPath} count={browseCount(summary)} detail={rootSummary.length ? rootSummary.join(" · ") : t("sidebar.noAssets")} {...library} />
       ) : <div className="sidebar-head mb-4 flex min-h-11 shrink-0 flex-col justify-center px-1">
         <div className="shrink-0 truncate text-[13px] font-semibold tracking-[0.01em] text-text">
-          {api.capabilities.web ? t("sidebar.webLibrary") : info?.catalogPath ? baseName(info.catalogPath) : t("sidebar.noCatalog")}
+          {api.capabilities.web ? t("sidebar.webLibrary") : info?.catalogPath ? baseName(info.catalogPath) : t(info ? "sidebar.noCatalog" : "sidebar.openingCatalog")}
         </div>
         <div className="mt-1 text-[11px] text-muted2">
           {!info?.catalogPath
-            ? t(api.capabilities.web ? "sidebar.webWelcomeHint" : "sidebar.noCatalogHint")
+            ? api.capabilities.web ? t("sidebar.webWelcomeHint") : info && t("sidebar.noCatalogHint")
             : rootSummary.length ? rootSummary.join(" · ") : t("sidebar.noAssets")}
         </div>
       </div>}

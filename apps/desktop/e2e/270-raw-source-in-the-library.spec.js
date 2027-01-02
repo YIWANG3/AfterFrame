@@ -61,7 +61,7 @@ test.describe("a folder that is both imported and a RAW source", () => {
     await expect(galleryCards(w())).toHaveCount(4, { timeout: 15_000 });
     for (const name of SHOWN) await expect(card(name)).toBeVisible();
     await expect.poll(() => galleryCards(w()).locator("img").evaluateAll(
-      (images) => images.length >= 4 && images.every((image) => image.complete && image.naturalWidth > 0),
+      (all) => all.length >= 4 && all.every((img) => img.complete && img.naturalWidth > 0),
     ), { timeout: 15_000 }).toBe(true);
     expect(Object.keys(await photos()).sort()).toEqual(SHOWN);
     // The RAWs are in the library too, two of them shown with their JPGs; and
@@ -147,7 +147,13 @@ test.describe("a folder that is both imported and a RAW source", () => {
       path.join(__dirname, "fixtures/seed-raw-source-twins.py"), catalogDir, ...["luna-morning.jpg", "luna-evening.jpg", "single.jpg"].map((name) => path.join(trip, name)),
     ]);
     expect(sqlite(path.join(catalogDir, "catalog.sqlite3"), "SELECT COUNT(*) FROM asset_visual WHERE phash = 12345")).toBe("5");
-    await launch({ reuseUserDataDir: userDataDir, keepCatalog: true });
+    await launch({ reuseUserDataDir: userDataDir, keepCatalog: true, mainPreload: path.join(__dirname, "helpers", "hold-summary.cjs") });
+    // That takes a while in a large library, which is no time to say there is none.
+    await expect(w().getByText("Opening catalog…")).toBeVisible();
+    await expect(w().getByText("No catalog yet")).toHaveCount(0);
+    await expect(allAssets()).toHaveText("All Assets");
+    await ctx.app.evaluate(() => globalThis.answerSummary());
+    await expect(w().getByText("Opening catalog…")).toHaveCount(0);
     await expectWhatTheyWereGiven();
   });
 });
