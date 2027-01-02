@@ -9,6 +9,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 import urllib.request
 from contextlib import redirect_stdout
@@ -113,6 +114,8 @@ class AnswerTest(ServiceTest):
             "prose": said("A nice garden."),
             "cut off": said(GOOD[:30], "length"),
             "blank fields": said('{"caption": "", "tags": []}'),
+            "blank after an example": said('Example: {"caption": "..."}\nFinal: {"caption": "", "tags": []}'),
+            "nothing that is kept": said('[{"tags": "garden, snow"}]'),
             "a blank form": said('{"caption": "", "tags": {"weather": []}, "location": {"country": null, "confidence": 0}, "detected_text": null}'),
             "no choices": (200, {"choices": []}),
         }.items():
@@ -307,12 +310,12 @@ class WhereItIsToldTest(ServiceTest):
         self.assertEqual(code, 0)
         return json.loads(out.getvalue())
 
-    def batch(self):
+    def batch(self, max_workers=1):
         job = create_job(self.db, "annotation", {})
         job_id = job["job_id"] if isinstance(job, dict) else job
         try:
             run_annotation_job(self.db, self.catalog, job_id, provider="openai_compatible", api_key=SECRET,
-                               model="vision", base_url=self.url, max_workers=1)
+                               model="vision", base_url=self.url, max_workers=max_workers)
         except annotation.AnnotationError:
             pass
         return get_job(self.db, job_id)
@@ -334,6 +337,28 @@ class WhereItIsToldTest(ServiceTest):
                 self.assertEqual(job["error"].split(":")[0], code)
                 self.assertEqual([error["asset_id"] for error in job["result"]["errors"]], ["a0"])
                 self.assertLessEqual(len(self.asked), 2)
+
+    def test_answers_on_their_way_are_kept_when_the_balance_runs_out(self):
+        lock, refusing, count = threading.Lock(), threading.Event(), [0]
+
+        def answer(body):
+            with lock:
+                count[0] += 1
+                n = count[0]
+            if n >= 3:  # the third photo, and its second try with fewer tokens
+                if body["max_tokens"] == 1024:
+                    refusing.set()
+                return refused(402, "Insufficient Balance")
+            refusing.wait(10)
+            time.sleep(0.3)  # so that the batch hears of the refusal first
+            return said(GOOD)
+
+        self.answer = answer
+        job = self.batch(max_workers=3)
+        self.assertEqual((job["status"], job["error"]), ("failed", "annotation_balance: HTTP 402"))
+        self.assertEqual((job["result"]["succeeded"], job["result"]["failed"]), (2, 1))
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM asset_ai_annotations").fetchone()[0], 2)
+        self.assertEqual(count[0], 4)  # the fourth photo was never sent
 
     def test_a_batch_in_which_nothing_worked_has_failed(self):
         self.answer = said("A nice garden.")

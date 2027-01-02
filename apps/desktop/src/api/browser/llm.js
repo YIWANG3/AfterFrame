@@ -65,18 +65,18 @@ export function parseLlmJson(answer) {
   let last = null;
   for (let start = text.indexOf("{"); start >= 0;) {
     const { found, end } = objectAt(text, start) || {};
-    const usable = found && ["caption", "tags", "location", "detected_text"].some((key) => saysSomething(found[key]));
-    if (usable) last = found;
-    start = text.indexOf("{", usable ? end : start + 1);
+    const annotation = found && ["caption", "tags", "location", "detected_text"].some((key) => key in found);
+    if (annotation) last = found;
+    start = text.indexOf("{", annotation ? end : start + 1);
   }
-  if (!last) throw new Error("annotation_no_answer");
+  if (!last || isBlank(last)) throw new Error("annotation_no_answer");
   return last;
 }
 
-// Sidecar _says_something: not the blank form.
-function saysSomething(value) {
-  if (value && typeof value === "object") return Object.entries(value).some(([key, item]) => key !== "confidence" && saysSomething(item));
-  return !!(typeof value === "string" ? value.trim() : value);
+// Sidecar _is_blank: whether nothing of it would be kept.
+function isBlank({ caption, tags, location, detected_text: words }) {
+  return ![caption, words].some((text) => typeof text === "string" && text.trim()) && !parseTags(tags, 1).tags.length
+    && !["country", "admin1", "locality", "region", "landmark"].some((key) => location?.[key]);
 }
 
 // Sidecar annotation._has_cjk: a CJK ideograph marks a Chinese tag.

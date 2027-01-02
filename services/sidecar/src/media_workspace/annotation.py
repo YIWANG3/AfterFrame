@@ -663,20 +663,23 @@ _THOUGHTS_BEGIN = re.compile(r"<think(?:ing)?>", re.IGNORECASE)
 _THOUGHTS_END = re.compile(r"</think(?:ing)?>", re.IGNORECASE)
 
 
-def _says_something(value: Any) -> bool:
-    """Not the blank form: {"country": null, "confidence": 0}, {"weather": []}, " "."""
-    if isinstance(value, dict):
-        return any(_says_something(item) for key, item in value.items() if key != "confidence")
-    if isinstance(value, list):
-        return any(map(_says_something, value))
-    return bool(value.strip() if isinstance(value, str) else value)
+_PLACE_KEYS = ("country", "admin1", "locality", "region", "landmark")
+
+
+def _is_blank(answer: dict[str, Any]) -> bool:
+    """Whether annotate() would keep nothing of it."""
+    location, detected_text = answer.get("location"), answer.get("detected_text")
+    return not (str(answer.get("caption") or "").strip() or parse_tags(answer.get("tags"), 1)[0]
+                or isinstance(location, dict) and any(location.get(key) for key in _PLACE_KEYS)
+                or isinstance(detected_text, str) and detected_text.strip())
 
 
 def parse_llm_json(text: str) -> dict[str, Any]:
     """The annotation in the model's response, whatever is around it: thoughts
     (some templates leave out the tag they begin with), a code fence, a sentence.
     Thoughts that were cut off are none: what they have is a draft. Of several the
-    last counts, as an example or a draft comes before the answer. The web build's parseLlmJson (src/api/browser/llm.js) does the same."""
+    last counts, as an example or a draft comes before the answer. The web build's
+    parseLlmJson (src/api/browser/llm.js) does the same."""
     text = _THOUGHTS_BEGIN.split(_THOUGHTS_END.split(text)[-1])[0]
     decoder = json.JSONDecoder()
     answer = None
@@ -685,12 +688,12 @@ def parse_llm_json(text: str) -> dict[str, Any]:
         end = brace + 1
         try:
             found, after = decoder.raw_decode(text, brace)
-            if any(_says_something(found.get(key)) for key in ("caption", "tags", "location", "detected_text")):
+            if any(key in found for key in ("caption", "tags", "location", "detected_text")):
                 answer, end = found, after
         except ValueError:
             pass
         brace = text.find("{", end)
-    if answer is None:
+    if answer is None or _is_blank(answer):
         raise AnnotationError(code="annotation_no_answer")
     return answer
 
@@ -824,7 +827,7 @@ def annotate(
     else:
         # Provenance and coordinates are application-owned, never model output.
         location = {key: value for key, value in location.items()
-                    if key in {"country", "admin1", "locality", "region", "landmark", "confidence"}}
+                    if key in (*_PLACE_KEYS, "confidence")}
     if location_context:
         location = dict(location_context)  # Never trust model compliance for location fields.
 
@@ -1062,10 +1065,14 @@ def annotate_batch(
                     save_annotation(connection, str(row["asset_id"]), result)
                     succeeded += 1
                 except EveryPhotoError as exc:
-                    stopped = exc
+                    # Nothing new is asked (refused), and the requests in flight
+                    # are waited for: their answers may have been paid for.
+                    stopped = stopped or exc
                     failed += 1
-                    errors.insert(0, {"asset_id": str(row["asset_id"]), "error": str(exc)})
-                    break
+                    if exc is stopped:
+                        errors.insert(0, {"asset_id": str(row["asset_id"]), "error": str(exc)})
+                    elif len(errors) < 50:
+                        errors.append({"asset_id": str(row["asset_id"]), "error": str(exc)})
                 except Exception as exc:  # noqa: BLE001 — one bad asset must not kill the batch
                     failed += 1
                     why = str(exc) if isinstance(exc, AnnotationError) else f"{AnnotationError.code}: {type(exc).__name__}"
@@ -1077,9 +1084,6 @@ def annotate_batch(
         except BaseException:
             pool.shutdown(wait=False, cancel_futures=True)
             raise
-        if stopped is not None:
-            # Requests already in flight finish (and are dropped); queued ones never start.
-            pool.shutdown(wait=False, cancel_futures=True)
 
     outcome: dict[str, Any] = {"total": total, "succeeded": succeeded, "failed": failed, "errors": errors}
     if reasons:
