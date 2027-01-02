@@ -10,6 +10,7 @@ const sharp = require("../sharp");
 const { throughTemp } = require("../atomicReplace");
 const { capabilitiesHere } = require("../capabilities");
 const { createRecipeReader, fingerprintOf, isWhole, withLuts } = require("../editRecipes");
+const { rendererOf } = require("../rawEditSource");
 const { withCatalog } = require("./guard");
 const { personalLogosIn } = require("./frameTemplates");
 const { stableHash, validateDoc } = require("../../shared/editDocument.mjs");
@@ -118,7 +119,7 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
   }
 
   // What is known of a source, over what the session has of it: the fingerprint of the version
-  // the edit was made on, while that is still on the disk.
+  // the edit was made on, while that is still on the disk; of a RAW's neutral render whose it is.
   async function sourceOf(session, { version = null, pixelPath = null, ...known }) {
     const file = known.path ?? session.path;
     const isAsLoaded = async () => !!version && !!file && (await versionOf(file)) === version;
@@ -128,6 +129,7 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
       ...known,
       fingerprint: taken && (await isAsLoaded()) ? taken : fingerprintOfGone(version),
       orientation: (shown && (await renditionInfo({ path: shown })))?.orientation ?? 1,
+      ...(known.rendition === "raw-neutral" && pixelPath ? { renderer: rendererOf(pixelPath) } : null),
     };
   }
 

@@ -115,10 +115,12 @@ function baseLabel(base, t) {
 /**
  * @param {object} props
  *   tool: useLutTool's; lut: the LUT that is on, or null; base: useLutSource's
+ *   savedOn: the system an edit that is opened again was saved on, "mac" or "windows", where
+ *     that renders the RAW otherwise (openRecipe.js savedOnOther), else null
  *   onDone(button): closes the page, as Escape in the search does (with no button)
  */
 export default function LutPanel({
-  tool, lut, base, onDone,
+  tool, lut, base, savedOn = null, onDone,
 }) {
   const { t } = useTranslation("lut");
   const scrollRef = useRef(null);
@@ -240,6 +242,9 @@ export default function LutPanel({
             {base === "rendering" ? <Spinner className="h-3 w-3" /> : null}
             {baseLabel(base, t)}
           </div>
+        ) : null}
+        {savedOn ? (
+          <div className="mt-0.5 text-[10.5px] leading-snug text-muted2" data-testid="lut-saved-on">{t("savedOn", { context: savedOn })}</div>
         ) : null}
 
         {lut ? (

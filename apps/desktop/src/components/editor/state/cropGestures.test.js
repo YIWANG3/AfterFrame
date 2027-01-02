@@ -7,7 +7,7 @@ import {
 import { createCenteredCrop, getAspectRatio, MAX_FREE_ANGLE, MIN_CROP_SIZE, symmetricResize } from "../cropMath";
 import { getBasePlacement, getImageRect, MAX_IMAGE_ZOOM, MIN_IMAGE_ZOOM } from "../imageMath";
 import {
-  aspectCrop, carriedNodes, carryCrop, cropFromScreen, edgeOf, minZoomOf, panCrop, resizeCrop, screenCrop,
+  aspectCrop, carriedFromRender, carriedNodes, carryCrop, cropFromScreen, edgeOf, minZoomOf, panCrop, resizeCrop, screenCrop,
   straighten, turnedSize, turnEdit, wheelZoom, zoomCrop,
 } from "./cropGestures";
 import { clampImagePlacement, getMinZoomForCrop, getNormalizedCrop, transformCrop } from "./testing/cropPixels.reference";
@@ -630,6 +630,49 @@ describe("another rendition of the photo", () => {
       expect({ ...rest, crop: geometry.crop }).toEqual(geometry);
       expect(carryCrop({ ...geometry, overflow: false }, JPEG, RENDER, true).crop).not.toEqual(crop);
     }
+  });
+
+  describe("of an edit that was saved on a RAW's render", () => {
+    const sizes = { whole: { width: 2048, height: 1366 }, longer: { width: 2048, height: 1152 }, upright: { width: 1152, height: 2048 }, tall: { width: 1366, height: 2048 } };
+    const aspectOf = ({ width, height }) => width / height;
+    const text = { id: "t", type: "text", text: "a", anchor: { u: 0.4, v: 0.45 }, fontSize: 90 };
+    const over = (geometry, node, from, to, isJpeg = false, preview = to) => {
+      const { mapGeometry, mapNode } = carriedFromRender(aspectOf(from), { w: to.width, h: to.height }, preview, { isJpeg });
+      return [mapGeometry(geometry), mapNode(node)];
+    };
+
+    // Each computer opens what the other one saved.
+    it.each([["whole", "longer"], ["longer", "whole"], ["tall", "upright"], ["upright", "tall"], ["longer", "upright"], ["upright", "longer"]])("from a %s one to a %s one and back it is where it was, however often", (here, there) => {
+      const geometry = { ...UPRIGHT, crop: { cx: 0.45, cy: 0.4, w: 0.3, h: 0.1 } };
+      let [crop, node] = [geometry, text];
+      for (let i = 0; i < 3; i += 1) {
+        [crop, node] = over(crop, node, sizes[here], sizes[there]);
+        expect(crop.crop).not.toEqual(geometry.crop);
+        expect(shapeOn(crop, sizes[there])).toBeCloseTo(shapeOn(geometry, sizes[here]), 9);
+        [crop, node] = over(crop, node, sizes[there], sizes[here]);
+      }
+      for (const key of KEYS) expect(crop.crop[key]).toBeCloseTo(geometry.crop[key], 9);
+      expect(node).toMatchObject({ ...text, anchor: { u: expect.closeTo(0.4, 9), v: expect.closeTo(0.45, 9) }, fontSize: expect.closeTo(90, 9) });
+    });
+
+    it("all of the camera's JPEG is in the render, though it is the squarer one", () => {
+      const square = { width: 1366, height: 1366 };
+      const geometry = { ...UPRIGHT, crop: { cx: 0.5, cy: 0.4, w: 0.2, h: 0.3 } };
+      const [{ crop }] = over(geometry, text, sizes.whole, square, true);
+      expect([crop.cy, crop.h]).toEqual([expect.closeTo(0.4, 9), expect.closeTo(0.3, 9)]); // as high
+      expect(crop.w * square.width).toBeCloseTo(0.2 * sizes.whole.width, 6);
+    });
+
+    it("a straightened crop is held inside one of a slightly other shape", () => {
+      const [from, to] = [{ width: 6048, height: 4024 }, { width: 6078, height: 4024 }];
+      const start = aspectCrop(straighten({ crop: WHOLE, zoom: 1, angle: 0 }, 45, from), "free", from);
+      const geometry = { ...UPRIGHT, angle: 45, crop: start.crop };
+      const preview = { width: 2200, height: 1457 };
+      expect(clearance({ crop: geometry.crop, zoom: 1, angle: 45 }, preview)).toBeLessThan(0);
+      const [{ crop }] = over(geometry, text, from, to, false, preview);
+      // Of the preview, as any gesture leaves it: held inside the full size, it is 0.68 px.
+      expect(clearance({ crop, zoom: 1, angle: 45 }, preview)).toBeGreaterThan(1);
+    });
   });
 
   it("the photo turned is not another one", () => {

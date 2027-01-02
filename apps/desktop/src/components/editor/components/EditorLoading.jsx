@@ -1,7 +1,7 @@
 // What the photo area shows while the picture is on its way: the catalog's
 // preview of it, dimmed, under what is being waited for. A 100 MP RAW is
 // rendered at full size before it can be edited (seconds, the first time),
-// and the LUT tool renders a RAW again with Apple's engine; a dark area with
+// and the LUT tool renders a RAW again with this computer's engine; a dark area with
 // one line of static text looked stuck.
 
 import { useEffect, useState } from "react";

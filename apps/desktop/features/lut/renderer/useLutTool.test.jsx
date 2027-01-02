@@ -1507,6 +1507,26 @@ describe("the LUT in the editor's history", () => {
     expect([on(), ...at()]).toEqual(["a", ...steps]);
   });
 
+  // What is open of the list by the time it is in the library.
+  it.each([
+    ["the picture the list is still of", "one", [null, "new"]],
+    ["nothing, the list of that picture left", null, [null, null]],
+    ["nothing, the list of another", "other", [null, null]],
+  ])("one imported for an added picture is put on %s", async (_what, listOf, has) => {
+    await listed(["a", "1"]);
+    await run(() => put(editor, ["one", "other"].map((id) => added(id, null))));
+    const ofPicture = (id) => ({ picture: id && { id, lut: null, geometry: UPRIGHT, source: null } });
+    await showEditor(ofPicture("one"));
+    const scan = Promise.withResolvers();
+    library.scanned = scan.promise;
+    await run(() => { void tool.importPaths(["new"]); });
+    await showEditor(ofPicture(listOf));
+    library.scanned = null;
+    await run(() => scan.resolve());
+    const lutIn = (id) => lutOfPicture(photo().children.find((node) => node.id === id))?.id ?? null;
+    expect([[on(), lutIn("one")], lutIn("other"), tool.library.luts.length]).toEqual([has, null, 2]);
+  });
+
   it("one imported while the library was being read is found in it all the same", async () => {
     await listed(["a", "1"]);
     const scan = Promise.withResolvers();
@@ -1516,37 +1536,6 @@ describe("the LUT in the editor's history", () => {
     library.scanned = null;
     await run(() => scan.resolve());
     expect([on(), tool.library.luts.length]).toEqual(["new", 2]);
-  });
-
-  // On Windows a RAW itself takes none (docs/lut-plan.md).
-  it("a photo that takes none gets none: by a click, by the arrows, nor from an import that ends with the list left", async () => {
-    await listed(["a", "1"]);
-    await run(() => put(editor, [added("one", null)]));
-    await showEditor({ photoTakesOne: () => false });
-    const steps = at();
-    await run(() => tool.select(entry("a")));
-    await press("a");
-    expect([on(), ...at(), ...library.used]).toEqual([null, ...steps]);
-
-    const scan = Promise.withResolvers();
-    library.scanned = scan.promise;
-    await showEditor({ picture: { id: "one", lut: null, geometry: UPRIGHT, source: null } });
-    await run(() => { void tool.importPaths(["new"]); });
-    await showEditor({ active: false, picture: null });
-    await run(() => scan.resolve());
-    expect([on(), ...at(), tool.library.luts.length]).toEqual([null, ...steps, 2]);
-
-    // A picture put on it takes one all the same.
-    await showEditor({ active: true, picture: { id: "one", lut: null, geometry: UPRIGHT, source: null } });
-    await run(() => tool.select(entry("a")));
-    expect([on(), lutOfPicture(photo().children.find(({ id }) => id === "one"))?.id]).toEqual([null, "a"]);
-  });
-  it("whether the photo takes one is asked of the edit as it is by then", async () => {
-    const asked = [];
-    await showEditor({ photoTakesOne: (doc) => { asked.push(doc === editor.editRef.current.doc); return true; } });
-    await run(() => tool.select(entry("a")));
-    await press("b");
-    expect([on(), asked]).toEqual(["b", [true, true]]);
   });
 
   it.each([

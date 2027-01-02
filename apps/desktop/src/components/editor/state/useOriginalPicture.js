@@ -21,6 +21,10 @@ import { needsOnDemandHd, useOnDemandHdPreview } from "../../../hooks/useOnDeman
 import useRawEditSource from "../../../hooks/useRawEditSource";
 import { until } from "./until";
 
+// One render can be two renditions of a RAW: what it is edited from, where its own JPEG is small,
+// and what a LUT grades. A saved edit says which.
+const isAnother = (now, kept) => now.path !== kept.path || now.rendition !== kept.rendition;
+
 /**
  * @param {object} options
  *   open, stay, opening: the editor's; source: the photo's row; catalogKey
@@ -83,7 +87,7 @@ export function useOriginalPicture({ open, stay, opening, source, catalogKey, on
     setLeft({ stay, at: kept });
   } else if (onOriginal && left?.stay === stay && now) {
     if (!kept) setLeft(null);
-    else if (now.path !== kept.path && ready?.stay === stay && ready.path === now.path && pictures.heldOf(now.path)) {
+    else if (isAnother(now, kept) && ready?.stay === stay && ready.path === now.path && pictures.heldOf(now.path)) {
       kept = now;
       setLeft({ stay, at: now });
     }
@@ -97,7 +101,7 @@ export function useOriginalPicture({ open, stay, opening, source, catalogKey, on
   });
 
   // A newer one, once the photo itself is what is shown again.
-  const newer = onOriginal && kept && now && now.path !== kept.path ? now.path : null;
+  const newer = onOriginal && kept && now && isAnother(now, kept) ? now.path : null;
   useEffect(() => {
     if (!newer) return;
     void pictures.using(newer, pictures.hold(newer).then((picture) => latest.current.dress(picture)))

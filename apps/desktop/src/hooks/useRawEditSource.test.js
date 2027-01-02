@@ -79,6 +79,19 @@ describe("the picture a RAW is edited from", () => {
     }
   });
 
+  // A saved edit that is opened twice is two openings of one name. What the render was the first
+  // time (none, or the other of two) would be taken for what it is on until the new answer.
+  it("of a RAW's own render is not the last opening's for a moment when the same is opened again", async () => {
+    api.rawEditSource.mockResolvedValueOnce(null);
+    const host = effectHost(useNeutralRawRender, { item: RAW, enabled: true, opening: "one|a" });
+    await settled();
+    expect(host.render()).toBe(null);
+    expect(host.render({ enabled: false })).toBe(null);
+    expect(host.render({ enabled: true })).toBe(undefined);
+    await settled();
+    expect(host.render()).toMatchObject({ path: "/renders/a.jpg" });
+  });
+
   it("is there all the same where the version cannot be asked, and null where there is none", async () => {
     api.fileVersion.mockRejectedValueOnce(new Error("offline"));
     const host = mount();

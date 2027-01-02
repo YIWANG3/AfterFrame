@@ -7,7 +7,7 @@ import enEditor from "../../i18n/locales/en/editor.json";
 import enInspector from "../../i18n/locales/en/inspector.json";
 import zhEditor from "../../i18n/locales/zh-CN/editor.json";
 import zhInspector from "../../i18n/locales/zh-CN/inspector.json";
-import { OPENING_TOASTS, UNREAD, editedFromRow, openRecipe, overwriteReasonOf, toastOf, withCameraMissing } from "./openRecipe";
+import { OPENING_TOASTS, UNREAD, editedFromRow, openRecipe, overwriteReasonOf, savedOnOther, toastOf, withCameraMissing } from "./openRecipe";
 
 // ── An answer of api.getEditRecipe's ─────────────────────────────────────────
 
@@ -111,14 +111,6 @@ const ROWS = {
     answer: {}, capabilities: { lut: false },
     opens: { ...AS_FILE, reason: "unsupported", says: [editor("openedFile.unsupported")] }, row: cannot("unreadable"),
   },
-  "it has a LUT on a RAW, where a RAW takes none": {
-    answer: { recipe: recipeOf({ change: (doc) => { doc.sources.s1.rendition = "raw-neutral"; } }) }, capabilities: { lutRaw: false },
-    opens: { ...AS_FILE, reason: "unsupported", says: [editor("openedFile.unsupported")] }, row: cannot("unreadable"),
-  },
-  "it is on a RAW's render for a LUT, where there is none": {
-    answer: { recipe: recipeOf({ change: (doc) => { doc.sources.s1.rendition = "raw-neutral"; doc.artboards[0].children[0].adjustments = []; } }) }, capabilities: { lutRaw: false },
-    opens: { ...AS_FILE, reason: "unsupported", says: [editor("openedFile.unsupported")] }, row: cannot("unreadable"),
-  },
   "it cannot be read": {
     answer: { recipe: null, readOnly: { reason: "unreadable", at: "kind", code: "bad-value" } },
     opens: { ...AS_FILE, reason: "unreadable", says: [editor("openedFile.unreadable")] }, row: cannot("unreadable"),
@@ -216,6 +208,53 @@ describe("where more than one thing is so", () => {
     expect(openRecipe(changed, { from: "original", size: other }).resetsCrop).toBe(true);
     for (const [h, resets] of [[6029, false], [6032, true]]) {
       expect(openRecipe(changed, { from: "original", size: { w: 4000, h } }).resetsCrop, String(h)).toBe(resets);
+    }
+  });
+});
+
+describe("an edit that was saved on a RAW's render for a LUT", () => {
+  const neutral = recipeOf({ change: (doc) => { doc.sources.s1.rendition = "raw-neutral"; } });
+  const openOn = (rendition, answer = { recipe: neutral }) => openRecipe(answerOf(answer), { from: "original", size: { w: 16, h: 9 }, rendition });
+
+  it("says where there is only another picture of the RAW, and keeps the crop", () => {
+    expect(openOn("raw-hd")).toEqual({ ...AS_ORIGINAL, says: [editor("reedit.rawRender")] });
+    // The same file by either word.
+    for (const rendition of ["raw-neutral", "raw-render"]) expect(openOn(rendition)).toEqual(AS_ORIGINAL);
+    // Before that is known, and for an edit that was on another picture to begin with.
+    expect(openOn(null)).toEqual(AS_ORIGINAL);
+    expect(openOn("raw-hd", {})).toEqual(AS_ORIGINAL);
+  });
+  // [what its source has, what there is of the RAW here, this computer's platform], the system
+  // that is named.
+  it.each([
+    [{}, "libraw", "win32", "mac"], // from before there were any on Windows
+    [{ renderer: "image-io" }, "libraw", "win32", "mac"],
+    [{ renderer: "libraw" }, "apple", "darwin", "windows"],
+    [{ renderer: "libraw" }, "libraw", "win32", null],
+    [{ renderer: "image-io" }, "apple", "darwin", null],
+    [{}, "apple", "darwin", null],
+    // A RAW Apple can't read, edited on LibRaw's render on a Mac.
+    [{}, "libraw", "darwin", null],
+    [{ renderer: "libraw" }, "libraw", "darwin", null],
+    // Not that render, or not yet: that is another matter.
+    [{}, "embedded", "win32", null],
+    [{}, "rendering", "win32", null],
+    [{}, null, "win32", null],
+    [{ rendition: "raw-hd" }, "libraw", "win32", null],
+  ])("of %j, on %s on %s: saved on %s", (source, base, platform, system) => {
+    expect(savedOnOther({ rendition: "raw-neutral", ...source }, base, platform)).toBe(system);
+  });
+
+  it("says which system it was saved on, where that is the other one, and keeps the crop", () => {
+    const opened = openRecipe(answerOf({ recipe: neutral }), { from: "original", size: { w: 16, h: 9 }, rendition: "raw-neutral", savedOn: "mac" });
+    expect(opened).toEqual({ ...AS_ORIGINAL, says: [editor("reedit.savedOn", { context: "mac" })] });
+  });
+
+  it("has all of it said in the words of the editor", () => {
+    for (const { overlay: { reedit } } of [enEditor, zhEditor]) {
+      expect(reedit.rawRender).toMatch(/RAW.*JPEG/);
+      expect(reedit.savedOn_mac).toMatch(/Mac.*RAW/);
+      expect(reedit.savedOn_windows).toMatch(/Windows.*RAW/);
     }
   });
 });

@@ -56,7 +56,7 @@ Agent 交来的配方一律不信（`electron/mcp/givenRecipe.js`）。读照片
 - 写了却不起作用的也报错，并说该写什么：别的工具的字段名（`content`、`size`、`color`、`font`、`x`、`y`、`path`、`src`、`stickerPath`、`outline`，还有写成对象的 `glow`、`shadow`）、没有 `text` 的文字、0 到 1 之间的不透明度（配方里是 0 到 100）、没有 `gradient` 的渐变底色、照片本身的不透明度和隐藏、照片上的图层还留着 `place`、旁边的还留着 `anchor`、照片以外的图片里放了图层、组里没有图层或者组自己写了位置和大小、边框模板里没有的 `overrides` 键、给 `brand-logo` 指定相机（它总是拍这张照片的相机）、`bind` 指向照片以外的图层。颜色和机模要页面才知道，由 `src/agent/checkDocument.js` 在读照片之前查：颜色是 `#rrggbb`，机模是 `frame_cameras` 里有的。
 - 报错里的代码都带一句话，说这个位置该写什么（`electron/mcp/recipeWords.js`）。
 - 主体后面的图层要景深：算不出来就报错；成品当初就是没有景深存的，配方会记着，那就照当初画在前面，`note` 会说。
-- 带 LUT 的 RAW 从中性渲染出发，和编辑器一样；渲染不出来就报错。Windows 上 RAW 不能套 LUT，直接报错。成品当初是带着 LUT 从相机自带的预览存的（那时渲染失败，或还没好），重画时还是从预览出发，不会换一种颜色；LUT 是 Agent 新加的，或这次编辑套到了别的 RAW 上，才用中性渲染。
+- 带 LUT 的 RAW 从中性渲染出发，和编辑器一样；渲染不出来就报错。成品当初是带着 LUT 从相机自带的预览存的（那时渲染失败，或还没好），重画时还是从预览出发，不会换一种颜色；LUT 是 Agent 新加的，或这次编辑套到了别的 RAW 上，才用中性渲染。
 - 同一条路径的贴纸被别的软件重写过，画的是现在的文件：每次保存各读一遍，不用 Chromium 记着的那份。
 
 渲染端在 `src/agent/layerDocument.js`（把一份文档配齐要用的东西再存）和 `src/agent/reframe.js`（能不能换边框、怎么换），能不能打开的判断和编辑器共用 `openRecipe`。

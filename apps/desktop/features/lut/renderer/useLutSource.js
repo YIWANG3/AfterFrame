@@ -1,8 +1,9 @@
-// What a LUT grades when the photo is a RAW (docs/lut-plan.md, RAW):
-// Apple's rendering of it, never the camera's embedded JPEG. Once the LUT page is
-// opened on a RAW, the picture swaps to that render for the rest of the
-// session — edits, layers and history stay. An edit that was saved on that
-// render has it from the start (`neutral`), the page open or not: the same
+// What a LUT grades when the photo is a RAW (docs/lut-plan.md, RAW): a rendering
+// of it (Apple's on macOS, LibRaw's on Windows), and the camera's embedded JPEG only
+// where no render can be made.
+// Once the LUT page is opened on a RAW, the picture swaps to that render for the
+// rest of the session — edits, layers and history stay. An edit that was saved on
+// that render has it from the start (`neutral`), the page open or not: the same
 // file and its original are two openings, and only one of them asks for it.
 //
 // That is about the RAW itself. While another version of the photo is what is

@@ -222,15 +222,15 @@ export function turnEdit({ geometry, zoom }, turned, source, viewport) {
 // whose preview is `to` and not `from` (neither turned): a RAW's own render can be of
 // another shape than the camera's JPEG, and fractions of the one are not those of the
 // other. It is held inside the photo, but one that may leave it (`overflow`, an agent's),
-// which no one has touched.
-export function carryCrop(geometry, from, to, first) {
-  const was = turnedSize(geometry, from);
-  const preview = turnedSize(geometry, to);
-  const change = shapeChange(was, preview, first);
+// which no one has touched. `preview`: where `to` is the picture at its full size.
+export function carryCrop(geometry, from, to, first, preview = to) {
+  // Of the picture as it is not turned, as for what is attached to it: worked out turned, they
+  // could be another float.
+  const change = shapeChange(from, to, first);
   let { crop } = geometry;
-  if (change) crop = scaledCrop(crop, change);
+  if (change) crop = scaledCrop(crop, d4SwapsAxes(geometry.orient) ? [change[1], change[0]] : change);
   // Of the same shape too: at an angle it can still reach past the edge.
-  if (!geometry.overflow) crop = settle({ crop, zoom: 1, angle: geometry.angle }, preview).crop;
+  if (!geometry.overflow) crop = settle({ crop, zoom: 1, angle: geometry.angle }, turnedSize(geometry, preview)).crop;
   return crop === geometry.crop ? geometry : { ...geometry, crop };
 }
 
@@ -244,5 +244,32 @@ export function carriedNodes(from, to, first) {
     if (!node.anchor) return node; // a wash covers the photo, whatever its shape
     if (!made.has(node)) made.set(node, { ...node, ...scaledOnPhoto(node, change) });
     return made.get(node);
+  };
+}
+
+/**
+ * An edit that was saved on a RAW's render of another shape than the picture of the RAW there is
+ * here, over the same of that one: for editHistory.open.
+ * @param {number} s1Aspect  what the edit says of the shape it was on
+ * @param {{ w, h }} s1  the picture there is here at its full size, as the edit will say of it:
+ *   a preview's sides are whole px, so that the way back would be by other factors
+ * @param {{ width, height }} preview  its preview, not turned, which the crop is held inside
+ * @param {boolean} isJpeg  it is the camera's JPEG, all of which is in a render. Of two
+ *   renders it is not known which has all of the other. The squarer one is taken to have it: a
+ *   sensor is 3:2 or 4:3, and what a camera cuts from it is mostly longer. That makes the way
+ *   back the same way, so that an edit that goes from one computer to the other and back is
+ *   where it was
+ * @returns {{ mapGeometry, mapNode, by }}  as mapHistory's
+ */
+export function carriedFromRender(s1Aspect, s1, preview, { isJpeg }) {
+  const [from, to] = [{ width: s1Aspect, height: 1 }, { width: s1.w, height: s1.h }];
+  const lengthOf = ({ width, height }) => Math.max(width / height, height / width);
+  const longer = lengthOf(from) / lengthOf(to) - 1;
+  // As long as each other, the one on its side: the wide one, either way.
+  const first = !isJpeg && (Math.abs(longer) < 1e-9 ? from.width > from.height : longer > 0);
+  return {
+    mapGeometry: (geometry) => carryCrop(geometry, from, to, first, preview),
+    mapNode: carriedNodes(from, to, first),
+    by: shapeChange(from, to, first) ?? [1, 1],
   };
 }

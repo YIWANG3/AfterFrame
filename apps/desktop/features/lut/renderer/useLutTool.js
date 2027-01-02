@@ -112,10 +112,8 @@ const listOf = (stay) => ({ stay, query: "", collapsed: new Set(), scrollTop: { 
 // nor while the view moves (`viewTransform`).
 // `picture`: the added picture the list is of instead of the photo, { id, lut, geometry, source:
 // it as it was put there, once loaded }, or null. The photo's preview stays under its own LUT.
-// `photoTakesOne(doc)`: whether the photo can have a LUT, with what it is drawn from in `doc`
-// (on Windows a RAW itself can't).
 export function useLutTool({
-  open, opening, active, previewSource, editRef, lut, picture = null, photoTakesOne = () => true,
+  open, opening, active, previewSource, editRef, lut, picture = null,
   base = null, baseReady = true, geometry = UPRIGHT, roi = null, roiBusy = false, viewTransform = null,
   apply, record, browse, endBrowse, prepareSource, pushToast,
 }) {
@@ -141,12 +139,7 @@ export function useLutTool({
   // What the callbacks below act on, as it is by then: they stay the same ones, or every cell
   // of the list would be drawn again with each render of the editor.
   const latestRef = useRef(null);
-  latestRef.current = { stay, base, editRef, pictureId: picture?.id ?? null, photoTakesOne, apply, record, browse, endBrowse, prepareSource };
-  // Asked as one is put on: an import can end with the list left.
-  const takesOne = useCallback(() => {
-    const { pictureId, editRef: { current: { doc } }, photoTakesOne: takes } = latestRef.current;
-    return !!pictureId || takes(doc);
-  }, []);
+  latestRef.current = { stay, base, editRef, pictureId: picture?.id ?? null, apply, record, browse, endBrowse, prepareSource };
   const lutNow = useCallback(() => lutOn(latestRef.current.editRef.current.doc, latestRef.current.pictureId), []);
 
   // An error said again, or none where none was, renders nothing.
@@ -297,23 +290,21 @@ export function useLutTool({
       record(putOn(pictureId, null));
       return;
     }
-    if (!takesOne()) return;
     setCursor({ groupKey, id: entry.id });
     record(putOn(pictureId, chosen(entry, now)));
     void noteUsed(entry.id, groupKey);
-  }, [lutNow, takesOne, flushBrowse, noteUsed, setCursor]);
+  }, [lutNow, flushBrowse, noteUsed, setCursor]);
 
   // The arrow keys browse: each press shows the next LUT at once, but only
   // the one the user stops on becomes an undo step (and a recent one), so
   // flicking through fifty LUTs isn't fifty undos. Whatever is done before
   // that ends the run in the history, a step of its own (editHistory.browse).
   const browseTo = useCallback((entry, groupKey) => {
-    if (!takesOne()) return;
     setCursor({ groupKey, id: entry.id });
     latestRef.current.browse(putOn(latestRef.current.pictureId, chosen(entry, lutNow())));
     clearTimeout(browsedRef.current?.timer);
     browsedRef.current = { id: entry.id, groupKey, timer: setTimeout(flushBrowse, BROWSE_REST_MS) };
-  }, [lutNow, takesOne, flushBrowse, setCursor]);
+  }, [lutNow, flushBrowse, setCursor]);
 
   // Live while dragging (no history entry), recorded once on release. A LUT that begins to
   // show on a RAW that is still the camera's JPEG asks for the render it is graded on, as
@@ -506,7 +497,7 @@ export function useLutTool({
   // copy of its pixels. Kept as long as the photo is as it was, the list left
   // and opened again too (thumbStore.js), made only while it is open, for the
   // cells on screen (the panel asks through requestThumb), a few at a time.
-  // None while the picture is about to be replaced (a RAW's Apple render on
+  // None while the picture is about to be replaced (a RAW's own render on
   // its way): they'd be of the camera's JPEG, and thrown away in a moment.
   // Opening the tool, another picture, a turn or a mirror show at once, with
   // the crop as it is then; another crop or angle once it has been still.
@@ -646,18 +637,21 @@ export function useLutTool({
   }, []);
 
   // ── library actions ─────────────────────────────────────────────────────
-  // `asked`: the photo it was asked for on (`stay`).
+  // `asked`: what it was asked for on, { stay, pictureId }: the photo, or a picture added to it.
   const afterImport = useCallback(async (res, asked) => {
     if (!res || res.canceled) return;
     const imported = res.imported?.length || 0;
     const duplicates = res.duplicates?.length || 0;
     const failed = res.failed || [];
     const next = await rescan();
-    // Select what was just brought in (or the copy already there), on that photo alone. One
-    // that is on stays: selected again it would be taken off.
+    // Select what was just brought in (or the copy already there), on that alone: with the list
+    // left a picture's would go on the photo. One that is on stays: selected again it would be
+    // taken off.
     const firstId = res.imported?.[0] || res.duplicates?.[0];
     const entry = next?.luts?.find((l) => l.id === firstId);
-    if (entry && (imported + duplicates) === 1 && latestRef.current.stay === asked && lutNow()?.id !== entry.id) select(entry);
+    const { stay: openNow, pictureId } = latestRef.current;
+    const isOnIt = openNow === asked.stay && pictureId === asked.pictureId;
+    if (entry && (imported + duplicates) === 1 && isOnIt && lutNow()?.id !== entry.id) select(entry);
     const parts = [];
     if (imported) parts.push(t("importedCount", { count: imported }));
     if (duplicates) parts.push(t("duplicateCount", { count: duplicates }));
@@ -673,10 +667,10 @@ export function useLutTool({
 
   const importPaths = useCallback(async (paths) => {
     if (!api.has?.("importLuts")) return;
-    const { stay: asked } = latestRef.current;
+    const { stay: openNow, pictureId } = latestRef.current;
     setImporting(true);
     try {
-      await afterImport(await api.importLuts(paths || null), asked);
+      await afterImport(await api.importLuts(paths || null), { stay: openNow, pictureId });
     } finally {
       setImporting(false);
     }

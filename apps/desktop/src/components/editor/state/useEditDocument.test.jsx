@@ -7,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER, createGroup, valueEquals } from "../../../../shared/editDocument.mjs";
 import { affine, d4FromLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
-import { lutOf, setCrop, setLut, setMargins } from "../doc/canvasCommands";
+import { lutOf, setCrop, setLut, setMargins, setRatio } from "../doc/canvasCommands";
 import { boardOf, featherOf, patchFeather, photoOf, removeNode, setNodeFields } from "../doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
@@ -18,15 +18,18 @@ import { layoutKey } from "../doc/layout";
 import { anchoredAt, attachNode, newPicture, newText, placeNew, placeOfAnchor, placedAt } from "../doc/newNodes";
 import { gathered, placeIn } from "../doc/nodeTree";
 import { UPRIGHT } from "../doc/photoDoc";
-import { takeSource } from "../doc/photoSources";
+import { switchSource, takeSource } from "../doc/photoSources";
 import { pictureRef } from "../doc/pictures";
 import { seenLeaves } from "../doc/seenNodes";
 import { convertNode, placeOnBoard, putConverted } from "../doc/sides";
+import { resolveSlices, setSliceAspect, setSliceRegion } from "../doc/slices";
 import { adding, atPlace, boardPoint, copiedOf, drag, grab, having, numbersOf, placedOf, put } from "../doc/testing/edit";
 import { EXIF, envOf, measure, savedTemplate, stubbedDocument } from "../doc/testing/todaysFrame";
 import { asOne, startGesture, transformed } from "../doc/transformNodes";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { MOCKUPS } from "../mockups";
+import { carriedFromRender } from "./cropGestures";
+import { PREVIEW_MAX_EDGE } from "../render/canvasHelpers";
 import { useEditDocument } from "./useEditDocument";
 import { useEditorView } from "./useEditorView";
 
@@ -114,6 +117,13 @@ const openedAs = () => partsOf(editor.partsNow({ asOpened: true }).doc);
 // The photo in each of its renditions: of one shape, nearly, and not at all.
 const RENDITIONS = [{ w: 6048, h: 4024 }, { w: 3024, h: 2012 }, { w: 1620, h: 1080 }, { w: 800, h: 1200 }, { w: 900, h: 900 }];
 const photo = (s1, path = "/a.jpg") => ({ s1, source: { assetId: 1, path } });
+// As buildPreviewSource makes them: whole px.
+const previewOf = ({ w, h }) => {
+  const scale = Math.min(1, PREVIEW_MAX_EDGE / Math.max(w, h));
+  return { width: Math.round(w * scale), height: Math.round(h * scale) };
+};
+// What EditorOverlay gives to an edit that was saved on a RAW's render of another shape.
+const carryTo = (doc, s1, isJpeg = false) => carriedFromRender(doc.sources.s1.s1Aspect, s1, previewOf(s1), { isJpeg });
 
 // Numbers from a seed (a linear congruential generator), and choices by them.
 function randomFrom(seed) {
@@ -723,6 +733,222 @@ for (const strict of [false, true]) {
       });
       expect(photoOf(editor.edit.doc).geometry).toMatchObject({ orient: { q: 0, flop: false }, crop: UPRIGHT.crop });
       expect(nodesNow()).toHaveLength(1);
+    });
+
+    it("saved on a picture of another shape is opened over the same of this one, and Reset goes to all of it", () => {
+      run((h) => {
+        h.record(having({ geometry: { crop: { cx: 0.5, cy: 0.4, w: 0.3, h: 0.3 } } }));
+        put(h, [atPlace(h, TEXT, { x: 0.3, y: 0.3 })]);
+      });
+      const saved = structuredClone(editor.edit.doc);
+      const LONGER = { w: 2048, h: 1152 };
+      const to = { width: LONGER.w, height: LONGER.h };
+      run((h) => {
+        h.end();
+        h.reopen(saved, photo(LONGER), { carry: carryTo(saved, LONGER, true) });
+      });
+      const { crop } = photoOf(editor.edit.doc).geometry;
+      expect(crop).not.toEqual(photoOf(saved).geometry.crop);
+      expect((crop.w * to.width) / (crop.h * to.height)).toBeCloseTo((photoOf(saved).geometry.crop.w * S1.w) / (photoOf(saved).geometry.crop.h * S1.h), 9);
+      expect(nodesNow()[0].anchor).not.toEqual(photoOf(saved).children[0].anchor);
+      expect([editor.historyIndex, editor.history.length, editor.edited]).toEqual([0, 1, false]);
+      expect(editor.edit.doc.sources.s1.s1Aspect).toBe(LONGER.w / LONGER.h);
+      expect(editor.untouchedGeometryRef.current).toEqual(UPRIGHT);
+      expect(editor.partsNow({ asOpened: true }).doc).toBe(editor.edit.doc);
+    });
+
+    // The same RAW, rendered by a Mac and by a PC: a few px apart, as they mostly are, or one of
+    // them whole and the other with the cut the camera was set to.
+    it.each([
+      ["a few px apart", { w: 6240, h: 4160 }, { w: 6240, h: 4155 }],
+      ["whole there", { w: 6240, h: 3510 }, { w: 6240, h: 4160 }],
+      ["whole here", { w: 6240, h: 4160 }, { w: 6240, h: 3510 }],
+      // Apart by just over what is taken for the same shape, and by just under it in a preview.
+      ["as good as the same by their previews", { w: 6048, h: 4024 }, { w: 6088, h: 4072 }],
+    ])("saved on two computers by turns, whose renders are of different sizes (%s), it stays where it was, and Reset goes to all of it", (_name, HERE, THERE) => {
+      run((h) => {
+        h.end();
+        h.seed(photo(HERE));
+        h.record(having({ geometry: { crop: { cx: 0.45, cy: 0.4, w: 0.3, h: 0.3 } } }));
+        put(h, [atPlace(h, TEXT, { x: 0.3, y: 0.3 })]);
+      });
+      const opened = { here: [], there: [] };
+      let saved = structuredClone(editor.edit.doc);
+      for (let i = 0; i < 6; i += 1) {
+        const at = i % 2 ? HERE : THERE;
+        run((h) => {
+          h.end();
+          h.reopen(saved, photo(at), { carry: carryTo(saved, at) });
+        });
+        const { geometry, children: [{ anchor, fontSize }] } = photoOf(editor.edit.doc);
+        opened[i % 2 ? "here" : "there"].push([geometry.crop.cx, geometry.crop.cy, geometry.crop.w, geometry.crop.h, anchor.u, anchor.v, fontSize]);
+        expect([editor.edited, editor.history.length]).toEqual([false, 1]);
+        expect(editor.untouchedGeometryRef.current).toEqual(UPRIGHT);
+        run((h) => h.record((doc) => setCrop(doc, editor.untouchedGeometryRef.current)));
+        expect(photoOf(editor.edit.doc).geometry.crop).toEqual({ cx: 0.5, cy: 0.5, w: 1, h: 1 });
+        run((h) => h.undo());
+        // Changed, as it is there to be written over.
+        run((h) => h.command((doc) => patchFeather(doc, 0.1 * (i + 1))));
+        saved = structuredClone(editor.edit.doc);
+        expect(saved.sources.s1.s1Aspect).toBe(at.w / at.h);
+      }
+      const as = (numbers) => numbers.map((n) => expect.closeTo(n, 9));
+      for (const side of [opened.here, opened.there]) for (const at of side) expect(at).toEqual(as(side[0]));
+      expect(opened.here[0].slice(0, 4)).toEqual(as([0.45, 0.4, 0.3, 0.3]));
+    });
+
+    describe("saved on a render of another shape", () => {
+      const WIDE = { w: 6000, h: 3375 };
+      const FULL = { w: 6000, h: 4000 };
+      // `make` makes the edit on a picture `from`; → it, opened on `to`.
+      const openedOn = (from, to, make) => {
+        run((h) => {
+          h.end();
+          h.seed(photo(from));
+          make(h);
+        });
+        const saved = structuredClone(editor.edit.doc);
+        run((h) => {
+          h.end();
+          h.reopen(saved, photo(to), { carry: carryTo(saved, to) });
+        });
+        return saved;
+      };
+
+      it("the artboard's ratio stays, also in numbers that are near the turned photo's here", () => {
+        openedOn(FULL, WIDE, (h) => h.command((doc) => setRatio(doc, { w: 9, h: 16 })));
+        expect(boardOf(editor.edit.doc).size.aspect).toEqual({ w: 9, h: 16 });
+      });
+
+      it("a region that was dragged reads the same, and stays when the crop changes a little", () => {
+        const wider = { w: 6024, h: 4000 };
+        openedOn(FULL, wider, (h) => {
+          h.command((doc) => setSliceAspect(doc, "3:4", null, h.layoutRef.current));
+          h.command((doc) => setSliceRegion(doc, { x: 0.1, y: 0.25, w: 0.5, h: 0.5 }));
+        });
+        const { region } = resolveSlices(editor.edit.doc, editor.layout);
+        expect((region.w * wider.w) / (region.h * wider.h)).toBeCloseTo(1.5, 9);
+        run((h) => h.command((doc) => setCrop(doc, { ...photoOf(doc).geometry, crop: { cx: 0.5, cy: 0.5, w: 1, h: 0.998 } })));
+        expect(boardOf(editor.edit.doc).slices).toMatchObject({ auto: false, region: { x: 0.1, y: 0.25, w: 0.5, h: 0.5 } });
+        // The steps of less add up from there, as ever.
+        run((h) => h.command((doc) => setCrop(doc, { ...photoOf(doc).geometry, crop: { cx: 0.5, cy: 0.5, w: 1, h: 0.994 } })));
+        expect(boardOf(editor.edit.doc).slices).toMatchObject({ auto: true, region: null });
+      });
+
+      // Saves `make`'s edit on HERE, then THERE and HERE again by turns with something else
+      // changed in it, and `change` done to it. → what `read` reads of it each time it is opened HERE.
+      const byTurns = (HERE, THERE, make, read, change = () => {}) => {
+        run((h) => {
+          h.end();
+          h.seed(photo(HERE));
+          make(h);
+        });
+        const was = [read()];
+        for (let i = 0; i < 6; i += 1) {
+          const saved = structuredClone(editor.edit.doc);
+          const at = i % 2 ? HERE : THERE;
+          run((h) => {
+            h.end();
+            h.reopen(saved, photo(at), { carry: carryTo(saved, at) });
+          });
+          expect([editor.edited, editor.history.length]).toEqual([false, 1]);
+          if (i % 2) was.push(read());
+          change();
+          run((h) => h.command((doc) => patchFeather(doc, 0.1 * (i + 1))));
+        }
+        return was;
+      };
+      const slicesNow = () => {
+        const { region, count } = resolveSlices(editor.edit.doc, editor.layout);
+        return { count, region: Object.fromEntries(Object.entries(region).map(([side, n]) => [side, expect.closeTo(n, 9)])) };
+      };
+
+      it.each([["a few px wider", { w: 6024, h: 4000 }], ["a few px narrower", { w: 5976, h: 4000 }], ["with the camera's cut", WIDE]])(
+        "a region that was dragged is where it was after any number of saves by turns with one %s",
+        (_name, there) => {
+          const was = byTurns(FULL, there, (h) => {
+            h.command((doc) => setSliceAspect(doc, "3:4", null, h.layoutRef.current));
+            h.command((doc) => setSliceRegion(doc, { x: 0.1, y: 0.25, w: 0.5, h: 0.5 }));
+          }, slicesNow);
+          expect(was[0].count).toBe(2);
+          for (const at of was) expect(at).toEqual(was[0]);
+        },
+      );
+
+      // The zoom keeps the artboard's shape but for a float, and the box here all but 0.3% of it.
+      it("a region that was dragged is where it was where the photo is zoomed in on, and Reset, each time", () => {
+        const was = byTurns(FULL, { w: 6024, h: 4000 }, (h) => {
+          h.command((doc) => setSliceAspect(doc, "3:4", null, h.layoutRef.current));
+          h.command((doc) => setSliceRegion(doc, { x: 0.1, y: 0.25, w: 0.5, h: 0.5 }));
+        }, slicesNow, () => {
+          for (const zoom of [1.1, 1.4, 1.7, 2.3, 3.1]) {
+            for (const h of [1, 0.997]) {
+              run((history) => history.record((doc) => setCrop(doc, { ...UPRIGHT, crop: { cx: 0.5, cy: 0.5, w: 1 / zoom, h: h / zoom } })));
+              run((history) => history.record((doc) => setCrop(doc, editor.untouchedGeometryRef.current)));
+            }
+          }
+          expect(editor.edited).toBe(false);
+        });
+        for (const at of was) expect(at).toEqual(was[0]);
+      });
+
+      // Of a shape it is 0.5% off by here, and by less where it was dragged: a step that leaves it
+      // alone without the other computer does so with it.
+      it("a region that was dragged stays where a margin is made a little other, and as it was", () => {
+        openedOn({ w: 5976, h: 4000 }, { w: 6000, h: 4000 }, (h) => {
+          h.command((doc) => setMargins(doc, { top: 0, right: 0.25, bottom: 0, left: 0.25 }));
+          h.command((doc) => setSliceAspect(doc, "1:1", null, h.layoutRef.current));
+          h.command((doc) => setSliceRegion(doc, { x: 0.1, y: 0.25, w: 0.5, h: 0.4985 }));
+        });
+        for (const left of [0.24, 0.25, 0.26, 0.25]) {
+          run((h) => h.command((doc) => setMargins(doc, { ...boardOf(doc).size.pad, left })));
+          expect(boardOf(editor.edit.doc).slices.region, String(left)).toEqual({ x: 0.1, y: 0.25, w: 0.5, h: 0.4985 });
+        }
+        expect(editor.edited).toBe(false);
+      });
+
+      it("all of the photo is all of it after any number of saves by turns, and as many panels", () => {
+        const was = byTurns({ w: 9504, h: 5346 }, { w: 9504, h: 6336 }, (h) => {
+          h.command((doc) => setMargins(doc, { top: 0.07, right: 0.07, bottom: 0.07, left: 0.07 }));
+          h.command((doc) => setSliceAspect(doc, "9:16", null, h.layoutRef.current));
+        }, () => ({ crop: photoOf(editor.edit.doc).geometry.crop, count: resolveSlices(editor.edit.doc, editor.layout).count }));
+        expect(was[0]).toEqual({ crop: { cx: 0.5, cy: 0.5, w: 1, h: 1 }, count: 2 });
+        for (const at of was) expect(at).toEqual(was[0]);
+      });
+
+      // Of shapes that are 0.5% apart to a float, by which a turned picture was carried over the
+      // one way and not the other.
+      it.each([["turned", d4FromLegacy({ quarterTurns: 1 })], ["not turned", UPRIGHT.orient]])("a crop that is %s is where it was after any number of saves by turns, at the edge of what is another shape", (_name, orient) => {
+        const was = byTurns({ w: 8040, h: 5200 }, { w: 8040, h: 5226 }, (h) => {
+          h.record(having({ geometry: { orient, crop: { cx: 0.45, cy: 0.4, w: 0.695, h: 0.2 } } }));
+          h.command((doc) => setSliceAspect(doc, "3:4", null, h.layoutRef.current));
+        }, () => ({ crop: photoOf(editor.edit.doc).geometry.crop, count: resolveSlices(editor.edit.doc, editor.layout).count }));
+        for (const { crop, count } of was) {
+          expect(crop).toEqual({ cx: expect.closeTo(0.45, 9), cy: expect.closeTo(0.4, 9), w: expect.closeTo(0.695, 9), h: expect.closeTo(0.2, 9) });
+          expect(count).toBe(was[0].count);
+        }
+      });
+
+      it("a repaint that was made on it is gone back to where it was", () => {
+        const [here, there] = [{ w: 2048, h: 1152 }, { w: 2048, h: 1366 }];
+        const made = { assetId: 2, path: "/r.png", s1Aspect: here.w / here.h };
+        const at = "2026-12-23T09:00:00.000Z";
+        let sid;
+        const saved = openedOn(here, there, (h) => {
+          h.record(having({ geometry: { crop: { cx: 0.45, cy: 0.5, w: 0.3, h: 0.3 } } }));
+          put(h, [atPlace(h, { ...TEXT, fontSize: 90 }, { x: 0.5, y: 0.5 })]);
+          sid = h.newSid();
+          h.changeSource((now) => takeSource(now, { sid, source: made, via: "repaint", at }));
+          h.changeSource((now) => switchSource(now, "s1"));
+        });
+        const was = photoOf(saved);
+        expect(photoOf(editor.edit.doc).geometry.crop.h).not.toBeCloseTo(0.3, 3);
+        run((h) => h.changeSource((now) => switchSource(now, sid)));
+        const now = photoOf(editor.edit.doc);
+        for (const key of ["cx", "cy", "w", "h"]) expect(now.geometry.crop[key], key).toBeCloseTo(was.geometry.crop[key], 9);
+        expect(now.children[0].fontSize).toBeCloseTo(was.children[0].fontSize, 6);
+        expect(now.children[0].anchor.v).toBeCloseTo(was.children[0].anchor.v, 9);
+      });
     });
 
     // Each is read by the picture it is on: what it was opened as by the photo's shape, though

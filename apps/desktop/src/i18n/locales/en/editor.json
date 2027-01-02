@@ -44,6 +44,9 @@
       "cropReset_flatten": "The new version has another shape. The crop was reset.",
       "pictures_one": "{{count}} picture is missing.",
       "pictures_other": "{{count}} pictures are missing.",
+      "rawRender": "This RAW can’t be rendered here. The edit is on the camera’s JPEG and looks different.",
+      "savedOn_mac": "This edit was saved on a Mac. The RAW can look brighter or darker here.",
+      "savedOn_windows": "This edit was saved on Windows. The RAW can look brighter or darker here.",
       "lutMissing": "This LUT is missing.",
       "lutChanged": "This LUT’s file was replaced.",
       "depth": "This edit’s depth can’t be computed. Clear it to save.",
@@ -430,14 +433,12 @@
       "repaintAt": "Repaint {{at, datetime}}",
       "saved": "New version {{number}}",
       "compare": "Compare {{name}} with the original",
-      "noLutOnRaw": "On Windows a LUT can’t go on a RAW yet. Remove it to go back to the original.",
       "state": {
         "preparing": "Loading…",
         "missing": "Missing",
         "offline": "Not connected",
         "notInLibrary": "Not in library",
-        "changed": "Changed",
-        "lut": "Remove the LUT first"
+        "changed": "Changed"
       }
     }
   },
@@ -527,8 +528,7 @@
     "lut": "LUT",
     "cutout": "Cut Out",
     "repaint": "Repaint",
-    "split": "Split",
-    "noLutOnRaw": "Not for RAW photos on Windows yet"
+    "split": "Split"
   },
   "shape": {
     "rect": "Rectangle",

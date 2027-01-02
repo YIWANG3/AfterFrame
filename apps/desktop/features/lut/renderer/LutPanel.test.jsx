@@ -6,6 +6,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import LutPanel, { AddLuts } from "./LutPanel";
+import en from "./locales/en.json";
+import zh from "./locales/zh-CN.json";
 import { createThumbStore } from "./lut/thumbStore";
 
 const i18n = vi.hoisted(() => ({ t: (key, values) => (values?.count === undefined ? key : `${key} ${values.count}`) }));
@@ -142,6 +144,15 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   vi.unstubAllGlobals();
+});
+
+it("what a LUT grades has the system under it that a saved edit is from, where that renders the RAW otherwise", async () => {
+  tool = toolOf([]);
+  await show({}, { base: "libraw" });
+  expect([textOf(byId("lut-base")), byId("lut-saved-on")]).toEqual(["base.libraw", undefined]);
+  await show({}, { savedOn: "mac" });
+  expect(textOf(byId("lut-saved-on"))).toBe("savedOn");
+  for (const words of [en, zh]) expect([words.savedOn_mac, words.savedOn_windows]).toEqual([expect.stringMatching(/Mac/), expect.stringMatching(/Windows/)]);
 });
 
 describe("a LUT shown twice, in Favorites and in its pack", () => {

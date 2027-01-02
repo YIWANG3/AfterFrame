@@ -170,8 +170,8 @@ function createGivenRecipe({ catalogPath, capabilities, isAllowed, personalLogos
    *   photoId: the asset it says it is of, or null
    *   photo: what else it says of that: { rendition, fingerprint }, as they were given
    *   made: { [sid]: the asset it says each picture made of that is, or null }
-   *   lut: { at, isStored } of the LUT the photo is graded with, or null: where in `value` it is,
-   *     and whether it has its file's hash, which one an agent puts in has not
+   *   lut: { isStored } of the LUT the photo is graded with, or null: whether it has its file's
+   *     hash, which one an agent puts in has not
    *   needsDepth: false where the file it was read of was drawn without: what is behind the
    *     subject goes in front, as in that file
    *   encode: { format, quality } of the file it was read of, else as the document says
@@ -209,7 +209,7 @@ function createGivenRecipe({ catalogPath, capabilities, isAllowed, personalLogos
     const idOf = ({ assetId }) => (assetId == null ? null : String(assetId));
     const needsDepth = isAlone || value.render?.maskKeys !== null;
     const faint = faintLayers(doc);
-    const graded = drawnLuts(placed).find(({ node }) => node.id === PHOTO_ID);
+    const lut = drawnLuts(placed).find(({ node }) => node.id === PHOTO_ID)?.lut;
     const regraded = others.filter((id) => id !== PHOTO_ID).map((id) => `"${id}"`);
     const notes = [
       faint.length > 0 && `An opacity is counted from 0 to 100, and that of ${faint.join(", ")} is 1: next to nothing of it is seen.`,
@@ -223,7 +223,7 @@ function createGivenRecipe({ catalogPath, capabilities, isAllowed, personalLogos
       photoId: idOf(given),
       photo: { rendition: given.rendition, fingerprint: given.fingerprint ?? null },
       made: Object.fromEntries(Object.entries(made).map(([sid, source]) => [sid, idOf(source)])),
-      lut: graded ? { at: within(graded.at), isStored: typeof graded.lut.hash === "string" } : null,
+      lut: lut ? { isStored: typeof lut.hash === "string" } : null,
       needsDepth,
       encode: isAlone ? doc.encode : { format: value.file?.format ?? doc.encode?.format, quality: value.file?.quality ?? doc.encode?.quality },
       note: notes.join(" ") || null,
