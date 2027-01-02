@@ -474,10 +474,12 @@ export default function Lightbox({
       const hitBottom = control.dataset.lightboxControl === "bottom" ? windowBottom : bottom;
       return clientX >= left && clientX < right && clientY >= top && clientY < hitBottom;
     });
+    // Whether the bars are out is not asked here: a change may be on its way and
+    // not rendered yet. Telling them what they already are does nothing.
     if (overControls) {
       cancelControlsHide();
-      if (!controlsRevealed) setControlsRevealed(true);
-    } else if (controlsRevealed && controlsHideTimerRef.current === null) {
+      setControlsRevealed(true);
+    } else if (controlsHideTimerRef.current === null) {
       // Give the pointer time to travel from a bar to a floating arrow.
       controlsHideTimerRef.current = setTimeout(hideControls, CONTROLS_HIDE_DELAY_MS);
     }
