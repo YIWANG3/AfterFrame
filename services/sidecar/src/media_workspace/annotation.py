@@ -661,17 +661,7 @@ def read_api_key_file(path: Path) -> str:
 
 _THOUGHTS_BEGIN = re.compile(r"<think(?:ing)?>", re.IGNORECASE)
 _THOUGHTS_END = re.compile(r"</think(?:ing)?>", re.IGNORECASE)
-
-
 _PLACE_KEYS = ("country", "admin1", "locality", "region", "landmark")
-
-
-def _is_blank(answer: dict[str, Any]) -> bool:
-    """Whether annotate() would keep nothing of it."""
-    location, detected_text = answer.get("location"), answer.get("detected_text")
-    return not (str(answer.get("caption") or "").strip() or parse_tags(answer.get("tags"), 1)[0]
-                or isinstance(location, dict) and any(location.get(key) for key in _PLACE_KEYS)
-                or isinstance(detected_text, str) and detected_text.strip())
 
 
 def parse_llm_json(text: str) -> dict[str, Any]:
@@ -693,7 +683,7 @@ def parse_llm_json(text: str) -> dict[str, Any]:
         except ValueError:
             pass
         brace = text.find("{", end)
-    if answer is None or _is_blank(answer):
+    if answer is None:
         raise AnnotationError(code="annotation_no_answer")
     return answer
 
@@ -751,6 +741,7 @@ def annotate(
     is_video: bool = False,
     location_hint: str | None = None,
     location_context: dict[str, Any] | None = None,
+    before_sending: Callable[[], None] = lambda: None,
 ) -> AnnotationResult:
     """Annotate one asset from one or more frames. Pure: no DB writes.
 
@@ -801,6 +792,7 @@ def annotate(
         )
         prompt_text += "\n\nEXIF GPS context:\n" + json.dumps(location_context, ensure_ascii=False)
 
+    before_sending()
     if provider == "anthropic":
         if not api_key:
             raise EveryPhotoError(code="annotation_key")
@@ -850,7 +842,8 @@ def annotate(
 # ── Persistence ──────────────────────────────────────────────────────────────
 
 def save_annotation(connection: sqlite3.Connection, asset_id: str, result: AnnotationResult) -> dict[str, Any]:
-    """Write annotation + tags. Replaces any existing annotation for the asset."""
+    """Write annotation + tags. Replaces any existing annotation for the asset,
+    unless nothing of the answer is left to replace it with."""
     now = datetime.now(UTC).isoformat()
     # Use the catalog record at write time, even when the actual model input
     # was a downscaled preview without metadata.
@@ -879,7 +872,11 @@ def save_annotation(connection: sqlite3.Connection, asset_id: str, result: Annot
             resolved.group_id = None  # a vocabulary concept of a group the model may not fill lands ungrouped
         ensure_tag(connection, resolved, group_id=suggested if suggested in fillable else None, resolver=resolver)
         merged_tags.append(resolved.tag)
-    location = gps_location(metadata) or result.location
+    gps = gps_location(metadata)
+    location = gps or result.location
+    if not (result.caption or merged_tags or (result.detected_text or "").strip()
+            or not gps and any((location or {}).get(key) for key in _PLACE_KEYS)):
+        raise AnnotationError(code="annotation_no_answer")
 
     put_annotation(
         connection,
@@ -948,6 +945,10 @@ def _batch_image_path(catalog_root: Path, row: sqlite3.Row) -> Path:
     return Path(row["canonical_path"])
 
 
+class _NotSent(Exception):
+    """A photo of a batch that has stopped."""
+
+
 def annotate_batch(
     connection: sqlite3.Connection,
     catalog_root: Path,
@@ -1005,11 +1006,16 @@ def annotate_batch(
     # photos at once rather than when the main thread gets round to cancelling.
     refused = threading.Event()
 
-    def work(row: sqlite3.Row) -> AnnotationResult | None:
+    def stop_if_refused() -> None:
         if refused.is_set():
-            return None
+            raise _NotSent
+
+    def work(row: sqlite3.Row) -> AnnotationResult | None:
         try:
+            stop_if_refused()
             return annotate_row(row)
+        except _NotSent:
+            return None
         except EveryPhotoError:
             refused.set()
             raise
@@ -1044,6 +1050,7 @@ def annotate_batch(
                 tag_groups=tag_groups,
                 is_video=is_video,
                 location_context=gps_contexts[str(row["asset_id"])],
+                before_sending=stop_if_refused,  # another one may have been while this was read
             )
         finally:
             if tmp_dir:

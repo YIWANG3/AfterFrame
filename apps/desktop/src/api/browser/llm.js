@@ -69,14 +69,14 @@ export function parseLlmJson(answer) {
     if (annotation) last = found;
     start = text.indexOf("{", annotation ? end : start + 1);
   }
-  if (!last || isBlank(last)) throw new Error("annotation_no_answer");
+  if (!last) throw new Error("annotation_no_answer");
   return last;
 }
 
-// Sidecar _is_blank: whether nothing of it would be kept.
-function isBlank({ caption, tags, location, detected_text: words }) {
-  return ![caption, words].some((text) => typeof text === "string" && text.trim()) && !parseTags(tags, 1).tags.length
-    && !["country", "admin1", "locality", "region", "landmark"].some((key) => location?.[key]);
+// As in the sidecar's save_annotation: whether the answer has something to keep.
+export function hasContent({ caption, location, detected_text: words }, tags) {
+  return tags.length > 0 || [caption, words].some((text) => typeof text === "string" && text.trim())
+    || ["country", "admin1", "locality", "region", "landmark"].some((key) => location?.[key]);
 }
 
 // Sidecar annotation._has_cjk: a CJK ideograph marks a Chinese tag.

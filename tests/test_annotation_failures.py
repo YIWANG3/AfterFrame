@@ -113,10 +113,6 @@ class AnswerTest(ServiceTest):
             "a draft in thoughts cut off": said('<think>Try {"caption": "a beach"} or {"caption": "a pool"}? I', "length"),
             "prose": said("A nice garden."),
             "cut off": said(GOOD[:30], "length"),
-            "blank fields": said('{"caption": "", "tags": []}'),
-            "blank after an example": said('Example: {"caption": "..."}\nFinal: {"caption": "", "tags": []}'),
-            "nothing that is kept": said('[{"tags": "garden, snow"}]'),
-            "a blank form": said('{"caption": "", "tags": {"weather": []}, "location": {"country": null, "confidence": 0}, "detected_text": null}'),
             "no choices": (200, {"choices": []}),
         }.items():
             with self.subTest(name):
@@ -310,12 +306,12 @@ class WhereItIsToldTest(ServiceTest):
         self.assertEqual(code, 0)
         return json.loads(out.getvalue())
 
-    def batch(self, max_workers=1):
+    def batch(self, max_workers=1, **change):
         job = create_job(self.db, "annotation", {})
         job_id = job["job_id"] if isinstance(job, dict) else job
         try:
             run_annotation_job(self.db, self.catalog, job_id, provider="openai_compatible", api_key=SECRET,
-                               model="vision", base_url=self.url, max_workers=max_workers)
+                               model="vision", base_url=self.url, max_workers=max_workers, **change)
         except annotation.AnnotationError:
             pass
         return get_job(self.db, job_id)
@@ -325,6 +321,44 @@ class WhereItIsToldTest(ServiceTest):
         self.answer = refused(401, "Incorrect API key provided")
         self.assertEqual(self.one(), {"problem": "annotation_key: HTTP 401"})
         self.assertEqual(len(self.asked), 2)
+
+    def test_an_answer_with_nothing_to_keep_leaves_the_annotation_that_is_there(self):
+        metadata = {"camera_make": "FUJIFILM", "gps_latitude": 20.87, "gps_longitude": -156.68}
+        self.db.execute("UPDATE assets SET metadata_json = ? WHERE asset_id = 'a0'", (json.dumps(metadata),))
+        self.db.commit()
+        before = self.one()
+        for name, answer in {
+            "blank fields": '{"caption": "", "tags": []}',
+            "blank after an example": 'Example: {"caption": "..."}\nFinal: {"caption": "", "tags": []}',
+            "tags that can't be read": '[{"tags": "garden, snow"}]',
+            "a blank form": '{"caption": "", "tags": {"weather": []}, "location": {"country": null, "confidence": 0}, "detected_text": null}',
+            "a place, where the photo has its own": '{"location": {"country": "United Kingdom"}}',
+            "a camera that it wasn't": '{"tags": {"gear": ["Canon"]}}',
+        }.items():
+            with self.subTest(name):
+                self.answer = said(answer)
+                self.assertEqual(self.one(), {"problem": "annotation_no_answer"})
+                self.assertEqual(self.batch(asset_ids=["a0"], only_missing=False)["error"], "annotation_no_answer")
+                self.assertEqual(annotation.get_annotation(self.db, "a0"), before)
+
+    def test_a_photo_still_being_read_is_not_sent_once_the_service_refused(self):
+        refusal, encode = threading.Event(), annotation.encode_image_for_llm
+        mark_refused = annotation._refusal
+
+        def encoded(path):
+            if path.name != "photo0.jpg":
+                refusal.wait(10)
+                time.sleep(0.3)
+            return encode(path)
+
+        def told(*args):
+            refusal.set()
+            return mark_refused(*args)
+
+        self.answer = refused(401, "no")
+        with patch.object(annotation, "encode_image_for_llm", encoded), patch.object(annotation, "_refusal", told):
+            self.assertEqual(self.batch(max_workers=3)["error"], "annotation_key: HTTP 401")
+        self.assertEqual(len(self.asked), 1)
 
     def test_what_every_photo_would_end_with_ends_the_batch(self):
         for status, words, code in ((401, "no", "annotation_key"), (402, "no", "annotation_balance"),

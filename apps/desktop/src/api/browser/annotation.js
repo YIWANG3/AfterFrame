@@ -3,7 +3,7 @@
 
 import { activeAnnotationProvider, annotationSettings, applyAnnotationProvider } from "../../../shared/annotationProviders.mjs";
 import { assets, emitCatalogChanged, folderAssetIds, jobStatus, normalizeTag, sessionTokens, showDescription, TOKENS_KEY } from "./state";
-import { buildAnnotationSystemPrompt, encodeImageForLlm, parseLlmJson, parseTags } from "./llm";
+import { buildAnnotationSystemPrompt, encodeImageForLlm, hasContent, parseLlmJson, parseTags } from "./llm";
 import { gearCheck } from "./annotationGear";
 import { ensureTag, groups as tagGroups, resolveTag, reuseHints, tagEntry, tagMethods } from "./tags";
 
@@ -175,6 +175,7 @@ async function annotateOne(opts) {
     ensureTag(resolved, fillable.has(groupsOf[raw]) ? groupsOf[raw] : null, { fillable });
     aiTags.push(resolved.tag);
   }
+  if (!hasContent(parsed, aiTags)) throw new Error("annotation_no_answer");
   // The run's tags join the photo's: the previous run's are replaced, the
   // user's stay (and an AI tag the user has is still the user's).
   const userTags = (asset.tags || []).filter((t) => !(asset.aiTags || []).includes(t));

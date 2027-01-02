@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import PROMPT from "@sidecar-data/annotation_prompt.json";
-import { buildAnnotationSystemPrompt, filterTagsByLanguage, parseLlmJson, parseTags } from "./llm";
+import { buildAnnotationSystemPrompt, filterTagsByLanguage, hasContent, parseLlmJson, parseTags } from "./llm";
 
 describe("buildAnnotationSystemPrompt", () => {
   it("fills the shared template and leaves no placeholder behind", () => {
@@ -86,8 +86,20 @@ describe("parseLlmJson", () => {
   });
 
   it("says when there is none", () => {
-    for (const answer of ["", null, "A nice garden.", good.slice(0, 30), '{"caption": "", "tags": []}', 'Example: {"caption": "..."} Final: {"caption": "", "tags": []}', '[{"tags": "garden, snow"}]', '{"caption": "", "tags": {"weather": []}, "location": {"country": null, "confidence": 0}, "detected_text": null}', "<think>I should", '<think>Try {"caption": "no"}? I']) {
+    for (const answer of ["", null, "A nice garden.", good.slice(0, 30), "<think>I should", '<think>Try {"caption": "no"}? I']) {
       expect(() => parseLlmJson(answer), String(answer)).toThrow("annotation_no_answer");
     }
+  });
+
+  it("tells an answer with nothing to keep", () => {
+    const kept = (answer) => { const parsed = parseLlmJson(answer); return hasContent(parsed, parseTags(parsed.tags, 10).tags); };
+    expect(kept(good)).toBe(true);
+    expect(kept('{"location": {"country": "Japan"}}')).toBe(true);
+    for (const answer of [
+      '{"caption": "", "tags": []}',
+      'Example: {"caption": "..."} Final: {"caption": "", "tags": []}',
+      '[{"tags": "garden, snow"}]',
+      '{"caption": "", "tags": {"weather": []}, "location": {"country": null, "confidence": 0}, "detected_text": null}',
+    ]) expect(kept(answer), answer).toBe(false);
   });
 });

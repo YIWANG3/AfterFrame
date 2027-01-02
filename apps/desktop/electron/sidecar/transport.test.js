@@ -245,9 +245,9 @@ test("a provider's models are asked for without a catalog too, and its address s
   const { transport, calls } = recordingTransport({ getCatalogPath: () => catalog });
   const logged = [];
   for (const method of ["log", "error"]) t.mock.method(console, method, (...words) => logged.push(words.join(" ")));
-  const pending = transport.callAsync(["list-ai-models", "--provider", "openai_compatible", "--api-key", "key", "--base-url", "https://service/secret"]);
+  const pending = transport.callAsync(["list-ai-models", "--provider", "constructor", "--api-key", "key", "--base-url", "https://service/secret"]);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(calls[0].args.slice(-3), ["list-ai-models", "--provider", "openai_compatible"]);
+  assert.deepEqual(calls[0].args.slice(-3), ["list-ai-models", "--provider", "constructor"]);
   assert.equal(calls[0].opts.env.MEDIA_WORKSPACE_API_KEY, "key");
   assert.equal(calls[0].opts.env.MEDIA_WORKSPACE_BASE_URL, "https://service/secret");
   assert.equal(calls[0].args.includes("--catalog"), false);

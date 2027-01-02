@@ -1439,13 +1439,13 @@ def _cmd_annotate_asset(args, connection, catalog, parser):
             location_hint=args.hint,
             location_context=_annotation.asset_gps_location(connection, args.asset_id),
         )
+        saved = _annotation.save_annotation(connection, args.asset_id, result)
     except _annotation.AnnotationError as error:
         print(json.dumps({"problem": str(error)}))
         return 0
     finally:
         if tmp_dir:
             shutil.rmtree(tmp_dir, ignore_errors=True)
-    saved = _annotation.save_annotation(connection, args.asset_id, result)
     print(json.dumps(saved, ensure_ascii=False, indent=2))
     return 0
 
