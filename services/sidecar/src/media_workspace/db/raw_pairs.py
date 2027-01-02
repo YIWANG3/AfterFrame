@@ -258,8 +258,9 @@ def pair_all(connection: sqlite3.Connection) -> int:
     upgrade to schema 15, and a catch-up). Only the RAW side is walked: a
     pair always has one. A JPG a RAW source's scan left typed 'raw', or
     recorded twice, waits until that is put right (source_twins), after the
-    upgrades. Does not commit."""
-    made = 0
+    upgrades. Returns how many pairs there are, with those that wait. Does not
+    commit."""
+    found = 0
     rows = connection.execute(
         """
         SELECT assets.asset_id FROM assets
@@ -270,9 +271,9 @@ def pair_all(connection: sqlite3.Connection) -> int:
     ).fetchall()
     for row in rows:
         pair = find_pair(connection, str(row[0]))
-        if pair is not None and not _left_by_a_source(connection, pair[0]):
-            made += pair_asset(connection, pair[0])
-    return made
+        if pair is not None:
+            found += _left_by_a_source(connection, pair[0]) or pair_asset(connection, pair[0])
+    return found
 
 
 # ── keeping a merged pair one photo ─────────────────────────────────────────

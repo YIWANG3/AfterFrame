@@ -199,7 +199,7 @@ def _plan(connection: sqlite3.Connection) -> _Plan:
     twins, unsure = {}, []
     for twin_id, photos in found.items():
         try:
-            anothers = not shown_at.get(twin_id, set()) <= photos.keys()
+            anothers = not shown_at.get(twin_id, set()) <= photos.keys() or (twin_id not in shown_at and bool(_left_behind(connection, twin_id, photos)))
             certain = all(
                 (shown.get(path) == photo_id and (anothers or is_only_a_sources(connection, twin_id)))
                 or (_same_picture(connection, photo_id, twin_id) and not _disagree(connection, photo_id, twin_id, raws.get(photo_id)))
@@ -339,14 +339,16 @@ def give_back(connection: sqlite3.Connection, twin_id: str, photos: dict[str, st
     """Give these files back to their photos (one for each copy of the file:
     to a source, the same bytes are one record). The second record goes, or
     stays as what it is besides: the one record of yet another copy that is a
-    photo of the library, or of one that only the source has. What that other
-    photo has is its own: one the library shows with its own record all along
-    gets none of it. Does not commit."""
+    photo of the library, or was (_left_behind), or of one that only the source
+    has. What that other photo has is its own: one the library shows with its
+    own record all along gets none of it. Does not commit."""
     shown = dict(connection.execute(
         "SELECT image_path, image_asset_id FROM image_lookup_registry WHERE image_asset_id IN (SELECT value FROM json_each(?))",
         (json.dumps([twin_id, *photos.values()]),),
     ))
-    anothers = any(asset_id == twin_id and path not in photos for path, asset_id in shown.items())
+    others = sorted(path for path, asset_id in shown.items() if asset_id == twin_id and path not in photos)
+    if twin_id not in shown.values():
+        others = _left_behind(connection, twin_id, photos)
     measure_again(connection, [twin_id])
     _forget_itself(connection, twin_id, photos)
     for path, photo_id in photos.items():
@@ -355,20 +357,16 @@ def give_back(connection: sqlite3.Connection, twin_id: str, photos: dict[str, st
         if _read_at_different_times(connection, photo_id, twin_id):
             mark_previews_stale(connection, photo_id)
             measure_again(connection, [photo_id])
-        if not anothers or shown.get(path) != photo_id:
+        if not others or shown.get(path) != photo_id:
             _merge_values(connection, photo_id, twin_id)
         set_record_of(connection, path, photo_id)
         connection.execute(
             "UPDATE image_lookup_registry SET image_asset_id = ? WHERE image_path = ? AND image_asset_id = ?",
             (photo_id, path, twin_id),
         )
-    left = connection.execute(
-        "SELECT image_path FROM image_lookup_registry WHERE image_asset_id = ? ORDER BY image_path", (twin_id,)
-    ).fetchone()
-    if left is not None:
-        path = str(left[0])
-        connection.execute("UPDATE assets SET canonical_path = ? WHERE asset_id = ?", (path, twin_id))
-        name_after_path(connection, twin_id, path)
+    if others:
+        connection.execute("UPDATE assets SET canonical_path = ? WHERE asset_id = ?", (others[0], twin_id))
+        name_after_path(connection, twin_id, others[0])
         return _Done(None, False, [])
     was_at = connection.execute("SELECT canonical_path FROM assets WHERE asset_id = ?", (twin_id,)).fetchone()[0]
     photo_id = photos.get(str(was_at)) or next(iter(photos.values()))
@@ -389,10 +387,31 @@ def give_back(connection: sqlite3.Connection, twin_id: str, photos: dict[str, st
     return _Done(photo_id, True, delete_raw_records(connection, [twin_id]))
 
 
+def _left_behind(connection: sqlite3.Connection, twin_id: str, photos: dict[str, str]) -> list[str]:
+    """The files of a record the library doesn't show, besides these photos':
+    it was a photo of its own (is_only_a_sources), and what was written on it
+    is for the next import of one of them."""
+    if is_only_a_sources(connection, twin_id):
+        return []
+    files = {str(row[0]) for row in connection.execute(
+        "SELECT path FROM asset_files WHERE asset_id = ? UNION SELECT canonical_path FROM assets WHERE asset_id = ?", (twin_id, twin_id),
+    )} - photos.keys()
+    return sorted(files - files_gone(sorted(files)))
+
+
 def _forget_itself(connection: sqlite3.Connection, twin_id: str, photos: dict[str, str]) -> None:
     """These photos were matched to their own second record. None of them is
-    to another that had the same one: that is a copy of it."""
-    ids = [twin_id, *photos.values()]
+    to another that had the same one: that is a copy of it. But for one the
+    user said is made from that copy, where the record is the copy's."""
+    by_hand = {
+        str(row[0]) for row in connection.execute(
+            "SELECT registry.image_asset_id FROM image_lookup_registry AS registry "
+            "JOIN raw_metadata_cache AS cache ON cache.raw_asset_id = registry.raw_asset_id "
+            "WHERE registry.raw_asset_id = ? AND registry.match_status = 'manual_confirmed' "
+            "AND cache.path NOT IN (SELECT value FROM json_each(?))", (twin_id, json.dumps(list(photos))),
+        )
+    } - {twin_id}
+    ids = [asset_id for asset_id in (twin_id, *photos.values()) if asset_id not in by_hand]
     connection.executemany(
         "DELETE FROM asset_links WHERE parent_asset_id = ? AND child_asset_id = ? AND relation_type IN (?, ?)",
         [(twin_id, asset_id, *_MATCHES) for asset_id in ids],
@@ -593,7 +612,6 @@ def _make_photos(connection: sqlite3.Connection, asset_ids: list[str]) -> list[s
         own = connection.execute("SELECT image_path FROM image_lookup_registry WHERE image_asset_id = ?", (asset_id,)).fetchall()
         if len(own) > 1:
             files += [str(row[0]) for row in own]
-            _forget_itself(connection, asset_id, {})
     if not files:
         return []
     split_shared_asset_ids(connection, commit=False)
