@@ -25,19 +25,21 @@ function move(Panel, props, label, value, filters = props.filters) {
 
 it("one end of a range leaves the other, and stops at it", () => {
   const range = { label: "ISO", bounds: { min: 100, max: 1300 }, step: 50, minKey: "iso_min", maxKey: "iso_max", filters: { iso_min: 200, iso_max: 600 } };
-  expect(move(RangePopover, range, "filter.min", 400)).toEqual({ iso_min: 400, iso_max: 600 });
-  expect(move(RangePopover, range, "filter.min", 900)).toEqual({ iso_min: 600, iso_max: 600 });
-  expect(move(RangePopover, range, "filter.min", 100)).toEqual({ iso_min: undefined, iso_max: 600 });
-  expect(move(RangePopover, range, "filter.max", 500)).toEqual({ iso_min: 200, iso_max: 500 });
-  expect(move(RangePopover, range, "filter.max", 150)).toEqual({ iso_min: 200, iso_max: 200 });
-  expect(move(RangePopover, range, "filter.max", 1300)).toEqual({ iso_min: 200, iso_max: undefined });
-  expect(move(RangePopover, range, "filter.max", 500, { iso_min: 300 })).toEqual({ iso_min: 300, iso_max: 500 });
+  expect(move(RangePopover, range, "filter.min", 400)).toStrictEqual({ iso_min: 400, iso_max: 600 });
+  expect(move(RangePopover, range, "filter.min", 900)).toStrictEqual({ iso_min: 600, iso_max: 600 });
+  expect(move(RangePopover, range, "filter.min", 100)).toStrictEqual({ iso_min: undefined, iso_max: 600 });
+  expect(move(RangePopover, range, "filter.max", 500)).toStrictEqual({ iso_min: 200, iso_max: 500 });
+  expect(move(RangePopover, range, "filter.max", 150)).toStrictEqual({ iso_min: 200, iso_max: 200 });
+  expect(move(RangePopover, range, "filter.max", 1300)).toStrictEqual({ iso_min: 200, iso_max: undefined });
+  expect(move(RangePopover, range, "filter.max", 500, { iso_min: 300 })).toStrictEqual({ iso_min: 300, iso_max: 500 });
+  expect(move(RangePopover, range, "filter.min", 700, {})).toStrictEqual({ iso_min: 700, iso_max: undefined });
+  expect(move(RangePopover, range, "filter.min", 700, { iso_max: 500 })).toStrictEqual({ iso_min: 500, iso_max: 500 });
 });
 
 it("the share of a colour keeps the colours and their tolerance, written as picking one writes them", () => {
   const share = (filters, percent) => move(ColorPopover, { filters }, "filter.colorShare", percent);
   expect(share({ color: ["E53935", "#1e88e5"], color_tolerance: "strict" }, 40))
-    .toEqual({ color: ["#e53935", "#1e88e5"], color_tolerance: "strict", color_share_min: 0.4 });
+    .toStrictEqual({ color: ["#e53935", "#1e88e5"], color_tolerance: "strict", color_share_min: 0.4 });
   expect(share({ color: ["E53935"], color_tolerance: "normal", color_share_min: 0.4 }, 0))
-    .toEqual({ color: "#e53935", color_tolerance: undefined, color_share_min: undefined });
+    .toStrictEqual({ color: "#e53935", color_tolerance: undefined, color_share_min: undefined });
 });

@@ -20,16 +20,16 @@ export const FACET_ITEM = "facet-item inline-flex h-5 items-center gap-1 rounded
 
 // Shared popover shell. The panel is portaled to <body> and fixed-positioned
 // under the trigger, so it can't be clipped or covered by sibling panels
-// (e.g. the Inspector) regardless of stacking context. `onClose`: the user is
-// closing it, and what it shows is still there.
-export default function Popover({ label, active, summary, children, width = 220, excluded = false, onClose }) {
+// (e.g. the Inspector) regardless of stacking context. `onSettle`: the user is
+// closing it, and what it shows is still there, or leaves one of its controls.
+export default function Popover({ label, active, summary, children, width = 220, excluded = false, onSettle }) {
   const [open, setOpen] = useState(false);
   const Marker = excluded ? CircleMinus : Check;
   const btnRef = useRef(null);
   const panelRef = useRef(null);
   const [pos, setPos] = useState({ left: 0, top: 0 });
   const close = () => {
-    onClose?.();
+    onSettle?.();
     setOpen(false);
   };
 
@@ -86,6 +86,7 @@ export default function Popover({ label, active, summary, children, width = 220,
           data-popover-panel="true"
           className="motion-popover fixed rounded-lg border border-border/60 bg-chrome p-2 shadow-overlay"
           style={{ ...pos, width: width === "auto" ? undefined : width, zIndex: Z.popover }}
+          onBlur={onSettle}
         >
           {typeof children === "function" ? children(close) : children}
         </div>,

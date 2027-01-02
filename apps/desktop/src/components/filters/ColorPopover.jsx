@@ -54,7 +54,7 @@ export default function ColorPopover({ filters, onChange, emptyNote, visit, isAn
     </span>
   ) : undefined;
   return (
-    <Popover label={t("filter.color")} active={picked.length > 0} summary={summary} width={236} onClose={settle}>
+    <Popover label={t("filter.color")} active={picked.length > 0} summary={summary} width={236} onSettle={settle}>
       <EmptyNote>{emptyNote}</EmptyNote>
       <div className="grid grid-cols-8 gap-1" data-color-presets="true">
         {COLOR_PRESETS.map((hex) => {

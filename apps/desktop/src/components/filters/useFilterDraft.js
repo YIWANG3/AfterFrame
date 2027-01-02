@@ -5,7 +5,9 @@
 // drag of ISO left 224 such reads behind it, 80 s of them. Now what is moved is
 // held here, for the panel alone to show, and is written once
 //   - the move ends (`settle`, for SliderRow's onCommit),
-//   - the panel closes (`settle`, for Popover's onClose), or
+//   - the panel closes, or the focus leaves the slider: with a key still down the
+//     release goes elsewhere (`settle`, for Popover's onSettle),
+//   - the panel is taken away (a shortcut or an agent opens another page), or
 //   - nothing has moved for a moment, so that a drag that stops shows its photos.
 // The last waits for the answer to what was written before (`isAnswered`), so
 // reads don't pile up, but not for long: a slider can be moved by something that
@@ -26,7 +28,6 @@
 // drawn yet is the later choice.
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import api from "../../api";
 import { setOrDelete } from "./filterValues";
 
 export const PAUSE_MS = 180;
@@ -63,7 +64,7 @@ export default function useFilterDraft({ filters, onChange, keys, visit, isAnswe
     let isWritten = false;
     if (last.visit !== undefined) {
       last.onChange((latest, at) => {
-        if (!last.isLeaving && groundOf(latest, at) === last.ground) return latest;
+        if (groundOf(latest, at) === last.ground) return latest;
         // Changed elsewhere, which is about to be drawn and may take the panel away.
         // This is the later choice: it goes in at once.
         isWritten = true;
@@ -115,15 +116,8 @@ export default function useFilterDraft({ filters, onChange, keys, visit, isAnswe
   }, [held]);
   useEffect(() => { if (isAnswered) onAnswer(); }, [isAnswered]);
 
-  // An agent opens another page, and the bar goes without having been left.
-  const onLeave = useEffectEvent(() => {
-    settle();
-    now.current.isLeaving = true; // until it is drawn again, if it is
-  });
-  const ofGallery = visit !== undefined;
-  useEffect(() => (ofGallery
-    ? api.onAgentRender(({ kind }) => { if (kind === "open_view") onLeave(); })
-    : undefined), [ofGallery]);
+  const onGone = useEffectEvent(settle);
+  useEffect(() => () => onGone(), []);
 
   return { shown: shownNow(), hold, settle, write };
 }

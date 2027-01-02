@@ -12,14 +12,14 @@ const UNANSWERED_PAUSE_MS = 1000;
 const red = { color: "#e53935", color_tolerance: "strict" };
 
 describe("a slider of the filter bar", () => {
-  let root, draft, view, latest, visit, written, told, agents;
+  let root, draft, view, latest, visit, written, told, isGone;
   const Panel = (props) => {
     draft = useFilterDraft({ ...props, keys: COLOR_KEYS });
     return null;
   };
   // The gallery as App has it: `latest` are its filters and `visit` its place, at once. The
   // panel is drawn with them some time after, and with whatever else there is to draw.
-  const draw = () => root.render(createElement(StrictMode, null, createElement(Panel, { ...view, filters: latest, visit })));
+  const draw = () => root.render(isGone ? null : createElement(StrictMode, null, createElement(Panel, { ...view, filters: latest, visit })));
   function show({ filters = latest, ...patch }) {
     view = { ...view, ...patch };
     latest = filters;
@@ -32,7 +32,8 @@ describe("a slider of the filter bar", () => {
       return;
     }
     written.push(filters);
-    show({ filters });
+    if (isGone) latest = filters;
+    else show({ filters });
   };
   const moveTo = (share) => act(() => {
     draft.hold(() => ({ color_share_min: share || undefined }));
@@ -45,22 +46,17 @@ describe("a slider of the filter bar", () => {
     vi.useFakeTimers();
     const events = { addEventListener() {}, removeEventListener() {} };
     const document = { ...events, nodeType: 9 };
-    agents = new Set();
-    const mediaWorkspace = {
-      onAgentRender(callback) {
-        agents.add(callback);
-        return () => agents.delete(callback);
-      },
-    };
-    vi.stubGlobal("window", { ...events, document, HTMLIFrameElement: class {}, mediaWorkspace });
+    vi.stubGlobal("window", { ...events, document, HTMLIFrameElement: class {} });
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     root = createRoot({ ...events, nodeType: 1, nodeName: "DIV", tagName: "DIV", ownerDocument: document });
     written = [];
     visit = told = 0;
+    isGone = false;
     view = { onChange };
     show({ filters: red });
   });
   afterEach(() => {
+    settle(); // or unmounting would
     act(() => root.unmount());
     vi.unstubAllGlobals();
     vi.useRealTimers();
@@ -266,45 +262,28 @@ describe("a slider of the filter bar", () => {
     show({});
     told = 0;
     moveTo(0.5);
-    expect([told, agents.size]).toEqual([0, 0]);
+    expect(told).toBe(0);
     settle();
     expect(written).toEqual([{ ...red, color_share_min: 0.5 }]);
   });
 
-  it("is written as an agent opens another page, which takes the bar away", () => {
+  it("is written as another page is opened, which takes the bar away", () => {
     moveTo(0.5);
-    act(() => agents.forEach((callback) => callback({ kind: "render_collage" })));
-    expect(written).toEqual([]);
     act(() => {
-      agents.forEach((callback) => callback({ kind: "open_view" }));
-      root.render(null);
-    });
-    expect(written).toEqual([{ ...red, color_share_min: 0.5 }]);
-  });
-
-  it("is written too where it is moved on before the bar is gone", () => {
-    act(() => {
-      draft.hold(() => ({ color_share_min: 0.5 }));
-      agents.forEach((callback) => callback({ kind: "open_view" }));
       draft.hold(() => ({ color_share_min: 0.6 }));
-      root.render(null);
-    });
-    expect(written.at(-1)).toEqual({ ...red, color_share_min: 0.6 });
-  });
-
-  it("is held again where the bar stayed", () => {
-    act(() => {
-      agents.forEach((callback) => callback({ kind: "open_view" }));
+      isGone = true;
       draw();
     });
-    moveTo(0.5);
-    expect(written).toEqual([]);
+    expect(written).toEqual([{ ...red, color_share_min: 0.6 }]);
+    wait(10_000);
+    expect(written).toHaveLength(1);
   });
 
-  it("is gone with its bar: the gallery has gone on, and may have the same filters there", () => {
+  it("is gone with its bar where the gallery has gone on, and may have the same filters there", () => {
     moveTo(0.5);
-    act(() => root.render(null));
-    expect(agents.size).toBe(0);
+    visit += 1;
+    isGone = true;
+    act(draw);
     wait(10_000);
     expect(written).toEqual([]);
   });

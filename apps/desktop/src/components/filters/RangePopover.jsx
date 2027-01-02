@@ -38,7 +38,7 @@ export default function RangePopover({ label, bounds, step, minKey, maxKey, filt
   });
 
   return (
-    <Popover label={label} active={active} summary={summary} width={260} onClose={settle}>
+    <Popover label={label} active={active} summary={summary} width={260} onSettle={settle}>
       {!spread && !active && <EmptyNote>{emptyNote}</EmptyNote>}
       {spread && <div className="flex flex-col gap-2.5">
         <SliderRow compact label={t("filter.min")} labelClassName="w-7 shrink-0 uppercase tracking-wider" inputClassName="w-14"

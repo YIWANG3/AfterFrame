@@ -312,10 +312,16 @@ test("a slider in a condition group is the group's when it is let go of", async 
   await w().mouse.up();
   await expect(noCondition).toHaveCount(0);
   expect(await waiting()).toBe(0);
-  await w().keyboard.press("Escape");
-  await dialog.locator("[data-filter-groups-apply]").click();
+  // With the keys, applied before the arrow is up.
+  await slider.focus();
+  for (let i = 0; i < 3; i += 1) await w().keyboard.down("ArrowRight");
+  await expect(slider).toHaveValue(String(reached + 150));
+  expect(await waiting()).toBe(1);
+  await dialog.locator("[data-filter-groups-apply]").focus();
+  await w().keyboard.press("Enter");
   await expect(dialog).toHaveCount(0);
-  await expect(galleryCards(w())).toHaveCount(withIso(reached));
+  await w().keyboard.up("ArrowRight");
+  await expect(galleryCards(w())).toHaveCount(withIso(reached + 150));
 });
 
 test("a slider still held when an agent opens another page has its last value", async () => {
