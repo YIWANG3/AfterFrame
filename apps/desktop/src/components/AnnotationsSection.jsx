@@ -18,10 +18,14 @@ import {
   refreshProviders,
   getCachedAnnotation,
   setCachedAnnotation,
+  isRunning,
+  getFailure,
+  runStarted,
+  runEnded,
   fetchAnnotation as fetchAnnotationFromStore,
 } from "./annotation/annotationStore";
 import { setCachedTags } from "./annotation/tagStore";
-import { chatgptErrorMessage } from "../utils/chatgptError";
+import { annotationErrorMessage } from "../utils/chatgptError";
 import { parseStamp } from "../utils/dates";
 import { coordinatesLabel } from "../utils/place";
 
@@ -84,6 +88,8 @@ function useAnnotationState(assetId) {
     hp: getHasProvider(),
     ann: cached === undefined ? null : cached,
     known: cached !== undefined,
+    running: isRunning(assetId),
+    failure: getFailure(assetId),
   };
 }
 
@@ -99,9 +105,9 @@ export default function AnnotationsSection({
   pushToast,
 }) {
   const { t } = useTranslation("annotation");
-  const { hp: hasProvider, ann: annotation, known } = useAnnotationState(assetId);
-  const [running, setRunning] = useState(false);
-  const [error, setError] = useState(null);
+  const { hp: hasProvider, ann: annotation, known, running, failure } = useAnnotationState(assetId);
+  const [loadError, setLoadError] = useState(null);
+  const error = failure === null ? loadError : annotationErrorMessage(t, failure);
   // "Wrong location?" correction popover: a one-line hint re-runs the
   // annotation with the hint outranking visual inference.
   const [hintOpen, setHintOpen] = useState(false);
@@ -116,10 +122,10 @@ export default function AnnotationsSection({
   }, [hasProvider]);
 
   useEffect(() => {
-    setError(null);
+    setLoadError(null);
     if (assetId && !known) {
       void fetchAnnotationFromStore(assetId).catch((e) => {
-        setError(e?.message || t("loadFailed"));
+        setLoadError(e?.message || t("loadFailed"));
       });
     }
     // `t` only formats the failure text — a language switch must not refetch.
@@ -129,14 +135,12 @@ export default function AnnotationsSection({
   const send = useCallback(async (approval, options) => {
     if (!assetId || !imagePath) return;
     const hint = typeof options.hint === "string" && options.hint.trim() ? options.hint.trim() : null;
-    setRunning(true);
-    setError(null);
+    runStarted(assetId);
+    let failed = null;
     try {
       const settings = (await api.getAnnotationSettings()) || {};
       const active = activeAnnotationProvider(settings);
-      if (!active) {
-        throw new Error(t("noProviderError"));
-      }
+      if (!active) throw new Error("Annotation recipient changed");
       // The sidecar's adapters: anthropic, chatgpt (the signed-in ChatGPT
       // plan), and openai_compatible, which OpenAI and Google route through
       // (URL inferred at the sidecar).
@@ -165,12 +169,10 @@ export default function AnnotationsSection({
       pushToast?.({ title: t("toast.annotatedTitle"), message: t("toast.annotatedMsg"), ttl: 3500 });
     } catch (e) {
       if ((await api.getInfo().catch(() => null))?.catalogPath !== approval.catalogPath) return;
-      const msg = /Annotation recipient changed/.test(e?.message) ? t("consent.failed")
-        : chatgptErrorMessage(t, e?.message) || t("toast.failedMsg");
-      setError(msg);
-      pushToast?.({ title: t("toast.failedTitle"), message: msg, ttl: 6000, tone: "error" });
+      failed = e?.message || "";
+      pushToast?.({ title: t("toast.failedTitle"), message: annotationErrorMessage(t, failed), ttl: 6000, tone: "error" });
     } finally {
-      setRunning(false);
+      runEnded(assetId, failed);
     }
   }, [assetId, imagePath, onAnnotated, onLocationChanged, pushToast, t]);
 
@@ -244,7 +246,7 @@ export default function AnnotationsSection({
           <Sparkles className="h-3 w-3" />
           {running ? t("annotating") : t("annotate")}
         </Button>
-        {error && <div className="mt-2 text-[10px] text-error">{error}</div>}
+        {error && <div role="alert" data-testid="annotation-error" className="mt-2 text-[10px] text-error">{error}</div>}
         <div className="mt-2 text-[10px] leading-snug text-muted2">
           {providerKnown && !hasProvider
             ? t("configureHint")
@@ -283,6 +285,7 @@ export default function AnnotationsSection({
         <div className="select-text text-[10px] leading-snug text-muted2" data-testid="annotation-meta">
           {t("analyzedWith", { model: annotation.model || annotation.provider || "AI", date: parseStamp(annotation.updated_at || annotation.created_at, { zoneless: "utc" })?.toLocaleDateString() ?? "" })}
         </div>
+        {error && <div role="alert" data-testid="annotation-error" className="mt-1 text-[10px] text-error">{error}</div>}
         <div className="mt-1 text-[10px] leading-snug text-muted2">{t("keepsYours")}</div>
         {annotation.detected_text ? (
           <div className="mt-2">
@@ -417,8 +420,6 @@ export default function AnnotationsSection({
           </Section>
         );
       })()}
-
-      {error && <div className="mt-2 text-[10px] text-error">{error}</div>}
     </>
   );
 }

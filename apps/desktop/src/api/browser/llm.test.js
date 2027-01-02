@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import PROMPT from "@sidecar-data/annotation_prompt.json";
-import { buildAnnotationSystemPrompt, filterTagsByLanguage, parseTags } from "./llm";
+import { buildAnnotationSystemPrompt, filterTagsByLanguage, parseLlmJson, parseTags } from "./llm";
 
 describe("buildAnnotationSystemPrompt", () => {
   it("fills the shared template and leaves no placeholder behind", () => {
@@ -71,5 +71,23 @@ describe("filterTagsByLanguage", () => {
     expect(filterTagsByLanguage(["a", "海"], ["en", "zh"])).toEqual(["a", "海"]);
     expect(filterTagsByLanguage(["a", "海"], ["en"])).toEqual(["a"]);
     expect(filterTagsByLanguage(["a", "海"], ["zh"])).toEqual(["海"]);
+  });
+});
+
+// The sidecar's cases (tests/test_annotation_failures.py AnswerTest).
+describe("parseLlmJson", () => {
+  const good = '{"caption": "A {garden} \\"gate\\"", "tags": {"subject": ["garden"]}}';
+
+  it("finds the answer whatever is around it", () => {
+    for (const answer of [
+      good, `\`\`\`json\n${good}\n\`\`\``, `Using {subject}:\n${good}\nDone {ok}.`, `[${good}]`,
+      `<think>I need {caption, tags}.</think>${good}`, `Maybe {"caption": "no"}?</think>\n${good}`,
+    ]) expect(parseLlmJson(answer).caption, answer).toBe('A {garden} "gate"');
+  });
+
+  it("says when there is none", () => {
+    for (const answer of ["", null, "A nice garden.", good.slice(0, 30), '{"caption": "", "tags": []}', "<think>I should"]) {
+      expect(() => parseLlmJson(answer), String(answer)).toThrow("annotation_no_answer");
+    }
   });
 });

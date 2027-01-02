@@ -27,10 +27,13 @@ import tempfile
 import threading
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -81,10 +84,15 @@ Image.MAX_IMAGE_PIXELS = None
 
 THUMB_MAX_EDGE = 512
 JPEG_QUALITY = 85
-HTTP_TIMEOUT = 60
-# The limit for a whole answer. Current Claude and GPT models think before they
-# answer, and that counts too.
+# How long a service may say nothing. A local one loads its model first, and one that
+# thinks sends nothing until it is done. A job without a sign of life for ten
+# minutes is given up (db/jobs.py), so it has to be less than that.
+HTTP_TIMEOUT = 300
+# The limit for a whole answer. Many models think before they answer, and that
+# counts too.
 MAX_ANSWER_TOKENS = 8192
+# For a service that refuses so many: what all were asked for before.
+SHORT_ANSWER_TOKENS = 1024
 DEFAULT_MAX_TAGS = 10
 DEFAULT_MAX_CAPTION_CHARS = 200
 # v2: location gained structured admin1/locality (v1 had a fuzzy "region").
@@ -114,6 +122,100 @@ class AnnotationResult:
     raw_response: str = ""
     provider: str = ""
     model: str = ""
+
+
+# ── Failures ─────────────────────────────────────────────────────────────────
+
+class AnnotationError(RuntimeError):
+    """A photo got no annotation. `code` is what the app shows the user a sentence
+    for (src/i18n …/annotation.json errors.*), and the message begins with it. What
+    the service said is never in it: that can hold the key, or the whole request."""
+
+    code = "annotation_failed"
+
+    def __init__(self, message: str = "", *, code: str | None = None) -> None:
+        self.code = code or self.code
+        # For a batch: what became of its photos until then (the job's result).
+        self.result: dict[str, Any] = {}
+        super().__init__(f"{self.code}: {message}" if message else self.code)
+
+
+class EveryPhotoError(AnnotationError):
+    """A failure that every following request would hit too, so a batch stops
+    instead of running through its queue."""
+
+
+# What services say for the same thing, in their words and with their status.
+# Checked in this order: "balance" before the key, as some answer 403 for both.
+_NO_BALANCE = re.compile(
+    r"insufficient.{0,20}(balance|quota|credit|fund)|(balance|credit|quota).{0,30}(insufficient|too low|exceeded|exhausted)"
+    r"|exceeded.{0,20}quota|arrear|overdue|余额|欠费", re.IGNORECASE)
+_NO_IMAGES = re.compile(
+    r"image_url|image input|multi-?modal|modalit|support.{0,20}(image|vision)|image(s|\(s\))? may be provided|图片|图像", re.IGNORECASE)
+_NO_MODEL = re.compile(r"model.{0,80}(not found|not exist|no such)|(no such|unknown|invalid) model|模型不存在", re.IGNORECASE | re.DOTALL)
+
+
+def _refusal(status: int | None, body: str) -> AnnotationError:
+    """Why a service refused, from its status and what it said."""
+    words = body
+    try:
+        error = json.loads(body)
+        error = error.get("error") or error
+        words = json.dumps(error, ensure_ascii=False) if isinstance(error, dict) else str(error)
+    except (ValueError, AttributeError):
+        pass
+    if status and 300 <= status < 400:  # led elsewhere, and not followed: `body` is the status in words
+        return EveryPhotoError(f"HTTP {status}: {body}", code="annotation_model")
+    detail = f"HTTP {status}" if status else ""
+    if status == 402 or _NO_BALANCE.search(words):
+        return EveryPhotoError(detail, code="annotation_balance")
+    if status in (401, 403):
+        return EveryPhotoError(detail, code="annotation_key")
+    if status in (429, 503, 529):
+        return AnnotationError(detail, code="annotation_busy")
+    if _NO_MODEL.search(words):
+        return EveryPhotoError(detail, code="annotation_model")
+    if _NO_IMAGES.search(words):
+        return EveryPhotoError(detail, code="annotation_images")
+    if status == 404:
+        return EveryPhotoError(detail, code="annotation_model")
+    return AnnotationError(detail, code="annotation_service")
+
+
+@contextmanager
+def _on_the_way() -> Iterator[None]:
+    """Around a request and the reading of its answer: what the network does to
+    them is an AnnotationError, a refusal stays an HTTPError."""
+    try:
+        yield
+    except urllib.error.HTTPError:
+        raise
+    except SentElsewhereError as e:
+        raise EveryPhotoError(str(e), code="annotation_moved") from e
+    except urllib.error.URLError as e:  # before the request was there, also where that took too long
+        raise AnnotationError(code="annotation_unreachable") from e
+    except TimeoutError as e:
+        raise AnnotationError(code="annotation_slow") from e
+    except (OSError, HTTPException) as e:
+        raise AnnotationError(code="annotation_unreachable") from e
+
+
+def _ask(request: urllib.request.Request) -> dict[str, Any]:
+    """The service's JSON answer."""
+    with _on_the_way(), ask_provider(request, timeout=HTTP_TIMEOUT) as resp:
+        body = resp.read().decode("utf-8", errors="replace")
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict):  # a web page: the address is another than the service's
+        raise EveryPhotoError("no JSON", code="annotation_model")
+    return payload
+
+
+def _words_of(error: urllib.error.HTTPError) -> str:
+    with error:  # the error holds the response open until closed
+        return error.read().decode("utf-8", errors="replace") if error.fp else ""
 
 
 # ── Image preprocessing ──────────────────────────────────────────────────────
@@ -300,17 +402,10 @@ def call_anthropic(
         method="POST",
     )
     try:
-        with ask_provider(req, timeout=HTTP_TIMEOUT) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
+        payload = _ask(req)
     except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Anthropic API HTTP {e.code}: {detail}") from e
-
-    blocks = payload.get("content", [])
-    for b in blocks:
-        if b.get("type") == "text":
-            return b.get("text", "")
-    raise RuntimeError(f"Anthropic returned no text block: {payload!r}")
+        raise _refusal(e.code, _words_of(e)) from None
+    return _text_of(payload.get("content"))
 
 
 # ── OpenAI-compatible adapter (covers OpenAI + Ollama + custom) ──────────────
@@ -320,6 +415,17 @@ def _is_openai(base_url: str) -> bool:
     speaks its API."""
     host = urlsplit(base_url).hostname or ""
     return host == "api.openai.com" or host.endswith(".api.openai.com")
+
+
+def _text_of(content: Any) -> str:
+    """A message's text: a string, or the text among its parts."""
+    if isinstance(content, list):
+        return "".join(str(part.get("text") or "") for part in content if isinstance(part, dict) and part.get("type") == "text")
+    return content if isinstance(content, str) else ""
+
+
+# The services (address, model) that refused MAX_ANSWER_TOKENS and answered with fewer.
+_SHORT_ANSWERS: set[tuple[str, str]] = set()
 
 
 def call_openai_compatible(
@@ -351,23 +457,34 @@ def call_openai_compatible(
         if model.startswith("gpt-6"):
             body["reasoning_effort"] = "low"
     else:
-        body["max_tokens"] = 1024
+        body["max_tokens"] = SHORT_ANSWER_TOKENS if (base_url, model) in _SHORT_ANSWERS else MAX_ANSWER_TOKENS
     headers = {"content-type": "application/json"}
     if api_key:
         headers["authorization"] = f"Bearer {api_key}"
-    base_url = base_url.rstrip("/")
-    url = f"{base_url}/chat/completions"
-    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+    url = f"{base_url.rstrip('/')}/chat/completions"
+
+    def ask() -> dict[str, Any]:
+        return _ask(urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST"))
+
     try:
-        with ask_provider(req, timeout=HTTP_TIMEOUT) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
+        payload = ask()
     except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"OpenAI-compatible API HTTP {e.code} at {url}: {detail}") from e
-    choices = payload.get("choices", [])
-    if not choices:
-        raise RuntimeError(f"No choices returned: {payload!r}")
-    return choices[0].get("message", {}).get("content", "")
+        refusal = _refusal(e.code, _words_of(e))
+        # So many tokens may be more than the model has, or than the balance pays
+        # for, and not every service says that it is about them.
+        if e.code not in (400, 402, 413, 422) or body.get("max_tokens") != MAX_ANSWER_TOKENS:
+            raise refusal from None
+        body["max_tokens"] = SHORT_ANSWER_TOKENS
+        try:
+            payload = ask()
+        except urllib.error.HTTPError as again:
+            raise _refusal(again.code, _words_of(again)) from None
+        _SHORT_ANSWERS.add((base_url, model))
+    choices = payload.get("choices")
+    if not choices and payload.get("error"):  # refused, with the status of a success
+        raise _refusal(None, json.dumps(payload, ensure_ascii=False))
+    message = choices[0].get("message") if isinstance(choices, list) and choices and isinstance(choices[0], dict) else None
+    return _text_of(message.get("content")) if isinstance(message, dict) else ""
 
 
 # ── ChatGPT plan adapter (Sign in with ChatGPT, plan usage) ──────────────────
@@ -381,15 +498,11 @@ def call_openai_compatible(
 CHATGPT_API_BASE = "https://api.openai.com/v1"
 
 
-class ChatGPTPlanError(RuntimeError):
-    """A failure that every following request would hit too, so a batch
-    stops instead of running through its queue. `code` is what the app shows
-    the user a sentence for (src/i18n …/annotation.json errors.*)."""
+class ChatGPTPlanError(EveryPhotoError):
+    """The plan can't be used. Its codes have their sentences in annotation.json
+    chatgpt.errors.*."""
 
     code = "chatgpt_error"
-
-    def __init__(self, message: str) -> None:
-        super().__init__(f"{self.code}: {message}")
 
 
 class ChatGPTUsageLimitError(ChatGPTPlanError):
@@ -419,7 +532,8 @@ def _chatgpt_error(status: int | None, code: str | None, message: str) -> Runtim
     if status == 401 or code in ("subscription_sharing_invalid_user", "invalid_api_key", "token_expired"):
         return ChatGPTAuthError(message or code or "unauthorized")
     label = f"HTTP {status}" if status else "stream"
-    return RuntimeError(f"ChatGPT {label}: {code or message or 'request failed'}")
+    return AnnotationError(f"ChatGPT {label}: {code or message or 'request failed'}",
+                           code="annotation_busy" if status == 429 else "annotation_service")
 
 
 def _chatgpt_http_error(status: int, body: bytes, request_id: str | None) -> RuntimeError:
@@ -449,7 +563,7 @@ def _chatgpt_event_error(event: dict[str, Any]) -> RuntimeError:
         error = {}
     if event.get("type") == "response.incomplete":
         reason = (response.get("incomplete_details") or {}).get("reason") or "incomplete"
-        return RuntimeError(f"ChatGPT response incomplete: {reason}")
+        return AnnotationError(f"ChatGPT response incomplete: {reason}", code="annotation_no_answer")
     return _chatgpt_error(None, error.get("code"), str(error.get("message") or ""))
 
 
@@ -489,7 +603,8 @@ def call_chatgpt(
         method="POST",
     )
     try:
-        resp = ask_provider(req, timeout=HTTP_TIMEOUT)
+        with _on_the_way():
+            resp = ask_provider(req, timeout=HTTP_TIMEOUT)
     except urllib.error.HTTPError as e:
         with e:  # the error holds the response open until closed
             error_body = e.read() if e.fp else b""
@@ -498,7 +613,7 @@ def call_chatgpt(
 
     parts: list[str] = []
     completed = False
-    with resp:
+    with _on_the_way(), resp:
         for raw in resp:
             line = raw.decode("utf-8", errors="replace").strip()
             if not line.startswith("data:"):
@@ -518,7 +633,7 @@ def call_chatgpt(
             elif kind in ("response.failed", "response.incomplete", "error"):
                 raise _chatgpt_event_error(event)
     if not completed:
-        raise RuntimeError("ChatGPT stream ended before response.completed")
+        raise AnnotationError("ChatGPT stream ended before response.completed", code="annotation_service")
     return "".join(parts)
 
 
@@ -536,23 +651,23 @@ def read_api_key_file(path: Path) -> str:
 
 # ── Response parsing ─────────────────────────────────────────────────────────
 
-JSON_OBJ_RE = re.compile(r"\{.*\}", re.DOTALL)
+_THOUGHTS_END = re.compile(r"</think(?:ing)?>", re.IGNORECASE)
 
 
 def parse_llm_json(text: str) -> dict[str, Any]:
-    """Extract the first {...} JSON object from the model's response."""
-    text = text.strip()
-    # Strip markdown code fences if present.
-    if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?\n", "", text)
-        text = re.sub(r"\n```$", "", text)
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        match = JSON_OBJ_RE.search(text)
-        if not match:
-            raise
-        return json.loads(match.group(0))
+    """The annotation in the model's response, whatever is around it: thoughts
+    (some templates leave out the tag they begin with), a code fence, a sentence.
+    The web build's parseLlmJson (src/api/browser/llm.js) does the same."""
+    text = _THOUGHTS_END.split(text)[-1]
+    decoder = json.JSONDecoder()
+    for brace in re.finditer(r"\{", text):
+        try:
+            found, _ = decoder.raw_decode(text, brace.start())
+        except ValueError:
+            continue
+        if any(found.get(key) for key in ("caption", "tags", "location", "detected_text")):
+            return found
+    raise AnnotationError(code="annotation_no_answer")
 
 
 def parse_tags(raw: Any, max_tags: int) -> tuple[list[str], dict[str, str]]:
@@ -619,7 +734,10 @@ def annotate(
     if not image_paths:
         raise RuntimeError("no frames to annotate")
 
-    images = [encode_image_for_llm(p) for p in image_paths]
+    try:
+        images = [encode_image_for_llm(p) for p in image_paths]
+    except Exception as e:  # noqa: BLE001 — gone, on a drive that isn't connected, or not a picture
+        raise AnnotationError(code="annotation_photo") from e
     system = build_system_prompt(
         languages=languages,
         max_tags=max_tags,
@@ -655,7 +773,7 @@ def annotate(
 
     if provider == "anthropic":
         if not api_key:
-            raise RuntimeError("Anthropic provider requires an API key")
+            raise EveryPhotoError(code="annotation_key")
         text = call_anthropic(api_key=api_key, model=model, system_prompt=system, images=images, prompt_text=prompt_text)
     elif provider in ("openai", "openai_compatible"):
         url = base_url or "https://api.openai.com/v1"
@@ -824,15 +942,17 @@ def annotate_batch(
     worker threads (no DB access), while every DB write (save_annotation) happens
     on the calling thread as futures complete — keeps the sqlite connection
     single-threaded. Per-asset failures are collected, not fatal, except a
-    ChatGPTPlanError (usage limit, signed out): every queued request would
-    fail the same way, so the batch stops there and raises it, keeping what
-    it saved. `api_key_file` replaces `api_key` and is read per asset.
+    EveryPhotoError (a refused key, no balance, the plan's limit): every queued
+    request would fail the same way, so the batch stops there and raises it,
+    keeping what it saved. One in which no photo worked raises the commonest
+    reason. `api_key_file` replaces `api_key` and is read per asset.
     """
     total = len(assets)
     succeeded = 0
     failed = 0
     processed = 0
     errors: list[dict[str, str]] = []
+    reasons: Counter[str] = Counter()
     # The tag groups and their reuse hints, fetched once and shared by all workers.
     tag_groups = reuse_hints(connection)
     # Resolve before worker threads start: SQLite stays on the caller thread.
@@ -851,17 +971,17 @@ def annotate_batch(
     if total == 0:
         return {"total": 0, "succeeded": 0, "failed": 0, "errors": []}
 
-    # Set by the first plan-wide failure, so workers stop picking up queued
+    # Set by the first such failure, so workers stop picking up queued
     # photos at once rather than when the main thread gets round to cancelling.
-    plan_failed = threading.Event()
+    refused = threading.Event()
 
     def work(row: sqlite3.Row) -> AnnotationResult | None:
-        if plan_failed.is_set():
+        if refused.is_set():
             return None
         try:
             return annotate_row(row)
-        except ChatGPTPlanError:
-            plan_failed.set()
+        except EveryPhotoError:
+            refused.set()
             raise
 
     def annotate_row(row: sqlite3.Row) -> AnnotationResult:
@@ -902,7 +1022,7 @@ def annotate_batch(
     # All futures are submitted upfront; if the progress callback raises
     # (cooperative job cancellation) cancel the queued API calls before
     # unwinding so the executor's exit handler doesn't run the whole batch.
-    stopped: ChatGPTPlanError | None = None
+    stopped: EveryPhotoError | None = None
     with ThreadPoolExecutor(max_workers=max(1, max_workers)) as pool:
         futures = {pool.submit(work, row): row for row in assets}
         try:
@@ -910,17 +1030,21 @@ def annotate_batch(
                 row = futures[future]
                 try:
                     result = future.result()
-                    if result is None:  # skipped after a plan-wide failure
+                    if result is None:  # skipped after one that stops the batch
                         continue
                     save_annotation(connection, str(row["asset_id"]), result)
                     succeeded += 1
-                except ChatGPTPlanError as exc:
+                except EveryPhotoError as exc:
                     stopped = exc
+                    failed += 1
+                    errors.insert(0, {"asset_id": str(row["asset_id"]), "error": str(exc)})
                     break
                 except Exception as exc:  # noqa: BLE001 — one bad asset must not kill the batch
                     failed += 1
+                    why = str(exc) if isinstance(exc, AnnotationError) else f"{AnnotationError.code}: {type(exc).__name__}"
+                    reasons[why] += 1
                     if len(errors) < 50:
-                        errors.append({"asset_id": str(row["asset_id"]), "error": f"{type(exc).__name__}: {exc}"})
+                        errors.append({"asset_id": str(row["asset_id"]), "error": why})
                 processed += 1
                 report()
         except BaseException:
@@ -930,9 +1054,16 @@ def annotate_batch(
             # Requests already in flight finish (and are dropped); queued ones never start.
             pool.shutdown(wait=False, cancel_futures=True)
 
+    result = {"total": total, "succeeded": succeeded, "failed": failed, "errors": errors}
+    if reasons:
+        result["reason"] = reasons.most_common(1)[0][0]
+    if stopped is None and not succeeded:
+        code, _, detail = result["reason"].partition(": ")
+        stopped = EveryPhotoError(detail, code=code)
     if stopped is not None:
+        stopped.result = result
         raise stopped
-    return {"total": total, "succeeded": succeeded, "failed": failed, "errors": errors}
+    return result
 
 
 def get_annotation(connection: sqlite3.Connection, asset_id: str) -> dict[str, Any] | None:
@@ -991,33 +1122,34 @@ def fetch_anthropic_model_ids(api_key: str, *, timeout: float = 15) -> list[str]
     return [entry["id"] for entry in entries]
 
 
-def sent_elsewhere(error: SentElsewhereError) -> dict[str, Any]:
-    return {"ok": False, "reason": "elsewhere", "address": error.address, "error": str(error)}
+def not_asked(error: Exception) -> dict[str, Any]:
+    """Why a service didn't tell its models: `code` as an AnnotationError has it, or
+    {reason, address}. The app has a sentence for each, and `error` is for the log."""
+    if isinstance(error, SentElsewhereError):
+        return {"ok": False, "reason": "elsewhere", "address": error.address, "error": str(error)}
+    if isinstance(error, urllib.error.HTTPError):
+        words = _words_of(error)
+        return {"ok": False, "code": _refusal(error.code, words).code, "error": f"HTTP {error.code}: {words[:200] or error.reason}"}
+    if isinstance(error, OSError | HTTPException):
+        return {"ok": False, "code": "annotation_unreachable", "error": f"Cannot reach endpoint: {getattr(error, 'reason', error)}"}
+    # No list of models, as where the address is a web page's.
+    return {"ok": False, "code": "annotation_model", "error": type(error).__name__}
 
 
 def test_connection(*, provider: str, api_key: str | None, base_url: str | None = None) -> dict[str, Any]:
-    """Send a minimal request to verify reachability + auth. Returns {ok, error?, info?},
-    and {reason, address} for what the app has a sentence of its own for."""
+    """Send a minimal request to verify reachability + auth. Returns {ok, count}, how
+    many models there are, or not_asked()."""
     try:
         if provider == "anthropic":
             if not api_key:
-                return {"ok": False, "error": "API key required for Anthropic."}
-            fetch_anthropic_model_ids(api_key)
-            return {"ok": True, "info": "Reachable, key accepted."}
+                return {"ok": False, "code": "annotation_key", "error": "API key required for Anthropic."}
+            return {"ok": True, "count": len(fetch_anthropic_model_ids(api_key))}
         elif provider in ("openai", "openai_compatible"):
-            count = len(fetch_openai_model_ids(api_key, base_url))
-            return {"ok": True, "info": f"Reachable. Endpoint exposes {count} models."}
+            return {"ok": True, "count": len(fetch_openai_model_ids(api_key, base_url))}
         else:
             return {"ok": False, "error": f"Unsupported provider: {provider}"}
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", errors="replace") if e.fp else ""
-        return {"ok": False, "error": f"HTTP {e.code}: {detail[:200] or e.reason}"}
-    except SentElsewhereError as e:
-        return sent_elsewhere(e)
-    except urllib.error.URLError as e:
-        return {"ok": False, "error": f"Cannot reach endpoint: {e.reason}"}
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        return not_asked(e)
 
 
 def list_models(*, provider: str, api_key: str | None, base_url: str | None = None) -> list[dict[str, str]]:

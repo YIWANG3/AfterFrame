@@ -1121,10 +1121,8 @@ def _cmd_annotation_list_models(args) -> int:
     try:
         models = _annotation.list_models(provider=args.provider, api_key=args.api_key, base_url=args.base_url)
         print(json.dumps({"ok": True, "models": models}, ensure_ascii=False))
-    except SentElsewhereError as e:
-        print(json.dumps(_annotation.sent_elsewhere(e), ensure_ascii=False))
     except Exception as e:  # noqa: BLE001
-        print(json.dumps({"ok": False, "error": f"{type(e).__name__}: {e}"}, ensure_ascii=False))
+        print(json.dumps(_annotation.not_asked(e), ensure_ascii=False))
     return 0
 
 
@@ -1441,6 +1439,9 @@ def _cmd_annotate_asset(args, connection, catalog, parser):
             location_hint=args.hint,
             location_context=_annotation.asset_gps_location(connection, args.asset_id),
         )
+    except _annotation.AnnotationError as error:
+        print(json.dumps({"problem": str(error)}))
+        return 0
     finally:
         if tmp_dir:
             shutil.rmtree(tmp_dir, ignore_errors=True)

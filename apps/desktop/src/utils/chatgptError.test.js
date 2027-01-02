@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chatgptErrorCode, chatgptErrorMessage } from "./chatgptError";
+import { annotationErrorMessage, chatgptErrorCode, chatgptErrorMessage } from "./chatgptError";
 import en from "../i18n/locales/en/annotation.json";
 import zh from "../i18n/locales/zh-CN/annotation.json";
 
@@ -30,5 +30,23 @@ describe("ChatGPT failures", () => {
     for (const code of ["chatgpt_usage_limit", "chatgpt_signed_out", "chatgpt_not_eligible", "chatgpt_no_plan_permission"]) {
       expect(codes).toContain(code);
     }
+  });
+});
+
+describe("why a photo got no annotation", () => {
+  // Takes the first key that there is, as i18next does with a list of them.
+  const said = (key) => [].concat(key).map((one) => one.split(".").reduce((at, name) => at?.[name], en)).find(Boolean);
+
+  it("finds the code in a job's error and in an IPC rejection", () => {
+    expect(annotationErrorMessage(said, "annotation_key: HTTP 401")).toBe(en.errors.annotation_key);
+    expect(annotationErrorMessage(said, "Error invoking remote method 'workspace:annotate-asset': Error: annotation_slow")).toBe(en.errors.annotation_slow);
+    expect(annotationErrorMessage(said, "chatgpt_signed_out: x")).toBe(en.chatgpt.errors.chatgpt_signed_out);
+  });
+
+  it("never shows any other text", () => {
+    for (const text of ["Traceback (most recent call last): run_annotation_job sk-made-up", "annotation_unheard_of: x", "", undefined]) {
+      expect(annotationErrorMessage(said, text)).toBe(en.errors.annotation_failed);
+    }
+    expect(Object.keys(zh.errors)).toEqual(Object.keys(en.errors));
   });
 });

@@ -143,7 +143,7 @@ test("the Inspector checks AI gear against EXIF but keeps a camera in the pictur
   const consent = page.getByTestId("annotation-consent");
   await expect(consent).toContainText("annotation.invalid");
   expect(requests).toBe(0);
-  await consent.getByRole("button", { name: "Send 1 preview" }).click();
+  await consent.getByRole("button", { name: "Annotate", exact: true }).click();
   const tags = page.getByTestId("inspector-tags");
   await expect(tags.locator("[data-tag-group='subject'] [data-tag='Nikon Z8']")).toBeVisible();
   await expect(tags.locator("[data-tag-group='gear'] [data-tag='EOS 6D']")).toBeVisible();
@@ -169,7 +169,7 @@ test("Claude is asked to think little about a photo, and has room for it", async
   await dropFiles(page, [FIXTURE]);
   await card(page, "IMG_0695-Enhanced-NR-3").click();
   await page.getByRole("button", { name: "Annotate with AI", exact: true }).first().click();
-  await page.getByTestId("annotation-consent").getByRole("button", { name: "Send 1 preview" }).click();
+  await page.getByTestId("annotation-consent").getByRole("button", { name: "Annotate", exact: true }).click();
   await expect(page.getByTestId("inspector-tags").locator("[data-tag='garden']")).toBeVisible();
   expect(asked).toMatchObject({ model: "claude-sonnet-5-6", max_tokens: 8192, output_config: { effort: "low" } });
 });

@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
-import { getCachedAnnotation, getVersion, invalidateAnnotations, seedAnnotations } from "./annotationStore";
+import {
+  batchEnded, forgetRuns, getCachedAnnotation, getFailure, getVersion, invalidateAnnotations, isRunning, runEnded, runStarted, seedAnnotations,
+} from "./annotationStore";
 
 it("two catalog changes before the next browse invalidate the annotation cache only once", () => {
   seedAnnotations([{ asset_id: "photo", annotation: { caption: "Harbour" } }]);
@@ -12,4 +14,26 @@ it("two catalog changes before the next browse invalidate the annotation cache o
   // A second change can arrive while the first refresh is still in flight.
   invalidateAnnotations();
   expect(getVersion()).toBe(before + 1);
+});
+
+it("keeps why a photo's last run came to nothing, until it runs again or the library is another", () => {
+  runStarted("a");
+  expect([isRunning("a"), isRunning("b"), getFailure("a")]).toEqual([true, false, null]);
+  runEnded("a", "annotation_key");
+  invalidateAnnotations(); // what a batch or an edit does to the annotations
+  expect([isRunning("a"), getFailure("a"), getFailure("b")]).toEqual([false, "annotation_key", null]);
+  runStarted("a");
+  expect(getFailure("a")).toBeNull();
+  runEnded("a");
+  expect(getFailure("a")).toBeNull();
+
+  batchEnded([{ asset_id: "b", error: "annotation_slow" }]);
+  expect(getFailure("b")).toBe("annotation_slow");
+  batchEnded(undefined);
+  expect(getFailure("b")).toBeNull();
+
+  runStarted("a");
+  batchEnded([{ asset_id: "b", error: "annotation_slow" }]);
+  forgetRuns();
+  expect([isRunning("a"), getFailure("b")]).toEqual([false, null]);
 });

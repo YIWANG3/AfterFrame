@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import api from "../api";
 import { PAUSABLE_JOBS, UNSTOPPABLE_JOBS } from "../../shared/jobs.mjs";
+import { annotationErrorMessage } from "../utils/chatgptError";
 
 export const JOB_META = {
   import: { label: "Import", icon: FolderInput },
@@ -71,10 +72,14 @@ function FinishedRow({ job }) {
   const { t } = useTranslation("nav");
   const Icon = partialImport(job) ? TriangleAlert : job.status === "succeeded" ? CheckCircle2 : job.status === "cancelled" ? CircleSlash : XCircle;
   const tone = partialImport(job) ? "text-amber-500" : job.status === "succeeded" ? "text-green-500" : job.status === "cancelled" ? "text-muted2" : "text-red-400";
+  const why = job.jobType === "annotation" && (job.error || job.result?.reason);
   return (
     <div className="flex items-center gap-2 px-2.5 py-1.5 text-[11px] text-muted2" data-testid="activity-finished">
       <Icon className={`h-4 w-4 shrink-0 ${tone}`} />
-      <span className="min-w-0 flex-1 truncate" title={job.result?.failed_sources?.join("\n")}>{finishedLine(job, t)}</span>
+      <div className="min-w-0 flex-1">
+        <div className="truncate" title={job.result?.failed_sources?.join("\n")}>{finishedLine(job, t)}</div>
+        {why && <div className="text-[10px] leading-snug">{annotationErrorMessage(t, why)}</div>}
+      </div>
     </div>
   );
 }

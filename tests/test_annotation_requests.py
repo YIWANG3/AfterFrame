@@ -42,7 +42,7 @@ class AnnotationRequestTest(unittest.TestCase):
             _, limits, _ = self.openai("https://api.openai.com/v1", model)
             self.assertEqual(limits, {"max_completion_tokens": 8192}, model)
 
-    def test_other_services_are_asked_as_before(self):
+    def test_other_services_have_room_to_think_too(self):
         for base_url in (
             "http://localhost:11434/v1",
             "https://openrouter.ai/api/v1",
@@ -50,7 +50,7 @@ class AnnotationRequestTest(unittest.TestCase):
             "https://notapi.openai.com.example/v1",
         ):
             _, limits, _ = self.openai(base_url, "gpt-6-luna")
-            self.assertEqual(limits, {"max_tokens": 1024}, base_url)
+            self.assertEqual(limits, {"max_tokens": 8192}, base_url)
 
     def test_claude_has_room_to_think_and_thinks_little(self):
         reply = {"content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "ANSWER"}]}
@@ -83,12 +83,12 @@ class AnnotationRequestTest(unittest.TestCase):
 
     def test_testing_claude_needs_no_model(self):
         with patch.object(annotation, "ask_provider", return_value=io.BytesIO(b'{"data": []}')) as ask:
-            self.assertTrue(annotation.test_connection(provider="anthropic", api_key="k")["ok"])
+            self.assertEqual(annotation.test_connection(provider="anthropic", api_key="k"), {"ok": True, "count": 0})
         self.assertIsNone(ask.call_args.args[0].data)
         refused = HTTPError("https://api.anthropic.com/v1/models", 401, "Unauthorized", None, io.BytesIO(b"invalid x-api-key"))
         with patch.object(annotation, "ask_provider", side_effect=refused):
             self.assertEqual(annotation.test_connection(provider="anthropic", api_key="k"),
-                             {"ok": False, "error": "HTTP 401: invalid x-api-key"})
+                             {"ok": False, "code": "annotation_key", "error": "HTTP 401: invalid x-api-key"})
 
 
 if __name__ == "__main__":

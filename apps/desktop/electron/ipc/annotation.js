@@ -103,7 +103,7 @@ function register({
     // openai_compatible token carries no base_url of its own.
     const { apiKey, baseUrl } = await providerCredentials(ns, sidecarProvider, { fallbackBaseUrl: active.baseUrl });
     if (sidecarProvider === "anthropic" && !apiKey) {
-      throw new Error("No API key configured for the active provider.");
+      throw new Error("annotation_key: No API key configured for the active provider.");
     }
     return { settings, active, sidecarProvider, apiKey, baseUrl };
   }
@@ -217,7 +217,7 @@ function register({
     }
 
     checkReview(opts);
-    return await commands.annotateAsset({
+    const saved = await commands.annotateAsset({
       assetId: opts.assetId,
       imagePath: opts.imagePath,
       provider: opts.provider,
@@ -230,6 +230,9 @@ function register({
       customInstructions: opts.customInstructions,
       hint: opts.hint,
     });
+    // Why there is none, as its code (annotation.py AnnotationError).
+    if (saved?.problem) throw new Error(saved.problem);
+    return saved;
   }));
 
   // ── Batch annotation job ──────────────────────────────────────────────────
@@ -437,7 +440,7 @@ function register({
     if (opts.provider === "chatgpt") {
       try {
         const models = await chatgpt.listModels();
-        return { ok: true, info: `Signed in. ${models.length} models take photos.` };
+        return { ok: true, count: models.length };
       } catch (error) {
         return { ok: false, code: error?.code, error: error?.message || String(error) };
       }

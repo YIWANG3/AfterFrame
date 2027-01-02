@@ -15,6 +15,12 @@ let providerInflight = null;
 const annotationCache = new Map(); // assetId -> annotation | null
 const annotationInflight = new Map(); // assetId -> Promise
 
+// The runs: which photos are waited for, and why the last run of a photo came to
+// nothing (the error's text; utils/chatgptError.js words it). Here and not in the
+// Inspector, which shows another photo as soon as the user looks at one.
+const running = new Set();
+const failures = new Map(); // assetId -> error text
+
 // Bump on any state change. useSyncExternalStore consumers read this as their
 // snapshot, then pull live values via the getters — avoids the cost (and
 // referential-equality landmines) of constructing snapshot objects per call.
@@ -79,6 +85,36 @@ export function getCachedAnnotation(assetId) {
 export function setCachedAnnotation(assetId, value) {
   if (!assetId) return;
   annotationCache.set(assetId, value || null);
+  notify();
+}
+
+export const isRunning = (assetId) => running.has(assetId);
+export const getFailure = (assetId) => failures.get(assetId) ?? null;
+
+export function runStarted(assetId) {
+  running.add(assetId);
+  failures.delete(assetId);
+  notify();
+}
+
+export function runEnded(assetId, failure = null) {
+  running.delete(assetId);
+  if (failure !== null) failures.set(assetId, failure);
+  notify();
+}
+
+// A batch is over: `errors` ([{ asset_id, error }]) are its failures. Which photos
+// it did annotate isn't known here, so what was said before is dropped.
+export function batchEnded(errors) {
+  failures.clear();
+  for (const { asset_id: assetId, error } of errors || []) failures.set(assetId, error);
+  notify();
+}
+
+// Another library.
+export function forgetRuns() {
+  running.clear();
+  failures.clear();
   notify();
 }
 

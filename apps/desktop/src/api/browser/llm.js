@@ -41,16 +41,36 @@ export async function encodeImageForLlm(blob) {
   return await blobToBase64(jpeg);
 }
 
-// Sidecar parse_llm_json: strip fences, else grab the first {...} block.
-export function parseLlmJson(text) {
-  let t = String(text || "").trim();
-  const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/m.exec(t);
-  if (fence) t = fence[1];
-  try { return JSON.parse(t); } catch { /* fall through */ }
-  const m = /\{[\s\S]*\}/.exec(t);
-  if (m) { try { return JSON.parse(m[0]); } catch { /* fall through */ } }
-  throw new Error("Model did not return valid JSON.");
+// The object that begins at text[start], or null where none does.
+function objectAt(text, start) {
+  let depth = 0;
+  let quoted = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === "\\") i++;
+      else if (c === '"') quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === "{") depth++;
+    else if (c === "}" && --depth === 0) {
+      try { return JSON.parse(text.slice(start, i + 1)); } catch { return null; }
+    }
+  }
+  return null;
 }
+
+// Sidecar parse_llm_json: the annotation in the answer, whatever is around it.
+export function parseLlmJson(answer) {
+  const text = String(answer || "").split(/<\/think(?:ing)?>/i).at(-1);
+  for (let start = text.indexOf("{"); start >= 0; start = text.indexOf("{", start + 1)) {
+    const found = objectAt(text, start);
+    if (found && ["caption", "tags", "location", "detected_text"].some((key) => filled(found[key]))) return found;
+  }
+  throw new Error("annotation_no_answer");
+}
+
+// What Python calls true: an empty list or object is not.
+const filled = (value) => (value && typeof value === "object" ? Object.keys(value).length > 0 : !!value);
 
 // Sidecar annotation._has_cjk: a CJK ideograph marks a Chinese tag.
 const hasCjk = (text) => /[\u4e00-\u9fff]/.test(text);
