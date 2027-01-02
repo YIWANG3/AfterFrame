@@ -1307,69 +1307,6 @@ test("a RAW and its repaint: back on the picture of it there was, and under a LU
   looks.gradedRepaint = await restNow();
   expect(await pictureNow()).toMatch(/fells_ai-repaint/);
 
-  // A RAW that takes no LUT is gone back to once that is off. Its page closes as an undo leads
-  // back to the RAW.
-  if (lacks("lutRaw")) {
-    await openVersions();
-    await expect(versionRow("s1")).toHaveAttribute("data-version-state", "lut");
-    await expect(versionRow("s1").getByTestId("version-use")).toContainText("Remove the LUT first");
-    await expect(versionRow("s1").getByTestId("version-use")).toHaveAttribute("title", /On Windows a LUT can’t go on a RAW yet/);
-    await versionRow("s1").getByTestId("version-use").click({ force: true }); // greyed: nothing comes of it
-    await closeVersions();
-    expect([await sidNow(), await stepsNow()]).toEqual(["s2", [3, 4]]);
-
-    // Saved and opened again, the repaint slow to be read: until the edit is there, what there is
-    // is the RAW with nothing on it.
-    const file = path.join(folder, "fells-graded.jpg");
-    await call("saveAs", file);
-    await expect.poll(async () => (await detailOf(file))?.asset_id ?? null).toBeTruthy();
-    await closeEditor(ctx.window);
-    await dismissToasts(ctx.window);
-    const [lutButton, cropButton] = ["tool-lut", "tool-crop"].map((id) => ctx.window.getByTestId(id));
-    await ctx.window.evaluate(() => {
-      const { decode } = HTMLImageElement.prototype;
-      const held = new Promise((resolve) => {
-        window.__letGo = () => {
-          HTMLImageElement.prototype.decode = decode;
-          resolve();
-        };
-      });
-      HTMLImageElement.prototype.decode = async function decodeLater(...args) {
-        if (decodeURIComponent(this.src).includes("fells_ai-repaint")) await held;
-        return decode.apply(this, args);
-      };
-    });
-    const opening = call("openEditor", await detailOf(file), { from: "original" });
-    await expect(cropButton).toBeVisible({ timeout: 15_000 });
-    await expect(cropButton).not.toHaveAttribute("aria-disabled");
-    await expect(lutButton).toHaveAttribute("aria-disabled", "true");
-    await ctx.window.evaluate(() => window.__letGo());
-    expect(await opening).toMatchObject({ opened: true, editing: "original" });
-    await waitForEditor(ctx.window, { preview: true });
-    await expect(lutButton).not.toHaveAttribute("aria-disabled");
-    await expect.poll(async () => [await sidNow(), photoNode(await call("getDocument")).adjustments[0]?.lut.name, await stepsNow()]).toEqual(["s2", "Swap", [0, 1]]);
-    await isSeen(swapped(BLUE));
-
-    await openTool(ctx.window, "lut");
-    await ctx.window.getByRole("button", { name: "Remove the LUT" }).click();
-    await openVersions();
-    await useVersion("s1");
-    await expect.poll(sidNow, { timeout: 60_000 }).toBe("s1");
-    await closeVersions();
-    await isSeen(camera);
-    await openVersions();
-    await useVersion("s2");
-    await expect.poll(sidNow).toBe("s2");
-    await closeVersions();
-    await openTool(ctx.window, "lut");
-    await call("undo");
-    await expect.poll(sidNow).toBe("s1");
-    await expect.poll(async () => (await call("getState")).panel).not.toBe("lut");
-    await expect(lutButton).toHaveAttribute("aria-disabled", "true");
-    await closeEditor(ctx.window);
-    return;
-  }
-
   // Gone back to under the LUT, it is there in one step, on its render and graded, and nothing
   // is seen of the camera's picture on the way.
   await openVersions();
@@ -1398,7 +1335,6 @@ test("a RAW and its repaint: back on the picture of it there was, and under a LU
 // The camera's picture is 16:9, and so is its repaint; the RAW's own render, which a LUT asks
 // for, is 3:2. Whole they are each other's whole, until a ratio is chosen on one of them.
 test("a ratio chosen on the repaint of a RAW is kept on its render of another shape, and the text stays where it is in it", async () => {
-  test.skip(lacks("lutRaw"), "without a LUT on it there is the camera's picture alone");
   test.setTimeout(120_000);
   const folder = path.join(dir, "raw-wide");
   fs.mkdirSync(folder);

@@ -199,6 +199,13 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     return has(from) ? around(from) : turned(out);
   }
 
+  // A document over to another rendition of the photo (mapHistory). `before`: of the step before.
+  function carriedTo(from, { mapGeometry, mapNode }, before = null) {
+    const doc = mapAttached(from, mapNode, before);
+    const how = { head: before, carried: true };
+    return follow(setCrop(doc, mapGeometry(photoOf(doc).geometry), how), doc, how);
+  }
+
   // What `make` makes of the live document: a command of the photo's or the canvas's
   // (canvasCommands.js), given the current step's document by `head`, and what follows from it.
   function madeOf(make, { carried = false, from = null } = {}) {
@@ -411,8 +418,11 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
      *     at its points of it
      *   size: { w, h } of the picture it is drawn from, where that is one made of the photo:
      *     its file can be another than it was. The photo's own is setPhoto's to say
+     *   carry: { mapGeometry, mapNode }, as mapHistory's, where the photo there is is of another
+     *     shape than the one the edit was saved on (cropGestures.carriedFromRender). Reset goes
+     *     back to all of the one there is
      */
-    open(doc, { resetsCrop = false, size = null } = {}) {
+    open(doc, { resetsCrop = false, size = null, carry = null } = {}) {
       const { slices } = boardOf(doc);
       const inUse = sourceIdOf(doc);
       const pictures = Object.keys(doc.sources);
@@ -423,7 +433,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       };
       named = Math.max(named, ...pictures.map((sid) => Number(/^s(\d+)$/.exec(sid)?.[1] ?? 0)));
       const opened = { ...patchBoard(doc, { slices: slices ?? boardOf(blank).slices }), sources };
-      setLive(resetsCrop ? setGeometry(opened, photoOf(blank).geometry) : opened);
+      setLive(resetsCrop ? setGeometry(opened, photoOf(blank).geometry) : carry ? carriedTo(opened, carry) : opened);
       baseline = { doc: live.doc };
       untouched = { doc: blank };
       zoomTo({ zoom: 1 });
@@ -594,12 +604,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
      */
     mapHistory({ mapGeometry, mapNode = (node) => node, by }) {
       carriedBy = by;
-      const carriedTo = (at, before) => {
-        const doc = mapAttached(at.doc, mapNode, before);
-        const how = { head: before, carried: true };
-        return follow(setCrop(doc, mapGeometry(photoOf(doc).geometry), how), doc, how);
-      };
-      const mapped = (at, before) => (at && isOnOriginal(at.doc) ? { ...at, doc: carriedTo(at, before) } : at);
+      const mapped = (at, before) => (at && isOnOriginal(at.doc) ? { ...at, doc: carriedTo(at.doc, { mapGeometry, mapNode }, before) } : at);
       baseline = mapped(baseline, null);
       untouched = mapped(untouched, null);
       // Each with the one before it at hand: what they share, they go on sharing.

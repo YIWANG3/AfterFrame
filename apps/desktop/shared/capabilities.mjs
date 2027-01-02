@@ -25,7 +25,6 @@ const FEATURES = {
   integrations: "Settings ▸ Integrations: the MCP server for AI agents",
   libraryManagement: "Settings ▸ Library: the catalog, watched folders, previews, analysis, cache and storage",
   lut: "the editor's LUTs and the LUT library",
-  lutRaw: "a LUT on a RAW itself (macOS renders the RAW for it), not on a picture made of it",
   onlineMap: "the map's streets when there is a network (Apple's map on macOS, OpenFreeMap elsewhere)",
   people: "People: face recognition (Vision and Core ML)",
   rawSources: "adding RAW source folders and pairing RAWs with their exports",

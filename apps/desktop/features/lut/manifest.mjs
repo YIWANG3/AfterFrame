@@ -8,8 +8,6 @@ export default {
   // The flag api.can() checks (shared/capabilities.mjs). Declared false where
   // the feature cannot run: off the platforms below, or without its helper.
   capability: "lut",
-  // On Windows not for a RAW yet, which is graded on Apple's rendering of it: that is a flag
-  // of its own, `lutRaw` (electron/capabilities.js).
   platforms: ["darwin", "win32"],
   helper: null,
   web: false,

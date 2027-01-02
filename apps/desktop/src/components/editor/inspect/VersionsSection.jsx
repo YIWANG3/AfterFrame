@@ -9,12 +9,12 @@ import { useTranslation } from "react-i18next";
 import { Columns2, FilePlus2, Loader } from "lucide-react";
 import { Button } from "../../../ui";
 import { Section } from "../text/controls";
-import { canCompare, versionNameOf, whyNotUsed } from "./versionNames";
+import { canCompare, versionNameOf } from "./versionNames";
 
 /**
  * @param {object} props
  *   rows: the versions, the original first, then the newest first: { sid, via, number, inUse, size: { w, h } or null,
- *     state: "ready" | "preparing" | "missing" | "offline" | "notInLibrary" | "changed" | "lut",
+ *     state: "ready" | "preparing" | "missing" | "offline" | "notInLibrary" | "changed",
  *     canUse }. In place of its size, one that is not ready says what it is
  *   onUse(sid): the one pressed, to be put in use. The one in use too: pressed while another
  *     is on its way, it is to be kept
@@ -62,7 +62,6 @@ export default function VersionsSection({ rows, onUse, onCompare, newVersion = n
                   data-testid="version-use"
                   aria-pressed={inUse}
                   aria-disabled={cantUse || undefined}
-                  title={whyNotUsed(row, t)}
                   onClick={() => {
                     if (!cantUse) onUse(sid);
                   }}

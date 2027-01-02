@@ -246,3 +246,22 @@ export function carriedNodes(from, to, first) {
     return made.get(node);
   };
 }
+
+/**
+ * An edit that was saved on a RAW's render of another shape than the picture of the RAW there is
+ * here, over the same of that one: for editHistory.open.
+ * @param {number} s1Aspect  what the edit says of the shape it was on
+ * @param {{ width, height }} to  the preview there is here, not turned
+ * @param {boolean} isJpeg  that is the camera's JPEG, all of which is in a render. Of two
+ *   renders it is not known which has all of the other. The squarer one is taken to have it: a
+ *   sensor is 3:2 or 4:3, and what a camera cuts from it is mostly longer. That makes the way
+ *   back the same way, so that an edit that goes from one computer to the other and back is
+ *   where it was
+ * @returns {{ mapGeometry, mapNode }}
+ */
+export function carriedFromRender(s1Aspect, to, { isJpeg }) {
+  const from = { width: s1Aspect, height: 1 };
+  const lengthOf = ({ width, height }) => Math.max(width / height, height / width);
+  const first = !isJpeg && lengthOf(from) > lengthOf(to);
+  return { mapGeometry: (geometry) => carryCrop(geometry, from, to, first), mapNode: carriedNodes(from, to, first) };
+}

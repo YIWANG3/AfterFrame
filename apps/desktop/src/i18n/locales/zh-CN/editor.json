@@ -43,6 +43,9 @@
       "cropReset_repaint": "重绘的比例变了，裁剪已重置。",
       "cropReset_flatten": "新版本的比例变了，裁剪已重置。",
       "pictures_other": "有 {{count}} 张图片找不到了。",
+      "rawRender": "这台电脑渲染不了这张 RAW，改用相机的 JPEG，颜色会和保存时不一样。",
+      "savedOn_mac": "这个编辑是在 Mac 上存的，RAW 在这里的明暗可能不同。",
+      "savedOn_windows": "这个编辑是在 Windows 上存的，RAW 在这里的明暗可能不同。",
       "lutMissing": "这个 LUT 找不到了。",
       "lutChanged": "这个 LUT 的文件换过。",
       "depth": "这次编辑的场景深度算不出来，清除以后才能保存。",
@@ -427,14 +430,12 @@
       "repaintAt": "重绘 {{at, datetime}}",
       "saved": "新版本 {{number}}",
       "compare": "和原图对比：{{name}}",
-      "noLutOnRaw": "Windows 上 RAW 暂时不能套 LUT，去掉后才能换回原图",
       "state": {
         "preparing": "加载中…",
         "missing": "缺失",
         "offline": "未连接",
         "notInLibrary": "不在图库",
-        "changed": "换过",
-        "lut": "先去掉 LUT"
+        "changed": "换过"
       }
     }
   },
@@ -524,8 +525,7 @@
     "lut": "LUT",
     "cutout": "抠图",
     "repaint": "重绘",
-    "split": "切图",
-    "noLutOnRaw": "Windows 上 RAW 暂时不能套"
+    "split": "切图"
   },
   "shape": {
     "rect": "矩形",

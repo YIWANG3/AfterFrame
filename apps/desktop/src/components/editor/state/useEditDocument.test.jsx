@@ -27,6 +27,7 @@ import { EXIF, envOf, measure, savedTemplate, stubbedDocument } from "../doc/tes
 import { asOne, startGesture, transformed } from "../doc/transformNodes";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { MOCKUPS } from "../mockups";
+import { carriedFromRender } from "./cropGestures";
 import { useEditDocument } from "./useEditDocument";
 import { useEditorView } from "./useEditorView";
 
@@ -723,6 +724,28 @@ for (const strict of [false, true]) {
       });
       expect(photoOf(editor.edit.doc).geometry).toMatchObject({ orient: { q: 0, flop: false }, crop: UPRIGHT.crop });
       expect(nodesNow()).toHaveLength(1);
+    });
+
+    it("saved on a picture of another shape is opened over the same of this one, and Reset goes to all of it", () => {
+      run((h) => {
+        h.record(having({ geometry: { crop: { cx: 0.5, cy: 0.4, w: 0.3, h: 0.3 } } }));
+        put(h, [atPlace(h, TEXT, { x: 0.3, y: 0.3 })]);
+      });
+      const saved = structuredClone(editor.edit.doc);
+      const LONGER = { w: 2048, h: 1152 };
+      const to = { width: LONGER.w, height: LONGER.h };
+      run((h) => {
+        h.end();
+        h.reopen(saved, photo(LONGER), { carry: carriedFromRender(S1.w / S1.h, to, { isJpeg: true }) });
+      });
+      const { crop } = photoOf(editor.edit.doc).geometry;
+      expect(crop).not.toEqual(photoOf(saved).geometry.crop);
+      expect((crop.w * to.width) / (crop.h * to.height)).toBeCloseTo((photoOf(saved).geometry.crop.w * S1.w) / (photoOf(saved).geometry.crop.h * S1.h), 9);
+      expect(nodesNow()[0].anchor).not.toEqual(photoOf(saved).children[0].anchor);
+      expect([editor.historyIndex, editor.history.length, editor.edited]).toEqual([0, 1, false]);
+      expect(editor.edit.doc.sources.s1.s1Aspect).toBe(LONGER.w / LONGER.h);
+      expect(editor.untouchedGeometryRef.current).toEqual(UPRIGHT);
+      expect(editor.partsNow({ asOpened: true }).doc).toBe(editor.edit.doc);
     });
 
     // Each is read by the picture it is on: what it was opened as by the photo's shape, though

@@ -315,6 +315,10 @@ test("the photo has the fingerprint of the version the edit was made on, and the
   const pixelPath = put("raw-edit-cache/1.jpg", await picture("red", "jpeg"));
   const raw = (await prepare(undefined, { version, pixelPath, rendition: "raw-render" })).doc.sources.s1;
   assert.deepEqual([raw.orientation, raw.rendition, raw.fingerprint], [1, "raw-render", await fingerprintOf(photo)]);
+  // A LUT's render of a RAW looks otherwise on the other system: whose it is stays with it.
+  put("raw-edit-cache/1.json", JSON.stringify({ renderer: "libraw" }));
+  const rendererIn = async (known) => (await prepare(undefined, { version, pixelPath, ...known })).doc.sources.s1.renderer;
+  assert.deepEqual([await rendererIn({ rendition: "raw-neutral" }), await rendererIn({ rendition: "raw-render" })], ["libraw", undefined]);
   // Written over since: what it was is on no disk, and nothing is ever taken for it.
   const { size, mtimeMs } = fs.statSync(photo);
   fs.writeFileSync(photo, await sharp({ create: { width: 9, height: 9, channels: 3, background: "red" } }).jpeg().toBuffer());

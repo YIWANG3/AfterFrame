@@ -125,6 +125,7 @@ Source = {                     // 与上一版的 source 相同
   assetId: string | null,      // 原件的 catalog asset（RAW 就是那张 RAW）；文件内容换过，编号就可能变，那时按 path 找（9.3）
   path: string,                // 原件绝对路径：身份与重新定位的线索
   rendition: "original" | "transcode" | "raw-hd" | "raw-render" | "raw-neutral",   // 像素读自哪一份；RAW 再次编辑时照它打开（下面）
+  renderer?: "image-io" | "libraw",   // 只有 raw-neutral 看它：这份渲染是谁做的（Mac 的、Windows 的）；没有就是 Mac 上存的
   fingerprint: { size, mtimeMs, quick, gone? } | null,   // 原件的，保存时补，用来发现「编辑之后原件变了」（9.1）
   s1Aspect: number,            // S1 宽/高（已应用 EXIF）；文档里没有任何量依赖渲染件的像素数
   orientation: 1..8,           // 渲染端实际解码的那个文件的标签（4.5）
@@ -141,7 +142,8 @@ SourceRef =                    // 图片图层的 source 字段
   | { kind: "mockup", id /* 或 "auto" */, bind }   // 机模相机图，随应用发布；"auto" 按 bind 的 EXIF 选相机。只登记，没有节点用它（7.6）
 ```
 
-`rendition` 对 RAW 不只是参考：一张 RAW 的几份图颜色不一样，再次编辑要在当时那一份上打开。`raw-hd` 是图库里现成的 HD 预览，没有就是缩略图；`raw-render` 和 `raw-neutral` 是同一个文件，RAW 按原尺寸渲染的，前者在相机自带的预览太小时用，后者是用 LUT 时的底图。`shared/editRecipe.mjs` 的 `RENDITIONS` 是全部的词，`renditionOf` 由编辑器和 Agent 各自的说法换成它。
+`rendition` 对 RAW 不只是参考：一张 RAW 的几份图颜色不一样，再次编辑要在当时那一份上打开。`raw-hd` 是图库里现成的 HD 预览，没有就是缩略图；`raw-render` 和 `raw-neutral` 是同一个文件，RAW 按原尺寸渲染的，前者在相机自带的预览太小时用，后者是用 LUT 时的底图。`shared/editRecipe.mjs` 的 `RENDITIONS` 是全部的词，`renditionOf` 由编辑器和 Agent 各自的说法换成它。`raw-neutral` 在两个系统上不是同一份图，所以存的时候记下是谁渲染的（`electron/ipc/editAssets.js` 从渲染缓存旁的说明里读），打开时和这台电脑的不一样就说一句（9.3）。
+
 **几张图（U4）**。一份编辑里原图永远是 `s1`（`SOURCE_ID`）；从它做出来的每一张各有一条，`s2`、`s3`……，一次打开里编号不重复给，撤销了也不回收。照片的 `source` 说现在画的是哪一张，照片的 `sourceVersions` 列出做出来的那些（3.5）。`sources` 正好是 `s1` 加列出来的这些，多一条少一条都读不了（3.11）。做出来的图的 `assetId`、`path`、`fingerprint` 是它自己那个文件的；相机、日期、地点和边框里的照片信息总是原图的（`state/frameEnv.js` 的 `envOf` 给每个 sid 的都是原图的 EXIF）。没有换过来源的编辑，文档和以前一个字节不差：打开照片时不往 `sourceVersions` 里写东西。命令在 `doc/photoSources.js`：`takeSource` 加一张并用上，`switchSource` 换到已有的一张（`addSource` 只是加的那一半，给 `takeSource` 和 `doc/flattened.js` 用）；列出来的都是照片用过的，没用上的不写进文档；`sources` 里的条目只由它们写。
 
 重构前贴纸图层的 `stickerPath` 一个字段里混着文件路径、`data:` URL 和着过色的 logo（读代码报告：功能对照），这里拆成上面几种。文档和历史里没有 `data:` URL（N8），只有一处例外：用户模板文件里手写的 `data:` 贴纸（应用自己不存这种，文件能手改）随模板快照放在 `components` 里，仍是 URL，不进 blob 仓库（`pictures.pictureFromTemplate`，D4a）。
@@ -541,7 +543,7 @@ Component = {                  // 文档里的模板快照：重新打开、再�
   - 有登记了的调整层（`type: "adjustment"`，原因 `adjustment-layer`）；
   - 有没见过的取值（原因 `unsupported`）：底色、尺寸、导出倍率、切片的种类，派生底色的 `mode`，`encode.format`，`blend`、`fit`、`place.of`，`matte` 的种类，多于一个画板；嵌套过深（`too-deep`）；
   - 有不认识或没实现的调整、蒙版 kind，或某项的 `v`、某个图层的 `process` 高于当前应用；`geometry.warp` 是当前应用不支持的；
-  - 有这台机器上没有任何执行器支持的调整（例如 Windows 版不能给 RAW 套 LUT，见 `electron/capabilities.js` 的 `lutRaw`），或者照片的底图是这台机器做不出来的（`raw-neutral`，同一个开关）；
+  - 有这台机器上没有任何执行器支持的调整（`ADJUSTMENT_KINDS` 的 `capability`，例如没有 LUT 的版本）；
   - 有被引用的派生蒙版在这台机器上算不出来（macOS 12 版没有深度，已核对 `electron/capabilities.test.js`、`mac-builds.cjs`；Windows 从 2026-12-31 起有，换台电脑打开时在那台上重新算）。
 - `normalizeDoc` 原样保留不认识的字段和项，返回 `{ doc, readOnly: null | { reason, at } }`；传进来的 `capabilities` 决定后两种。
 - 从图库读出来的 recipe 走 `shared/editRecipe.mjs` 的 `readRecipe`，它在上面这些之外还查信封和这个版本画不出来的文档：信封的 `v` 更新、`sources` 不正好是 `s1` 加照片 `sourceVersions` 列出的那些、哪一条的字段不对（U4；之前不止 `s1` 就不收）、没有那张叫 `photo` 的照片或画板不贴合它、边框实例不是一个叫 `frame` 的、有裁切组、画板上或组里有蒙层、组里有实例、`rendition` 不认识。普通组两侧都收（U3，`isLayerIn`）。给用户的只有三种说法（`readOnlyKind`）：`unreadable` 读不懂，`unsupported` 这台电脑画不了（没有执行器、算不出深度），其余都是 `newer`，更新的 AfterFrame 存的。
@@ -1119,7 +1121,7 @@ R2 实现的（`render/renderPlan.js`，比上面的草图窄；R4 加了 `view`
 - `DocPlan = { target, size, fill: { drawn, fill }, ops, encode: { format, quality }, layout, exportScale, shrink, need: { process, adjustments, masks } }`。`size` 是 `latticeOf` 的整数（4.7 第 6 步）。`fill.fill` 是画板自己的底色（文档里的那个对象），`fill.drawn` 就是 `canvasActive({ pad, aspect, mockup })`：没有留白、比例、相机时底色和照片样式都不画（同 R2 之前）。`layout` 是给进来的那份排版，节点的字、logo、颜色、框都从它读。`shrink` 是画布放不下时缩小的倍数（4.5）。
 - `ops`：画相机时先是 `{ op: "camera", spec, asset }`，然后按画板 children 的次序：照片 `{ op: "image", … }`（文档合法时在最前，`driver-order`）、画板上的节点 `{ op: "node", id, from: "element" | "placed", node }`。整个在画板外的画板节点（`isOffBoard`）不进计划（C6，问题 8）；附着节点按画出来的四边形投影到画板，整个在外的也不进（`offBoardIds`，要 env 的 `measure`，没给时照旧画；审阅后补的，见第 11 节 R2 落地第 20 条）。组里的一个一个判。R4 起贴纸按画出来的形状算在不在外（env 的 `pictureSize`：编辑器的保存经 `buildSave` 给排版 env 的，拆图的 `stagePlanOf` 也给；手写字按墨迹）；没给时（Agent 的 recipe、语料）照旧，`saveCorpus.calls.json` 不变。图的形状和图层自己的 `natural` 不同的贴纸因此有一处行为变化：它的图整个出了照片（画板）时，附着的会挪到画板上，保存时会被丢掉。
 - 照片那一项带 `source: { sid, tier, edit, sharp, lattice, cut, matrix, exactBlit }`、`s1`、`geometry`、`place`、`short`、`k`、`toTarget`、`style`、`adjust`、`children`（附着节点）和 `masks.depth: { feather, matrix, clip }`（执行器不用再算 `frames`）；`imageOf(plan)` 取它。`renderContent` 收计划的 `cut`；内容和输出尺寸不同时 `canvas2d` 先拷到一张那么大的画布上。
-- 选执行器看 `need`：先看 `process` 版本，再看 `adjustmentProblem`（`shared/editDocument.mjs`，`normalizeDoc` 和 `selectExecutor` 共用的一个回答：`unknown-adjustment`、`unimplemented-adjustment`、`newer-adjustment`、`no-executor`），再看蒙版；只看启用了的调整。`capabilities` 在 macOS 12 上没有深度，在网页上没有深度和 LUT，那里 `selectExecutor` 会拒绝这样的文档（那些构建做不出这样的文档，碰不到）。RAW 原图上的 LUT（`lutRaw`）它不管：打开时由 `normalizeDoc` 挡，编辑时由 `useLutTool` 的 `photoTakesOne` 挡。
+- 选执行器看 `need`：先看 `process` 版本，再看 `adjustmentProblem`（`shared/editDocument.mjs`，`normalizeDoc` 和 `selectExecutor` 共用的一个回答：`unknown-adjustment`、`unimplemented-adjustment`、`newer-adjustment`、`no-executor`），再看蒙版；只看启用了的调整。`capabilities` 在 macOS 12 上没有深度，在网页上没有深度和 LUT，那里 `selectExecutor` 会拒绝这样的文档（那些构建做不出这样的文档，碰不到）。
 - 导出比例只有一个出处：`render/renderPlan.js` 的 `exportOf(doc, layout, s1)`，给存的比例和 px/R（`{ scale, pxPerR }`）。计划的 `exportScale`、`latticeOf` 的 `scale` 和 `pxPerR`、画板行和头部的像素（`exportPixelsOf`）、保存的参数和「覆盖」灰不灰（`savedScaleOf`，`saveArgs.savedEdit` 的 `exportScale`、`useEditorSave` 的 `exportNative`）都经它。U2 起 `width`、`long-edge` 按整数像素封在原尺寸上限（3.3）：原尺寸是按 `nativePxPerROf` 排的格子（`ownLattice`），界面上灰掉的块按的 `layers/exportSize.js` 的 `exportLimitOf` 是同一个格子的长边。`native`、`factor` 和不知道照片像素时退回 `doc/layout.js`：px/R 是 `exportScaleOf`（`layers/exportSize.js` 算不出整数时也用，带相机的封顶 `nativeScale` 也在里面），存的比例是那里的 `savedScaleOf`（`effectiveScale`，在 R 里封）。
 - 画在照片上、画板上的图层由 `render/drawables.js` 的 `drawablesOf(plan, { layout, blobs })` 给成「画出来的节点」（R6 起；`drawnNode`），画法（`drawLayers`、`layerRaster`、舞台的合成器、描边和深度的预览）收的都是它：类型是节点自己的 `text`、`image`、`shape`，只有画它用得着的字段（`DRAWN_FIELDS`），改名、锁定、钉边不会让它变成另一个对象，也就不会重画。样子取自 `doc/seenNodes.js`；图片是 `src`（路径或 `data:` URL）和 `natural`，蒙层是它盖住的框 `rect`，在主体后面的带 `z`。位置经 M(S3 → 目标 px) 投影，尺寸在 `nodeSizes.sizesOnTarget` 里按固定的次序一个一个乘：换个次序末位就不同，`drawLayers` 的 `Math.ceil` 会翻一个像素。每一项是 `{ id, layer, within? }`（U3）。没有计划、要整份文档看得见的图层在输出上的样子时用 `outputNodes(doc, ctx)`（画布的命中框，也含整个在画板外的）。
 
@@ -1609,7 +1611,7 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
 - 屏幕上的裁剪框、图片矩形、尺寸标签都是推导出来的（`cropGestures.screenCrop`），不存；窗口大小变了，裁剪、历史、「已编辑」都不变，拖到一半也是（F10，D2b）。
 - 手势到文档（同上一版 6.2，D2b 已做）：手势在 `{ crop, zoom, angle }` 上算（`state/cropGestures.js` 的纯函数），只有指针位置是像素。拖裁剪手柄改 `crop`（框已经最大时再往外拖只放大视图，不是一步）；框下拖图改框心；裁剪缩放滑杆绕框心改 `crop.w, h`，屏幕上的框不动，拉出去再拉回来不留一步；拖角度尺改 `angle`。竖向滚轮、捏合只改视图：裁剪里是它的缩放；属性里（开着哪一页都是）是画板视图（从适配的 20 倍到图的短边 48 px），带不回裁剪。属性的画板视图总按缩放 1 摆裁剪结果，看不到裁剪的缩放；抠出主体和 AI 重绘两页显示整张照片（`browse`），在裁剪的缩放上再套画板视图，20 倍把它算在内。横向触控板滚动在裁剪模式里平移框下的图（记一步，160 ms 防抖），在裁剪、切图之外只平移视图；拖动也是（N10，PR1b）。拆图里滚轮不起作用（N30，#477；R3 的 D7：整张画板适配舞台，不缩放、不平移）。
   - 手感和原来按屏幕像素算的对得上：角度为 0 时相差 4.4e-12 px；拉直过的照片上四边各留 `edgeOf` 像素（预览的 1.5 px，小图是短边的 1%），所以和原来有差别，中位数 0 到 1.5 px，个别手势到 67 px（预览像素；拉直、换比例、平移、转向、缩放滑杆的最小值）；拉直后停在 20 倍上限时差得更多（换比例到 1157 px、拉直到 284 px），是有意的：框让位，原来存出来的角是透明的。拉直后的手感（平移方向、手柄拖动时哪条边不动、缩放滑杆的中心、角度尺从哪里起算、最小缩放 0.72）另开一个小 PR 统一（D2f）；对照用的旧手势留在 `state/testing/cropPixels.reference.js`（RC1 前在 `state/`），那时删。
-  - RAW 换渲染件（机内 JPEG 换成渲染）时，裁剪、每一步和基线的裁剪都按同一块画面带过去（`state/useCarriedCrop.js`），照片上的图层也是（`carriedNodes`，D3c），不是一步；U4 起只动画在原图上的那些步，画在重绘、新版本上的不动；画板上的不换算：用户自己的节点和覆盖在 R 里，按钉边重排，带相机的模板留白也不换（历史 `apply` 的 `carried`，D4c）；形状差不到 0.5% 的比例不变（拉直过的再夹一次，免得伸出照片）；拖到一半的接着拖；拆图里正在拖的区域，画板在舞台上的框变了、或换来另一种形状的渲染件就放开，拖到的地方成一步（下面切片一条）；R3 起区域是画板坐标，换渲染件不换算（N5），形状变了时拖过的区域照读到的样子写回（3.3）。
+  - RAW 换渲染件（机内 JPEG 换成渲染）时，裁剪、每一步和基线的裁剪都按同一块画面带过去（`state/useCarriedCrop.js`），照片上的图层也是（`carriedNodes`，D3c），不是一步；U4 起只动画在原图上的那些步，画在重绘、新版本上的不动；画板上的不换算：用户自己的节点和覆盖在 R 里，按钉边重排，带相机的模板留白也不换（历史 `apply` 的 `carried`，D4c）；形状差不到 0.5% 的比例不变（拉直过的再夹一次，免得伸出照片）；拖到一半的接着拖；拆图里正在拖的区域，画板在舞台上的框变了、或换来另一种形状的渲染件就放开，拖到的地方成一步（下面切片一条）；R3 起区域是画板坐标，换渲染件不换算（N5），形状变了时拖过的区域照读到的样子写回（3.3）。打开一份存在 RAW 渲染（`raw-neutral`）上的编辑、这台电脑上的图是另一种形状时也这样带过去（`begin` 的 `savedOn`）。
   - 转向、镜像（D3a）：四个按钮经 `useCropTool.commitTurn`，对按下那一刻的几何用 `turnGeometry`、`mirrorGeometry`，再由 `cropGestures.turnEdit` 把框夹进照片、定缩放（框躺倒时重新放进舞台），`recordGeometry` 记一步；还没落地的横向滚动、缩放滑杆先各自成一步。D4c 起有边框的照片也一样保住裁剪和角度，边框按模板重排（`centredTurnEdit` 删了，4.6）。上下镜像存成转 180° 加左右镜像，所以转向、镜像只在横竖换了的时候让画板重新适配（`state/useArtboardFit.js` 的 `turned`）。
 - 一条历史（`doc/editHistory.js`，不带 React 和定时器；`state/useEditDocument.js` 是它的壳）：条目是 `{ doc, cropView: { zoom } }`；文档不变（`docEquals`）就不是一步；上限 80，合并提交（350 ms 内同一类图层编辑是一步；羽化的一次拖动是一步，不看时间，见下）、拖动中的提交照旧。转向、镜像每按一下都改了文档，是一步；同一个朝向换一种写法（上下镜像，或者转 180° 加左右镜像）是同一份文档，不是一步。重新排版不是一步。边框的命令（`applyTemplate`、`removeFrame`、`setMockup`）经历史的 `command` 做，先把没落地的打字收成自己的一步（`flushLayerCommit`，D4c；之前 350 ms 内的打字会并进套模板那一步）。
   - `cropView.zoom` 是停在这一步的裁剪上时最后的缩放：不是编辑，也不产生一步，只在撤销、重做跨过朝向、角度或裁剪框时恢复。每次写之前、离开这一步之前，朝向、角度、裁剪框和当前条目一样就把现在的缩放写回它（`stashView`、`sameView`）；拖动只在第一次写之前记，路过的缩放不记（`apply` 的 `{ zoom, stash }`）。
@@ -1827,13 +1829,13 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 
 从原图打开以后：
 
-- 在用的那张图比例和当时差过 0.5% 时，转向和裁剪重置，图层和调整留着，边框重排。
+- 在用的那张图换过，比例和当时差过 0.5% 时，转向和裁剪重置，图层和调整留着，边框重排。没换过、只是 RAW 在这台电脑上的渲染形状不一样的，不重置，见下面 RAW 那条。
 - 有图片找不到了：照样打开，说几张；那几张还在文档里时不能覆盖，删掉就能。不认识的机模相机也算一张。
 - 照片的 LUT 找不到了，或者景深算不出来：删掉 LUT、清除景深之前什么都不存。加上去的图的 LUT 找不到了也一样，说的是同一句；藏着的、强度是 0 的、整个在画板外的不算。舞台上都画没调色的。LUT 的文件换过只提一句。几个 LUT 只说一个：先说找不到的，再说换过的。
 - 字体没有：提示字体名，用后备字体画，能存。
 - 景深自己重新算，不用点「生成」。
 - 切图里的一片打开的是拆图工具，不能覆盖；再导出写另一组，名字照原图。别的打开在「属性」，选中照片。普通照片照旧打开在「裁剪」。
-- RAW 在当时那份渲染上打开（3.2）。
+- RAW 在当时那份渲染上打开（3.2）。在另一个系统上存的，画在这台电脑自己的渲染上，明暗可能不同：打开时说一句是在哪个系统上存的，LUT 页底图那一行下面也写着（`openRecipe.js` 的 `savedOnOther`）。这台电脑做不出那份渲染的，画在相机的 JPEG 上，也说一句。两种都不算有改动：不显示「已编辑」，「覆盖」是灰的，关掉以后文件和存着的编辑都不变；改了再存，才是这台电脑上的样子。形状和当时那份渲染不一样的，裁剪和照片上的图层换算到同一块画面上（`cropGestures.carriedFromRender`），算打开时的样子，不是一步；「重置」回到这台电脑上的整张。相机的 JPEG 总是在渲染里面；两份渲染不知道谁包着谁，按更方的那份包着更长的算，这样在两台电脑之间来回存，裁剪不会越走越偏。
 - 照片画在重绘或者新版本上时（U4）：「版本」里几张都在，能换。没在用的那些现在不见了、没连接或者不在图库里，照样打开，列在那里点不了，`title` 说是哪一种；换过的能用，按它现在的形状。原图的几何按 recipe 里存的形状算，要用到原图时再读它。
 
 **Inspector 和灯箱**：看图详情里有一行「编辑自 X」，点 X 到原图，旁边一个词说明状态，下面两个按钮「从原图再次编辑」「编辑这个文件」，只要文件还在就看得见，位置不变；默认会打开的那个是主按钮。在用的那张图缺失时前一个换成重新连接，找的是那一张；状态的词会说是「重绘缺失」还是「新版本缺失」（U4）。灯箱的铅笔按打开的是哪一个换名字。

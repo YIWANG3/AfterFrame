@@ -90,7 +90,7 @@ import { useHeldOriginal } from "./editor/state/useHeldOriginal";
 import { until } from "./editor/state/until";
 import { filesOf, openingOf, useOpening } from "./editor/state/useOpening";
 import { useReopenedEdit } from "./editor/state/useReopenedEdit";
-import { openRecipe, toastOf, withCameraMissing } from "./editor/openRecipe";
+import { openRecipe, savedOnOther, toastOf, withCameraMissing } from "./editor/openRecipe";
 import { mockupById } from "./editor/mockups";
 import { newPictureId, skipIdsOf } from "./editor/textState";
 import { useCropSubject, useUneditedPicture } from "./editor/state/useCropSubject";
@@ -113,7 +113,7 @@ import { useLayerSelection } from "./editor/state/useLayerSelection";
 import { useLayersPanel } from "./editor/state/useLayersPanel";
 import { useSelectionEdits } from "./editor/state/useSelectionEdits";
 import { isWindowView, movesView, showsFrame, splitBoxOf, viewKind, viewOnPicture } from "./editor/state/editorView";
-import { editOf, minZoomOf, turnedSize, wheelZoom } from "./editor/state/cropGestures";
+import { carriedFromRender, editOf, minZoomOf, turnedSize, wheelZoom } from "./editor/state/cropGestures";
 import { useArtboardFit } from "./editor/state/useArtboardFit";
 import { useCarriedCrop } from "./editor/state/useCarriedCrop";
 import { useStickerImageCache } from "./editor/state/useStickerImageCache";
@@ -274,7 +274,6 @@ export default function EditorOverlay({
   if (framesFor !== framesKept) setFramesKept(framesFor);
   const { copySelection, pasteClipboard } = useTextTool({ copyNodes, paste, selectedIds, setSelectedIds });
   const lutAvailable = api.can("lut");
-  const lutOnRaw = api.can("lutRaw"); // whether a RAW itself can have one
   const layersPanel = useLayersPanel(owner);
   // Changes of the frame wait for different things (logos, fonts, a LUT's grade): they
   // are made in the order they were asked for, so a later choice is what stays. One
@@ -303,7 +302,7 @@ export default function EditorOverlay({
   const originalPicture = useOriginalPicture({
     open, stay: original.stay, opening: openingKey, source, catalogKey, onOriginal,
     neutral: !!recipe && isOnOriginal(recipe.doc) && recipe.doc.sources[ORIGINAL].rendition === "raw-neutral",
-    lut: { active: page === "lut", available: lutAvailable && lutOnRaw },
+    lut: { active: page === "lut", available: lutAvailable },
     pictures: photoPictures,
     dress,
     onPreviewOnly: (notice) => pushToast?.({
@@ -313,6 +312,8 @@ export default function EditorOverlay({
     }),
   });
   const { isRaw, lutSource } = originalPicture;
+  // The other system, where the edit that is opened again was saved on its render of the RAW.
+  const savedOn = recipe?.doc ? savedOnOther(recipe.doc.sources[ORIGINAL], lutSource.base, api.platform) : null;
   const awaitingSource = onOriginal && originalPicture.waiting;
   const sourcePath = sourcePathOf(openDoc, sid, { recipe, original: originalPicture.path });
   // Those of all of them, a step back too: where the edit has each, and where the library has it.
@@ -464,16 +465,6 @@ export default function EditorOverlay({
     if (mode === "crop" && was && !cropSubject) card.back();
   }, [mode, cropSubject?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // A RAW that takes no LUT: the page is not for it, only for a picture put on it, and closes as
-  // an undo leads back to the RAW from one that was made of it. By the document there is: a saved
-  // edit on such a one is not in it yet while that is read.
-  const takesNoLut = !lutOnRaw && isRaw; // the photo itself
-  const photoTakesLut = (doc) => !(takesNoLut && isOnOriginal(doc));
-  const isLutUnfit = !photoTakesLut(edit.doc) && !pictureOfSelection(edit.doc, selectedIds);
-  useEffect(() => {
-    if (page === "lut" && isLutUnfit) card.back();
-  }, [page, isLutUnfit]); // eslint-disable-line react-hooks/exhaustive-deps
-
   // The margins as the document is laid out: the user's, out from the camera's body when
   // the photo plays back on one, widened to the canvas ratio. The file is saved with the
   // same ones (saveArgs.js). The same object while they are the same.
@@ -514,19 +505,32 @@ export default function EditorOverlay({
     if (!editBegun || !transformedPreview || !placement || hasBegunRef.current) return;
     // The slices it opens with: the panels' ratio last picked (useSplitTool).
     const photo = { ...editedPhoto(), slices: rememberedSlices() };
-    if (recipe) reopen(photo);
-    else seedEdit(photo);
-    carriedCrop.begin(onOriginal ? previewSource : null);
+    if (recipe) {
+      reopen(photo);
+    } else {
+      seedEdit(photo);
+      carriedCrop.begin(onOriginal ? previewSource : null);
+    }
     setInHistoryOf(original.stay);
   }, [editBegun, placement, transformedPreview]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The edit that was saved, on the photo as it is by now, and the picture of it it is on.
   function reopen(photo) {
-    const { says, resetsCrop } = openRecipe(recipe, { capabilities: api.capabilities, from: "original", size: s1 });
+    const { says, resetsCrop } = openRecipe(recipe, {
+      capabilities: api.capabilities, from: "original", size: s1, rendition: onOriginal ? originalPicture.rendition : null, savedOn,
+    });
+    // A RAW's render can be of another shape than on the computer the edit was saved on, or not
+    // to be had.
+    const { rendition, s1Aspect } = recipe.doc.sources[ORIGINAL];
+    const isReshaped = onOriginal && !resetsCrop && rendition === "raw-neutral" && Math.abs((s1Aspect * s1.h) / s1.w - 1) > 1e-6;
+    const carry = isReshaped ? carriedFromRender(s1Aspect, previewSource, { isJpeg: originalPicture.rendition !== "raw-neutral" }) : null;
     skipIdsOf(recipe.doc);
-    reopenEdit(recipe.doc, photo, { resetsCrop, size: s1 });
+    reopenEdit(recipe.doc, photo, { resetsCrop, size: s1, carry });
+    carriedCrop.begin(onOriginal ? previewSource : null);
     resetViewToFit(); // the view was fitted to the photo with nothing done to it
-    const isOnItsPicture = !onOriginal || recipe.doc.sources[ORIGINAL].rendition === originalPicture.rendition;
+    // Another computer's render, or none to be had, is no change of the user's: the file stays as
+    // it is until there is one, and holds the edit as it opened.
+    const isOnItsPicture = !onOriginal || rendition === "raw-neutral" || rendition === originalPicture.rendition;
     reopened.begin({ isAsSaved: !resetsCrop && recipe.lut?.state !== "changed" && isOnItsPicture });
     const toast = toastOf(says, t);
     if (toast) pushToast?.(toast);
@@ -634,7 +638,6 @@ export default function EditorOverlay({
     picture: page === "lut" && chosenPicture ? {
       id: chosenPicture.id, lut: lutOfPicture(chosenPicture), geometry: geometryOfPicture(chosenPicture), source: chosenOriginal,
     } : null,
-    photoTakesOne: photoTakesLut,
     // No thumbnails of the camera's JPEG only to throw them away.
     base: lutSource.base, baseReady: !lutSource.rendering,
     geometry: heldGeometry, roi, roiBusy, viewTransform: artboardView,
@@ -893,7 +896,6 @@ export default function EditorOverlay({
     edits: { editRef, historyRef, historyIndexRef, changeSource, newSid, knowSource, knownSources },
     setOriginalSize: (size) => setEditedPhoto(editedPhoto(size)),
     lookFor, tools: lookTools,
-    keepsOff: (doc) => takesNoLut && !!lutOf(photoOf(doc).adjustments),
     wantsRender: () => page === "lut" || lutOf(photoOf(editRef.current.doc).adjustments)?.strength > 0 || recipe?.doc.sources[ORIGINAL].rendition === "raw-neutral",
     isLaidOut: (of) => !layoutEnvRef.current || !!layoutEnvRef.current.renditions?.[of],
     isIdle: isNothingInHand,
@@ -1387,7 +1389,6 @@ export default function EditorOverlay({
           cardRef={panelRef}
           canOpen={editBegun}
           lockedHint={lockedHint}
-          unfit={isLutUnfit ? { lut: t("rail.noLutOnRaw") } : undefined}
           isRepainting={!!repaintingAssetId && repaintingAssetId === source?.asset_id}
           onOpen={openFromRail}
           onClose={closePanel}
@@ -1472,6 +1473,7 @@ export default function EditorOverlay({
                 tool={lutTool}
                 lut={lutTool.lut}
                 base={chosenPicture ? null : lutTool.base}
+                savedOn={chosenPicture ? null : savedOn}
                 onDone={closePanel}
               />
             </Suspense>

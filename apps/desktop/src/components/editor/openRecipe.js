@@ -53,9 +53,25 @@ function whyNotOriginal(answer, capabilities) {
   return answer.output.changed ? { reason: "outputChanged", via: null } : null;
 }
 
+/**
+ * Which system an edit on a RAW's neutral render was saved on, "mac" or "windows", where that is
+ * the other one and the render it has here is not the one it had there: the same edit can look
+ * brighter or darker then. Null where that is not so.
+ * @param {object} source  the recipe's entry of the photo itself
+ * @param {string|null} base  what there is of it here: useLutSource's `base`
+ * @param {string} platform  this computer's (api.platform)
+ */
+export function savedOnOther({ rendition, renderer = "image-io" }, base, platform) {
+  const was = renderer === "libraw" ? "libraw" : "apple";
+  if (rendition !== "raw-neutral" || !["apple", "libraw"].includes(base) || was === base) return null;
+  // Image I/O can't read every RAW, and a Mac has LibRaw for those: no edit came from elsewhere.
+  const system = was === "apple" ? "mac" : "windows";
+  return system === (platform === "darwin" ? "mac" : "windows") ? null : system;
+}
+
 // A string there is one of for the original and one for each way a picture is made of it, which
-// i18next tells by `context`.
-const named = (key, via) => ({ key, ...(via && { values: { context: via } }) });
+// i18next tells by `context`; or one for each system.
+const named = (key, context) => ({ key, ...(context && { values: { context } }) });
 
 /**
  * What a file opens as.
@@ -66,6 +82,8 @@ const named = (key, via) => ({ key, ...(via && { values: { context: via } }) });
  *     original only where neither the picture the edit is on nor the file has changed since
  *   size: { w, h }, what there is of the picture the edit is on, upright, as the answer does
  *     not have it. Without one the crop is taken to fit
+ *   rendition: of the photo itself, which picture of it there is, where the edit is on that;
+ *     savedOn: savedOnOther's of it
  * @returns {{ opens, reason, via, says, inSplit, resetsCrop }}
  *   opens: "original", with the edit on it, on the picture made of it the edit is on; "file",
  *     or null where the file is not there
@@ -78,7 +96,7 @@ const named = (key, via) => ({ key, ...(via && { values: { context: via } }) });
  *   inSplit: whether it opens in Split: a slice, whose set is what is made again
  *   resetsCrop: whether the turns and the crop go: the picture has another shape by now
  */
-export function openRecipe(answer, { capabilities = null, from, size = null } = {}) {
+export function openRecipe(answer, { capabilities = null, from, size = null, rendition = null, savedOn = null } = {}) {
   const asFile = { opens: "file", reason: null, via: null, says: [], inSplit: false, resetsCrop: false };
   if (!answer) return asFile;
   if (isGone(answer)) return { ...asFile, opens: null, reason: "fileMissing" };
@@ -92,6 +110,8 @@ export function openRecipe(answer, { capabilities = null, from, size = null } = 
   const { recipe, output, missing, lut } = answer;
   const { sid, source, via } = inUse(answer);
   const resetsCrop = source.changed && !sameShape({ w: recipe.doc.sources[sid].s1Aspect, h: 1 }, size);
+  // Saved on a RAW's render for a LUT, which this computer can't make.
+  const lacksRender = !!rendition && rendition !== "raw-neutral" && recipe.doc.sources[sid].rendition === "raw-neutral";
   return {
     opens: "original",
     reason: null,
@@ -99,6 +119,8 @@ export function openRecipe(answer, { capabilities = null, from, size = null } = 
     says: [
       source.changed && named("overlay.reedit.sourceChanged", via),
       resetsCrop && named("overlay.reedit.cropReset", via),
+      lacksRender && { key: "overlay.reedit.rawRender" },
+      savedOn && named("overlay.reedit.savedOn", savedOn),
       output.changed && { key: "overlay.reedit.outputChanged" },
       missing.length > 0 && { key: "overlay.reedit.pictures", values: { count: missing.length } },
       lut?.state === "missing" && { key: "overlay.reedit.lutMissing" },
