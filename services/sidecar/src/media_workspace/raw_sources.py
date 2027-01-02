@@ -310,8 +310,8 @@ def undo_unlink_raws(connection: sqlite3.Connection, batch: str) -> dict[str, in
         restored = 0
         for asset_id, entries in links.items():
             # There can be more than one record of that RAW (pass_matches_on).
-            matched = next((entry for entry in entries if is_matched_at(connection, entry[0])), None)
-            if matched is not None and _restore(connection, asset_id, *matched):
+            back = max(entries, key=lambda entry: is_matched_at(connection, entry[0]))
+            if _is_there_still(connection, *back) and _restore(connection, asset_id, *back):
                 restored += 1
                 for other_id, _ in entries:
                     drop_link(connection, other_id, asset_id, NOT_SOURCE_OF)
@@ -330,9 +330,9 @@ def rematch_raws(connection: sqlite3.Connection, asset_ids: list[str]) -> dict[s
             unlinked = [
                 (str(link["parent_asset_id"]), _parsed(link["recipe_json"], {})) for link in ruled_out_for(connection, asset_id)
             ]
-            unlinked = [entry for entry in unlinked if entry[1].get("was") and is_matched_at(connection, entry[0])]
+            unlinked = [entry for entry in unlinked if entry[1].get("was") and _is_there_still(connection, *entry)]
             if unlinked:
-                before[asset_id] = max(unlinked, key=lambda entry: float(entry[1].get("at") or 0))
+                before[asset_id] = max(unlinked, key=lambda entry: (float(entry[1].get("at") or 0), is_matched_at(connection, entry[0])))
             forget_ruled_out(connection, asset_id)
     found = _match_again(connection, photos, read_files=True)
     with connection:
@@ -369,6 +369,13 @@ def _match_again(
             connection.commit()
     connection.commit()
     return found
+
+
+def _is_there_still(connection: sqlite3.Connection, raw_id: str, note: dict[str, Any]) -> bool:
+    """Whether a photo can be linked to this RAW again: it is matched from, or
+    never was in a source. Of one whose source was removed the file is noted
+    (forget_unlinks_of_gone_raws)."""
+    return "file" not in note or is_matched_at(connection, raw_id)
 
 
 def _restore(

@@ -795,6 +795,28 @@ class ImportAfterSourceTest(Base):
         self.assertEqual([entry["raw_asset_id"] for entry in detail["candidates"]], [self.id_of(copy)])
         self.assertEqual(assets.rejected_raw_sources(self.connection, self.id_of(export)), set())
 
+    def test_an_unlink_of_a_raw_that_was_never_in_a_source_is_undone(self) -> None:
+        # Matched by hand, or saved from it. Unlinked from one of a source
+        # before, which goes meanwhile: that is another unlink.
+        export = jpeg(self.root / "Exports" / "client.jpg", 150)
+        other = raw(self.root / "Card" / "IMG_0500.CR3", "another")
+        self.import_folder(self.trip, export.parent)
+        self.add_source(other.parent, library=())
+        photo, raw_id = self.id_of(export), self.id_of(self.pair_raw)
+        confirm_match(self.connection, export, self.holder(other))
+        unlink_raws(self.connection, asset_ids=[photo])
+        for back in ("undo", "match again"):
+            with self.subTest(back):
+                confirm_match(self.connection, export, raw_id)
+                batch = unlink_raws(self.connection, asset_ids=[photo])["batch"]
+                self.assertEqual(self.match_of(export), (None, "unmatched"))
+                if back == "undo":
+                    remove_raw_source(self.connection, self.catalog.root, str(other.parent))
+                    self.assertEqual(undo_unlink_raws(self.connection, batch), {"restored": 1})
+                else:
+                    self.assertEqual(rematch_raws(self.connection, [photo])["linked"], 1)
+                self.assertEqual(self.match_of(export), (raw_id, "manual_confirmed"))
+
     def test_an_unlink_is_not_undone_once_no_source_has_the_raw(self) -> None:
         original, copy, export = self.copies_matched("IMG_0003.CR3")
         folders = (self.trip, copy.parent)

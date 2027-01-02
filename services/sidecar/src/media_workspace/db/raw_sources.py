@@ -625,7 +625,7 @@ def forget_unlinks_of_gone_raws(connection: sqlite3.Connection) -> None:
         ruled.setdefault((str(link["child_asset_id"]), str(json.loads(link["recipe_json"])["unlinked"])), []).append(link)
     connection.executemany("UPDATE asset_links SET recipe_json = json_remove(recipe_json, '$.unlinked', '$.at', '$.was') WHERE link_id = ?", [
         (link["link_id"],) for links in ruled.values()
-        if not any(link["matched"] and not link["gone"] for link in links) for link in links
+        if any(link["gone"] for link in links) and not any(link["matched"] and not link["gone"] for link in links) for link in links
     ])
     connection.execute(
         "UPDATE asset_links SET recipe_json = json_set(CASE WHEN json_valid(recipe_json) THEN recipe_json ELSE '{}' END, '$.file', json(("
