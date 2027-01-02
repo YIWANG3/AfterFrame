@@ -68,15 +68,19 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
   }
   // Secrets must never ride on argv — `ps` shows it to every local process and
   // our transport logs would print it. The transport strips `--api-key <value>`
-  // here and hands it to the child via env instead; the sidecar falls back to
-  // MEDIA_WORKSPACE_API_KEY when the flag is absent. (The resident path carries
+  // and `--base-url <value>`, which can hold a key too, here and hands them to
+  // the child via env instead; the sidecar falls back to those variables when
+  // the flag is absent (cli.py main). (The resident path carries
   // commands over stdin JSON, which is already invisible to `ps`.)
+  const SECRET_FLAGS = new Map([["--api-key", "MEDIA_WORKSPACE_API_KEY"], ["--base-url", "MEDIA_WORKSPACE_BASE_URL"]]);
+
   function extractSecretEnv(command) {
     const sanitized = [];
     const secretEnv = {};
     for (let i = 0; i < command.length; i += 1) {
-      if (command[i] === "--api-key" && i + 1 < command.length) {
-        secretEnv.MEDIA_WORKSPACE_API_KEY = String(command[i + 1]);
+      const name = SECRET_FLAGS.get(command[i]);
+      if (name && i + 1 < command.length) {
+        secretEnv[name] = String(command[i + 1]);
         i += 1;
         continue;
       }
@@ -87,7 +91,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
 
   function redactCommand(command) {
     return command
-      .map((arg, i) => (["--api-key", "--base-url"].includes(command[i - 1]) ? "***" : String(arg)))
+      .map((arg, i) => (SECRET_FLAGS.has(command[i - 1]) ? "***" : String(arg)))
       .join(" ");
   }
 

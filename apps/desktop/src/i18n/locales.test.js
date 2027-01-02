@@ -139,15 +139,10 @@ describe("desktop translations", () => {
   it.each([["en", "GPS coordinates"], ["zh-CN", "GPS 坐标"]])("says wherever photos are sent that their coordinates go too (%s)", (lang, coordinates) => {
     const of = (file) => Object.fromEntries(pairs.get(`./locales/{language}/${file}.json`)[lang]);
     const [settings, annotation] = [of("settings"), of("annotation")];
-    for (const copy of [settings["annotation.calloutBody"], settings["annotation.importPolicy.privacy"], annotation["consent.privacy"]]) {
+    for (const copy of [settings["annotation.calloutBody"], settings["annotation.importPolicy.privacy"], annotation["consent.gps"]]) {
       expect(copy).toContain(coordinates);
     }
-    for (const copy of [settings["annotation.calloutBody_web"], annotation["consent.webPrivacy"]]) expect(copy).not.toContain(coordinates);
-  });
-
-  // Folders are the ones on disk, which are not annotated as one; collections are.
-  it.each([["en", "folder"], ["zh-CN", "文件夹"]])("doesn't call the collection that is annotated a folder (%s)", (lang, folder) => {
-    expect(Object.fromEntries(pairs.get("./locales/{language}/annotation.json")[lang])["consent.collection"]).not.toContain(folder);
+    expect(settings["annotation.calloutBody_web"]).not.toContain(coordinates);
   });
 
   it("rejects incomplete plural forms and Chinese copy mistakes", () => {

@@ -7,6 +7,7 @@
 
 import api from "../../api";
 import { activeAnnotationProvider } from "../../../shared/annotationProviders.mjs";
+import { parseStamp } from "../../utils/dates";
 
 const subscribers = new Set();
 let cachedHasProvider = null; // null = unknown, boolean = known
@@ -14,6 +15,12 @@ let providerInflight = null;
 
 const annotationCache = new Map(); // assetId -> annotation | null
 const annotationInflight = new Map(); // assetId -> Promise
+
+// The runs: which photos are waited for, and why the last run of a photo came to
+// nothing (the error's text; utils/chatgptError.js words it). Here and not in the
+// Inspector, which shows another photo as soon as the user looks at one.
+const running = new Set();
+const failures = new Map(); // assetId -> { text, at }
 
 // Bump on any state change. useSyncExternalStore consumers read this as their
 // snapshot, then pull live values via the getters — avoids the cost (and
@@ -79,6 +86,41 @@ export function getCachedAnnotation(assetId) {
 export function setCachedAnnotation(assetId, value) {
   if (!assetId) return;
   annotationCache.set(assetId, value || null);
+  notify();
+}
+
+export const isRunning = (assetId) => running.has(assetId);
+
+// None once the photo was annotated after it, by a batch for one: which photos
+// that annotated isn't known here, but the annotation says when.
+export function getFailure(assetId) {
+  const failure = failures.get(assetId);
+  if (!failure) return null;
+  return parseStamp(annotationCache.get(assetId)?.updated_at, { zoneless: "utc" }) > failure.at ? null : failure.text;
+}
+
+export function runStarted(assetId) {
+  running.add(assetId);
+  failures.delete(assetId);
+  notify();
+}
+
+export function runEnded(assetId, failure = null) {
+  running.delete(assetId);
+  if (failure !== null) failures.set(assetId, { text: failure, at: Date.now() });
+  notify();
+}
+
+// A batch is over: `errors` ([{ asset_id, error }]) are its failures.
+export function batchEnded(errors) {
+  for (const { asset_id: assetId, error } of errors || []) failures.set(assetId, { text: error, at: Date.now() });
+  notify();
+}
+
+// Another library.
+export function forgetRuns() {
+  running.clear();
+  failures.clear();
   notify();
 }
 

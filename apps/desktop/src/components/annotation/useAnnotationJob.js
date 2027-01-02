@@ -1,5 +1,7 @@
 import { useCallback, useState } from "react";
 
+let requests = 0;
+
 // Keep the original targets while Settings is open. A catalog switch drops
 // the pending request, including any Inspector callback for the old photo.
 export default function useAnnotationJob(catalogPath) {
@@ -13,6 +15,7 @@ export default function useAnnotationJob(catalogPath) {
     const scope = opts.scope || (collections.length ? "collection" : "selection");
     if (!catalogPath || (scope === "selection" && !ids.length) || (scope === "collection" && !collections.length)) return;
     setRequest({
+      id: ++requests,
       catalogPath,
       single: opts.single,
       payload: {

@@ -19,6 +19,16 @@ export function chatgptErrorCode(text) {
   return match && CODES.has(match[1]) ? match[1] : null;
 }
 
+// Why a photo got no annotation, as a sentence. The sidecar's codes
+// (annotation.py AnnotationError) have theirs in annotation.json errors. Any
+// other text gets the general one and is never shown: it can be a whole traceback.
+export function annotationErrorMessage(t, text) {
+  const chatgpt = chatgptErrorCode(text);
+  if (chatgpt) return t(`chatgpt.errors.${chatgpt}`, { ns: "annotation" });
+  const code = /\bannotation_[a-z_]+\b/.exec(String(text || ""))?.[0];
+  return t([`errors.${code}`, "errors.annotation_failed"], { ns: "annotation" });
+}
+
 // The sentence for `text` when it is a ChatGPT failure; `text` otherwise.
 export function chatgptErrorMessage(t, text) {
   const code = chatgptErrorCode(text);

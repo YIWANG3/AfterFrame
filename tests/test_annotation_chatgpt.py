@@ -107,10 +107,10 @@ class CallChatGPTTest(unittest.TestCase):
             self.call()
 
     def test_refused_token_means_signed_out(self):
-        self.fake.reply = (401, "application/json", json.dumps({"detail": "Unauthorized"}).encode())
+        self.fake.reply = (401, "application/json", json.dumps({"detail": "Unauthorized sk-made-up"}).encode())
         with self.assertRaises(annotation.ChatGPTAuthError) as caught:
             self.call()
-        self.assertIn("req_test", str(caught.exception))
+        self.assertEqual(str(caught.exception), "chatgpt_signed_out: (request req_test)")
 
     def test_plan_not_eligible(self):
         error = {"error": {"code": "subscription_sharing_user_not_eligible", "message": "no"}}
