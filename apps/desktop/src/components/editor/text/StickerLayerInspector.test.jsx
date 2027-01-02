@@ -182,7 +182,7 @@ describe("the colour of a handwriting, whose picture has to be read first", () =
     edits.end();
     edits.seed({ s1: { w: 900, h: 900 }, source: null });
     await read();
-    expect([layers(), at(), edits.isEdited(edits.live)]).toEqual([[], [0, 1], false]);
+    expect([layers(), at(), edits.isUnsaved]).toEqual([[], [0, 1], false]);
   });
 
   // Two recipes, each made in a session of its own, whose ids begin again: both have an "h".

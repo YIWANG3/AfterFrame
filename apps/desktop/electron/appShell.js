@@ -13,6 +13,7 @@
 //   platform              process.platform (a parameter so tests can pick)
 //   getShortcuts          the user's shortcut overrides (shared/shortcuts.mjs);
 //                         the menu's accelerators follow them
+//   watchClosing          each window as it is made (closing.js)
 //   stepUiScale           View ▸ Interface Scale ▸ Larger / Smaller / Reset: +1, -1, 0 (uiScale.js)
 
 const { windowChromeOptions, WIN_SYMBOL_COLOR } = require("./windowChrome");
@@ -43,7 +44,7 @@ function isReloadOf(currentUrl, targetUrl) {
 function createAppShell({
   app, BrowserWindow, Menu, makeT, getLocale, devServerUrl, preloadPath, indexHtml,
   screen, nativeTheme, isSomebodyHere, platform = process.platform, getShortcuts = () => ({}),
-  stepUiScale = () => {}, getRecentCatalogs = () => [],
+  stepUiScale = () => {}, getRecentCatalogs = () => [], watchClosing = () => {},
 }) {
   const anyWindow = () => BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
   // The menu's rebindable accelerators are off while Settings records a new
@@ -107,6 +108,7 @@ function createAppShell({
     window.webContents.on("unresponsive", () => console.error("[renderer:unresponsive]"));
     window.webContents.on("responsive", () => console.log("[renderer:responsive]"));
     watchStuckGraphics(window, { app, isSomebodyHere });
+    watchClosing(window);
     window.webContents.on("render-process-gone", (_event, details) => {
       console.error("[renderer:gone]", details);
     });

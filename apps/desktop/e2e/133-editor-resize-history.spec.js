@@ -190,16 +190,23 @@ test("a window made smaller changes neither the crop nor a step, nor Reset, nor 
   expect(before.historyIndex).toBe(before.historyLength - 2);
   const steps = await everyStep();
   expect(work(await rendered())).toEqual(work(before));
+  // In no file yet, and in one: the window's size changes neither.
+  await expect(edited()).toHaveCount(1);
+  await inSmallerWindow(() => expect(edited()).toHaveCount(1));
   const saved = await save("before.png");
+  await expect(edited()).toHaveCount(0);
 
   await inSmallerWindow(async () => {
     expect(work(await rendered())).toEqual(work(before));
-    await expect(edited()).toHaveCount(1);
+    await expect(edited()).toHaveCount(0);
     expect(await everyStep()).toEqual(steps);
     const now = await save("smaller.png");
     expect(now.size).toEqual(saved.size);
     expect(now.pixels.equals(saved.pixels)).toBe(true);
 
+    await shrinkBox(0.9); // in the place of the one to redo
+    await expect.poll(async () => (await state()).historyIndex).toBe(before.historyIndex + 1);
+    await expect(edited()).toHaveCount(1);
     await ctx.window.getByRole("button", { name: "Reset", exact: true }).click();
     await expect(edited()).toHaveCount(0);
     const { photo: { geometry: { crop, angle: freeAngle } } } = await rendered();

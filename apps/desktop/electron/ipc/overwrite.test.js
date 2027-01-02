@@ -665,7 +665,7 @@ test("a catalog that can't be refreshed doesn't fail the save", async (t) => {
   assert.deepEqual((await grey(photo))[0], [230, 120, 10]);
 });
 
-test("only a held photo is written, until it is released or its page closes", async (t) => {
+test("only a held photo is written, until it is released or its page closes or is loaded again", async (t) => {
   const { photos, page, hold, release, overwrite } = setup(t);
   const photo = path.join(photos, "a.png");
   const before = await columns().png().toBuffer();
@@ -679,10 +679,12 @@ test("only a held photo is written, until it is released or its page closes", as
   await release(released.id);
   await assert.rejects(async () => overwrite(released.id, edit), /no longer open/);
 
-  const held = [];
-  for (let i = 0; i < 3; i += 1) held.push(await hold(photo));
-  assert.equal(page.listenerCount("destroyed"), 1);
-  page.emit("destroyed");
-  for (const { id } of held) await assert.rejects(async () => overwrite(id, edit), /no longer open/);
+  for (const [name, ...args] of [["did-start-navigation", {}, "file:///index.html", false, true], ["render-process-gone"], ["destroyed"]]) {
+    const held = [];
+    for (let i = 0; i < 3; i += 1) held.push(await hold(photo));
+    assert.equal(page.listenerCount(name), 1);
+    page.emit(name, ...args);
+    for (const { id } of held) await assert.rejects(async () => overwrite(id, edit), /no longer open/, name);
+  }
   assert.ok(fs.readFileSync(photo).equals(before));
 });

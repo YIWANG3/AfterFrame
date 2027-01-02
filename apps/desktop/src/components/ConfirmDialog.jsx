@@ -9,7 +9,8 @@ import { TOP_LAYER_ATTR } from "../utils/topLayer";
    no button is auto-focused (a destructive default would be a
    foot-gun) so there's no stray focus ring.
    With `choices` ([{ id, label, danger }]) it asks which of several
-   actions to take instead: one button each, stacked, then Cancel. */
+   actions to take instead: one button each, stacked, then Cancel.
+   With none in it there is only that: something is waited for. */
 
 export default function ConfirmDialog({
   open,
@@ -47,7 +48,7 @@ export default function ConfirmDialog({
         {message && <p className="mt-1.5 max-w-full text-[12.5px] leading-snug text-muted [overflow-wrap:anywhere]">{message}</p>}
         {detail && <p className="mt-1 text-[11.5px] leading-relaxed text-muted2">{detail}</p>}
       </div>
-      {choices?.length ? (
+      {choices ? (
         <div className="mt-4 flex flex-col gap-2">
           {choices.map((choice) => (
             <Button

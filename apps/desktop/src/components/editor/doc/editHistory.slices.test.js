@@ -48,12 +48,12 @@ const toDefault = (slices) => ({ ...slices, auto: true, region: null });
 describe("what a photo opens with", () => {
   it("is in the edit before its first step, what it was opened with and its first step, and is no edit", () => {
     for (const doc of [h.baseline.doc, h.live.doc, h.steps[0].doc]) expect(boardOf(doc).slices).toEqual(OPENED);
-    expect(h.isEdited(h.live)).toBe(false);
+    expect(h.isUnsaved).toBe(false);
     // What there is before the baseline: the edit before the first step.
     h.end();
     h.setPhoto({ s1: S1, source: { assetId: 1, path: "/a.jpg" }, slices: OPENED });
     expect(slicesNow()).toEqual(OPENED);
-    expect(h.isEdited(h.live)).toBe(false);
+    expect(h.isUnsaved).toBe(false);
   });
 
   it.each([
@@ -71,7 +71,7 @@ describe("what a photo opens with", () => {
     expect(boardOf(h.steps[0].doc).slices).toEqual(OPENED);
     h.undo();
     h.undo();
-    expect(h.isEdited(h.live)).toBe(false);
+    expect(h.isUnsaved).toBe(false);
   });
 });
 

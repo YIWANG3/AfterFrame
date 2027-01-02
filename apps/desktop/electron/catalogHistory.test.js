@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
-const { entries, remember, change, describe, overview, checkExisting } = require("./catalogHistory");
+const { entries, remember, change, describe, overview, checkExisting, register } = require("./catalogHistory");
 
 const lib = (name) => path.resolve(name + ".afcatalog");
 const catalog = { scratchCatalogPath: lib("scratch"), samplePath: () => lib("sample"), hasDbAt: () => true };
@@ -153,4 +153,36 @@ test("a library keeps its count and covers for when it isn't open, and says when
   assert.equal(describe(s, catalog, here, "many"), s);
   await covers.forget([gone]);
   assert.equal((await kept().read(gone)).length, 0);
+});
+
+test("all that is asked before a library is opened comes first, and then nothing is", async () => {
+  let handler;
+  const calls = [];
+  let picked = { canceled: false, filePaths: [lib("found")] };
+  let isAccepted = true;
+  let generation = 1;
+  const settings = { catalogHistory: [{ path: lib("old") }] };
+  register({
+    ipcMain: { handle: (_channel, run) => { handler = run; } }, readAppSettings: () => settings, updateAppSettings: async () => {},
+    catalog: { ...catalog, generation: () => generation }, appShell: { installMenu() {} }, dialogs: { showOpenDialogFor: async () => { calls.push("dialog"); return picked; } }, sharp: null,
+    getUserDataPath: () => os.tmpdir(), t: () => (key) => key,
+  }, async (_event, folder) => { calls.push(["accept", folder]); return isAccepted; }, async (folder, row) => { calls.push(["switch", folder, row.path]); return { importJobId: "j" }; });
+  const ask = (options) => handler({}, { path: lib("old"), ...options });
+
+  const here = (folder) => ({ folder, generation });
+  assert.deepEqual(await ask({ action: "choose", about: { isLost: false } }), here(lib("old")));
+  assert.deepEqual(await ask({ action: "choose", about: { isLost: true } }), here(lib("found")));
+  assert.deepEqual(calls.splice(0), [["accept", lib("old")], "dialog", ["accept", lib("found")]]);
+  assert.deepEqual(await ask({ action: "open", chosen: here(lib("found")) }), { path: lib("found"), importJobId: "j" });
+  assert.deepEqual(calls.splice(0), [["switch", lib("found"), lib("old")]]);
+
+  isAccepted = false; // the warning about a network drive
+  assert.equal(await ask({ action: "choose" }), null);
+  picked = { canceled: true };
+  assert.equal(await ask({ action: "choose", about: { isLost: true } }), null);
+  assert.deepEqual(await handler({}, { action: "open", path: lib("forgotten"), chosen: here(lib("forgotten")) }), { missing: true });
+  const before = here(lib("found"));
+  generation += 1; // another one was opened while the editor was asked about
+  assert.equal(await ask({ action: "open", chosen: before }), null);
+  assert.ok(!calls.some(([what]) => what === "switch"));
 });

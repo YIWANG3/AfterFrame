@@ -70,7 +70,7 @@ function Host() {
   const fontsRef = useRef(0);
   const [given, setGiven] = useState(() => firstEnv);
   const [fonts, setFonts] = useState(0);
-  editor = { ...view, ...useEditDocument(view, { envRef, measureRef, fontsRef }) };
+  editor = { ...view, ...useEditDocument(view, { envRef, measureRef, fontsRef, isComingRef }) };
   envRef.current = given;
   measureRef.current = pageMeasure;
   fontsRef.current = fonts;
@@ -81,6 +81,7 @@ function Host() {
   });
   return null;
 }
+const isComingRef = { current: false }; // whether the photo has an edit that is not open yet
 function mount(strict = false) {
   act(() => root.render(strict ? <StrictMode><Host /></StrictMode> : <Host />));
 }
@@ -744,7 +745,7 @@ for (const strict of [false, true]) {
       const sid = editor.newSid();
       const source = { assetId: 2, path: "/r.png", s1Aspect: 1 };
       run((h) => h.changeSource((now) => takeSource(now, { sid, source, via: "repaint", at: "2026-12-23T09:00:00.000Z" })));
-      expect([editor.historyIndex, editor.history.length, editor.edited]).toEqual([1, 2, true]);
+      expect([editor.historyIndex, editor.history.length, editor.isUnsaved()]).toEqual([1, 2, true]);
       expect(photoOf(editor.edit.doc).geometry.crop).toEqual({ cx: 0.5, cy: 0.5, w: expect.closeTo(S1.h / S1.w / 2, 9), h: expect.closeTo(S1.h / S1.w / 2, 9) });
       const now = editor.partsNow();
       expect(now.doc).toBe(editor.edit.doc);
@@ -1282,25 +1283,25 @@ for (const strict of [false, true]) {
       ["a margin", (h) => h.record(having({ pad: { ...NO_MARGINS, top: 0.1 } }))],
       ["the softness", (h) => h.setDepthFeather(0.3)],
     ])("is rendered with %s, and gone with its undo", (_what, write) => {
-      expect(editor.edited).toBe(false);
+      expect(editor.isUnsaved()).toBe(false);
       run(write);
-      expect(editor.edited).toBe(true);
+      expect(editor.isUnsaved()).toBe(true);
       run((h) => h.commitCurrent());
       run((h) => h.undo());
-      expect(editor.edited).toBe(false);
+      expect(editor.isUnsaved()).toBe(false);
       run((h) => h.redo());
-      expect(editor.edited).toBe(true);
+      expect(editor.isUnsaved()).toBe(true);
       run((h) => h.end());
-      expect(editor.edited).toBe(false);
+      expect(editor.isUnsaved()).toBe(false);
     });
 
     it("is not, for turns and mirrors that end where they began", () => {
       const turned = (turns) => (h) => h.record(having({ geometry: { orient: d4FromLegacy(turns) } }));
       run(turned({ flipX: true }));
-      expect(editor.edited).toBe(true);
+      expect(editor.isUnsaved()).toBe(true);
       run(turned({ flipX: true, flipY: true }));
       run(turned({ flipX: true, flipY: true, quarterTurns: 2 }));
-      expect([at(), editor.edited]).toEqual([[3, 4], false]);
+      expect([at(), editor.isUnsaved()]).toEqual([[3, 4], false]);
     });
   });
 
@@ -1538,11 +1539,27 @@ for (const strict of [false, true]) {
       run((h) => h.seed(photo(OTHER_SHAPE)));
       const [{ doc: first }] = editor.history;
       expect([at(), partsOf(editor.edit.doc), nodesNow(), editor.cropView]).toEqual([[0, 1], OPENED, [TEXT], { zoom: 1 }]);
-      expect([editor.hasBegunRef.current, editor.edited, editor.untouchedGeometryRef.current]).toEqual([true, true, UPRIGHT]);
+      expect([editor.hasBegunRef.current, editor.isUnsaved(), editor.untouchedGeometryRef.current]).toEqual([true, true, UPRIGHT]);
       const { doc: opened } = editor.partsNow({ asOpened: true });
       expect([partsOf(opened), photoOf(opened).children]).toEqual([OPENED, []]);
       expect([partsOf(first), photoOf(first).children, featherOf(first)]).toEqual([OPENED, [TEXT], DEFAULT_FEATHER]);
       expect(imagesOf(editor.edit)).toEqual([["/a.jpg", 1.5]]);
+    });
+
+    it("that has an edit takes no change before that is open, which would go with the blank one", () => {
+      const changes = [
+        (h) => h.apply(having({ geometry: { angle: 2 } })), (h) => h.applyDoc(textAt(0.5)), (h) => h.record(having({ pad: { ...NO_MARGINS, top: 0.1 } })),
+        (h) => h.command(textAt(0.5)), (h) => h.commandCoalesced("text", textAt(0.5)), (h) => h.browse(textAt(0.5)), (h) => h.nudge(["t"], textAt(0.5)),
+        (h) => h.setDepthFeather(0.4),
+      ];
+      isComingRef.current = true;
+      const { doc } = editor.edit;
+      for (const change of changes) run(change);
+      expect([at(), editor.edit.doc]).toEqual([[-1, 0], doc]);
+      open();
+      run((h) => h.command(textAt(0.5))); // though it is told with the next render that it is open
+      expect([at(), nodesNow()]).toEqual([[1, 2], [TEXT]]);
+      isComingRef.current = false;
     });
 
     it("is changed by a command, live and as a step, and laid out in any of its documents", () => {

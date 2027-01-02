@@ -46,6 +46,7 @@ import useSlideshow from "./hooks/useSlideshow";
 import usePhotoLocation from "./hooks/usePhotoLocation";
 import useTagShortcuts from "./hooks/useTagShortcuts";
 import EditorOverlay from "./components/EditorOverlay";
+import { areEditsAtStake, isLibraryOnItsWay, leaveEdits, withoutEditor } from "./components/editor/openEdits";
 import { OPENING_TOASTS, toastOf } from "./components/editor/openRecipe";
 import { useEditorOpening } from "./components/editor/state/useEditorOpening";
 import QuickJump from "./components/QuickJump";
@@ -88,7 +89,7 @@ import ToastStack, { useToasts } from "./components/Toast";
 import { useCopySmallImage } from "./hooks/useCopySmallImage";
 import CornerCards from "./components/CornerCards";
 import DevStaleNotice from "./components/DevStaleNotice";
-import { ConfirmHost, confirm, choose } from "./components/confirm";
+import { ConfirmHost, confirm, choose, timesClosed } from "./components/confirm";
 import LocationDialog from "./components/LocationDialog";
 import TagBatchDialog from "./components/TagBatchDialog";
 import CollectionExportDialog from "./components/CollectionExportDialog";
@@ -247,7 +248,7 @@ export default function App() {
   const editorOpening = useEditorOpening();
   const editorItem = editorOpening.editing?.item ?? null;
   const setEditorItem = editorOpening.setItem;
-  useBackCloses(touch && !!editorItem, () => setEditorItem(null));
+  useBackCloses(touch && !!editorItem, () => void leaveEdits());
   // What was said of the edit that was open is not of what is there after it.
   useEffect(() => {
     if (!editorItem) dismissToasts(Object.values(OPENING_TOASTS));
@@ -557,13 +558,12 @@ export default function App() {
     if (lastCatalog.current && lastCatalog.current !== activeCatalogPath) {
       setSelectedIds([]);
       setSelectionAnchorId(null);
-      setEditorItem(null);
-      setLightboxOpen(false);
+      setLightboxOpen(false); // the editor was closed before, and what is in it now is of this one
       invalidateAnnotations();
       invalidateTags();
     }
     lastCatalog.current = activeCatalogPath;
-  }, [activeCatalogPath, setSelectedIds, setSelectionAnchorId, setEditorItem]);
+  }, [activeCatalogPath, setSelectedIds, setSelectionAnchorId]);
   const selectedAssetIds = selectedIds;
   const canPlaySlideshow = viewMode === "assets" && !featureView;
   const { start: startSlideshow, show } = useSlideshow({
@@ -1062,10 +1062,10 @@ export default function App() {
   // and follows the import main started. Reset deletes and rebuilds the same
   // catalog.
   async function runSampleCatalogAction(action) {
-    if (sampleBusy) return;
+    if (sampleBusy || !(await leaveEdits())) return;
     setSampleBusy(true);
     try {
-      const res = await action();
+      const res = await withoutEditor(action);
       if (res?.path) await workspace.switchCatalog(res.path, { switched: res });
     } catch (err) {
       pushToast({ title: t("sample.failed"), message: String(err?.message || err), tone: "error", ttl: 6000 });
@@ -1601,8 +1601,15 @@ export default function App() {
   function watchPlace() {
     const place = placeRef.current;
     const hasOpened = watchLayers();
-    return () => !hasOpened() && place.every((part, i) => part === placeRef.current[i]);
+    const since = timesClosed(); // once for each library that is opened
+    return () => !isLibraryOnItsWay() && timesClosed() === since && !hasOpened() && place.every((part, i) => part === placeRef.current[i]);
   }
+
+  // What is said of a photo that does not open.
+  const notOpened = {
+    onMissing: () => pushToast?.({ title: t("missingTitle"), message: t("missingMsg"), ttl: 6000, tone: "error" }),
+    onChanged: (item) => pushToast?.({ title: t("overlay.keptChanged", { ns: "editor", name: fileName(item.image_path) }), ttl: 6000, tone: "error" }),
+  };
 
   /**
    * Opens the editor on a photo (its path, its id or a row of it; the one selected by
@@ -1618,12 +1625,7 @@ export default function App() {
         setEditorSourceId(workspace.activeCollectionId || null);
         if (isAnother) dismissToasts(Object.values(OPENING_TOASTS)); // of the edit it opens over
       },
-      onMissing: () => pushToast?.({
-        title: t("missingTitle"),
-        message: t("missingMsg"),
-        ttl: 6000,
-        tone: "error",
-      }),
+      ...notOpened,
       onSay: (says) => pushToast?.(toastOf(says, (key, values) => t(key, { ns: "editor", ...values }))),
     });
   }
@@ -1723,7 +1725,7 @@ export default function App() {
     if (!workspace.selectedAssetId) {
       setLightboxOpen(false);
       setProofMode(false);
-      setEditorItem(null);
+      if (!areEditsAtStake()) setEditorItem(null); // else it is the user's to close
     }
   }, [workspace.selectedAssetId, setEditorItem]);
 
@@ -2703,6 +2705,7 @@ export default function App() {
         onRepaintStarted={({ jobId }) => workspace.pokeJobs({ jobId, jobType: "ai_repaint" })}
         repaintingAssetId={workspace.jobs.find((job) => job.jobType === "ai_repaint")?.origin?.assetId ?? null}
         onClose={() => setEditorItem(null)}
+        onShowKept={(names) => editorOpening.show(names, notOpened)}
         pushToast={pushToast}
         onSaveComplete={async (savePath, notice) => {
           // preserveView keeps the user's selection and scroll depth; without it

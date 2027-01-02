@@ -23,6 +23,8 @@
 //   base            what the LUT is grading, for the panel and the tests:
 //                   "apple" | "libraw" | "rendering" | "embedded",
 //                   null when no LUT applies to this photo
+//   isNeutral       whether the RAW is shown on that render, or is once it is made and
+//                   the RAW is what is edited: with `neutral` the next opening is too
 //   prepare()       → Promise of the render, before the RAW is gone back to under a
 //                   LUT (or was edited on it): { path, version }, null where there
 //                   is none to be had, or the photo is closed first. Never rejects.
@@ -62,12 +64,13 @@ export function useLutSource({ open, opening, active, item, isRaw, available, ne
   }, [neutralWanted, neutralRaw]);
   useEffect(() => () => { waitersRef.current.splice(0).forEach((go) => go(null)); }, [open, opening]);
 
-  if (!onOriginal) return { sourceOverride: null, version: null, rendering: false, base: null, prepare };
+  const isNeutral = applies && neutralWanted;
+  if (!onOriginal) return { sourceOverride: null, version: null, rendering: false, base: null, isNeutral, prepare };
   const sourceOverride = isRaw ? neutralRaw?.path || null : null;
   const rendering = applies && neutralWanted && neutralRaw === undefined;
   const base = !applies ? null
     : neutralRaw?.path ? (neutralRaw.renderer === "libraw" ? "libraw" : "apple")
     : rendering ? "rendering"
     : "embedded";
-  return { sourceOverride, version: neutralRaw?.version ?? null, rendering, base, prepare };
+  return { sourceOverride, version: neutralRaw?.version ?? null, rendering, base, isNeutral, prepare };
 }

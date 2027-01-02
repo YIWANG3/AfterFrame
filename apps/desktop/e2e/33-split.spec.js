@@ -145,7 +145,7 @@ test.describe("Seamless split", () => {
       expect([s.historyIndex, s.historyLength]).toEqual([1, 2]);
     });
 
-    test("looking at a split does not mark the photo Edited", async () => {
+    test("neither looking at a split nor how it is cut marks the photo Edited", async () => {
       await pickTool(window, "split");
       await regionMade();
       await expect(window.getByTestId("split-overlay")).toBeVisible();
@@ -153,10 +153,12 @@ test.describe("Seamless split", () => {
       await pickTool(window, "crop");
       await expect(window.getByTestId("split-overlay")).toHaveCount(0);
       await expect(edited()).toHaveCount(0);
-      // Its settings are edits.
+      // Its settings are a step, but nothing of the picture, which is what Edited is about.
       await pickTool(window, "split");
+      const { historyIndex } = await state();
       await window.getByRole("button", { name: "Fewer panels" }).click();
-      await expect(edited()).toHaveCount(1);
+      await expect.poll(async () => (await state()).historyIndex).toBe(historyIndex + 1);
+      await expect(edited()).toHaveCount(0);
     });
 
     // A click on a layer commits what there is to commit. That was the region

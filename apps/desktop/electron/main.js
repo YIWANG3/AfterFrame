@@ -84,6 +84,7 @@ const { createUiScale } = require("./uiScale");
 const { handleNumpadZoom } = require("./numpadZoom");
 const { loadDevEnv } = require("./devEnv");
 const clipboardIpc = require("./ipc/clipboard");
+const { createClosing } = require("./closing");
 const { createUpdater } = require("./updater");
 const { removeLeftoverCompiledModels } = require("./compiledModelLeftovers");
 const { showIconOfNewVersion } = require("./dockIcon");
@@ -306,6 +307,9 @@ async function registerRoots(rootType, paths, catalogPath = catalog.path()) {
 // and in-renderer rendering — see ./agentBridge.js.
 const agentBridge = createAgentBridge({ BrowserWindow, ipcMain });
 
+// The editor is asked before its window closes or the app quits — see ./closing.js.
+const closing = createClosing({ app, ipcMain, BrowserWindow });
+
 // Window, application menu, fullscreen and the open-file queue — see
 // ./appShell.js. The menu re-renders from getLocale on every install.
 const appShell = createAppShell({
@@ -320,6 +324,7 @@ const appShell = createAppShell({
   getShortcuts: () => readAppSettings()?.shortcuts || {},
   getRecentCatalogs: () => history.entries(readAppSettings(), catalog),
   stepUiScale: (direction) => uiScale.step(direction),
+  watchClosing: closing.watch,
 });
 const getMainWindow = () => BrowserWindow.getAllWindows()[0] || null;
 
@@ -496,7 +501,7 @@ const { cancelSmallImage } = clipboardIpc.register(host, photos);
 
 // In-app updates (Settings ▸ About) — see ./updater.js. Its first check
 // waits until the window is up (whenReady below).
-const updater = createUpdater({ app, ipcMain, BrowserWindow, readAppSettings, updateAppSettings });
+const updater = createUpdater({ app, ipcMain, BrowserWindow, readAppSettings, updateAppSettings, mayQuit: closing.mayQuit, staysOpen: closing.stays });
 updater.register();
 
 // Settings → Integrations: where agents connect, and whether the server came up.

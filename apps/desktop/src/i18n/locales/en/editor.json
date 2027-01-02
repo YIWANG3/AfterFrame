@@ -27,12 +27,26 @@
       "sourceChanged": "The picture this edit is on changed since. Use Save As.",
       "version": "The photo is on another version now. Use Save As.",
       "missing": "Some pictures are missing. Use Save As.",
+      "inUse": "Another photo’s edit here uses this file. Use Save As.",
       "slice": "This is one panel of a split. Export the panels again, or use Save As."
     },
     "overwriteNotInLibrary": "The photo was overwritten",
     "overwriteNotInLibraryMsg": "The library couldn’t be updated yet and may still show the photo as it was.",
+    "leave": {
+      "saving_one": "Saving {{count}} photo…",
+      "saving_other": "Saving {{count}} photos…",
+      "one": "“{{name}}” isn’t saved",
+      "many_one": "{{count}} photo isn’t saved",
+      "many_other": "{{count}} photos aren’t saved",
+      "lost": "If you don’t save, these edits are lost.",
+      "show": "Go to Photo",
+      "discard": "Don’t Save",
+      "dontWait": "Don’t Wait"
+    },
     "pickedOriginal": "That’s the original. Choose another name.",
     "pickedVersion": "This photo uses that file. Choose another name.",
+    "pickedInUse": "Another photo’s edit here uses that file. Choose another name.",
+    "keptChanged": "{{name}} changed since you edited it here. Your edits are kept, but can’t go on.",
     "pickedOutput": "This file can’t be overwritten. Choose another name.",
     "reedit": {
       "outputChanged": "Later changes to this file aren’t in this edit. You can only use Save As.",

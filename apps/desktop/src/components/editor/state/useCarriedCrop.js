@@ -27,18 +27,18 @@ const isOfShape = ({ width, height }, aspect) => Math.abs(aspect >= 1 ? height -
 // are on: they hear of the new one (setPhoto) in the commit that shows it, after this. If they
 // have heard of it before, which is right only while no step is on the photo, nothing is left
 // to carry.
-// → { begin, end }
-//   begin  the edit starts, on the photo's preview: from now on, until the end. Null where
-//          the photo itself is not shown yet (an edit opened again on a picture made of it)
-//   end    the edit is over
+// → { begin, end, resume }
+//   begin   the edit starts, on the photo's preview: from now on, until the end. Null where
+//           the photo itself is not shown yet (an edit opened again on a picture made of it)
+//   end     the edit is over, or its photo is left: gives what resume is given, or null
+//   resume  the edit there is goes on, on the photo's preview as it is by now (or null)
 export function useCarriedCrop({ previewSource, editRef, apply, mapHistory }) {
   const sizesRef = useRef(null); // { first, last } of the previews it has been on; null: none yet
 
-  // Before the paint: the crop would be seen on the wrong part of the picture.
-  useLayoutEffect(() => {
-    if (!sizesRef.current || !previewSource) return;
+  function carryTo(source) {
+    if (!sizesRef.current || !source) return;
     const { last } = sizesRef.current;
-    const to = sizeOf(previewSource);
+    const to = sizeOf(source);
     const { s1Aspect } = sourceEntry(editRef.current.doc, ORIGINAL);
     const { w, h } = previewSize(s1Aspect);
     const from = [last, to].find((size) => size && isOfShape(size, s1Aspect)) ?? { width: w, height: h };
@@ -52,7 +52,10 @@ export function useCarriedCrop({ previewSource, editRef, apply, mapHistory }) {
     const { geometry } = photoOf(editRef.current.doc);
     const carried = mapGeometry(geometry);
     if (carried !== geometry) apply((doc, { head }) => setCrop(doc, carried, { head, carried: true }), { carried: true });
-  }, [previewSource]); // eslint-disable-line react-hooks/exhaustive-deps
+  }
+
+  // Before the paint: the crop would be seen on the wrong part of the picture.
+  useLayoutEffect(() => carryTo(previewSource), [previewSource]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return {
     begin(source) {
@@ -60,7 +63,13 @@ export function useCarriedCrop({ previewSource, editRef, apply, mapHistory }) {
       sizesRef.current = { first: size, last: size };
     },
     end() {
+      const sizes = sizesRef.current;
       sizesRef.current = null;
+      return sizes;
+    },
+    resume(sizes, source) {
+      sizesRef.current = sizes;
+      carryTo(source);
     },
   };
 }

@@ -60,9 +60,18 @@ export function presetFolder(preset, source) {
 }
 
 // The first source of the export supplies the destination for a whole batch.
-// No fallback to another folder if a fixed drive goes away.
-export async function exportDirectory(preset, source, t) {
-  const dir = preset.destination === "ask" ? await api.pickDirectory({}) : presetFolder(preset, source);
+// No fallback to another folder if a fixed drive goes away. `onAsk` is told when the system's
+// dialog opens, and when it is closed.
+export async function exportDirectory(preset, source, t, { onAsk } = {}) {
+  const pick = async () => {
+    onAsk?.(true);
+    try {
+      return await api.pickDirectory({});
+    } finally {
+      onAsk?.(false);
+    }
+  };
+  const dir = preset.destination === "ask" ? await pick() : presetFolder(preset, source);
   if (!dir && preset.destination === "ask") return null;
   const child = preset.destination === "source" ? preset.subfolder : "";
   if (!validSubfolder(child)) throw new Error(t("exports.invalid", { ns: "settings" }));

@@ -381,6 +381,8 @@ describe("what goes into the file", () => {
     ["four quarter turns", turned({ quarterTurns: 1 }, { quarterTurns: 2 }, { quarterTurns: 3 }, { quarterTurns: 0 })],
     ["both mirrors and a half turn", turned({ flipX: true }, { flipX: true, flipY: true }, { flipX: true, flipY: true, quarterTurns: 2 })],
     ["the split tool's default region asked for again", sliced(resetSliceRegion)],
+    ["the split tool's panels", sliced((doc, layout) => setSliceCount(doc, 2, layout))],
+    ["the split tool's region", sliced((doc) => setSliceRegion(doc, { x: 0, y: 0, w: 0.5, h: 1 }))],
   ];
   const markOnly = [
     ["the softness, with nothing behind the subject", () => editor.setDepthFeather(0.3)],
@@ -394,8 +396,6 @@ describe("what goes into the file", () => {
     ["a background without a margin", canvasWith({ fill: { kind: "solid", color: "#ffffff" } })],
     ["the photo's shadow without a margin", canvasWith({ style: { radius: 0, shadow: 12 } })],
     ["the photo's inner border without a margin", canvasWith({ style: { innerBorderWidth: 12 } })],
-    ["the split tool's panels", sliced((doc, layout) => setSliceCount(doc, 2, layout))],
-    ["the split tool's region", sliced((doc) => setSliceRegion(doc, { x: 0, y: 0, w: 0.5, h: 1 }))],
   ];
   it.each([
     ...both.map((row) => ["both on", ...row, [true, true]]),
@@ -403,6 +403,6 @@ describe("what goes into the file", () => {
     ...markOnly.map((row) => ["the mark on alone", ...row, [true, false]]),
   ])("%s: %s", (_says, _what, edit, says) => {
     act(edit);
-    expect([editor.edited, !sameOutput(outputOf({ ...editor.shown, depthField: FIELD }), UNEDITED)]).toEqual(says);
+    expect([editor.isUnsaved(), !sameOutput(outputOf({ ...editor.shown, depthField: FIELD }), UNEDITED)]).toEqual(says);
   });
 });

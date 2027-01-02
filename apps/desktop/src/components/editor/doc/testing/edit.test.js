@@ -23,7 +23,7 @@ describe("an edit for a test", () => {
   it("is a photo nothing is done to, at its first step", () => {
     const h = opened();
     expect(h.live.doc).toEqual(blankDoc({ s1: S1, source: { assetId: 1, path: "/a.jpg" } }));
-    expect([h.steps.length, h.isEdited(h.live), h.problems]).toEqual([1, false, []]);
+    expect([h.steps.length, h.isUnsaved, h.problems]).toEqual([1, false, []]);
   });
 
   it("is of the photo, the env and the view it is given", () => {

@@ -87,7 +87,8 @@ function register({
     if (windowOf(event)) close(event.sender.id);
     return true;
   });
-  app.on("before-quit", () => { for (const owner of [...maps.keys()]) close(owner); });
+  // Not before-quit: that can be called off (electron/closing.js), and the page would have no map.
+  app.on("will-quit", () => { for (const owner of [...maps.keys()]) close(owner); });
 }
 
 module.exports = { register };

@@ -13,10 +13,10 @@ import { blobKeysOf, createBlobStore } from "./blobStore";
 import { createBoardLayout } from "./boardLayout";
 import { setCrop } from "./canvasCommands";
 import { canCopy, carriedBy as carriedClip, copyOf, leftPhoto, nodesOf, pasted } from "./clipboard";
-import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, setGeometry } from "./commands";
+import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, patchPhoto, photoOf, setGeometry } from "./commands";
 import { createCrossings } from "./crossings";
 import { applyTemplate, removeFrame, setMockup, withCameraPad } from "./frameCommands";
-import { ORIGINAL, carriedOver, entryOfSize, isOnOriginal, onNextRendition, sourceEntry, sourceIdOf } from "./photoSources";
+import { ORIGINAL, carriedOver, entryOfSize, isOnOriginal, onNextRendition, onPictureOf, sourceEntry, sourceIdOf } from "./photoSources";
 import { blankDoc } from "./photoDoc";
 import { sameCrop } from "./same";
 import { keepSlices, slicesAsRead, sliceInputsOf } from "./slices";
@@ -36,6 +36,14 @@ const NO_PHOTO = { s1: { w: 1, h: 1 }, source: null };
 // What the artboard is laid out with where nobody says: nothing is known of the photo,
 // and a text is as wide as nothing.
 const NO_ENV = Object.freeze({ measure: () => 0, version: 0 });
+
+// How the artboard is cut into slices is nothing of the picture, and is asked for anew each time.
+// Nor is which pictures there are of the photo beside the one it is on: they are files already.
+const pictureOf = (doc) => patchBoard(patchPhoto(doc, { sourceVersions: [] }), { slices: null });
+const isSamePicture = (a, b) => a === b || docEquals(pictureOf(a), pictureOf(b));
+
+// What was copied, as another photo's editHistory was given it (giveCopied) → as it was of its own.
+const atHome = new WeakMap();
 
 /** Whether the crop tool's zoom is of both documents: the same orientation, angle and
  *  box, be the ratio's name, the margins or the LUT what they may. Asked on every
@@ -70,6 +78,10 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   let index = -1;
   let baseline = null; // { doc }
   let untouched = null; // { doc }: the baseline, or of an edit opened again the photo before it
+  // { doc }: what the file the editor was opened on holds since it was written over; doc null
+  // where that is no edit of it in full
+  let inFile = null;
+  let inCopy = null; // { doc, paths }: what was saved in another file last, or cut up in several
   let pending = null; // the signature of a run of edits that is no step yet
   let problems = []; // [{ code, path }]
   let clip = null; // what was copied last (clipboard.copyOf), or null
@@ -116,6 +128,14 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
 
   function zoomTo({ zoom }) {
     if (zoom !== cropView.get().zoom) cropView.set({ zoom });
+  }
+
+  // isUnsaved, which is asked at every render, of these.
+  let told = { by: [], isUnsaved: false };
+  function isInNoFile() {
+    const { doc } = live;
+    if ([inFile ?? baseline, inCopy].some((at) => at?.doc && isSamePicture(doc, at.doc))) return false;
+    return isOnOriginal(doc) || !isSamePicture(doc, onPictureOf(untouched.doc, doc));
   }
 
   // All there is of the edit, and can come back.
@@ -309,22 +329,40 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     /** What validateDoc had to say of the steps that were made. */
     get problems() { return problems; },
     get blobs() { return blobs; },
-    /** Whether a { doc } is another edit than the one the photo was opened with. */
-    isEdited: ({ doc }) => !docEquals(doc, baseline?.doc ?? blank),
     /** Whether a { doc } is another edit than the current step's: what a drag shows on its way
      *  (apply, applyDoc, a live setMockup: a panel's slider or a number scrubbed, until its
      *  release makes the step; a number typed, until Enter or a blur), or a run of edits that is
      *  no step yet. Not where its release
      *  changed nothing (push made no step). */
     isOnItsWay: ({ doc }) => index >= 0 && doc !== head().doc && !docEquals(doc, head().doc),
+    /** `doc` is in a file: in the one the editor was opened on (`over`), or in `paths`. */
+    noteSaved(doc, { over = false, paths = [] } = {}) {
+      if (over) inFile = { doc };
+      else inCopy = { doc, paths };
+    },
+    /** The files of the last copy; and that something else is in one of them by now. */
+    get copyPaths() { return inCopy?.paths ?? []; },
+    forgetCopy() { inCopy = null; },
+    /** Whether the edit there is would be lost with the editor: no file has it, neither the one
+     *  that was opened, as it was or as it was written over since, nor the one that was saved
+     *  last. How the artboard is cut into slices is none of it. Nor is there anything to lose of
+     *  a picture that was made of the photo, with nothing done to it: that has a file. */
+    get isUnsaved() {
+      if (!baseline) return false;
+      const by = [live, baseline, untouched, inFile, inCopy];
+      if (!by.every((at, i) => at === told.by[i])) told = { by, isUnsaved: isInNoFile() };
+      return told.isUnsaved;
+    },
 
     /** Nothing is open: no edit, no step, no baseline. */
     end() {
       pending = null;
       baseline = null;
       untouched = null;
+      inFile = null;
+      inCopy = null;
       problems = [];
-      clip = clip && leftPhoto(clip);
+      clip = history.giveCopied();
       forgetPictures();
       begin(NO_PHOTO);
       live = { doc: blank };
@@ -388,6 +426,8 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       live = of(live, opening ? photo.slices : undefined);
       baseline = baseline && of(baseline);
       untouched = untouched && of(untouched);
+      inFile = inFile?.doc ? of(inFile) : inFile;
+      inCopy = inCopy && of(inCopy);
       steps = steps.map((at) => of(at));
     },
 
@@ -568,11 +608,24 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     },
     /** Whether there is something to paste. */
     get hasCopied() { return clip !== null; },
+    /** What was copied last, for the editHistory of another photo (takeCopied), or null. */
+    giveCopied() {
+      if (!clip) return null;
+      const given = leftPhoto(clip);
+      atHome.set(given, atHome.get(clip) ?? clip);
+      return given;
+    },
+    /** What another's giveCopied gave is what was copied last. Where it was copied of this photo,
+     *  it is at its points of it again. */
+    takeCopied(given) {
+      if (!given || atHome.get(given) !== clip) clip = given;
+    },
     /** What was copied last once more, as a step. `idOf`, `groupIdOf`: clipboard.pasted's, each
      *  asked once for each copy and group. Returns the ids of what to select: none where nothing
      *  was copied. */
     paste({ idOf, groupIdOf }) {
-      if (!clip) return [];
+      // Until the photo's own edit is there, it would be pasted on none, and be gone with that.
+      if (!clip || !baseline) return [];
       let top;
       command((doc) => {
         const made = pasted(doc, clip, { ctx: history.contextOf(doc), idOf, groupIdOf });
@@ -602,6 +655,8 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       const mapped = (at, before) => (at && isOnOriginal(at.doc) ? { ...at, doc: carriedTo(at, before) } : at);
       baseline = mapped(baseline, null);
       untouched = mapped(untouched, null);
+      inFile = inFile?.doc ? mapped(inFile, null) : inFile;
+      inCopy = mapped(inCopy, null);
       // Each with the one before it at hand: what they share, they go on sharing.
       let before = null;
       setSteps(steps.map((at) => {

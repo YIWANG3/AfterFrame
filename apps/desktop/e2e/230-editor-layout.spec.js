@@ -100,14 +100,15 @@ test("a photo opened, cropped, done and saved asks for nothing but itself, and o
   const [photo] = await ctx.window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1 }));
 
   // The photo's EXIF, its file, and whether its depth was worked out before, for which the
-  // file is described: a build without scene depth asks for neither.
+  // file is described: a build without scene depth asks for neither. And the window is to ask
+  // before it closes, for as long as the editor is open.
   await openEditorOn(ctx.window, photo);
-  await expectAsked("opened", ["getAssetDetailById", "fileVersion", ...(lacks("depth") ? [] : ["renditionInfo", "computeDepth"])]);
+  await expectAsked("opened", ["getAssetDetailById", "fileVersion", "holdClosing", ...(lacks("depth") ? [] : ["renditionInfo", "computeDepth"])]);
 
   const panel = ctx.window.locator('[data-editor-panel="crop"]');
   await panel.getByRole("button", { name: "1:1", exact: true }).click();
   await expect.poll(async () => { const { width, height } = (await call("getState")).outputRect; return width / height; }).toBeCloseTo(1, 2);
-  await expectAsked("cropped", []);
+  await expectAsked("cropped", ["holdClosing"]); // that there is something to lose now
 
   await panel.getByTestId("crop-done").click();
   await expect(panel).toHaveCount(0);
@@ -119,7 +120,7 @@ test("a photo opened, cropped, done and saved asks for nothing but itself, and o
   expect(fs.existsSync(file)).toBe(true);
   // Nothing late either: a second in which nothing is done.
   await ctx.window.waitForTimeout(1000);
-  await expectAsked("saved", ["prepareEditRecipe", "fileVersion", "processAndSave", "quickRegister"]);
+  await expectAsked("saved", ["prepareEditRecipe", "fileVersion", "processAndSave", "quickRegister", "holdClosing"]);
   const made = async () => ({ thumbnails: await call("getFrameThumbsMade"), colours: await call("getWorkerReads", "palette") });
   expect(await made()).toEqual({ thumbnails: 0, colours: 0 });
   expect(scripts, "no other part of the app was loaded").toEqual([]);
@@ -1024,7 +1025,7 @@ test("a drag of the crop goes on whatever is pressed meanwhile, on a bar and a r
   await mouse.up();
   await expect.poll(async () => (await state()).historyIndex).toBe(before.historyIndex + 1);
   expect((await state()).photo.geometry.crop).toEqual(held.photo.geometry.crop);
-  expect(await asked()).toEqual([]);
+  await expectAsked("none of what was pressed, only that there is something to lose now", ["holdClosing"]);
 });
 
 test("in a small window with the layers panel open, a job's card and the Saved one leave the ruler, the crop's corner and the end of the panel's list to the hand", async () => {
@@ -1251,7 +1252,15 @@ test("Escape goes out of one thing at a time: a mode, a page from its search, wo
   await press("Escape");
   expect(await state()).toMatchObject(NOTHING);
   expect(await editorIsOpen()).toBe(true);
+  // The text is in no file: that is asked about, a thing of its own to Escape.
+  const question = ctx.window.locator("[data-layer='confirm']");
   await press("Escape");
+  await expect(question).toBeVisible();
+  await press("Escape");
+  await expect(question).toHaveCount(0);
+  expect(await editorIsOpen()).toBe(true);
+  await press("Escape");
+  await question.getByRole("button", { name: "Don’t Save" }).click();
   await expect.poll(editorIsOpen).toBe(false);
 });
 

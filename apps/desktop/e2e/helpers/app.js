@@ -341,6 +341,14 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
     cwd: REPO_DESKTOP_DIR,
     env,
   });
+  // An edit that is in no file holds the app open until the user has answered (electron/closing.js).
+  // A spec that is over has nobody to. e2e/265 quits as a user does.
+  const close = app.close.bind(app);
+  app.close = async () => {
+    const letGo = () => globalThis.window.mediaWorkspace?.holdClosing?.(false);
+    await Promise.all(app.windows().map((page) => Promise.race([page.evaluate(letGo).catch(() => {}), new Promise((resolve) => { setTimeout(resolve, 5_000); })])));
+    await close();
+  };
   const window = await app.firstWindow();
   captureAppLogs(app, window, testName);
   await waitForAppMounted(window, { testApi });

@@ -202,6 +202,33 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
   }
   const close = (nodes) => nodes.map((node) => Object.fromEntries(Object.entries(node).map(([key, value]) => [key, key === "id" ? value : expect.closeTo(value, 6)])));
 
+  it("goes on where an edit that was left is back, on the rendition there is by then", () => {
+    // `other`: open meanwhile. The same one again, and another of the photo's.
+    for (const [back, carries] of [[EMBEDDED, false], [RENDER, true]]) {
+      open(EMBEDDED, [SQUARE, SMALL]);
+      const was = steps();
+      let sizes, kept;
+      act(() => {
+        sizes = result.carried.end();
+        kept = result.putAway();
+      });
+      open(LARGER);
+      show(back);
+      act(() => {
+        result.carried.end();
+        result.takeOut(kept);
+        result.carried.resume(sizes, back);
+        result.setPhoto(photoOf(back));
+      });
+      expect(steps()).toEqual(carries ? was.map((geometry) => carryCrop(geometry, EMBEDDED, RENDER, true)) : was);
+      expect(at()).toEqual([2, 3]);
+      show(EMBEDDED);
+      for (const [i, { crop }] of steps().entries()) {
+        for (const key of ["cx", "cy", "w", "h"]) expect(crop[key]).toBeCloseTo(was[i].crop[key], 12);
+      }
+    }
+  });
+
   it("leaves the layers on the same of the picture, as large, of every step and of an edit that is none yet", () => {
     open(EMBEDDED, [SQUARE]);
     act(() => putAll(result));

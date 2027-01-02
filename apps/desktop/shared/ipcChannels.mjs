@@ -308,6 +308,10 @@ export const CORE_IPC_METHODS = [
   ["downloadUpdate", "app:update-download", 0],
   ["installUpdate", "app:update-install", 0],
   ["setUpdateAutoCheck", "app:update-auto-check", 1],
+  // Whether the page is asked before the window closes or the app quits, and whether it has
+  // something to lose now (electron/closing.js); that arrives on onClosing, and its answer.
+  ["holdClosing", "app:hold-closing", 2],
+  ["answerClosing", "app:answer-closing", 1],
   ["videoProxy", "app:video-proxy", 1],
   ["nativeVideoOpen", "app:native-video-open", 1],
   ["nativeVideoState", "app:native-video-state", 1],

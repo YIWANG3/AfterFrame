@@ -207,14 +207,15 @@ test("the crop, the angle, the turns and mirrors go back; the margins, the split
   expect(before.geometry).toMatchObject({ aspectKey: "4:5", freeAngle: expect.closeTo(12, 0), quarterTurns: 3, flipX: true });
   expect(before.geometry.crop.w).toBeLessThan(0.95);
   expect(before.zoom).toBeGreaterThan(1);
+  await expect(edited()).toHaveCount(1);
 
   await step(() => button("Reset").click());
   expect(before.kept.split.auto).toBe(false);
   const after = await edit();
   expect(after).toEqual({ geometry: OPENED, kept, zoom: 1, at: [before.at[0] + 1, before.at[1] + 1] });
   expect(after.kept.split.auto).toBe(false);
-  // The margins, the split and the LUT are edits still.
-  await expect(edited()).toHaveCount(1);
+  // What stays, the margins, the split and the LUT, is what whole.png was saved with.
+  await expect(edited()).toHaveCount(0);
 
   // It is there in the panels it was set in, and in the file. Looking is no step.
   await pickTool(ctx.window, "split");
@@ -423,9 +424,10 @@ test("the texts, stickers and washes on the photo, deleted at once, leave the fr
   const after = await step(press);
   expect(after.leaves).toEqual(before.leaves.filter(ofFrame));
   expect([canvasOf(after), after.panel]).toEqual([canvasOf(before), null]); // nothing selected
+  await expect(edited()).toHaveCount(1);
   // The bar, the camera's name and its logo are in the file as they were.
   expect(furthest(await save("deleted.png"), frameAlone)).toBeLessThan(4);
-  await expect(edited()).toHaveCount(1);
+  await expect(edited()).toHaveCount(0);
   await expectOneStep(press, before, after, both);
 });
 

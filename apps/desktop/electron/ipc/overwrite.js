@@ -61,7 +61,11 @@ function register({
     if (!idsByPage.has(sender)) {
       const ids = [];
       idsByPage.set(sender, ids);
-      sender.once("destroyed", () => { for (const id of ids) void heldOriginals.release(id); });
+      // The page is gone, or loaded again: it knows of none of them.
+      const releaseAll = () => { for (const id of ids.splice(0)) void heldOriginals.release(id); };
+      sender.once("destroyed", releaseAll);
+      sender.on("render-process-gone", releaseAll);
+      sender.on("did-start-navigation", (_e, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) releaseAll(); });
     }
     idsByPage.get(sender).push(held.id);
     return held;

@@ -77,6 +77,8 @@ function createUpdater({
   setTimer = setTimeout,
   clearTimer = clearTimeout,
   log = console,
+  mayQuit = async () => true, // electron/closing.js, with what to call where it does not quit after all
+  staysOpen = () => {},
 }) {
   // AFTERFRAME_UPDATE_FEED points the app at another feed: the e2e spec's local
   // server, or a folder served by hand to try an update before a release.
@@ -174,6 +176,7 @@ function createUpdater({
   }
 
   function onError(error) {
+    staysOpen();
     if (phase === "check" && error?.code === NO_UPDATE_INFO) {
       set({ status: "current", version: null, error: null, background: false });
     } else if (phase === "check" && checkingInBackground) {
@@ -214,8 +217,12 @@ function createUpdater({
     return snapshot();
   }
 
-  function install() {
-    if (state.status !== "ready" || !updater) return false;
+  async function install() {
+    if (state.status !== "ready" || !updater || !(await mayQuit())) return false;
+    if (state.status !== "ready") { // it failed while that was asked
+      staysOpen();
+      return false;
+    }
     // Silent, and the app opens again afterwards (Windows; Squirrel.Mac
     // always relaunches).
     setImmediate(() => updater.quitAndInstall(true, true));

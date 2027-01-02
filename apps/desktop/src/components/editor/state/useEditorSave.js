@@ -18,7 +18,8 @@
 // That can be one that was made of the photo, a repaint or a new version (doc/photoSources.js):
 // a save reads its pixels, and the camera's data from the photo all the same, and never writes
 // over the photo, whose only copy that would be, nor over any file the edit draws it from
-// (`sourceFiles`). A repaint may come back while a save asks or writes: it waits for the end
+// (`sourceFiles`), nor over one that the edit of another photo, kept since the editor was
+// opened, is of (`usedElsewhere`). A repaint may come back while a save asks or writes: it waits for the end
 // of it (`isBusy`), and what may be written over is asked once more after the question. Those
 // files are asked for at the press: another photo can be open by the answer.
 // `joinFolder` puts a saved copy in the folder the editor was opened from,
@@ -63,6 +64,9 @@ import { saveFilters } from "../../../../shared/formats.mjs";
 // JPEG, PNG and WebP: what the format registry says an edited photo is saved as.
 const SAVE_FILTERS = saveFilters();
 
+// Where nobody keeps what is saved of the edit (useEditDocument's saveNoter).
+const NOTES_NOTHING = () => ({ noteSaved() {}, copies: () => [] });
+
 // The photo's previews are made again under their old names. A detail of it
 // (asset-detail) has other names for them than the grid's item.
 const previewsOf = (record) => [
@@ -85,7 +89,7 @@ const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize(
  *   output, outputPath: the output's row and its file: what is overwritten
  *   copyOf: the file a copy is named by and put next to, by default the output's
  *   outputVersion: the version of it the editor was opened on, which is what is overwritten
- *   source, originPath: the source's row and its file
+ *   source, originPath: the source's row and its file; catalogKey: the library they are in
  *   again: null, or { versions, quality, overwriteReason }: { [sid]: the version of each
  *     picture's own file (a RAW's: the RAW) it was opened on }; the quality the output was
  *     saved at; a key of overlay.overwriteRefused where the output can't be overwritten, or null
@@ -96,7 +100,10 @@ const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize(
  *   using(path, work): keeps the one of that file in memory until `work`, a promise, is over
  *   knownSources(): { [sid]: { version, rendition } }, what is known of each one's file
  *   sourceFiles(): the paths of all of them, those of a step back too
+ *   usedElsewhere(): the paths of those the kept edits of other photos are of; copiesElsewhere():
+ *     the files of the last copy that was saved of each, { path, forget() } (useKeptEdits)
  *   contextOf(doc): the history's (editHistory.js), which a new version is worked out with
+ *   saveNoter(): useEditDocument's, told of each edit a file has
  *   take({ path, assetId, make }): puts a file under the photo once nothing else is going on:
  *     make(doc, { sid, source, at }), which can be asked more than once, gives the edit with it,
  *     or `doc` itself where it is not to be. Resolves to "taken"; "left" where the photo is not
@@ -104,9 +111,9 @@ const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize(
  *   onSaveComplete(path, notice): notice is saveNotice's, for whoever says that it is saved
  */
 export function useEditorSave({
-  output, outputPath, outputVersion, copyOf = outputPath, source, originPath, original, shownEdit, buildSave, savedEdit, canSave,
+  output, outputPath, outputVersion, copyOf = outputPath, source, originPath, original, catalogKey = null, shownEdit, buildSave, savedEdit, canSave,
   onSaveComplete, pushToast, t, joinFolder, settle = null, exportNative = true, preset = null, again = null, keptBack = () => null,
-  shownSid, pathOf, using, knownSources, sourceFiles, contextOf, take,
+  shownSid, pathOf, using, knownSources, sourceFiles, usedElsewhere = () => [], copiesElsewhere = () => [], contextOf, saveNoter = NOTES_NOTHING, take,
 }) {
   const [choosing, setChoosing] = useState(false);
   const [saving, setSaving] = useState(null); // "saveAs" | "overwrite" | "version"
@@ -118,13 +125,18 @@ export function useEditorSave({
   const joinFolderRef = useRef(joinFolder); joinFolderRef.current = joinFolder;
   const settleRef = useRef(settle); settleRef.current = settle;
   const keptBackRef = useRef(keptBack); keptBackRef.current = keptBack;
+  const copiesElsewhereRef = useRef(copiesElsewhere); copiesElsewhereRef.current = copiesElsewhere;
   // Why a file of a format that can be overwritten can't be with the edit on the picture `sid`,
-  // or null: a photo "version" or "size", one that was saved what its opening says.
-  const refusalOf = (sid) => (again ? again.overwriteReason : sid !== ORIGINAL ? "version" : exportNative ? null : "size");
+  // or null: a photo "version" or "size", one that was saved what its opening says. "inUse":
+  // another photo's edit, kept meanwhile, is of it.
+  const isInUse = usedElsewhere().some((path) => sameFile(path, outputPath));
+  const refusalOf = (sid) => (isInUse ? "inUse" : again ? again.overwriteReason : sid !== ORIGINAL ? "version" : exportNative ? null : "size");
   const refusalRef = useRef(refusalOf); refusalRef.current = refusalOf;
   // From the press to the end of the save, its dialog included: Return on a
   // button left focused behind the confirmation presses it again.
   const busyRef = useRef(false);
+  const writesRef = useRef(new Set()); // whileWriting's that are not over, { edit, paths, over }
+  const failuresRef = useRef(0); // how many were not written for what went wrong, which was said
   // The photo (useHeldOriginal's stay) a new version is being made of, from the press until the
   // edit is on it or that is said not to be. The file is there before: a save over it would be
   // lost to an edit that then goes on from it.
@@ -178,7 +190,9 @@ export function useEditorSave({
     const settled = !wait || await whileOpen(on, wait({ limit: SETTLE_LIMIT_MS, isWanted: () => original.isOpen(on), isLet }));
     if (!original.isOpen(on)) return false;
     if (!settled) say(message);
-    return settled && !sayKeptBack();
+    const isReady = settled && !sayKeptBack();
+    if (!isReady) failuresRef.current += 1;
+    return isReady;
   }
 
   // The same before a file is written over, which is not done where a logo was read and can't be
@@ -212,10 +226,11 @@ export function useEditorSave({
   }
 
   /** The edit as it is now (buildSave's), what is known of the photo's pictures and all their
-   *  `files`: all a save goes by that writes it later, when another photo can be open. */
+   *  `files`: all a save goes by that writes it later, when another photo can be open. Its
+   *  `notes` are the history's (useEditDocument's saveNoter), by wrote(). */
   function takeEdit() {
     const edit = buildSaveRef.current();
-    return { ...edit, sources: sourcesOf(edit), files: sourceFiles() };
+    return { ...edit, sources: sourcesOf(edit), files: sourceFiles(), notes: saveNoter() };
   }
 
   /** Keeps the picture `edit` (takeEdit's) is drawn from until `work` is over, also where the
@@ -235,6 +250,45 @@ export function useEditorSave({
       if (version) return { path, version };
     }
     return null;
+  }
+
+  // `edit` is in the files `paths`, as `saved` (saveDocument's) says: not where a picture of it was
+  // left out, which is no less to lose for it.
+  async function wrote(edit, paths, saved, { over = false } = {}) {
+    await replaced(edit, paths);
+    const isWhole = !saved?.missing && !saved?.missingLogos && !saved?.logosLeftOut;
+    if (isWhole || over) edit.notes.noteSaved(isWhole ? edit.doc : null, { over, paths });
+  }
+
+  const copiesBeside = (edit) => [...edit.notes.copies(), ...saveNoter().copies(), ...copiesElsewhereRef.current()];
+
+  // Something else is in the files `paths` by now: what had been saved there is not any more, of
+  // the edit itself, of the one that is open or of any other.
+  async function replaced(edit, paths) {
+    for (const copy of copiesBeside(edit)) {
+      for (const path of paths) if (await isFile(path, copy.path).catch(() => false)) copy.forget();
+    }
+  }
+
+  /** `write` ({ edit, paths, over }): `edit` on its way to the files `paths`, `over` to the one the
+   *  editor was opened on, until `work` is over, by which what is in them is noted too. Gives
+   *  `work`'s end. */
+  async function whileWriting(write, work) {
+    writesRef.current.add(write);
+    try {
+      return await work();
+    } finally {
+      writesRef.current.delete(write);
+    }
+  }
+
+  /** What is being written is not waited for any more: what it goes over is not counted on, be it a
+   *  copy or the photo as it was. By name only, as the disk may be what does not answer. */
+  function letGoOfWrites() {
+    for (const { edit, paths, over } of writesRef.current) {
+      for (const copy of copiesBeside(edit)) if (paths.some((path) => sameFile(path, copy.path))) copy.forget();
+      if (over) edit.notes.noteSaved(null, { over });
+    }
   }
 
   // `edit` (takeEdit's) written to `savePath`: a version of the photo (or of the RAW its pixels
@@ -263,7 +317,7 @@ export function useEditorSave({
 
     const data = isMade ? await dataOf(edit, held?.path ?? outputPath) : ofTheRaw ? { path: originPath, version: photo.version } : null;
     const saved = await saveDocument(doc, { ...env, sources: { [sid]: { picture, pixelPath, version } } }, {
-      savePath, originPath, register: "best-effort",
+      savePath, originPath, register: "best-effort", catalogPath: catalogKey,
       recipe: overPhoto ? null : { sources, provenance: { via: "editor" } },
       overwrite: held && {
         id: held.id, ...overwrite, ...(again ? { from: { version: ofTheRaw ? null : photo.version, metadataVersion: data?.version } } : null),
@@ -280,6 +334,7 @@ export function useEditorSave({
     try {
       await write();
     } catch (error) {
+      failuresRef.current += 1;
       // A text or a sticker whose part on the file is past what a canvas draws: nothing was
       // written (render/layerCut.js). Over the photo it is at the photo's own size, which
       // leaves the layer to be made smaller; a Save As may be saved smaller too.
@@ -308,9 +363,13 @@ export function useEditorSave({
   const executeSave = (savePath, options) => save("saveAs", async () => {
     // Of the edit as it is once that has come, not as it was pressed on.
     if (!(await ready(original.stay))) return;
-    const written = () => {
+    const written = async () => {
       const edit = takeEdit();
-      return original.using(usingPicture(edit, writeDocument(edit, savePath, { options })));
+      return whileWriting({ edit, paths: [savePath] }, async () => {
+        const made = await original.using(usingPicture(edit, writeDocument(edit, savePath, { options })));
+        await wrote(edit, [made?.path ?? savePath], made);
+        return made;
+      });
     };
     // Once more where the canvases were lost while it was drawn (graphicsLoss.js): nothing was
     // written, and what it is drawn with is made again by then.
@@ -351,6 +410,7 @@ export function useEditorSave({
       if (!agreed) return;
     }
     await save("overwrite", async () => {
+      if (await isInUseElsewhere(outputPath)) throw new OverwriteRefused("inUse");
       // A repaint a save went over by its name: the edit of that file can be on it too.
       const why = again && await whyNotTo(outputPath, files);
       if (why) throw new Error(why);
@@ -366,12 +426,17 @@ export function useEditorSave({
       // drawn from has to be of that one too. One that was made since is in no recipe yet.
       if (picture && sid in openedOn && version !== openedOn[sid]) throw new OverwriteRefused("changed");
       const written = outputOf(savedEditRef.current());
-      const saved = await usingPicture(edit, original.overwrite(pressed, outputPath, outputVersion, (held) => writeDocument(edit, outputPath, again
-        ? { held, options: { quality: again.quality } }
-        // Every edit undone: the file as it was, not another encoding of it.
-        : { held, overwrite: { restore: sameOutput(written, UNEDITED) }, options: { tooLargeLabel: t("overlay.overwriteTooLarge") } })));
-      pressed.written = written;
-      pressed.replaced = true;
+      const over = true;
+      const saved = await whileWriting({ edit, paths: [outputPath], over }, async () => {
+        const made = await usingPicture(edit, original.overwrite(pressed, outputPath, outputVersion, (held) => writeDocument(edit, outputPath, again
+          ? { held, options: { quality: again.quality } }
+          // Every edit undone: the file as it was, not another encoding of it.
+          : { held, overwrite: { restore: sameOutput(written, UNEDITED) }, options: { tooLargeLabel: t("overlay.overwriteTooLarge") } })));
+        pressed.written = written;
+        pressed.replaced = true;
+        await wrote(edit, [outputPath], made, { over });
+        return made;
+      });
       saySmaller(saved);
       // Before anything loads the photo again.
       const detail = saved.assetId ? await api.getAssetDetailById(saved.assetId).catch(() => null) : null;
@@ -394,12 +459,19 @@ export function useEditorSave({
 
   // The words for why nothing is to be written to `savePath`, or null: the photo is there, or a
   // picture of it that the edit uses, or did a step back (`files`, sourceFiles's of when it was
-  // pressed). The other versions of it are made of them too.
+  // pressed). The other versions of it are made of them too. Or another photo's edit goes by it.
   async function whyNotTo(savePath, files) {
     for (const path of new Set([originPath, ...files])) {
       if (await isFile(savePath, path)) return t(path === originPath ? "overlay.pickedOriginal" : "overlay.pickedVersion");
     }
-    return null;
+    return (await isInUseElsewhere(savePath)) ? t("overlay.pickedInUse") : null;
+  }
+
+  async function isInUseElsewhere(savePath) {
+    for (const path of new Set(usedElsewhere())) {
+      if (await isFile(savePath, path)) return true;
+    }
+    return false;
   }
 
   const handleSaveAs = () => oneAtATime(async () => {
@@ -407,6 +479,7 @@ export function useEditorSave({
     let savePath;
     try {
       const defaultPath = await copyPathOf(copyOf, { free: !!again, not: used, preset });
+      if (!original.isOpen(original.stay)) return; // it was not waited for
       if (!preset || preset.destination === "ask") setChoosing(true);
       savePath = await saveTarget(preset, outputPath, { defaultPath, filters: SAVE_FILTERS }, t);
     } catch (error) {
@@ -497,15 +570,26 @@ export function useEditorSave({
     /** Whether a save is asking or writing, from the press to its end. A new version's file is
      *  written before the edit is on it, which waits for this. */
     isBusy: () => busyRef.current,
+    /** How many saves were not written so far for what went wrong: that was said. Those the user
+     *  let be are none. */
+    failures: () => failuresRef.current,
+    letGoOfWrites,
     whyNotTo,
     /** Until what the edit of the photo `on` (useHeldOriginal's, the one open by default)
      *  is drawn with has come: true; false when that photo is not open any more, or it
      *  took too long, which is said with `message`. */
     ready: (on = original.stay, message) => ready(on, { message }),
-    takeEdit, usingPicture,
+    takeEdit, usingPicture, whileWriting,
     /** The slices of `edit` (takeEdit's) written as Save As reads the photo
      *  (saveDocument's target.slices): its result. */
-    writeSlices: (edit, slices, options) => usingPicture(edit, writeDocument(edit, null, { slices, options })),
+    writeSlices: (edit, slices, options) => whileWriting({ edit, paths: slices.savePaths }, async () => {
+      const made = await usingPicture(edit, writeDocument(edit, null, { slices, options })).catch(async (error) => {
+        await replaced(edit, slices.savePaths); // those before it may have been written
+        throw error;
+      });
+      await wrote(edit, made.files.map(({ path }) => path), made);
+      return made;
+    }),
     // The Save key: where the photo can't be overwritten, Save As.
     handleSave: canOverwrite ? handleOverwrite : handleSaveAs,
   };

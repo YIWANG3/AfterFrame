@@ -14,6 +14,7 @@ import useDismiss from "../ui/useDismiss";
 import { fileName, localFileUrl } from "../utils/format";
 import { showCatalogHistory } from "./CatalogHistory";
 import { closeQuestion } from "./confirm";
+import { leaveEdits, withoutEditor } from "./editor/openEdits";
 import { holdGallery } from "./galleryGhost";
 
 const PANEL_WIDTH = 304;
@@ -98,12 +99,15 @@ export default function CatalogSwitcher({ current, count, detail, onSwitch, onCr
   async function go(path, action = "open") {
     if (running.current || path === current) return;
     running.current = true;
-    if (action === "open") setPending(path);
-    const release = holdGallery();
-    // Main has switched before it answers: a question that is open is about the library left.
-    closeQuestion();
+    let release = () => {};
     try {
-      const result = await api.catalogHistory({ action, path });
+      const chosen = await api.catalogHistory({ action: "choose", path, about: { isLost: action === "locate" } });
+      if (!chosen || !(await leaveEdits())) return;
+      if (action === "open") setPending(path);
+      release = holdGallery();
+      // Main has switched before it answers: a question that is open is about the library left.
+      closeQuestion();
+      const result = await withoutEditor(() => api.catalogHistory({ action: "open", path, chosen }));
       if (result?.path) {
         setPending(result.path);
         setOpen(false);

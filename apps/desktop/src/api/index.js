@@ -32,6 +32,7 @@ const api = {
   askTrackpad: (...args) => invoke("askTrackpad", ...args),
   onUiScale: (...args) => invoke("onUiScale", ...args),
   onUpdateChanged: (...args) => invoke("onUpdateChanged", ...args),
+  onClosing: (...args) => invoke("onClosing", ...args),
   onExternalImport: (...args) => invoke("onExternalImport", ...args),
   onAgentRevealAssets: (...args) => invoke("onAgentRevealAssets", ...args),
   sendAgentRevealResult: (...args) => invoke("sendAgentRevealResult", ...args),

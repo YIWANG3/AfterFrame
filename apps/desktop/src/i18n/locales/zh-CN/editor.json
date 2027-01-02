@@ -27,12 +27,24 @@
       "sourceChanged": "这次编辑用的图后来换过，请用另存为。",
       "version": "照片现在用的是另一个版本，请用另存为。",
       "missing": "有图片找不到了，请用另存为。",
+      "inUse": "这里另一张照片的编辑正在用这个文件，请用另存为。",
       "slice": "这是切图里的一张，请重新导出，或者用另存为。"
     },
     "overwriteNotInLibrary": "照片已覆盖",
     "overwriteNotInLibraryMsg": "图库暂时没能更新，可能还会显示原来的样子。",
+    "leave": {
+      "saving_other": "正在存 {{count}} 张…",
+      "one": "「{{name}}」还没存",
+      "many_other": "{{count}} 张还没存",
+      "lost": "不存的话，这些改动就没了。",
+      "show": "去那一张",
+      "discard": "不存",
+      "dontWait": "不等了"
+    },
     "pickedOriginal": "这是原图，请换个名字。",
     "pickedVersion": "这张照片正在用那个文件，请换个名字。",
+    "pickedInUse": "这里另一张照片的编辑正在用那个文件，请换个名字。",
+    "keptChanged": "{{name}} 的文件在编辑之后换过了。改动还留着，但没法接着改。",
     "pickedOutput": "这个文件不能覆盖，请换个名字。",
     "reedit": {
       "outputChanged": "这个文件后来的改动不在这次编辑里，只能另存为。",

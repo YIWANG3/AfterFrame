@@ -53,7 +53,8 @@ beforeEach(() => {
   api.prepareExportDirectory.mockReset().mockImplementation(async (dir) => dir);
   api.exportSetTargets.mockReset().mockResolvedValue({ existing: [] });
   api.fileVersion.mockReset().mockImplementation(async (file) => `${file} now`);
-  saveDocument.mockReset().mockResolvedValue({ assetId: "a" });
+  saveDocument.mockReset().mockImplementation(async (_doc, _env, { slices }) => (
+    slices ? { files: slices.savePaths.map((path) => ({ path, assetId: "a" })) } : { assetId: "a" }));
   confirm.mockReset().mockResolvedValue(true);
 });
 
@@ -690,6 +691,7 @@ describe("a save waits for what the edit is drawn with", () => {
   it.each([["Save As", "handleSaveAs"], ["Overwrite", "handleOverwrite"]])("%s writes nothing, and says nothing, once another photo is open", async (_what, press) => {
     const host = mount({ layers: [layer("one")], settle });
     const pressed = host.result[press]();
+    await settled();
     host.render({ item: { ...photo, asset_id: "b", image_path: "/photos/b.jpg" } });
     await end();
     await pressed;
@@ -1525,7 +1527,7 @@ describe("the split tool's", () => {
     await raw.result.writeSlices(raw.result.takeEdit(), SLICES);
     const [asSaved, sliced] = [saveOf(0), saveOf(1)];
     expect(sliced).toEqual({ ...asSaved, savePath: null });
-    expect(saveDocument.mock.calls[1][2].slices).toBe(SLICES);
+    expect(saveDocument.mock.calls[1][2].slices.savePaths).toBe(SLICES.savePaths);
     const host = mount({ layers: [layer("one")] });
     await host.result.handleSaveAs();
     await host.result.writeSlices(host.result.takeEdit(), SLICES);
@@ -1565,6 +1567,141 @@ describe("the split tool's", () => {
       expect(await left).toBe(false);
       expect(pushToast).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("what the history is told", () => {
+  const saveNoter = (noted, copies = []) => () => ({
+    noteSaved: (doc, options) => noted.push([doc && doc.layers.map(({ text }) => text), options?.over ?? false]), copies: () => copies,
+  });
+
+  it("is the edit that was written, whatever there is by then, and into which file", async () => {
+    const noted = [];
+    const edit = { layers: [layer("one")] };
+    const host = mount({ layers: edit.layers, edit, pictures: { saveNoter: saveNoter(noted) } });
+    let finish;
+    saveDocument.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ assetId: "a" }); }));
+    const saving = host.result.executeSaveRef.current("/photos/copy.jpg");
+    await vi.waitFor(() => expect(saveDocument).toHaveBeenCalledTimes(1));
+    edit.layers = [layer("two")];
+    expect([noted, host.result.isBusy()]).toEqual([[], true]);
+    finish();
+    await saving;
+    await host.result.handleOverwrite();
+    expect(noted).toEqual([[["one"], false], [["two"], true]]);
+  });
+
+  // And what it had of that file before is not there any more.
+  it.each([["missing", "missing"], ["missingLogos", "logosLeftOut"]])("is not the edit of a file without a picture of it: %s, %s", async (ofCopy, over) => {
+    const noted = [];
+    const copies = ["/photos/copy.jpg", "/photos/other.jpg"].map((path) => ({ path, forget: vi.fn() }));
+    const host = mount({ layers: [layer("one")], pictures: { saveNoter: saveNoter(noted, copies) } });
+    saveDocument.mockResolvedValueOnce({ assetId: "a", [ofCopy]: 1 }).mockResolvedValueOnce({ assetId: "a", [over]: 1 });
+    await host.result.executeSaveRef.current("/photos/copy.jpg");
+    expect([noted, copies.map(({ forget }) => forget.mock.calls.length > 0)]).toEqual([[], [true, false]]);
+    await host.result.handleOverwrite();
+    expect([noted, saveDocument.mock.calls.length]).toEqual([[[null, true]], 2]);
+  });
+
+  // Undone meanwhile, the photo would be as it was opened: what that file will not be.
+  it.each(["being kept a copy of", "written over", "looked at once it was written"])("is no longer the photo as it was, where that is not waited for while it is %s", async (when) => {
+    const noted = [];
+    const copies = [{ path: "/photos/other.jpg", forget: vi.fn() }];
+    const host = mount({ layers: [layer("one")], pictures: { saveNoter: saveNoter(noted, copies) } });
+    let end;
+    const held = when === "being kept a copy of" ? api.holdOriginal : when === "written over" ? saveDocument : api.isSameFile;
+    const as = { [when]: { assetId: "a" }, "being kept a copy of": { id: "1", path: "/held/1/a.jpg" }, "looked at once it was written": false }[when];
+    held.mockReturnValueOnce(new Promise((resolve) => { end = () => resolve(as); }));
+    const saving = host.result.handleOverwrite();
+    await vi.waitFor(() => expect(held).toHaveBeenCalledTimes(1));
+    expect(noted).toEqual([]);
+    host.result.letGoOfWrites();
+    expect(noted).toEqual([[null, true]]);
+    end();
+    await saving;
+    expect(noted).toEqual([[null, true], [["one"], true]]); // and that it is there, where it came to its end
+  });
+
+  it("is nothing of a save that failed, which is counted", async () => {
+    const noted = [];
+    const host = mount({ layers: [layer("one")], pictures: { saveNoter: saveNoter(noted) } });
+    saveDocument.mockRejectedValueOnce(new Error("disk full"));
+    await host.result.executeSaveRef.current("/photos/copy.jpg");
+    expect([noted, host.result.failures()]).toEqual([[], 1]);
+    confirm.mockResolvedValueOnce(false);
+    await host.result.handleOverwrite();
+    expect(host.result.failures()).toBe(1); // it was the user's
+  });
+});
+
+describe("a file another photo's edit is of", () => {
+  const usedElsewhere = () => ["/photos/other.jpg"];
+
+  it("is not written over, neither as the output nor picked for a copy", async () => {
+    const item = { ...photo, image_path: "/photos/other.jpg" };
+    const host = mount({ item, layers: [layer("one")], pictures: { usedElsewhere } });
+    expect([host.result.canOverwrite, host.result.overwriteReason]).toEqual([false, "inUse"]);
+    expect(await mount({ layers: [], pictures: { usedElsewhere } }).result.whyNotTo("/photos/other.jpg", [])).toBe("overlay.pickedInUse");
+    expect(await mount({ layers: [], pictures: { usedElsewhere } }).result.whyNotTo("/photos/new.jpg", [])).toBe(null);
+  });
+
+  it("nor by another name of it, which only the disk tells", async () => {
+    api.isSameFile.mockImplementation(async (a, b) => a === photo.image_path && b === "/photos/other.jpg");
+    const host = mount({ layers: [layer("one")], pictures: { usedElsewhere } });
+    expect(host.result.canOverwrite).toBe(true);
+    await host.result.handleOverwrite();
+    expect([saveDocument.mock.calls.length, pushToast.mock.calls.length, host.result.failures()]).toEqual([0, 1, 1]);
+  });
+});
+
+describe("a file another photo's edit was saved in last", () => {
+  it("has it no more once it is written over, by any name of it", async () => {
+    const copies = ["/out/copy.jpg", "/out/link.jpg", "/out/else.jpg"].map((path) => ({ path, forget: vi.fn() }));
+    api.isSameFile.mockImplementation(async (_a, b) => b === "/out/link.jpg");
+    const host = mount({ layers: [layer("one")], pictures: { copiesElsewhere: () => copies } });
+    const forgotten = () => copies.map(({ forget }) => forget.mock.calls.length);
+    saveDocument.mockRejectedValueOnce(new Error("disk full"));
+    await host.result.handleSaveAs();
+    expect(forgotten()).toEqual([0, 0, 0]);
+    await host.result.handleSaveAs();
+    expect(forgotten()).toEqual([1, 1, 0]);
+    const savePaths = ["/out/1.jpg", "/out/else.jpg"];
+    await host.result.writeSlices(host.result.takeEdit(), { savePaths });
+    expect(copies[2].forget).toHaveBeenCalledTimes(1);
+  });
+
+  it("has it no more where the save is not waited for any more, whatever it has written by then", async () => {
+    const copies = ["/out/copy.jpg", "/out/else.jpg"].map((path) => ({ path, forget: vi.fn() }));
+    const host = mount({ layers: [layer("one")], pictures: { copiesElsewhere: () => copies } });
+    const forgotten = () => copies.map(({ forget }) => forget.mock.calls.length);
+    host.result.letGoOfWrites();
+    let end;
+    saveDocument.mockReturnValueOnce(new Promise((resolve) => { end = resolve; }));
+    const saving = host.result.executeSaveRef.current("/out/copy.jpg");
+    await settled();
+    api.isSameFile.mockClear();
+    host.result.letGoOfWrites();
+    expect([forgotten(), api.isSameFile.mock.calls.length]).toEqual([[1, 0], 0]); // the disk may not answer
+    end({ assetId: "a" });
+    await saving;
+    host.result.letGoOfWrites();
+    expect(copies[1].forget).not.toHaveBeenCalled();
+  });
+
+  it("opens no dialog for a photo that was left while a name was looked for", async () => {
+    const host = mount({ layers: [layer("one")] });
+    const pressed = host.result.handleSaveAs();
+    host.render({ item: { ...photo, asset_id: "b", image_path: "/photos/b.jpg" } });
+    await pressed;
+    expect([api.pickSavePath.mock.calls.length, host.result.isBusy()]).toEqual([0, false]);
+  });
+
+  it("has it no more either where the slices fail, as those before it may be written", async () => {
+    const copies = ["/out/1.jpg", "/out/2.jpg"].map((path) => ({ path, forget: vi.fn() }));
+    const host = mount({ layers: [layer("one")], pictures: { copiesElsewhere: () => copies } });
+    saveDocument.mockRejectedValueOnce(new Error("disk full"));
+    await expect(host.result.writeSlices(host.result.takeEdit(), { savePaths: ["/out/1.jpg", "/out/3.jpg"] })).rejects.toThrow("disk full");
+    expect(copies.map(({ forget }) => forget.mock.calls.length)).toEqual([1, 0]);
   });
 });
 

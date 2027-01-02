@@ -21,6 +21,7 @@ import { isEmptyValue,
 } from "./workspaceLogic";
 import { listText, pickedAssetIds } from "../utils/pickList";
 import { closeQuestion } from "../components/confirm";
+import { leaveEdits, withoutEditor } from "../components/editor/openEdits";
 
 const PAGE_SIZE = 180;
 const MAX_PAGES = 12; // as far as a photo is looked for, and read up to
@@ -1715,6 +1716,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // (the sample library does, to import into it). Switching main again would
   // restart the resident sidecar it has just started: seconds on a slow PC.
   async function switchCatalog(nextCatalogPath, { switched = null } = {}) {
+    // What is open in the editor is of this one. Whoever had main switch asked before that.
+    if (!switched && !(await leaveEdits())) return;
     // A question that is open is about this one. (So is one that is asked
     // while main switches.)
     closeQuestion();
@@ -1723,7 +1726,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     switchesRef.current += 1;
     let importJobId;
     try {
-      importJobId = (switched || await api.switchCatalog(nextCatalogPath ?? null))?.importJobId;
+      importJobId = (switched || await withoutEditor(() => api.switchCatalog(nextCatalogPath ?? null)))?.importJobId;
     } catch (error) {
       // The library stays, unless it was only busy opening another one.
       if (switchesRef.current === 1) setDetailRetries((count) => count + 1);

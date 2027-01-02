@@ -55,7 +55,9 @@ describe("turns", () => {
     second.go();
     expect(await Promise.all([first.result, second.result])).toEqual(["dropped", undefined]);
     expect(done).toEqual(["first started", "third started", "third"]);
+    expect(turns.isOn()).toBe(false);
     const fourth = change("fourth");
+    expect(turns.isOn()).toBe(true);
     fourth.go();
     expect(await fourth.result).toBe("fourth");
   });

@@ -72,20 +72,21 @@ export function splitPanelSet(originPath, outputDir, subfolder, count, preset = 
 /**
  * @param {object} options
  *   originPath: the source's own file (useOpening.js, filesOf); original: useHeldOriginal's
- *   ready(on, message), whyNotTo(path, files), usingPicture(save, work), writeSlices(save, slices),
- *     isMakingVersion: useEditorSave's
+ *   ready(on, message), whyNotTo(path, files), usingPicture(save, work), whileWriting(write, work),
+ *     writeSlices(save, slices), isMakingVersion: useEditorSave's
  *   buildSave(): the edit as it is, to be written later (useEditorSave's takeEdit)
  *   getWindows(): the panels there are now
  *   keepsBoth: the panels are made again of one that was saved, beside its set
  */
 export function useSplitExport({
-  originPath, original, ready, whyNotTo, usingPicture, writeSlices, isMakingVersion, buildSave, getWindows,
+  originPath, original, ready, whyNotTo, usingPicture, whileWriting, writeSlices, isMakingVersion, buildSave, getWindows,
   pushToast, t, onSaveComplete, joinFolder, preset = null, keepsBoth = false,
 }) {
   const [choosing, setChoosing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState(null);
   const exportingRef = useRef(false);
+  const failuresRef = useRef(0);
   // The render's own, after the wait too: what the edit is drawn with may have come meanwhile
   // (the full-size picture, a depth field), as in useEditorSave.
   const buildSaveRef = useRef(buildSave);
@@ -110,13 +111,14 @@ export function useSplitExport({
       // the editor was closed meanwhile; none where that took too long, which is said.
       let save = pressed;
       if (await ready(on, t("split.notReady"))) save = buildSaveRef.current();
-      else if (original.isOpen(on)) return null;
+      else if (original.isOpen(on)) {
+        failuresRef.current += 1;
+        return null;
+      }
       const { count } = resolveSlices(save.doc, save.env.layout);
       let set;
       if (preset) {
-        setChoosing(preset.destination === "ask");
-        const dir = await exportDirectory(preset, originPath, t);
-        setChoosing(false);
+        const dir = await exportDirectory(preset, originPath, t, { onAsk: setChoosing });
         if (!dir) return null;
         set = splitPanelSet(originPath, dir, false, count, preset);
       } else {
@@ -127,13 +129,16 @@ export function useSplitExport({
       const claimed = await claimExportSet({ ...set, preset, keepsBoth, t });
       if (!claimed) return null;
       const savePaths = claimed.paths;
-      for (const path of claimed.output.replace ?? []) {
-        const why = await whyNotTo(path, save.files);
-        if (why) throw new Error(why);
-      }
-      setProgress({ done: 0, total: count });
-      const made = await writeSlices(save, { savePaths, onProgress: (done) => setProgress({ done, total: count }) }, {
-        ...exportOptions(preset, true), ...claimed.output,
+      // From the Replace on: they are written also where the editor is closed meanwhile.
+      const made = await whileWriting({ edit: save, paths: savePaths }, async () => {
+        for (const path of claimed.output.replace ?? []) {
+          const why = await whyNotTo(path, save.files);
+          if (why) throw new Error(why);
+        }
+        setProgress({ done: 0, total: count });
+        return writeSlices(save, { savePaths, onProgress: (done) => setProgress({ done, total: count }) }, {
+          ...exportOptions(preset, true), ...claimed.output,
+        });
       });
       const files = made.files.map(({ path, width, height, index }) => ({ path, width, height, index }));
       // Which way it went, its files, and where each panel is on the artboard it was cut from.
@@ -156,6 +161,7 @@ export function useSplitExport({
       await onSaveComplete?.();
       return files;
     } catch (error) {
+      failuresRef.current += 1;
       pushToast?.({
         title: t("split.failed"),
         // None of the panels was written (saveDocument draws the artboard once, first). The
@@ -175,5 +181,11 @@ export function useSplitExport({
     }
   }
 
-  return { exporting, choosing, progress, exportSplit };
+  return {
+    exporting, choosing, progress, exportSplit,
+    /** Whether panels are being written by now; how many sets were not, which was said
+     *  (useEditorSave's failures). */
+    isExporting: () => exportingRef.current,
+    failures: () => failuresRef.current,
+  };
 }

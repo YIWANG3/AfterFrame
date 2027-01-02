@@ -237,12 +237,16 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
     return true;
   });
 
-  // options: { collageSourceIds, editRecipe } (commands.quickRegister).
+  const isOpen = (catalogPath) => (catalogPath || null) === (getCatalogState().currentCatalogPath || null);
+
+  // options: { collageSourceIds, editRecipe } (commands.quickRegister), and catalogPath, the
+  // library the file is of: null where another is open by now.
   ipcMain.handle("workspace:quick-register", async (_event, imagePath, originPath, options) => {
     if (!imagePath) return null;
     // The renderer will media:// this file right after registering it.
     addAllowedMediaDir(path.dirname(imagePath));
-    const { collageSourceIds, editRecipe } = options ?? {};
+    const { collageSourceIds, editRecipe, catalogPath } = options ?? {};
+    if (catalogPath && !isOpen(catalogPath)) return null;
     return await commands.quickRegister({ imagePath, originPath, collageSourceIds, editRecipe });
   });
 
@@ -260,7 +264,6 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
   // [path, …] }); and `only`: "rejected", or "missing", if that is why they
   // go. The question can stay open for long. A photo that is another now, or
   // in another library, is kept, and the answer says so.
-  const isOpen = (catalogPath) => (catalogPath || null) === (getCatalogState().currentCatalogPath || null);
 
   // Remove from Library: the records go, the files stay, except the ones
   // AfterFrame made inside the catalog (../derivedFiles.js), which go to the Trash.

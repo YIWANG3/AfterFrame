@@ -123,7 +123,7 @@ function isUnrelated(DatabaseSync, database) {
 
 function register({ ipcMain, readAppSettings, updateAppSettings, catalog, appShell, dialogs, sharp, getUserDataPath, t }, accept, switchTo) {
   const covers = createCovers({ dir: path.join(getUserDataPath(), "library-covers"), sharp });
-  ipcMain.handle("workspace:catalog-history", async (event, { action, path: target, about }) => {
+  ipcMain.handle("workspace:catalog-history", async (event, { action, path: target, about, chosen }) => {
     const list = () => entries(readAppSettings(), catalog);
     if (action === "list") return list();
     if (action === "overview") return overview(list(), covers);
@@ -133,18 +133,24 @@ function register({ ipcMain, readAppSettings, updateAppSettings, catalog, appShe
       await covers.keep(target, about?.covers);
       return null;
     }
-    if (action === "open" || action === "locate") {
-      const row = list().find((item) => item.path === target);
-      if (!row) return { missing: true };
-      const current = catalog.generation();
-      let chosen = target;
-      if (action === "locate") {
+    // All that is asked of the user before one is opened, while this one still is: the editor is
+    // left after it. What "open" is given as `chosen`, or null where it was called off.
+    if (action === "choose") {
+      const generation = catalog.generation();
+      let folder = target;
+      if (about?.isLost) {
         const selection = await dialogs.showOpenDialogFor(event, catalogDialogOptions({ action: "open", defaultDir: require("node:os").homedir(), t: t() }));
         if (selection.canceled || !selection.filePaths[0]) return null;
-        chosen = selection.filePaths[0];
+        folder = selection.filePaths[0];
       }
-      if (!(await accept(event, chosen, "open")) || current !== catalog.generation()) return null;
-      try { return { path: chosen, ...await switchTo(chosen, row) }; }
+      return (await accept(event, folder, "open")) ? { folder, generation } : null;
+    }
+    // The one of the list at `path`, in the folder that was chosen, unless another was opened since.
+    if (action === "open") {
+      const row = list().find((item) => item.path === target);
+      if (!row) return { missing: true };
+      if (chosen.generation !== catalog.generation()) return null;
+      try { return { path: chosen.folder, ...await switchTo(chosen.folder, row) }; }
       catch { return { missing: true }; }
     }
     const before = list().map((row) => row.path);

@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>连续编辑 · 样子</title>
+<style>
+/* Tokens and sizes are the app's (apps/desktop/src/index.css), 2027-01-01. */
+.win, .win[data-theme="dark"] {
+  color-scheme: dark;
+  --app-bg: 6 6 7; --chrome-bg: 14 14 16; --text-color: 242 242 242; --muted-text: 178 178 182; --muted-text-2: 122 122 128;
+  --accent-color: 245 245 245; --accent-ink: 20 20 20; --error-color: 206 132 118; --danger-text: 251 113 133;
+  --pop: rgba(15, 15, 18, .94); --edge: rgba(255, 255, 255, .08); --fill: rgba(255, 255, 255, .07); --fill-2: rgba(255, 255, 255, .11); --fill-3: rgba(255, 255, 255, .16);
+  --shadow: 0 8px 24px rgba(0, 0, 0, .45); --scrim: rgba(0, 0, 0, .65); --card: rgb(24 24 27);
+}
+.win[data-theme="light"] {
+  color-scheme: light;
+  --app-bg: 244 244 245; --chrome-bg: 250 250 251; --text-color: 29 29 31; --muted-text: 110 110 115; --muted-text-2: 112 112 118;
+  --accent-color: 29 29 31; --accent-ink: 255 255 255; --error-color: 178 82 70; --danger-text: 200 30 60;
+  --pop: rgba(251, 251, 253, .95); --edge: rgba(0, 0, 0, .05); --fill: rgba(29, 29, 31, .06); --fill-2: rgba(29, 29, 31, .1); --fill-3: rgba(29, 29, 31, .15);
+  --shadow: 0 8px 24px rgba(0, 0, 0, .12); --scrim: rgba(60, 60, 64, .45); --card: rgb(247 247 250);
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; background: #2b2b2f; color: #ddd; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei UI", sans-serif; -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; }
+button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
+button:disabled { cursor: default; opacity: .4; }
+svg { display: block; flex: none; }
+
+/* The prototype's own controls, outside the window. */
+#ctl { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; padding: 10px 16px; font-size: 12px; color: #a9a9b0; }
+#ctl .seg { display: inline-flex; background: #1c1c1f; border-radius: 999px; padding: 2px; margin-left: 6px; }
+#ctl .seg button { padding: 4px 11px; border-radius: 999px; color: #b5b5bb; }
+#ctl .seg button[aria-pressed="true"] { background: #4a4a50; color: #fff; }
+#ctl .one { padding: 5px 12px; border-radius: 999px; background: #1c1c1f; color: #b5b5bb; }
+#ctl .one[aria-pressed="true"] { background: #7c3b33; color: #fff; }
+#stagewrap { padding: 0 16px 16px; }
+#fit { transform-origin: 0 0; }
+
+.win { position: relative; overflow: hidden; border-radius: 12px; background: rgb(var(--app-bg)); color: rgb(var(--text-color)); display: flex; flex-direction: column; box-shadow: 0 30px 80px rgba(0, 0, 0, .5); }
+.win[data-os="win"] { border-radius: 8px; }
+.wtitle { display: none; height: 36px; flex: none; align-items: center; gap: 8px; padding-left: 12px; font-size: 12px; color: rgb(var(--muted-text)); background: rgb(var(--app-bg)); }
+.win[data-os="win"] .wtitle { display: flex; }
+.wtitle .cap { margin-left: auto; display: flex; }
+.wtitle .cap span { width: 46px; height: 36px; display: grid; place-items: center; }
+.lights { position: absolute; left: 18px; top: 16px; display: flex; gap: 8px; z-index: 40; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; }
+.win[data-os="win"] .lights { display: none; }
+
+.ed { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.hd { position: relative; z-index: 30; height: 44px; flex: none; display: grid; grid-template-columns: minmax(64px, 1fr) minmax(0, auto) minmax(max-content, 1fr); column-gap: 12px; align-items: center; padding: 0 12px; background: rgb(var(--chrome-bg)); }
+.hd .l { display: flex; align-items: center; gap: 2px; padding-left: 76px; }
+.win[data-os="win"] .hd .l { padding-left: 0; }
+.hd .t { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: rgb(var(--muted-text)); white-space: nowrap; }
+.hd .t small { font-size: 11px; color: rgb(var(--muted-text-2) / .75); overflow: hidden; text-overflow: ellipsis; }
+.hd .r { display: flex; align-items: center; gap: 4px; justify-self: end; }
+.ib { width: 28px; height: 28px; border-radius: 999px; display: grid; place-items: center; color: rgb(var(--muted-text)); }
+.ib:hover:not(:disabled) { background: var(--fill-2); color: rgb(var(--text-color)); }
+.pb { height: 28px; padding: 0 12px; border-radius: 999px; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
+.pb:hover:not(:disabled) { background: var(--fill-2); }
+.pb.f { background: var(--fill-2); }
+.pb.f:hover:not(:disabled) { background: var(--fill-3); }
+.pb[aria-pressed="true"] { background: var(--fill-3); }
+.pb.p { background: rgb(var(--accent-color)); color: rgb(var(--accent-ink)); font-weight: 500; }
+.pb.s { height: 26px; padding: 0 10px; font-size: 11.5px; }
+
+.vp { position: relative; flex: 1; min-height: 0; overflow: clip; background: rgb(var(--app-bg)); }
+.card { position: absolute; z-index: 20; border-radius: 18px; background: var(--pop); box-shadow: var(--shadow); }
+.layers { left: 8px; top: 8px; width: 256px; padding: 10px 8px 8px; }
+.cap1 { display: flex; align-items: center; height: 24px; padding: 0 8px; font-size: 11.5px; font-weight: 600; color: rgb(var(--muted-text)); }
+.cap1 button { margin-left: auto; }
+.row { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px 0 24px; border-radius: 8px; font-size: 12px; color: rgb(var(--muted-text)); }
+.row.in { padding-left: 38px; }
+.row em { font-style: normal; font-size: 10px; margin-left: auto; margin-right: 36px; padding: 2px 6px; border-radius: 5px; background: var(--fill); }
+.row .mini { width: 20px; height: 13px; border-radius: 2px; overflow: hidden; }
+.rail { right: 8px; top: 8px; width: 46px; padding: 3px; display: flex; flex-direction: column; gap: 2px; }
+.rail button { height: 36px; border-radius: 9px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 9.5px; line-height: 12px; color: rgb(var(--muted-text)); }
+.rail button:hover:not(:disabled) { background: var(--fill-2); color: rgb(var(--text-color)); }
+.rail button[aria-pressed="true"] { background: var(--fill-3); color: rgb(var(--text-color)); }
+.panel { right: 62px; top: 8px; bottom: 8px; width: 300px; display: flex; flex-direction: column; }
+.panel h3 { margin: 0; padding: 13px 18px 0; font-size: 13px; font-weight: 600; }
+.panel h4 { margin: 24px 0 10px; font-size: 11px; font-weight: 500; letter-spacing: .02em; color: rgb(var(--muted-text)); }
+.panel .mid { flex: 1; min-height: 0; overflow: auto; padding: 0 18px; scrollbar-width: none; }
+.panel .ft { display: flex; justify-content: space-between; padding: 8px 13px 11px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chips button { height: 24px; padding: 0 10px; border-radius: 999px; background: var(--fill); font-size: 11px; color: rgb(var(--muted-text)); font-variant-numeric: tabular-nums; }
+.chips button:hover { background: var(--fill-2); }
+.chips button[aria-pressed="true"] { background: var(--fill-3); color: rgb(var(--text-color)); }
+.g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.g2 button { height: 32px; justify-content: center; }
+.tpls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 7px; }
+.tpls button { font-size: 10px; color: rgb(var(--muted-text)); text-align: center; }
+.tpls .pic { height: 78px; border-radius: 9px; background: var(--fill); display: grid; place-items: center; overflow: hidden; margin-bottom: 5px; }
+.tpls button[aria-pressed="true"] .pic { box-shadow: inset 0 0 0 1.5px rgb(var(--text-color)); }
+.tpls button[aria-pressed="true"] { color: rgb(var(--text-color)); }
+
+.insert { z-index: 20; position: absolute; bottom: 12px; height: 36px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 0 4px; border-radius: 18px; background: var(--pop); box-shadow: var(--shadow); font-size: 11px; color: rgb(var(--muted-text)); white-space: nowrap; }
+.insert > span { padding: 0 8px; color: rgb(var(--muted-text-2)); }
+.insert button { height: 28px; padding: 0 8px; border-radius: 999px; display: flex; gap: 6px; align-items: center; }
+.insert button:hover:not(:disabled) { background: var(--fill-2); color: rgb(var(--text-color)); }
+.ruler { position: absolute; width: 600px; height: 40px; z-index: 19; transform: translateX(-50%); color: rgb(var(--text-color)); }
+.ruler i { position: absolute; top: 0; width: 1px; background: currentColor; }
+.ruler b { position: absolute; top: 20px; transform: translateX(-50%); font-size: 10px; font-weight: 400; color: rgb(var(--muted-text-2)); }
+
+.photo { position: absolute; }
+.photo.wait { opacity: .55; }
+.clip { position: absolute; inset: 0; overflow: hidden; }
+.full { position: absolute; }
+.full img { position: absolute; left: 50%; top: 50%; display: block; max-width: none; }
+.cropbox { position: absolute; cursor: grab; outline: 1.5px solid #fff; box-shadow: 0 0 0 4000px var(--scrim); }
+.cropbox::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent calc(33.33% - .5px), rgba(255, 255, 255, .55) 0, rgba(255, 255, 255, .55) calc(33.33% + .5px), transparent 0, transparent calc(66.66% - .5px), rgba(255, 255, 255, .55) 0, rgba(255, 255, 255, .55) calc(66.66% + .5px), transparent 0), linear-gradient(0deg, transparent calc(33.33% - .5px), rgba(255, 255, 255, .55) 0, rgba(255, 255, 255, .55) calc(33.33% + .5px), transparent 0, transparent calc(66.66% - .5px), rgba(255, 255, 255, .55) 0, rgba(255, 255, 255, .55) calc(66.66% + .5px), transparent 0); }
+.cropbox s { position: absolute; width: 22px; height: 22px; border: 0 solid #fff; }
+.cropbox s:nth-child(1) { left: 0; top: 0; border-width: 4px 0 0 4px; } .cropbox s:nth-child(2) { right: 0; top: 0; border-width: 4px 4px 0 0; }
+.cropbox s:nth-child(3) { left: 0; bottom: 0; border-width: 0 0 4px 4px; } .cropbox s:nth-child(4) { right: 0; bottom: 0; border-width: 0 4px 4px 0; }
+.info { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: space-between; color: #222; font-weight: 500; white-space: nowrap; }
+.word { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #fff; font-weight: 600; text-shadow: 0 1px 6px rgba(0, 0, 0, .35); white-space: nowrap; }
+
+/* What the three have in common: a photo of the run, and how it stands. */
+.th { position: relative; flex: none; width: 50px; height: 50px; border-radius: 6px; background: var(--fill); opacity: .6; transition: opacity .12s; }
+.th:hover { opacity: .88; }
+.th[aria-current="true"] { opacity: 1; box-shadow: 0 0 0 2px rgb(var(--text-color)); }
+.th .im { position: absolute; inset: 0; overflow: hidden; border-radius: 6px; }
+.th .im img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.th[data-draft="true"], .th[data-st] { opacity: .92; }
+.th[aria-current="true"] { opacity: 1; }
+.th .im.fr { padding: 4px 4px 9px; background: #fff; } .th .im.fr.black { padding: 0 0 9px; background: #0b0b0b; } .th .im.fr.blur { padding: 6px; background: #55606b; }
+.mk { position: absolute; right: 3px; top: 3px; width: 15px; height: 15px; border-radius: 50%; display: grid; place-items: center; background: rgba(0, 0, 0, .62); color: #fff; }
+.mk.dot { width: 8px; height: 8px; background: #fff; box-shadow: 0 0 0 2px rgba(0, 0, 0, .55); right: 5px; top: 5px; }
+.mk.bad { background: rgb(190 72 56); font-size: 11px; font-weight: 700; }
+.th .gone { position: absolute; inset: 0; display: grid; place-items: center; color: rgb(var(--muted-text-2)); }
+.th:disabled { opacity: .5; }
+@keyframes sp { to { transform: rotate(1turn); } }
+.sp { animation: sp .9s steps(8) infinite; }
+
+/* A: the strip under the stage. */
+.strip { height: 0; flex: none; overflow: hidden; background: rgb(var(--chrome-bg)); transition: height .15s cubic-bezier(.3, .7, .2, 1); }
+.strip.on { height: 68px; }
+.strip .in { height: 68px; display: flex; align-items: center; }
+.reel { flex: 1; min-width: 0; height: 68px; display: flex; align-items: center; gap: 4px; overflow-x: auto; padding: 0 24px; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 24px), transparent); }
+.reel::before, .reel::after { content: ""; margin: auto; }
+.acts { display: flex; align-items: center; gap: 4px; padding-right: 12px; }
+.count { font-size: 11px; color: rgb(var(--muted-text-2)); font-variant-numeric: tabular-nums; padding: 0 6px; white-space: nowrap; }
+
+/* B: a pager in the header, the photos in its popover. */
+.pager { display: flex; align-items: center; }
+.pager .n { height: 28px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-variant-numeric: tabular-nums; color: rgb(var(--muted-text)); display: flex; align-items: center; gap: 6px; }
+.pager .n:hover, .pager .n[aria-pressed="true"] { background: var(--fill-2); color: rgb(var(--text-color)); }
+.pager .n u { width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--text-color)); }
+.popo { -webkit-backdrop-filter: blur(20px) saturate(1.4); backdrop-filter: blur(20px) saturate(1.4); left: 84px; top: 6px; width: 356px; padding: 12px; border-radius: 14px; z-index: 35; }
+.win[data-os="win"] .popo { left: 12px; }
+.grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; max-height: 232px; overflow: auto; padding: 3px; scrollbar-width: none; }
+.grid .th { width: 100%; height: auto; aspect-ratio: 1; }
+.popo .ft2, .pho .ft2 { display: flex; justify-content: space-between; align-items: center; padding-top: 10px; }
+
+/* C: the photos under the layers, on the left. */
+.pho { left: 8px; bottom: 8px; width: 256px; padding: 10px 12px 10px; display: flex; flex-direction: column; }
+.pho .cap1 { padding: 0 2px; }
+.pho .grid { grid-template-columns: repeat(4, 1fr); max-height: none; flex: 1; align-content: start; min-height: 0; }
+
+.veil { position: absolute; inset: 0; z-index: 60; background: rgb(var(--app-bg) / .6); display: grid; place-items: center; }
+.dlg { width: 320px; padding: 20px; border-radius: 18px; background: rgb(var(--chrome-bg)); box-shadow: var(--shadow); text-align: center; }
+.dlg h2 { margin: 0; font-size: 13.5px; font-weight: 600; }
+.dlg p { margin: 6px 0 0; font-size: 12.5px; color: rgb(var(--muted-text)); }
+.dlg .b { margin-top: 16px; display: flex; flex-direction: column; gap: 8px; }
+.dlg .b .pb { height: 32px; justify-content: center; }
+.dlg .bad { color: rgb(var(--danger-text)); }
+.toast { position: absolute; z-index: 50; right: 370px; bottom: 60px; width: 290px; padding: 13px 16px; border-radius: 18px; background: var(--card); box-shadow: 0 12px 32px rgba(0, 0, 0, .35); font-size: 12.5px; }
+.toast small { display: block; margin-top: 2px; font-size: 11.5px; color: rgb(var(--muted-text)); }
+.toast .b { display: flex; gap: 6px; margin-top: 10px; }
+
+.gal { flex: 1; min-height: 0; overflow: auto; padding: 56px 20px 70px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; align-content: start; }
+.gal .gc { position: relative; aspect-ratio: 3/2; border-radius: 10px; overflow: hidden; background: var(--fill); }
+.gal .gc img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.gal .gc[aria-selected="true"] { box-shadow: 0 0 0 2px rgb(var(--app-bg)), 0 0 0 4px rgb(var(--text-color)); }
+.gal .gc span { position: absolute; left: 8px; bottom: 7px; font-size: 10.5px; color: #fff; text-shadow: 0 1px 3px #000; }
+.gobar { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 6px; padding: 5px; border-radius: 999px; background: var(--pop); box-shadow: var(--shadow); }
+</style>
+</head>
+<body>
+<div id="ctl"></div>
+<div id="stagewrap"><div id="fit"><div class="win" id="win"></div></div></div>
+<script>
+const ICONS = {
+  "gallery-thumbnails":"<rect width=\"18\" height=\"14\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M4 21h1\"/><path d=\"M9 21h1\"/><path d=\"M14 21h1\"/><path d=\"M19 21h1\"/>",
+  "undo-2":"<path d=\"M9 14 4 9l5-5\"/><path d=\"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11\"/>",
+  "redo-2":"<path d=\"m15 14 5-5-5-5\"/><path d=\"M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13\"/>",
+  "chevron-down":"<path d=\"m6 9 6 6 6-6\"/>",
+  "download":"<path d=\"M12 15V3\"/><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/><path d=\"m7 10 5 5 5-5\"/>",
+  "save":"<path d=\"M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z\"/><path d=\"M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7\"/><path d=\"M7 3v4a1 1 0 0 0 1 1h7\"/>",
+  "x":"<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>",
+  "crop":"<path d=\"M6 2v14a2 2 0 0 0 2 2h14\"/><path d=\"M18 22V8a2 2 0 0 0-2-2H2\"/>",
+  "swatch-book":"<path d=\"M11 17a4 4 0 0 1-8 0V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2Z\"/><path d=\"M16.7 13H19a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H7\"/><path d=\"M 7 17h.01\"/><path d=\"m11 8 2.3-2.3a2.4 2.4 0 0 1 3.404.004L18.6 7.6a2.4 2.4 0 0 1 .026 3.434L9.9 19.8\"/>",
+  "scissors":"<circle cx=\"6\" cy=\"6\" r=\"3\"/><path d=\"M8.12 8.12 12 12\"/><path d=\"M20 4 8.12 15.88\"/><circle cx=\"6\" cy=\"18\" r=\"3\"/><path d=\"M14.8 14.8 20 20\"/>",
+  "sparkles":"<path d=\"M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z\"/><path d=\"M20 2v4\"/><path d=\"M22 4h-4\"/><circle cx=\"4\" cy=\"20\" r=\"2\"/>",
+  "columns-3":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M9 3v18\"/><path d=\"M15 3v18\"/>",
+  "type":"<path d=\"M12 4v16\"/><path d=\"M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2\"/><path d=\"M9 20h6\"/>",
+  "sticker":"<path d=\"M15.5 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3Z\"/><path d=\"M14 3v4a2 2 0 0 0 2 2h4\"/><path d=\"M8 13h.01\"/><path d=\"M16 13h.01\"/><path d=\"M10 16s.8 1 2 1c1.3 0 2-1 2-1\"/>",
+  "image":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" ry=\"2\"/><circle cx=\"9\" cy=\"9\" r=\"2\"/><path d=\"m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21\"/>",
+  "shapes":"<path d=\"M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/><circle cx=\"17.5\" cy=\"17.5\" r=\"3.5\"/>",
+  "panel-left-close":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M9 3v18\"/><path d=\"m16 15-3-3 3-3\"/>",
+  "rotate-ccw":"<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/>",
+  "rotate-cw":"<path d=\"M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/>",
+  "check":"<path d=\"M20 6 9 17l-5-5\"/>",
+  "loader":"<path d=\"M12 2v4\"/><path d=\"m16.2 7.8 2.9-2.9\"/><path d=\"M18 12h4\"/><path d=\"m16.2 16.2 2.9 2.9\"/><path d=\"M12 18v4\"/><path d=\"m4.9 19.1 2.9-2.9\"/><path d=\"M2 12h4\"/><path d=\"m4.9 4.9 2.9 2.9\"/>",
+  "circle-alert":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><line x1=\"12\" x2=\"12\" y1=\"8\" y2=\"12\"/><line x1=\"12\" x2=\"12.01\" y1=\"16\" y2=\"16\"/>",
+  "clipboard-paste":"<path d=\"M11 14h10\"/><path d=\"M16 4h2a2 2 0 0 1 2 2v1.344\"/><path d=\"m17 18 4-4-4-4\"/><path d=\"M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 1.793-1.113\"/><rect x=\"8\" y=\"2\" width=\"8\" height=\"4\" rx=\"1\"/>",
+  "chevron-left":"<path d=\"m15 18-6-6 6-6\"/>",
+  "chevron-right":"<path d=\"m9 18 6-6-6-6\"/>",
+  "layers":"<path d=\"M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z\"/><path d=\"M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12\"/><path d=\"M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17\"/>",
+  "panel-left-open":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M9 3v18\"/><path d=\"m14 9 3 3-3 3\"/>",
+  "flip-horizontal-2":"<path d=\"m3 7 5 5-5 5V7\"/><path d=\"m21 7-5 5 5 5V7\"/><path d=\"M12 20v2\"/><path d=\"M12 14v2\"/><path d=\"M12 8v2\"/><path d=\"M12 2v2\"/>",
+  "flip-vertical-2":"<path d=\"m17 3-5 5-5-5h10\"/><path d=\"m17 21-5-5-5 5h10\"/><path d=\"M4 12H2\"/><path d=\"M10 12H8\"/><path d=\"M16 12h-2\"/><path d=\"M22 12h-2\"/>",
+  "frame":"<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><rect x=\"7\" y=\"7\" width=\"10\" height=\"7\" rx=\"1\"/><path d=\"M8 17.5h4\"/>",
+  "board":"<rect x=\"2\" y=\"6\" width=\"20\" height=\"12\" rx=\"2\"/>",
+  "menu":"<path d=\"M4 5h16\"/><path d=\"M4 12h16\"/><path d=\"M4 19h16\"/>",
+  "ban":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m4.9 4.9 14.2 14.2\"/>",
+  "image-off":"<path d=\"m2 2 20 20\"/><path d=\"M21 15V5a2 2 0 0 0-2-2H9\"/><path d=\"M3.6 3.6A2 2 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.5 0 1-.2 1.4-.6\"/>",
+};
+const icon = (name, size = 16) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
+const SRC = (n) => `../../apps/desktop/sample-photos/sample-${String(n).padStart(2, "0")}.jpg`;
+
+// The photos of the view: the app's own samples. One's file is gone, one is a RAW.
+const PHOTOS = [[3, 2400, 1594], [4, 2400, 1641], [5, 2400, 1575], [2, 1920, 2400], [6, 2400, 1800], [7, 2400, 1628], [8, 2400, 1875], [9, 2400, 1800], [10, 2400, 1600], [11, 2399, 2400], [12, 2400, 2083], [13, 2400, 1586], [14, 2400, 1600], [1, 2400, 1594]]
+  .map(([n, w, h], i) => ({ id: i, src: SRC(n), w, h, name: `DSC_${String(401 + i).padStart(4, "0")}.${i === 5 ? "ARW" : "jpg"}`, raw: i === 5, gone: i === 10, steps: [blank()], at: 0, saved: null, saving: null, over: null, st: null, seen: false }));
+function blank() { return { ratio: "free", cx: .5, cy: .5, q: 0, flop: 1, flip: 1, frame: null, lut: null, words: 0 }; }
+const RATIOS = { free: "自由", orig: "原始", "1:1": 1, "4:5": 4 / 5, "5:4": 5 / 4, "3:4": 3 / 4, "4:3": 4 / 3, "2:3": 2 / 3, "3:2": 3 / 2, "9:16": 9 / 16, "16:9": 16 / 9, "2.35:1": 2.35 };
+const LUTS = { none: ["无", "none"], warm: ["暖片", "sepia(.28) saturate(1.15) contrast(.96)"], teal: ["青橙", "hue-rotate(-10deg) saturate(1.3) contrast(1.06)"], fade: ["褪色", "contrast(.82) brightness(1.1) saturate(.78)"], mono: ["黑白", "grayscale(1) contrast(1.12)"] };
+const FRAMES = { none: "无", white: "白边 · 信息", black: "黑条", blur: "虚化" };
+
+const ui = { v: "A", size: "1440x900", os: "mac", theme: "dark", leave: "keep", failNext: false };
+const ed = { open: true, run: PHOTOS.map((p) => p.id), now: 1, mode: "crop", strip: false, pop: false, layers: true, edited: [], held: false, dlg: null, toast: null, all: null, sel: new Set([1]) };
+const P = (id) => PHOTOS[id];
+const cur = () => P(ed.now);
+const docOf = (p) => p.steps[p.at];
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// What is being written counts as saved until it turns out not to be.
+const isDraft = (p) => !same(docOf(p), p.saving ?? p.saved ?? blank());
+const canOverwrite = (p) => !p.raw && p.st !== "saving" && !same(docOf(p), p.over ?? blank());
+const drafts = () => PHOTOS.filter(isDraft);
+// The photo changed last, of the others: what "the last one" is.
+const prevOf = () => ed.edited.findLast((id) => id !== ed.now && !same(carried(docOf(P(id))), carried(blank())));
+const W = () => +ui.size.split("x")[0], H = () => +ui.size.split("x")[1];
+const mod = () => (ui.os === "mac" ? "⌘" : "Ctrl+");
+
+function change(patch, p = cur()) {
+  const next = { ...docOf(p), ...patch };
+  if (same(next, docOf(p))) return;
+  p.steps = [...p.steps.slice(0, p.at + 1), next]; p.at += 1;
+  if (p.st === "failed") p.st = null;
+  ed.edited = [...ed.edited.filter((id) => id !== p.id), p.id];
+  render();
+}
+
+// Where the crop is, of the photo as it is turned: fractions of it.
+function cropOf(p, d = docOf(p)) {
+  const [w, h] = d.q % 2 ? [p.h, p.w] : [p.w, p.h];
+  const r = typeof RATIOS[d.ratio] === "number" ? RATIOS[d.ratio] : w / h;
+  const cw = Math.min(1, (h * r) / w), ch = Math.min(1, w / r / h);
+  const x = Math.min(1 - cw, Math.max(0, d.cx - cw / 2)), y = Math.min(1 - ch, Math.max(0, d.cy - ch / 2));
+  return { w, h, x, y, cw, ch };
+}
+const imgOf = (p, d, fw, fh) => {
+  const [iw, ih] = d.q % 2 ? [fh, fw] : [fw, fh];
+  return `<img src="${p.src}" draggable="false" style="width:${iw}px;height:${ih}px;filter:${LUTS[d.lut ?? "none"][1]};transform:translate(-50%,-50%) scale(${d.flop},${d.flip}) rotate(${d.q * 90}deg)">`;
+};
+function stage() {
+  const p = cur(), d = docOf(p), c = cropOf(p);
+  const left = ed.layers || (ui.v === "C" && ed.strip) ? 264 : 0;
+  const vpH = H() - 44 - (ui.os === "win" ? 36 : 0) - (ui.v === "A" && ed.strip ? 68 : 0);
+  const bw = W() - left - 354 - 8 - 48, bh = vpH - 140;
+  const mx = left + 24 + bw / 2, my = 40 + bh / 2;
+  const fit = (w, h) => { const k = Math.min(bw / w, bh / h); return [w * k, h * k]; };
+  const at = (w, h, inner) => `<div class="photo ${p.seen ? "" : "wait"}" style="left:${mx - w / 2}px;top:${my - h / 2}px;width:${w}px;height:${h}px">${inner}</div>`;
+  let html;
+  if (ed.mode === "crop") {
+    const [w, h] = fit(c.w, c.h);
+    html = at(w, h, `<div class="clip"><div class="full" style="inset:0">${imgOf(p, d, w, h)}</div>
+      <div class="cropbox" data-drag="1" style="left:${c.x * w}px;top:${c.y * h}px;width:${c.cw * w}px;height:${c.ch * h}px"><s></s><s></s><s></s><s></s></div></div>`);
+  } else {
+    const cw = c.w * c.cw, ch = c.h * c.ch, s = Math.min(cw, ch);
+    const pad = { white: [.045, .045, .045, .15], black: [0, 0, 0, .13], blur: [.09, .09, .09, .09] }[d.frame] ?? [0, 0, 0, 0];
+    const [t, r, b, l] = [pad[0], pad[1], pad[3], pad[2]].map((k) => k * s);
+    const [w, h] = fit(cw + l + r, ch + t + b), k = w / (cw + l + r);
+    const inner = `<div class="clip" style="left:${l * k}px;top:${t * k}px;right:${r * k}px;bottom:${b * k}px;${d.frame === "blur" ? "border-radius:8px;box-shadow:0 10px 34px rgba(0,0,0,.4)" : ""}">
+      <div class="full" style="left:${-c.x * c.w * k}px;top:${-c.y * c.h * k}px;width:${c.w * k}px;height:${c.h * k}px">${imgOf(p, d, c.w * k, c.h * k)}</div></div>`;
+    const back = d.frame === "blur" ? `<div class="clip"><img src="${p.src}" style="width:100%;height:100%;object-fit:cover;filter:blur(22px) brightness(.8);transform:scale(1.15)"></div>` : "";
+    const fs = Math.max(8, s * k * .03);
+    const info = d.frame === "white" || d.frame === "black"
+      ? `<div class="info" style="height:${b * k}px;padding:0 ${s * k * .05}px;font-size:${fs}px;${d.frame === "black" ? "color:#ddd" : ""}"><span>Canon EOS 5D Mark IV</span><span style="opacity:.65">35mm  f/8  1/250  ISO 100</span></div>` : "";
+    const words = d.words ? `<div class="word" style="font-size:${s * k * .09}px">海边</div>` : "";
+    html = at(w, h, `<div class="clip" style="background:${d.frame === "white" ? "#fff" : d.frame === "black" ? "#0b0b0b" : "none"}">${back}</div>${inner}${info}${words}`);
+  }
+  const ruler = ed.mode === "crop" ? `<div class="ruler" style="left:${mx}px;top:${vpH - 106}px">${Array.from({ length: 91 }, (_, i) => i - 45).map((g) => `<i style="left:${300 + g * 6.667}px;height:${g % 10 ? (g % 5 ? 6 : 11) : 16}px;opacity:${g % 10 ? (g % 5 ? .2 : .4) : .6}"></i>${g % 10 ? "" : `<b style="left:${300 + g * 6.667}px">${g}°</b>`}`).join("")}<i style="left:299px;width:2px;height:15px;opacity:1"></i><b style="left:300px;top:34px;font-size:11px;color:rgb(var(--text-color))">0.0°</b></div>` : "";
+  const insert = `<div class="insert" style="left:${mx}px"><span>添加</span>
+    <button data-act="word">${icon("type")}文字</button><button disabled>${icon("sticker")}贴纸</button><button disabled>${icon("image")}图片</button><button disabled>${icon("shapes")}形状</button></div>`;
+  return html + ruler + insert;
+}
+
+function layersCard() {
+  if (!ed.layers) return `<button class="card ib" data-act="layers" style="left:8px;top:8px;width:32px;height:32px;border-radius:9px">${icon("panel-left-open")}</button>`;
+  const p = cur(), d = docOf(p);
+  return `<div class="card layers"><div class="cap1">图层<button class="ib" style="width:24px;height:24px" data-act="layers">${icon("panel-left-close", 14)}</button></div>
+    ${d.frame ? `<div class="row">${icon("frame", 14)}边框</div>` : ""}
+    <div class="row">${icon("board", 14)}画板</div>
+    ${d.words ? `<div class="row in">${icon("type", 14)}海边</div>` : ""}
+    <div class="row in"><span class="mini"><img src="${p.src}" style="width:100%;height:100%;object-fit:cover"></span>照片<em>主</em></div></div>`;
+}
+
+function rightCard() {
+  const d = docOf(cur());
+  const rail = [["crop", "crop", "裁剪"], ["frame", "frame", "边框"], ["lut", "swatch-book", "LUT"], ["cutout", "scissors", "抠图"], ["repaint", "sparkles", "重绘"], ["split", "columns-3", "切图"]]
+    .map(([k, i, n]) => `<button ${["crop", "frame", "lut"].includes(k) ? `data-act="mode" data-k="${k}"` : "disabled"} aria-pressed="${ed.mode === k}">${icon(i)}${n}</button>`).join("");
+  const foot = `<div class="ft"><button class="pb f" data-act="reset">${icon("rotate-ccw", 14)}重置</button><button class="pb p" data-act="done">完成</button></div>`;
+  const pic = (style) => `<img src="${cur().src}" style="display:block;${style}">`;
+  const body = {
+    crop: () => `<h3>裁剪</h3><div class="mid"><h4>比例</h4><div class="chips">${Object.keys(RATIOS).map((k) => `<button data-act="ratio" data-k="${k}" aria-pressed="${d.ratio === k}">${typeof RATIOS[k] === "string" ? RATIOS[k] : k}</button>`).join("")}</div>
+      <h4>变换</h4><div class="g2"><button class="pb f" data-act="turn" data-k="3">${icon("rotate-ccw", 14)}左转</button><button class="pb f" data-act="turn" data-k="1">${icon("rotate-cw", 14)}右转</button><button class="pb f" data-act="flop">${icon("flip-horizontal-2", 14)}水平翻转</button><button class="pb f" data-act="flip">${icon("flip-vertical-2", 14)}垂直翻转</button></div></div>${foot}`,
+    frame: () => `<h3>边框</h3><div class="mid"><h4>模板</h4><div class="tpls">${Object.entries(FRAMES).map(([k, n]) => `<button data-act="frame" data-k="${k}" aria-pressed="${(d.frame ?? "none") === k}"><span class="pic">${
+      { none: icon("ban", 15), white: `<span style="background:#fff;padding:4px 4px 12px">${pic("width:58px;height:38px;object-fit:cover")}</span>`, black: `<span style="background:#0b0b0b;padding-bottom:9px">${pic("width:66px;height:42px;object-fit:cover")}</span>`, blur: `<span style="background:#5b6672;padding:9px;border-radius:3px">${pic("width:50px;height:33px;object-fit:cover;border-radius:3px")}</span>` }[k]}</span>${n}</button>`).join("")}</div></div>${foot}`,
+    lut: () => `<h3>LUT</h3><div class="mid"><div class="tpls" style="margin-top:20px">${Object.entries(LUTS).map(([k, [n, f]]) => `<button data-act="lut" data-k="${k}" aria-pressed="${(d.lut ?? "none") === k}"><span class="pic">${pic(`width:100%;height:78px;object-fit:cover;filter:${f}`)}</span>${n}</button>`).join("")}</div></div>${foot}`,
+  }[ed.mode];
+  return `<div class="card rail">${rail}</div>${body ? `<div class="card panel">${body()}</div>` : ""}`;
+}
+
+function thumb(p) {
+  const d = docOf(p), on = p.id === ed.now, draft = isDraft(p);
+  const mark = p.st === "saving" ? `<span class="mk"><span class="sp">${icon("loader", 10)}</span></span>` : p.st === "failed" ? `<span class="mk bad">!</span>` : draft ? `<span class="mk dot"></span>` : p.saved ? `<span class="mk">${icon("check", 10)}</span>` : "";
+  const tip = p.gone ? "文件缺失" : p.st === "failed" ? "没存成" : p.st === "saving" ? "正在存" : draft ? "没存" : p.saved ? "已存" : "";
+  return `<button class="th" data-act="go" data-k="${p.id}" ${p.gone ? "disabled" : ""} aria-current="${on}" data-draft="${draft}" ${p.saved ? 'data-st="1"' : ""} title="${p.name}${tip ? " · " + tip : ""}">
+    ${p.gone ? `<span class="gone">${icon("image-off", 16)}</span>` : `<span class="im ${d.frame ? "fr " + d.frame : ""}"><img src="${p.src}" draggable="false" style="filter:${LUTS[d.lut ?? "none"][1]}"></span>`}${mark}</button>`;
+}
+const canPaste = () => prevOf() !== undefined && !same(carried(docOf(P(prevOf()))), carried(docOf(cur())));
+const carried = (d) => ({ ratio: d.ratio, frame: d.frame, lut: d.lut });
+const pasteBtn = () => `<button class="pb s" data-act="paste" ${canPaste() ? "" : "disabled"} title="${ui.os === "mac" ? "⌥⌘V" : "Ctrl+Alt+V"}">${icon("clipboard-paste", 13)}套用上一张</button>`;
+const allBtn = () => {
+  const n = drafts().length;
+  if (ed.all) return `<button class="pb s f" disabled style="opacity:.8"><span class="sp">${icon("loader", 13)}</span>${ed.all.done} / ${ed.all.of}</button>`;
+  return `<button class="pb s f" data-act="all" ${n ? "" : "disabled"}>${icon("download", 13)}全部另存${n ? ` ${n}` : ""}</button>`;
+};
+const placeOf = () => `${ed.run.indexOf(ed.now) + 1} / ${ed.run.length}`;
+const thumbs = () => ed.run.map((id) => thumb(P(id))).join("");
+
+function header() {
+  const p = cur(), d = docOf(p), c = cropOf(p), px = `${Math.round(c.w * c.cw)} × ${Math.round(c.h * c.ch)}`;
+  const many = ed.run.length > 1;
+  const pager = ui.v === "B" && many ? `<div class="pager"><button class="ib" data-act="step" data-k="-1" title="${mod()}←">${icon("chevron-left")}</button><button class="n" data-act="pop" aria-pressed="${ed.pop}">${placeOf()}${drafts().length ? "<u></u>" : ""}</button><button class="ib" data-act="step" data-k="1" title="${mod()}→">${icon("chevron-right")}</button></div>` : "";
+  const toggle = ui.v !== "B" && many ? `<button class="pb" data-act="strip" aria-pressed="${ed.strip}">${icon("gallery-thumbnails", 15)}连续编辑</button>` : "";
+  const saving = p.st === "saving";
+  return `<div class="l">${pager}</div>
+    <div class="t"><span style="display:flex;align-items:center;gap:4px">${p.name}${icon("chevron-down", 12)}</span><small>${isDraft(p) ? "已编辑 · " : ""}${px}</small></div>
+    <div class="r">${toggle}
+      <button class="ib" data-act="undo" ${p.at ? "" : "disabled"} title="${mod()}Z">${icon("undo-2")}</button>
+      <button class="ib" data-act="redo" ${p.at < p.steps.length - 1 ? "" : "disabled"}>${icon("redo-2")}</button>
+      <button class="pb f">原尺寸${icon("chevron-down", 12)}</button>
+      <button class="pb" data-act="save" ${saving ? "disabled" : ""}>${saving ? `<span class="sp">${icon("loader")}</span>正在存` : `${icon("download")}另存为…`}</button>
+      <button class="pb f" ${canOverwrite(p) ? "" : "disabled"} data-act="save" data-k="over">${icon("save")}覆盖</button>
+      <button class="ib" data-act="close" title="Esc">${icon("x")}</button></div>`;
+}
+
+let lastScroll = 0;
+function render() {
+  const win = document.getElementById("win");
+  win.dataset.theme = ui.theme; win.dataset.os = ui.os;
+  win.style.width = W() + "px"; win.style.height = H() + "px";
+  const title = `<div class="wtitle">${icon("menu", 14)}AfterFrame<span class="cap"><span>─</span><span>▢</span><span>✕</span></span></div><div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>`;
+  const had = win.querySelector(".reel"); if (had) lastScroll = had.scrollLeft;
+  const wasOn = !!win.querySelector(".strip.on");
+  const isOn = ui.v === "A" && ed.strip;
+  const dlg = ed.dlg ? `<div class="veil"><div class="dlg"><h2>${ed.dlg.title}</h2>${ed.dlg.text ? `<p>${ed.dlg.text}</p>` : ""}<div class="b">${ed.dlg.b.map(([k, n, c]) => `<button class="pb ${c}" data-act="dlg" data-k="${k}">${n}</button>`).join("")}</div></div></div>` : "";
+  const toast = ed.toast ? `<div class="toast" ${ed.open ? "" : 'style="right:16px;bottom:16px"'}>${ed.toast.title}<small>${ed.toast.text}</small>${ed.toast.go !== undefined ? `<div class="b"><button class="pb s f" data-act="retry" data-k="${ed.toast.go}">重试</button><button class="pb s" data-act="go" data-k="${ed.toast.go}">去那张</button></div>` : ""}</div>` : "";
+  if (!ed.open) {
+    win.innerHTML = `${title}<div class="gal">${PHOTOS.map((p) => `<button class="gc" data-act="pick" data-k="${p.id}" aria-selected="${ed.sel.has(p.id)}">${p.gone ? "" : `<img src="${p.src}" draggable="false">`}<span>${p.name}</span></button>`).join("")}</div>
+      <div class="gobar"><button class="pb p" data-act="enter">${ed.sel.size > 1 ? `编辑 ${ed.sel.size} 张` : "编辑"}</button></div>${toast}`;
+  } else {
+    win.innerHTML = `${title}<div class="ed"><div class="hd">${header()}</div><div class="vp">${stage()}${layersCard()}${rightCard()}
+      ${ui.v === "B" && ed.pop ? `<div class="card popo"><div class="grid">${thumbs()}</div><div class="ft2">${pasteBtn()}${allBtn()}</div></div>` : ""}
+      ${ui.v === "C" && ed.strip ? `<div class="card pho" style="top:${ed.layers ? 50 + 8 + 30 * (2 + (docOf(cur()).frame ? 1 : 0) + (docOf(cur()).words ? 1 : 0)) + 8 : 48}px"><div class="cap1">照片<span class="count" style="margin-left:auto">${placeOf()}</span></div><div class="grid">${thumbs()}</div><div class="ft2">${pasteBtn()}${allBtn()}</div></div>` : ""}
+      ${toast}</div>
+      ${ui.v === "A" ? `<div class="strip ${wasOn ? "on" : ""}"><div class="in"><div class="reel" tabindex="-1">${thumbs()}</div><div class="acts"><span class="count">${placeOf()}</span>${pasteBtn()}${allBtn()}</div></div></div>` : ""}</div>${dlg}`;
+    const strip = win.querySelector(".strip"), reel = win.querySelector(".reel");
+    if (strip) { if (wasOn !== isOn) requestAnimationFrame(() => strip.classList.toggle("on", isOn)); else strip.classList.toggle("on", isOn); }
+    if (reel) {
+      reel.scrollLeft = lastScroll;
+      const on = reel.querySelector("[aria-current=true]");
+      if (on) reel.scrollTo({ left: on.offsetLeft - (reel.clientWidth - 50) / 2 - reel.offsetLeft, behavior: wasOn ? "smooth" : "instant" });
+    }
+  }
+  controls(); fitWin();
+}
+
+/* ── What is done ── */
+function show(id) {
+  ed.now = id; ed.pop = ui.v === "B" ? ed.pop : false;
+  render();
+  const p = P(id);
+  if (!p.seen) setTimeout(() => { p.seen = true; if (ed.open && ed.now === id) render(); }, 180);
+}
+function go(id) {
+  if (ed.held || P(id).gone) return; // a drag goes on to its end first
+  if (id === ed.now) return;
+  const from = cur();
+  if (ui.leave === "ask" && isDraft(from)) {
+    ed.dlg = { title: `${from.name} 的改动要存吗？`, b: [["save", "另存为…", "p"], ["drop", "不存", "f bad"], ["no", "取消", "f"]], then: (k) => { if (k === "save") save(from); if (k === "drop") { from.steps = [from.saved ?? blank()]; from.at = 0; } show(id); } };
+    return render();
+  }
+  if (ui.leave === "auto" && isDraft(from)) save(from);
+  show(id);
+}
+function step(by) {
+  let i = ed.run.indexOf(ed.now) + by;
+  while (P(ed.run[i])?.gone) i += by;
+  if (ed.run[i] !== undefined) go(ed.run[i]);
+}
+// One after the other, each of what it was as it was asked for. Resolves to whether it was written.
+let queue = Promise.resolve();
+function save(p, { ms = 1100, over = false } = {}) {
+  const doc = docOf(p), job = {}; p.job = job; p.saving = doc; p.st = "saving"; render();
+  const done = queue.then(() => new Promise((r) => setTimeout(r, ms))).then(() => {
+    const ok = !ui.failNext;
+    if (!ok) { ui.failNext = false; ed.toast = { title: `${p.name} 没存成`, text: "磁盘已满。改动还留着。", go: p.id }; }
+    else { p.saved = doc; if (over) p.over = doc; if (ed.toast?.go === p.id) ed.toast = null; }
+    if (p.job === job) { p.saving = null; p.st = ok ? null : "failed"; }
+    render();
+    return ok;
+  });
+  queue = done;
+  return done;
+}
+async function saveAll() {
+  const list = drafts(), all = { done: 0, of: list.length }; ed.all = all; render();
+  const told = await Promise.all(list.map((p) => save(p, { ms: 700 }).then((ok) => { all.done += 1; render(); return ok; })));
+  if (ed.all === all) ed.all = null;
+  const isAll = told.every(Boolean);
+  if (isAll) { ed.toast = { title: `已存 ${told.length} 张`, text: "和原图放在一起" }; setTimeout(() => { if (ed.toast?.go === undefined) { ed.toast = null; render(); } }, 3500); }
+  render();
+  return isAll;
+}
+// Closing is called off by 取消 at any point of it, and by closing once more. What is being
+// written is waited for with the editor held: once it is closed, nothing is left to fail.
+let closing = 0;
+async function close() {
+  const turn = ++closing, before = new Set(PHOTOS.filter((p) => p.st === "failed"));
+  const writing = () => PHOTOS.filter((p) => p.st === "saving").length;
+  while (writing() || ed.all) {
+    const title = `正在存 ${Math.max(1, writing())} 张`;
+    if (ed.dlg?.title !== title) { ed.dlg = { title, b: [["no", "取消", "f"]] }; render(); }
+    await new Promise((r) => setTimeout(r, 50));
+    if (turn !== closing) return;
+  }
+  ed.dlg = null;
+  if (PHOTOS.some((p) => p.st === "failed" && !before.has(p))) return render();
+  const left = drafts(), n = left.length;
+  if (!n) { ed.open = false; ed.sel = new Set([ed.now]); return render(); }
+  ed.dlg = { title: n === 1 ? `${left[0].name} 还没存` : `${n} 张还没存`, b: [["all", n === 1 ? "另存为…" : "全部另存", "p"], ["drop", "不存", "f bad"], ["no", "取消", "f"]], then: (k) => {
+    if (k === "drop") left.forEach((p) => { p.steps = [p.saved ?? blank()]; p.at = 0; p.st = null; });
+    if (k === "all") saveAll();
+    close();
+  } };
+  render();
+}
+const ACT = {
+  strip: () => { ed.strip = !ed.strip; render(); }, pop: () => { ed.pop = !ed.pop; render(); }, layers: () => { ed.layers = !ed.layers; render(); },
+  go: (k) => { if (ed.toast?.go === +k) ed.toast = null; go(+k); }, step: (k) => step(+k), save: (k) => save(cur(), { over: k === "over" }), all: () => saveAll(), close,
+  retry: (k) => { ed.toast = null; save(P(+k)); },
+  undo: () => { const p = cur(); if (p.at) { p.at -= 1; render(); } }, redo: () => { const p = cur(); if (p.at < p.steps.length - 1) { p.at += 1; render(); } },
+  mode: (k) => { ed.mode = ed.mode === k ? "none" : k; render(); }, done: () => { ed.mode = "none"; render(); },
+  ratio: (k) => change({ ratio: k, cx: .5, cy: .5 }), turn: (k) => change({ q: (docOf(cur()).q + +k) % 4 }), flop: () => change({ flop: -docOf(cur()).flop }), flip: () => change({ flip: -docOf(cur()).flip }),
+  frame: (k) => change({ frame: k === "none" ? null : k }), lut: (k) => change({ lut: k === "none" ? null : k }), word: () => { ed.mode = "none"; change({ words: 1 }); },
+  reset: () => change({ crop: { ratio: "free", cx: .5, cy: .5, q: 0, flop: 1, flip: 1 }, frame: { frame: null }, lut: { lut: null } }[ed.mode]),
+  paste: () => { if (canPaste()) change({ ...carried(docOf(P(prevOf()))), cx: .5, cy: .5 }); },
+  dlg: (k) => { const { then } = ed.dlg; ed.dlg = null; render(); if (k === "no") closing += 1; else then(k); },
+  pick: (k, e) => { const id = +k; if (e.metaKey || e.ctrlKey || e.shiftKey) { ed.sel.has(id) && ed.sel.size > 1 ? ed.sel.delete(id) : ed.sel.add(id); } else ed.sel = new Set([id]); render(); },
+  enter: () => enter(),
+};
+function enter() {
+  const chosen = [...ed.sel].sort((a, b) => a - b), first = chosen.find((id) => !P(id).gone);
+  if (first === undefined) return;
+  ed.run = chosen.length > 1 ? chosen : PHOTOS.map((p) => p.id);
+  if (chosen.length > 1) ed.strip = true;
+  Object.assign(ed, { open: true, now: first, mode: "crop", pop: false, edited: [], toast: null });
+  show(first);
+}
+
+const win = document.getElementById("win");
+win.addEventListener("click", (e) => { const b = e.target.closest("[data-act]"); if (b && !b.disabled) ACT[b.dataset.act](b.dataset.k, e); else if (ed.pop && !e.target.closest(".popo")) { ed.pop = false; render(); } });
+win.addEventListener("dblclick", (e) => { const b = e.target.closest("[data-act=pick]"); if (b) { ed.sel = new Set([+b.dataset.k]); enter(); } });
+win.addEventListener("pointerdown", (e) => {
+  const box = e.target.closest("[data-drag]"); if (!box) return;
+  const p = cur(), d = docOf(p), c = cropOf(p), host = box.parentElement.getBoundingClientRect(), at = [e.clientX, e.clientY]; let now = null; ed.held = true;
+  const move = (m) => {
+    const cx = Math.min(1 - c.cw / 2, Math.max(c.cw / 2, c.x + c.cw / 2 + (m.clientX - at[0]) / host.width)), cy = Math.min(1 - c.ch / 2, Math.max(c.ch / 2, c.y + c.ch / 2 + (m.clientY - at[1]) / host.height));
+    now = { cx, cy }; box.style.left = (cx - c.cw / 2) * 100 + "%"; box.style.top = (cy - c.ch / 2) * 100 + "%";
+  };
+  const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); ed.held = false; if (now && (now.cx !== d.cx || now.cy !== d.cy)) change(now, p); };
+  addEventListener("pointermove", move); addEventListener("pointerup", up);
+});
+win.addEventListener("wheel", (e) => { const reel = e.target.closest(".reel"); if (reel && !e.deltaX) reel.scrollLeft += e.deltaY; }, { passive: true });
+addEventListener("keydown", (e) => {
+  const m = e.metaKey || e.ctrlKey;
+  const act = (f) => { e.preventDefault(); f(); };
+  if (ed.dlg) { if (e.key === "Escape") act(() => ACT.dlg(ed.dlg.b.at(-1)[0])); return; }
+  if (!ed.open) { if (e.key === "e" && !m || e.key === "Enter") act(enter); return; }
+  if (m && e.key === "ArrowRight") act(() => step(1));
+  else if (m && e.key === "ArrowLeft") act(() => step(-1));
+  else if (m && e.altKey && e.code === "KeyV") act(ACT.paste);
+  else if (m && e.code === "KeyZ") act(e.shiftKey ? ACT.redo : ACT.undo);
+  else if (m && e.code === "KeyS") act(() => { const p = cur(), over = !e.shiftKey && !p.raw; if (over ? canOverwrite(p) : isDraft(p) && p.st !== "saving") save(p, { over }); });
+  else if (e.key === "Enter") act(ACT.done);
+  else if (e.key === "Escape") act(() => { if (ed.pop) ACT.pop(); else if (ed.mode !== "none") ACT.done(); else close(); });
+});
+
+/* ── The prototype's own controls ── */
+const CTL = [["v", "样子", [["A", "A 底部图片条"], ["B", "B 顶栏翻页"], ["C", "C 左侧照片栏"]]], ["leave", "没存就换照片", [["keep", "留着"], ["ask", "每次问"], ["auto", "自动另存"]]], ["size", "窗口", [["1440x900", "1440×900"], ["1280x800", "1280×800"]]], ["os", "", [["mac", "Mac"], ["win", "Windows"]]], ["theme", "", [["dark", "深色"], ["light", "浅色"]]]];
+function controls() {
+  document.getElementById("ctl").innerHTML = CTL.map(([k, n, o]) => `<span>${n}<span class="seg">${o.map(([v, l]) => `<button data-c="${k}" data-v="${v}" aria-pressed="${ui[k] === v}">${l}</button>`).join("")}</span></span>`).join("") + `<button class="one" data-c="failNext" aria-pressed="${ui.failNext}">下一次存失败</button>`;
+}
+document.getElementById("ctl").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.c === "failNext") ui.failNext = !ui.failNext; else ui[b.dataset.c] = b.dataset.v; ed.pop = false; render(); });
+function fitWin() {
+  const k = Math.min(1, (innerWidth - 32) / W(), Math.max(.4, (innerHeight - document.getElementById("ctl").offsetHeight - 16) / H()));
+  const f = document.getElementById("fit"); f.style.transform = `scale(${k})`; f.style.width = W() + "px"; f.style.height = H() * k + "px"; f.style.marginLeft = Math.max(0, (innerWidth - 32 - W() * k) / 2) + "px";
+}
+addEventListener("resize", fitWin);
+// #v=A&strip=1&size=1280x800&theme=light …: opened as that.
+new URLSearchParams(location.hash.slice(1)).forEach((v, k) => { if (k in ui) ui[k] = v; else if (k === "strip") ed.strip = v === "1"; });
+cur().seen = true; render();
+window.__proto = { ui, ed, PHOTOS, ACT, render, go, step };
+</script>
+</body>
+</html>

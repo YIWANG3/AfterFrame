@@ -10,7 +10,7 @@ test("a saved file is registered with what it is made of, and with its recipe, n
   register({
     ipcMain: { handle: (channel, fn) => handlers.set(channel, fn), on() {} },
     services: {}, commands: { quickRegister: async (options) => { told.push(options); return { asset_id: "a1" }; } },
-    media: { addAllowedMediaDir: (dir) => allowed.push(dir) }, catalog: { state: () => ({}) }, getUserDataPath: () => "/data",
+    media: { addAllowedMediaDir: (dir) => allowed.push(dir) }, catalog: { state: () => ({ currentCatalogPath: "/one.afcatalog" }) }, getUserDataPath: () => "/data",
   });
   const call = (...args) => handlers.get("workspace:quick-register")({}, ...args);
   const file = path.join("/photos", "b.jpg");
@@ -27,6 +27,11 @@ test("a saved file is registered with what it is made of, and with its recipe, n
   ]);
   assert.deepEqual(new Set(allowed), new Set([path.dirname(file)]));
   assert.equal(await call(null), null);
+  // Of another library than the one that is open by now.
+  assert.equal(await call(file, null, { catalogPath: "/two.afcatalog" }), null);
+  assert.equal(told.length, 4);
+  assert.deepEqual(await call(file, null, { catalogPath: "/one.afcatalog" }), { asset_id: "a1" });
+  assert.deepEqual(told[4], { imagePath: file, originPath: null, collageSourceIds: undefined, editRecipe: undefined });
 });
 
 test("a file picked for a photo is linked in the library it was picked in, or not at all", async () => {
