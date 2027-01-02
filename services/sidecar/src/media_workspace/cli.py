@@ -2503,7 +2503,7 @@ def _cmd_list_pending(args, connection, catalog, parser):
                 "image_path": row["image_path"],
                 "image_asset_id": row["image_asset_id"],
                 "score": row["score"],
-                "candidates": candidates_of(connection, row["candidate_json"]),
+                "candidates": candidates_of(connection, row["image_asset_id"], row["candidate_json"]),
             }
         )
     print(json.dumps(payload, indent=2))

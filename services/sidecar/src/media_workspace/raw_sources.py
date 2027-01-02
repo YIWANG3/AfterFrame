@@ -285,12 +285,18 @@ def unlink_raws(
 
 def undo_unlink_raws(connection: sqlite3.Connection, batch: str) -> dict[str, int]:
     """Put an unlink back as it was, for the photos that have no RAW since."""
-    links = ruled_out_in(connection, batch)
+    links: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for link in ruled_out_in(connection, batch):
+        links.setdefault(str(link["child_asset_id"]), []).append((str(link["parent_asset_id"]), _parsed(link["recipe_json"], {})))
     with connection:
-        restored = sum(
-            _restore(connection, str(link["child_asset_id"]), str(link["parent_asset_id"]), _parsed(link["recipe_json"], {}))
-            for link in links
-        )
+        restored = 0
+        for asset_id, entries in links.items():
+            # Of more than one record of that RAW (pass_matches_on), one it is matched from.
+            raw_id, note = next((entry for entry in entries if is_matched_at(connection, entry[0])), entries[0])
+            if _restore(connection, asset_id, raw_id, note):
+                restored += 1
+                for other_id, _ in entries:
+                    drop_link(connection, other_id, asset_id, NOT_SOURCE_OF)
     return {"restored": restored}
 
 
@@ -308,7 +314,7 @@ def rematch_raws(connection: sqlite3.Connection, asset_ids: list[str]) -> dict[s
             ]
             unlinked = [entry for entry in unlinked if entry[1].get("was")]
             if unlinked:
-                before[asset_id] = max(unlinked, key=lambda entry: float(entry[1].get("at") or 0))
+                before[asset_id] = max(unlinked, key=lambda entry: (float(entry[1].get("at") or 0), is_matched_at(connection, entry[0])))
             forget_ruled_out(connection, asset_id)
     found = _match_again(connection, photos, read_files=True)
     with connection:

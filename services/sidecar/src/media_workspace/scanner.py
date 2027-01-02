@@ -182,7 +182,7 @@ def enrich_raw_assets(
             connection.execute("BEGIN IMMEDIATE")
         if is_candidate_at(connection, str(metadata.path)):
             upsert_raw_asset(connection, metadata, commit=False)
-        enriched += 1
+            enriched += 1
         processed += 1
         if should_commit(enriched, batch_size):
             connection.commit()

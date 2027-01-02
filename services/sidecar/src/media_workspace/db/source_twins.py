@@ -255,7 +255,7 @@ def _same_picture(connection: sqlite3.Connection, photo_id: str, twin_id: str) -
         "json_extract(metadata_json, '$.camera_model') AS camera, json_extract(metadata_json, '$.capture_ids') AS ids FROM assets WHERE asset_id IN (?, ?)", (photo_id, twin_id),
     ).fetchall()
     ids = [None if row["ids"] is None else json.loads(row["ids"]) for row in (one, other)]
-    if two_shots(*ids):
+    if two_shots(*ids) or _two_names(one["make"], other["make"]) or _two_names(one["camera"], other["camera"]):
         return False
     # A file has several times, and a reader that didn't look for these numbers
     # (an older version's) could take another one.
@@ -264,11 +264,17 @@ def _same_picture(connection: sqlite3.Connection, photo_id: str, twin_id: str) -
         return True
     if (one["taken"], one["camera"]) != (other["taken"], other["camera"]):
         return False
-    if None not in (one["make"], other["make"]) and one["make"] != other["make"]:
-        return False
     return None not in (one["taken"], one["camera"]) or (
         one["file_size"] == other["file_size"] and one["extension"] not in (".tif", ".tiff", ".bmp")
     )
+
+
+def _two_names(one: str | None, other: str | None) -> bool:
+    """Of two cameras, or makers. Readers don't all write one in full."""
+    if not one or not other:
+        return False
+    one, other = one.strip().lower(), other.strip().lower()
+    return one not in other and other not in one
 
 
 def _disagree(connection: sqlite3.Connection, photo_id: str, twin_id: str, raw_id: str | None) -> bool:

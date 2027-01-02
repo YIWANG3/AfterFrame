@@ -16,6 +16,7 @@ from contextlib import suppress
 from pathlib import Path, PurePath
 from typing import Any, NamedTuple
 
+from ..models import ImageCandidate, RawMetadata
 from ..source_presence import probe_all
 from .core import hold
 from .files import asset_id_at
@@ -170,8 +171,9 @@ def one_file(connection: sqlite3.Connection, rows: list[sqlite3.Row]) -> dict[st
 
 
 def pass_matches_on(connection: sqlite3.Connection, raw_id: str, same_id: str, path: str) -> None:
-    """What is matched to this RAW, or was ruled out, is to another record of
-    the same bytes, at `path`. Not that one itself."""
+    """What is matched to this RAW is to another record of the same bytes, at
+    `path`. Not that one itself. What it was ruled out for, so is the other:
+    both can be read by a source again."""
     passed = {raw_id: (same_id, path)}
     for row in connection.execute(
         f"SELECT image_path, candidate_json FROM image_lookup_registry AS registry WHERE raw_asset_id = ? AND image_asset_id != ? AND {_LINKED}",
@@ -182,15 +184,25 @@ def pass_matches_on(connection: sqlite3.Connection, raw_id: str, same_id: str, p
             (same_id, _renamed_in(row["candidate_json"], passed), row["image_path"]),
         )
     for link in connection.execute(
-        "SELECT link_id, child_asset_id, relation_type, recipe_json FROM asset_links AS link WHERE parent_asset_id = ? AND (relation_type = ? OR relation_type = 'source_of' "
-        "AND EXISTS (SELECT 1 FROM image_lookup_registry WHERE image_asset_id = link.child_asset_id AND raw_asset_id = ?))",
-        (raw_id, NOT_SOURCE_OF, same_id),
+        "SELECT link_id, child_asset_id FROM asset_links AS link WHERE parent_asset_id = ? AND relation_type = 'source_of' "
+        "AND EXISTS (SELECT 1 FROM image_lookup_registry WHERE image_asset_id = link.child_asset_id AND raw_asset_id = ?)",
+        (raw_id, same_id),
     ).fetchall():
         connection.execute(
-            "UPDATE OR REPLACE asset_links SET link_id = ?, parent_asset_id = ?, recipe_json = ? WHERE link_id = ?",
+            "UPDATE OR REPLACE asset_links SET link_id = ?, parent_asset_id = ? WHERE link_id = ?",
+            (link_id(same_id, str(link["child_asset_id"]), "source_of"), same_id, link["link_id"]),
+        )
+    for link in connection.execute(
+        "SELECT child_asset_id, recipe_json, confidence, confirmed_by, confirmed_at FROM asset_links "
+        "WHERE parent_asset_id = ? AND relation_type = ? AND child_asset_id != ?", (raw_id, NOT_SOURCE_OF, same_id),
+    ).fetchall():
+        child_id = str(link["child_asset_id"])
+        connection.execute(
+            "INSERT OR IGNORE INTO asset_links (link_id, parent_asset_id, child_asset_id, relation_type, recipe_json, confidence, confirmed_by, confirmed_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                link_id(same_id, str(link["child_asset_id"]), str(link["relation_type"])), same_id,
-                _note_renamed(link["recipe_json"], passed), link["link_id"],
+                link_id(same_id, child_id, NOT_SOURCE_OF), same_id, child_id, NOT_SOURCE_OF,
+                _note_renamed(link["recipe_json"], passed), link["confidence"], link["confirmed_by"], link["confirmed_at"],
             ),
         )
 
@@ -294,6 +306,40 @@ def is_as_read(connection: sqlite3.Connection, raw_id: str, path: str) -> bool:
             iso_mtime(file, stat) == row["modified_time"] or quick_fingerprint(file, stat_result=stat, mode="head-only") == row["fingerprint"]
         )
     return False
+
+
+def matched_from_a_copy(connection: sqlite3.Connection, raw_id: str, path: str) -> bool:
+    """Another file was written over what a source read as this RAW at `path`:
+    have it matched from a copy, where the catalog knows one that is there.
+    Whether it is."""
+    if is_as_read(connection, raw_id, path):
+        return False
+    copies = connection.execute("SELECT path FROM asset_files WHERE asset_id = ? AND path != ? ORDER BY path", (raw_id, path)).fetchall()
+    copy = next((str(row[0]) for row in copies if is_as_read(connection, raw_id, str(row[0]))), None)
+    if copy is not None:
+        match_at(connection, raw_id, copy)
+    return copy is not None
+
+
+def read_candidate_again(connection: sqlite3.Connection, asset_id: str, file: ImageCandidate | RawMetadata) -> None:
+    """An import read this photo, which RAWs are matched from as well: where
+    it was written over since its source was read, by what is in it now."""
+    from ..metadata import quick_fingerprint
+
+    if connection.execute(
+        "SELECT 1 FROM raw_metadata_cache WHERE raw_asset_id = ? AND path = ? AND (file_size != ? OR modified_time != ?)",
+        (asset_id, str(file.path), file.file_size, file.modified_time),
+    ).fetchone() is None:
+        return
+    with suppress(OSError):
+        connection.execute(
+            "UPDATE raw_metadata_cache SET capture_time = ?, camera_model = ?, lens_model = ?, width = ?, height = ?, aspect_ratio = ?, "
+            "file_size = ?, modified_time = ?, fingerprint = ? WHERE raw_asset_id = ?",
+            (
+                file.capture_time, file.camera_model, file.lens_model, file.width, file.height, file.aspect_ratio,
+                file.file_size, file.modified_time, quick_fingerprint(file.path, mode="head-only"), asset_id,
+            ),
+        )
 
 
 def match_at(connection: sqlite3.Connection, raw_id: str, path: str) -> None:
@@ -466,10 +512,11 @@ def delete_raw_records(connection: sqlite3.Connection, raw_ids: list[str]) -> li
 
 # ── a photo's candidates ────────────────────────────────────────────────────
 
-def candidates_of(connection: sqlite3.Connection, candidate_json: str | None) -> list[dict[str, Any]]:
+def candidates_of(connection: sqlite3.Connection, photo_id: str, candidate_json: str | None) -> list[dict[str, Any]]:
     """The RAWs a photo may come from, as they were scored. One that turned
     out to be a photo of the library since, found again under its new name
-    (maintenance.claim_moved_original), goes by that photo's id."""
+    (maintenance.claim_moved_original), goes by that photo's id: what is
+    matched from there now."""
     try:
         entries = json.loads(candidate_json or "[]")
     except ValueError:
@@ -480,9 +527,10 @@ def candidates_of(connection: sqlite3.Connection, candidate_json: str | None) ->
             continue
         raw_id = str(entry.get("raw_asset_id"))
         if connection.execute("SELECT 1 FROM assets WHERE asset_id = ?", (raw_id,)).fetchone() is None:
-            entry = {**entry, "raw_asset_id": asset_id_at(connection, str(entry.get("path")))}
-        if entry["raw_asset_id"] is not None:
-            found.append(entry)
+            there = connection.execute("SELECT raw_asset_id FROM raw_metadata_cache WHERE path = ?", (str(entry.get("path")),)).fetchone()
+            raw_id = photo_id if there is None else str(there[0])
+        if raw_id != photo_id:  # not itself
+            found.append({**entry, "raw_asset_id": raw_id})
     return found
 
 

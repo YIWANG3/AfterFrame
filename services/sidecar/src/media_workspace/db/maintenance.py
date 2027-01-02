@@ -18,6 +18,7 @@ from .files import asset_id_at, canonical_path_of, is_in_library, is_photo
 from .locations import delete_asset_location
 from .raw_links import UNLINKED
 from .raw_pairs import files_of, hidden_raw_ids
+from .raw_sources import matched_from_a_copy
 from .resource_sets import get_resource_set_for_asset
 
 
@@ -331,9 +332,9 @@ def claim_moved_original(
     hold(connection)
     if canonical_path_of(connection, asset_id) != was_at or asset_id_at(connection, new_str) != known:
         return None  # one of them was taken out of the library while the disk was looked at
-    if known is not None and is_photo(connection, known):
-        # A source had a copy of that photo here. It is somewhere else, and
-        # this is another picture: the source reads it when it is scanned.
+    if known is not None and (is_photo(connection, known) or matched_from_a_copy(connection, known, new_str)):
+        # A source had a copy of that photo here, or of a RAW. It is somewhere
+        # else, and this is another picture: the source reads it when it is scanned.
         for table in ("raw_metadata_cache", "asset_files"):
             connection.execute(f"DELETE FROM {table} WHERE path = ?", (new_str,))
         set_record_of(connection, new_str, asset_id)

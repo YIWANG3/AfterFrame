@@ -20,7 +20,7 @@ from .files import asset_id_at, canonical_path_of, is_photo
 from .locations import upsert_asset_location_from_metadata
 from .raw_links import NOT_SOURCE_OF
 from .raw_pairs import HIDDEN_RAW_CLAUSE, keep_both_apart
-from .raw_sources import candidates_of, is_as_read, match_at, match_from, part_candidate
+from .raw_sources import candidates_of, is_as_read, match_at, match_from, part_candidate, read_candidate_again
 from .resource_sets import get_resource_set_for_asset, link_assets, repaint_jobs, repaint_origin
 from .visual import measure_again
 
@@ -228,20 +228,19 @@ def _source_record(connection: sqlite3.Connection, metadata: RawMetadata) -> tup
 
 def _is_a_copy(connection: sqlite3.Connection, metadata: RawMetadata) -> bool:
     """Whether this file, read by a source, is one with the photo that has the
-    id its head makes: that was the photo's when it got its record."""
+    id its head makes: that was the photo's when it got its record. It can
+    have been written over since, by something of its size as well."""
     from ..metadata import quick_fingerprint
 
     photo = connection.execute(
-        "SELECT file_size, modified_time, fingerprint, canonical_path FROM assets WHERE asset_id = ?", (metadata.asset_id,),
+        "SELECT file_size, modified_time, fingerprint FROM assets WHERE asset_id = ?", (metadata.asset_id,),
     ).fetchone()
     if photo["file_size"] != metadata.file_size:
         return False
     if photo["modified_time"] == metadata.modified_time or photo["fingerprint"] == metadata.fingerprint:
         return True
     with suppress(OSError):
-        if photo["fingerprint"] == quick_fingerprint(metadata.path):
-            return True
-        return quick_fingerprint(Path(photo["canonical_path"]), mode="head-only") == metadata.fingerprint
+        return bool(photo["fingerprint"] == quick_fingerprint(metadata.path))
     return False
 
 
@@ -294,9 +293,10 @@ def upsert_raw_asset(
 
     `register_source`: only Add RAW Sources makes a file a matching candidate
     for exports (raw_metadata_cache); importing a folder indexes its RAWs as
-    photos and leaves that registration alone, either way. A source's folder
-    can hold JPGs as well, and photos of the library: those keep the record
-    they have (_source_record)."""
+    photos and leaves that registration, either way: of a file written over
+    since, it goes by what is read now. A source's folder can hold JPGs as
+    well, and photos of the library: those keep the record they have
+    (_source_record)."""
     hold(connection)  # a photo can be removed meanwhile
     of_photo = False
     if register_source:
@@ -337,6 +337,8 @@ def upsert_raw_asset(
     else:
         _upsert_asset_row(connection, "raw", _AssetFile.of(metadata.asset_id, metadata), asset_metadata, app_rating=metadata.rating)
         upsert_asset_location_from_metadata(connection, metadata.asset_id, asset_metadata)
+    if not register_source:
+        read_candidate_again(connection, metadata.asset_id, metadata)
     if not register_source or (of_photo and _matched_from_its_own(connection, metadata.asset_id, str(metadata.path))):
         if commit:
             connection.commit()
@@ -464,6 +466,7 @@ def upsert_image_asset(connection: sqlite3.Connection, export: ImageCandidate, c
     )
     asset_metadata = _file_metadata_fields(export)
     _upsert_asset_row(connection, "image", _AssetFile.of(asset_id, export), asset_metadata, app_rating=export.rating)
+    read_candidate_again(connection, asset_id, export)
     upsert_asset_location_from_metadata(connection, asset_id, asset_metadata)
     if commit:
         connection.commit()
@@ -1149,6 +1152,8 @@ def confirm_match(connection: sqlite3.Connection, image_path: Path, raw_asset_id
     registry = get_registry(connection, image_path)
     if registry is None:
         raise ValueError(f"no registry entry for {image_path}")
+    if raw_asset_id == registry["image_asset_id"]:
+        raise ValueError("a photo is not made from itself")
 
     # Confirmed after all: no longer one the user ruled out.
     connection.execute(
@@ -1200,7 +1205,7 @@ def reject_match(
     )
     rejected = rejected_raw_sources(connection, image_asset_id)
     remaining = [
-        c for c in candidates_of(connection, registry["candidate_json"])
+        c for c in candidates_of(connection, image_asset_id, registry["candidate_json"])
         if str(c.get("raw_asset_id")) not in rejected
         # Its source may have been removed since it was scored (raw_sources.py).
         and connection.execute(
