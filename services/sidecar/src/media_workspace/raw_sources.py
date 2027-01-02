@@ -223,8 +223,8 @@ def _drop_candidates(connection: sqlite3.Connection, photos_left: dict[str, list
     for row in rows_with_candidates(connection):
         candidates = _parsed(row["candidate_json"], [])
         passed = {
-            raw_id: others[0] for raw_id, found in photos_left.items()
-            if (others := [copy for copy in found if copy[0] != row["image_asset_id"]])
+            raw_id: others[0] for raw_id in {str(entry.get("raw_asset_id")) for entry in candidates}
+            if (others := [copy for copy in photos_left.get(raw_id, ()) if copy[0] != row["image_asset_id"]])
         }
         left = [entry for entry in candidates_renamed(candidates, passed) if str(entry.get("raw_asset_id")) not in gone]
         if left != candidates:

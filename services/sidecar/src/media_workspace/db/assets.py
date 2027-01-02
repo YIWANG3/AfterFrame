@@ -245,10 +245,15 @@ def _is_a_copy(connection: sqlite3.Connection, metadata: RawMetadata) -> bool:
     from ..metadata import quick_fingerprint
 
     other = connection.execute(
-        "SELECT file_size, modified_time, fingerprint FROM assets WHERE asset_id = ?", (metadata.asset_id,),
+        "SELECT assets.file_size, assets.modified_time, assets.fingerprint, cache.file_size AS read_size, cache.modified_time AS read_time "
+        "FROM assets LEFT JOIN raw_metadata_cache AS cache ON cache.raw_asset_id = assets.asset_id WHERE assets.asset_id = ?", (metadata.asset_id,),
     ).fetchone()
     if other is None:
         return True
+    if other["read_size"] is not None and (other["read_size"], other["read_time"]) != (other["file_size"], other["modified_time"]):
+        # A source has read it since the import did.
+        if not is_as_read(connection, metadata.asset_id, str(metadata.path)):
+            return False
     if other["file_size"] != metadata.file_size:
         return False
     if other["modified_time"] == metadata.modified_time or other["fingerprint"] == metadata.fingerprint:

@@ -449,9 +449,10 @@ def part_from(connection: sqlite3.Connection, raw_id: str, photo_id: str, path: 
 
 def match_from_another_copy(connection: sqlite3.Connection, raw_id: str, path: str) -> bool:
     """Have this RAW matched from a copy of the file at `path`, one that a
-    source has and is still that. Whether there is one."""
+    source has and is still that: from where it is a photo itself, if it can
+    be. Whether there is one."""
     copies = connection.execute(
-        "SELECT path FROM asset_files WHERE asset_id = ? AND path != ? AND path NOT IN (SELECT image_path FROM image_lookup_registry) ORDER BY path",
+        "SELECT path FROM asset_files WHERE asset_id = ? AND path != ? ORDER BY path NOT IN (SELECT image_path FROM image_lookup_registry), path",
         (raw_id, path),
     ).fetchall()
     copy = next((str(row[0]) for row in copies if is_as_read(connection, raw_id, str(row[0])) and is_a_sources_too(connection, raw_id, str(row[0]))), None)

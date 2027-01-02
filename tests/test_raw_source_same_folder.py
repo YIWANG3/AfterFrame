@@ -1590,6 +1590,27 @@ class ImportAfterSourceTest(Base):
         remove_raw_source(self.connection, self.catalog.root, str(copy.parent))
         self.assertEqual(self.match_of(export), (self.holder(another), "manual_confirmed"))
 
+    def test_a_source_read_before_the_photo_it_has_a_copy_of_is_imported_again(self) -> None:
+        # The folder above both: the photo was written over, and the library
+        # says what it was. Its copy, read after it, is still that.
+        above = self.root / "Above"
+        for name in ("IMG_0001.CR3", "Z_0001.CR3"):  # either can be read first
+            original, copy = above / "B" / name, above / "M" / "IMG_0007.CR3"
+            export = jpeg(self.root / "Exports" / "IMG_0007-2.jpg", 150)
+            with self.subTest(name):
+                raw(original, f"what it was {name}")
+                copy.parent.mkdir(exist_ok=True)
+                shutil.copy2(original, copy)
+                self.add_source(original.parent, library=())
+                self.import_folder(original.parent, export.parent)
+                raw(original, "another picture altogether")
+                self.add_source(above, library=(original.parent, export.parent))
+                self.assertNotEqual(self.holder(copy), self.id_of(original))
+                self.assertEqual(self.sources()[copy.name], self.holder(copy))
+                self.assertEqual(self.sources()[name], self.id_of(original))
+                self.assertEqual(self.match_of(export)[0], self.holder(copy))
+                original.unlink()
+
     def test_two_pictures_with_one_head_are_both_matched_from_once_imported(self) -> None:
         for apart in (True, False):
             with self.subTest(apart=apart):
@@ -1604,6 +1625,26 @@ class ImportAfterSourceTest(Base):
                 self.assertEqual(len(set(rows.values())), 2)
                 remove_photos(self.connection, self.catalog.root, list(rows.values()))
                 shutil.rmtree(one.parent)
+
+    def test_a_raw_that_was_away_while_a_copy_of_it_was_read_keeps_its_matches(self) -> None:
+        original, copy, export = self.copies_matched("IMG_0003.CR3")
+        self.add_source(library=())
+        self.import_folder(self.trip, export.parent)
+        confirm_match(self.connection, export, self.id_of(original))
+        away = original.rename(self.root / "away")
+        third = self.root / "Archive" / "IMG_0044.CR3"
+        third.parent.mkdir()
+        shutil.copy2(copy, third)
+        for folder in (third.parent, copy.parent):
+            self.add_source(folder, library=())
+        self.assertEqual(self.sources()[copy.name], self.id_of(original))
+        away.rename(original)
+        self.import_folder(copy.parent)
+        rows = self.connection.execute("SELECT path, raw_asset_id FROM raw_metadata_cache WHERE path GLOB '*IMG_0003.CR3'").fetchall()
+        self.assertEqual(dict(rows), {str(path): self.id_of(path) for path in (original, copy)})
+        self.assertEqual(self.match_of(export), (self.id_of(original), "manual_confirmed"))
+        self.assertEqual(remove_raw_source(self.connection, self.catalog.root, str(copy.parent))["unlinked"], 0)
+        self.assertEqual(self.match_of(export), (self.id_of(original), "manual_confirmed"))
 
     def test_the_raw_shown_for_an_export_is_one_that_is_there(self) -> None:
         original, copy, export = self.copies_matched("IMG_0003.CR3")
