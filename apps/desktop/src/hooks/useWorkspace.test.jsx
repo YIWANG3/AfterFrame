@@ -416,8 +416,6 @@ it("has what a slider is moved to in the place it was moved at, drawn or not", a
     workspace.openSmartCollection(collection("a"));
     moveTo(550);
   });
-  expect(slider.shown).toEqual({ iso_min: 550 });
-  act(() => slider.settle());
   expect(workspace.filters).toEqual({ iso_min: 550 });
   act(() => moveTo(600));
   act(() => {

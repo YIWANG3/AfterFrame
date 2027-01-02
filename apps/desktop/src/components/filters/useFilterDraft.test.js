@@ -181,12 +181,13 @@ describe("a slider of the filter bar", () => {
 
   // To show a photo an agent asks for, to open another library or a smart collection just
   // saved: it may be told apart by nothing that is drawn.
-  it("is not written at another place the gallery was taken to meanwhile, unless moved on there", () => {
+  it("is not written at another place the gallery was taken to meanwhile", () => {
     show({ filters: {} });
     moveTo(0.5);
     visit += 1;
     wait(PAUSE_MS);
     expect(draft.shown).toEqual({});
+    show({});
     moveTo(0.6);
     visit += 1;
     settle();
@@ -198,11 +199,15 @@ describe("a slider of the filter bar", () => {
     show({ filters: { ...red, color_share_min: 0.4 } });
     moveTo(0.5);
     visit += 1;
-    latest = {};
-    moveTo(0.6);
-    expect(draft.shown).toEqual({ color_share_min: 0.6 });
+    latest = { rating_min: 3 };
+    // At once, and with its colour: once drawn, the panel may be gone.
+    act(() => draft.hold(() => ({ color_share_min: 0.6 })));
+    expect(written).toEqual([{ ...red, rating_min: 3, color_share_min: 0.6 }]);
+    expect(draft.shown).toEqual(written[0]);
+    moveTo(0.7);
+    expect(written).toHaveLength(1);
     settle();
-    expect(written).toEqual([{ color_share_min: 0.6 }]);
+    expect(written[1]).toEqual({ ...red, rating_min: 3, color_share_min: 0.7 });
   });
 
   it("is not written by the pause of the move before it", () => {
@@ -235,6 +240,25 @@ describe("a slider of the filter bar", () => {
       root.render(null);
     });
     expect(written).toEqual([{ ...red, color_share_min: 0.5 }]);
+  });
+
+  it("is written too where it is moved on before the bar is gone", () => {
+    act(() => {
+      draft.hold(() => ({ color_share_min: 0.5 }));
+      agents.forEach((callback) => callback({ kind: "open_view" }));
+      draft.hold(() => ({ color_share_min: 0.6 }));
+      root.render(null);
+    });
+    expect(written.at(-1)).toEqual({ ...red, color_share_min: 0.6 });
+  });
+
+  it("is held again where the bar stayed", () => {
+    act(() => {
+      agents.forEach((callback) => callback({ kind: "open_view" }));
+      draw();
+    });
+    moveTo(0.5);
+    expect(written).toEqual([]);
   });
 
   it("is gone with its bar: the gallery has gone on, and may have the same filters there", () => {

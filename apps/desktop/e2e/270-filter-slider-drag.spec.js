@@ -18,6 +18,7 @@ test.describe.configure({ mode: "serial" });
 const PHOTOS = 13;
 const BLUE = "#395aa3";
 let ctx;
+let order; // the chips, as they are put in the bar
 const w = () => ctx.window;
 const bar = () => w().locator("[data-filter-bar]");
 const chip = (id) => bar().locator(`[data-facet-chip="${id}"]`);
@@ -78,6 +79,7 @@ test.beforeAll(async () => {
   });
   await showFacet(w(), "iso");
   await showFacet(w(), "color");
+  order = await chipOrder();
 });
 
 test.afterAll(async () => {
@@ -101,7 +103,6 @@ const dragTest = (name, part) => test(name, () => keepingFocus(ctx, part, startO
 
 dragTest("the share of a colour follows a drag to its end, and the gallery is asked a few times, not for every value", async () => {
   const slider = await openColour();
-  const order = await chipOrder();
   await pauseForEver();
   await askedAnew();
   await dragTo(slider, 0.5);
@@ -128,7 +129,6 @@ dragTest("the share of a colour follows a drag to its end, and the gallery is as
 dragTest("so does ISO, whose photos show where the drag stops, the button still down", async () => {
   await chip("iso").getByRole("button").click();
   const slider = panel().locator("input[type=range]").first();
-  const order = await chipOrder();
   await askedAnew();
   await dragTo(slider, 0.6);
   const reached = Number(await slider.inputValue());

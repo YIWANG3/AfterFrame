@@ -21,8 +21,9 @@
 // filters are not the gallery's (the condition groups, the Folders page). The
 // gallery is told of each move, with its filters as they are, and tells where it
 // is by then (useWorkspace's applyFilters). So a search by an image that was
-// still out doesn't take it away from under the slider, and what was moved at one
-// place is not written at another.
+// still out doesn't take it away from under the slider, what was moved at one
+// place is not written at another, and what is moved after a change that is not
+// drawn yet is the later choice.
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import api from "../../api";
@@ -55,15 +56,22 @@ export default function useFilterDraft({ filters, onChange, keys, visit, isAnswe
   // `valuesOf`: from the filters as the panel shows them, the values to hold.
   const hold = (valuesOf) => {
     const last = now.current;
+    const next = withValues(shownNow(), valuesOf(shownNow()));
+    // With what they belong to: a share is that of its colour.
+    const values = Object.fromEntries(keys.map((key) => [key, next[key]]));
+    let isWritten = false;
     if (last.visit !== undefined) {
       last.onChange((latest, at) => {
-        const stood = last.ground;
-        Object.assign(last, { filters: latest, visit: at, ground: groundOf(latest, at) });
-        if (last.ground !== stood) last.held = null;
-        return latest;
+        if (!last.isLeaving && groundOf(latest, at) === last.ground) return latest;
+        // Changed elsewhere, which is about to be drawn and may take the panel away.
+        // This is the later choice: it goes in at once.
+        isWritten = true;
+        const filtered = withValues(latest, values);
+        Object.assign(last, { filters: filtered, visit: at, ground: groundOf(filtered, at), held: null });
+        return filtered;
       });
     }
-    last.held = { values: valuesOf(shownNow()), ground: last.ground, hasStopped: false };
+    if (!isWritten) last.held = { values, ground: last.ground, hasStopped: false };
     setDraft(last.held);
   };
   // What is held goes: `next` was made from `shown`, which has it.
@@ -107,7 +115,10 @@ export default function useFilterDraft({ filters, onChange, keys, visit, isAnswe
   useEffect(() => { if (isAnswered) onAnswer(); }, [isAnswered]);
 
   // An agent opens another page, and the bar goes without having been left.
-  const onLeave = useEffectEvent(settle);
+  const onLeave = useEffectEvent(() => {
+    settle();
+    now.current.isLeaving = true; // until it is drawn again, if it is
+  });
   const ofGallery = visit !== undefined;
   useEffect(() => (ofGallery
     ? api.onAgentRender(({ kind }) => { if (kind === "open_view") onLeave(); })
