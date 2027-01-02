@@ -293,25 +293,37 @@ test("a number typed, dragged or stepped with the keys counts too, also when the
   await expect(chip("color")).toContainText("≥51%");
   await w().keyboard.up("ArrowRight");
   await expect.poll(async () => (await lastAsked()).color_share_min).toBe(0.51);
-  // Not for the step between.
-  expect(Object.keys((await asked()).at).map((filters) => JSON.parse(filters).color_share_min)).toEqual([0.51]);
+  // Not for the step between, nor for the first digit of two.
+  const sharesAsked = async () => Object.keys((await asked()).at).map((filters) => JSON.parse(filters).color_share_min);
+  expect(await sharesAsked()).toEqual([0.51]);
+  await settled();
+  await number().click();
+  await number().selectText();
+  await askedAnew();
+  await w().keyboard.press("5");
+  await w().keyboard.press("3");
+  expect(await waiting()).toBe(1);
+  await chip("iso").getByRole("button").focus();
+  await expect.poll(async () => (await lastAsked()).color_share_min).toBe(0.53);
+  expect(await sharesAsked()).toEqual([0.53]);
+  await settled();
 
   // One step for each pixel. A key pressed meanwhile, the focus elsewhere, finds the value there.
   const { x, y, width, height } = await number().boundingBox();
   await w().mouse.move(x + width / 2, y + height / 2);
   await w().mouse.down();
   await w().mouse.move(x + width / 2 + 10, y + height / 2, { steps: 10 });
-  await expect(number()).toHaveValue("61");
+  await expect(number()).toHaveValue("63");
   expect(await waiting()).toBe(1);
   await w().keyboard.press("Shift");
   expect(await waiting()).toBe(0);
-  await expect(chip("color")).toContainText("≥61%");
+  await expect(chip("color")).toContainText("≥63%");
   await w().mouse.move(x + width / 2 + 14, y + height / 2, { steps: 4 });
   await w().mouse.up();
-  await expect(number()).toHaveValue("65");
+  await expect(number()).toHaveValue("67");
   expect(await waiting()).toBe(0);
-  await expect.poll(async () => (await lastAsked()).color_share_min).toBe(0.65);
-  await expect(galleryCards(w())).toHaveCount(withShare(65));
+  await expect.poll(async () => (await lastAsked()).color_share_min).toBe(0.67);
+  await expect(galleryCards(w())).toHaveCount(withShare(67));
 });
 
 test("a button pressed with Space while the mouse holds a number is for the number as it is then", async () => {
@@ -354,8 +366,11 @@ test("a button pressed with Space while the mouse holds a number is for the numb
   await press();
   await moveOn(4);
   await w().keyboard.down("Space");
-  await moveOn(3);
+  await moveOn(2);
+  await w().keyboard.down("Space"); // held down, it repeats
+  await moveOn(1);
   await expect(number()).toHaveValue("750");
+  expect((await lastAsked()).iso_min).toBe(600);
   await w().keyboard.up("Space");
   await expect(w().locator("[data-smart-editing]")).toHaveCount(0);
   await w().mouse.up();
@@ -382,6 +397,25 @@ test("a button pressed with Space while the mouse holds a number is for the numb
   expect(await waiting()).toBe(0);
   await expect(chip("iso")).toHaveText("ISO");
   await expect(galleryCards(w())).toHaveCount(await libraryCount());
+});
+
+test("a button pressed right as a slider has stopped for long enough keeps what the slider was moved to", async () => {
+  await chip("iso").getByRole("button").click();
+  const slider = panel().locator("input[type=range]").first();
+  await w().evaluate(() => {
+    const start = globalThis.setTimeout;
+    globalThis.setTimeout = (callback, delay, ...args) => start(delay !== 180 ? callback : () => {
+      globalThis.setTimeout = start;
+      callback();
+      document.querySelector("[data-filter-bar] [title='Rating ≥ 1']").click();
+    }, delay, ...args);
+  });
+  await slider.focus();
+  await w().keyboard.down("ArrowRight");
+  await expect.poll(lastAsked).toMatchObject({ rating_min: 1 });
+  expect(await lastAsked()).toEqual({ rating_min: 1, iso_min: 150 });
+  await expect(chip("iso")).toContainText("150");
+  await w().keyboard.up("ArrowRight");
 });
 
 test("a slider in a condition group is the group's as it is moved: no photos are read for it", async () => {

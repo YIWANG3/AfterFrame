@@ -28,7 +28,8 @@
 // place is not written at another, and what is moved after a change that is not
 // drawn yet is the later choice.
 
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { setOrDelete } from "./filterValues";
 
 export const PAUSE_MS = 180;
@@ -99,14 +100,16 @@ export default function useFilterDraft({ filters, onChange, keys, visit, isAnswe
     setDraft(null);
   };
 
+  // Written by itself, it is drawn before anything else can happen: a button
+  // makes its filters of those it was drawn with.
   // `one`: what was held as its time began, which may have moved on meanwhile.
   const onStop = useEffectEvent((one) => {
     const last = now.current;
     if (last.held !== one) return;
     one.hasStopped = true;
-    if (last.isAnswered) settle();
+    if (last.isAnswered) flushSync(settle);
   });
-  const onLimit = useEffectEvent((one) => { if (now.current.held === one) settle(); });
+  const onLimit = useEffectEvent((one) => { if (now.current.held === one) flushSync(settle); });
   const onAnswer = useEffectEvent(() => { if (now.current.held?.hasStopped) settle(); });
   useEffect(() => {
     if (!held) return undefined;
@@ -117,10 +120,10 @@ export default function useFilterDraft({ filters, onChange, keys, visit, isAnswe
       clearTimeout(limit);
     };
   }, [held]);
-  useEffect(() => { if (isAnswered) onAnswer(); }, [isAnswered]);
+  useLayoutEffect(() => { if (isAnswered) onAnswer(); }, [isAnswered]);
 
   const onGone = useEffectEvent(settle);
-  useEffect(() => () => onGone(), []);
+  useLayoutEffect(() => () => onGone(), []);
 
   return { shown: shownNow(), hold, settle, write };
 }

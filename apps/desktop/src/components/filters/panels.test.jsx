@@ -11,9 +11,10 @@ vi.mock("./useFilterDraft", () => ({ default: vi.fn() }));
 
 const hold = vi.fn();
 const settle = vi.fn();
+const write = vi.fn();
 beforeEach(() => {
   vi.clearAllMocks();
-  useFilterDraft.mockImplementation(({ filters }) => ({ shown: filters, hold, settle, write: vi.fn() }));
+  useFilterDraft.mockImplementation(({ filters }) => ({ shown: filters, hold, settle, write }));
 });
 // What the slider `label` holds once it is at `value`: made of the filters as they are by then.
 function move(Panel, props, label, value, filters = props.filters) {
@@ -45,4 +46,15 @@ it("the share of a colour keeps the colours and their tolerance, written as pick
     .toStrictEqual({ color: "#e53935", color_tolerance: undefined, color_share_min: undefined });
   expect(share({ color: "#e53935", color_tolerance: "strict" }, 40, { color: "#1e88e5", color_tolerance: "loose", color_share_min: 0.1 }))
     .toStrictEqual({ color: "#1e88e5", color_tolerance: "loose", color_share_min: 0.4 });
+});
+
+it("another colour or tolerance leaves the share and the other filters, and no colour takes the share along", () => {
+  const filters = { rating_min: 3, color: "#e53935", color_share_min: 0.4 };
+  const press = (key) => {
+    elementsOf(hookHost(ColorPopover, { filters }).tree).find((element) => element.key === key).props.onClick();
+    return write.mock.lastCall[0];
+  };
+  expect(press("loose")).toStrictEqual({ ...filters, color_tolerance: "loose" });
+  expect(press("#1e88e5")).toStrictEqual({ ...filters, color: ["#e53935", "#1e88e5"] });
+  expect(press("#e53935")).toStrictEqual({ rating_min: 3 });
 });

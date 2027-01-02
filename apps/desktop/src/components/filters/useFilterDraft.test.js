@@ -1,5 +1,5 @@
 // What a filter's slider shows while it is moved, and when it becomes the filter.
-import { act, createElement, StrictMode } from "react";
+import { act, createElement, StrictMode, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COLOR_KEYS } from "./ColorPopover";
@@ -12,14 +12,19 @@ const UNANSWERED_PAUSE_MS = 1000;
 const red = { color: "#e53935", color_tolerance: "strict" };
 
 describe("a slider of the filter bar", () => {
-  let root, draft, view, latest, visit, written, told, isGone;
+  let root, draft, view, latest, visit, written, told, isGone, seen;
   const Panel = (props) => {
     draft = useFilterDraft({ ...props, keys: COLOR_KEYS });
+    useLayoutEffect(() => { seen.push("drawn"); });
     return null;
+  };
+  const Bar = (props) => {
+    useEffect(() => () => { seen.push("gone"); }, []);
+    return createElement(Panel, props);
   };
   // The gallery as App has it: `latest` are its filters and `visit` its place, at once. The
   // panel is drawn with them some time after, and with whatever else there is to draw.
-  const draw = () => root.render(isGone ? null : createElement(StrictMode, null, createElement(Panel, { ...view, filters: latest, visit })));
+  const draw = () => root.render(isGone ? null : createElement(StrictMode, null, createElement(Bar, { ...view, filters: latest, visit })));
   function show({ filters = latest, ...patch }) {
     view = { ...view, ...patch };
     latest = filters;
@@ -32,8 +37,9 @@ describe("a slider of the filter bar", () => {
       return;
     }
     written.push(filters);
-    if (isGone) latest = filters;
-    else show({ filters });
+    seen.push("written");
+    latest = filters;
+    draw();
   };
   const moveTo = (share) => act(() => {
     draft.hold(() => ({ color_share_min: share || undefined }));
@@ -50,6 +56,7 @@ describe("a slider of the filter bar", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     root = createRoot({ ...events, nodeType: 1, nodeName: "DIV", tagName: "DIV", ownerDocument: document });
     written = [];
+    seen = [];
     visit = told = 0;
     isGone = false;
     view = { onChange };
@@ -291,6 +298,32 @@ describe("a slider of the filter bar", () => {
     act(draw);
     wait(10_000);
     expect(written).toEqual([]);
+  });
+
+  // What is pressed next makes its filters of those it was drawn with.
+  it.each([["a stop", PAUSE_MS, true], ["the longest wait", UNANSWERED_PAUSE_MS, false]])("is drawn with what %s has written before anything else can happen", (_, ms, isAnswered) => {
+    show({ isAnswered });
+    moveTo(0.5);
+    seen = [];
+    act(() => {
+      vi.advanceTimersByTime(ms);
+      expect(seen).toEqual(["written", "drawn"]);
+    });
+  });
+
+  it("is written as the options are drawn, and as its bar goes, not some time after", () => {
+    show({ isAnswered: false });
+    moveTo(0.5);
+    wait(PAUSE_MS);
+    seen = [];
+    show({ isAnswered: true });
+    expect(seen.slice(0, 2)).toEqual(["written", "drawn"]);
+
+    moveTo(0.6);
+    seen = [];
+    isGone = true;
+    act(draw);
+    expect(seen).toEqual(["written", "gone"]);
   });
 
   it("tells the gallery of each move", () => {
