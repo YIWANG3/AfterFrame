@@ -22,14 +22,12 @@ from .raw_links import NOT_SOURCE_OF
 from .raw_pairs import HIDDEN_RAW_CLAUSE, keep_both_apart
 from .raw_sources import (
     candidates_of,
-    in_a_source,
+    forget_removed_copies,
+    is_a_sources_too,
     is_as_read,
-    is_matched_at,
     match_at,
     match_from,
-    match_from_another_copy,
-    matched_from_a_copy,
-    part_candidate,
+    part_from,
     part_from_copies,
     read_candidate_again,
 )
@@ -117,8 +115,6 @@ def _upsert_asset_row(
     kind, so it is measured again. One of the library was left so by a version
     up to 0.6.3, and never paired: what the user wrote on it and on its RAW
     since stays."""
-    from .maintenance import is_of_another
-
     if connection.execute(
         "SELECT 1 FROM assets WHERE asset_id = ? AND asset_type != ?", (file.asset_id, asset_type)
     ).fetchone() is not None:
@@ -166,14 +162,8 @@ def _upsert_asset_row(
             app_rating,
         ),
     )
-    if known is not None and known != file.asset_id and is_of_another(connection, known, file.path):
-        # Of a source's copy of another photo, a photo of its own. That one is
-        # matched from a third copy, where there is one: with the source of
-        # that alone left, or with this one written over, it still is.
-        same = is_as_read(connection, known, file.path)
-        if is_matched_at(connection, known, file.path):
-            match_from_another_copy(connection, known, file.path)
-        part_candidate(connection, known, file.asset_id, file.path, same=same)
+    if known is not None and known != file.asset_id:
+        part_from(connection, known, file.asset_id, file.path)
     set_record_of(connection, file.path, file.asset_id)
 
 
@@ -204,7 +194,7 @@ def _record_to_import(connection: sqlite3.Connection, path: str, fingerprint: st
     file is gone, and this is it under another name. One that was a photo here
     is so again, whatever was written to the file since."""
     from ..metadata import quick_fingerprint
-    from .maintenance import is_of_another, is_only_a_sources
+    from .maintenance import goes_by
 
     shown = connection.execute("SELECT image_asset_id FROM image_lookup_registry WHERE image_path = ?", (path,)).fetchone()
     if shown is not None:
@@ -214,16 +204,10 @@ def _record_to_import(connection: sqlite3.Connection, path: str, fingerprint: st
         return None
     photos = [str(row[0]) for row in connection.execute("SELECT image_path FROM image_lookup_registry WHERE image_asset_id = ?", (known,))]
     if not photos:
-        if is_of_another(connection, known, path):
+        if not goes_by(connection, known, path):
             return None
-        at = connection.execute("SELECT path FROM raw_metadata_cache WHERE raw_asset_id = ?", (known,)).fetchone()
-        if at is None:
-            return known
-        if is_as_read(connection, known, path):
-            if at[0] != path and in_a_source(connection, path):
-                match_at(connection, known, path)
-        elif is_only_a_sources(connection, known) and (at[0] != path or matched_from_a_copy(connection, known, path)):
-            return None  # another was written over it since: the record is the copy's
+        if is_as_read(connection, known, path) and is_a_sources_too(connection, known, path):
+            match_at(connection, known, path)
         return known
     if len(photos) == 1 and probe(photos)[photos[0]][0] == "missing":
         was = connection.execute("SELECT fingerprint FROM assets WHERE asset_id = ?", (known,)).fetchone()[0]
@@ -240,17 +224,15 @@ def _source_record(connection: sqlite3.Connection, metadata: RawMetadata) -> tup
     photo's. The scan leaves a photo's as it is, and where it is: the import
     read all there is in the file, the scan only what matching needs, and of a
     copy. The same bytes are one record to a source, wherever they are."""
-    from .maintenance import is_of_another
+    from .maintenance import goes_by, is_of_another
 
     path = str(metadata.path)
     shown = connection.execute("SELECT image_asset_id FROM image_lookup_registry WHERE image_path = ?", (path,)).fetchone()
     if shown is not None:
         return shown[0], True
     known = asset_id_at(connection, path)
-    if known is not None and not is_of_another(connection, known, path):
-        at = connection.execute("SELECT path FROM raw_metadata_cache WHERE raw_asset_id = ?", (known,)).fetchone()
-        if at is None or path in (at[0], canonical_path_of(connection, known)) or is_as_read(connection, known, path):
-            return known, connection.execute("SELECT asset_type FROM assets WHERE asset_id = ?", (known,)).fetchone()[0] != "raw"
+    if known is not None and goes_by(connection, known, path):
+        return known, connection.execute("SELECT asset_type FROM assets WHERE asset_id = ?", (known,)).fetchone()[0] != "raw"
     if not _is_a_copy(connection, metadata):  # the other file was written over since, and this is a copy of what it was
         return _unused_id(connection, metadata.asset_id, metadata.fingerprint, path), False
     return metadata.asset_id, is_of_another(connection, metadata.asset_id, path)
@@ -355,6 +337,7 @@ def upsert_raw_asset(
         )
         upsert_asset_location_from_metadata(connection, metadata.asset_id, asset_metadata)
     elif of_photo:
+        part_from_copies(connection, metadata.asset_id, str(metadata.path), metadata.fingerprint)
         set_record_of(connection, str(metadata.path), metadata.asset_id)
         connection.execute(
             "UPDATE assets SET exists_on_disk = 1 WHERE asset_id = ? AND canonical_path = ? AND exists_on_disk != 1",
@@ -367,6 +350,8 @@ def upsert_raw_asset(
             (_json(metadata.capture_ids), metadata.asset_id),
         )
     else:
+        if register_source:
+            forget_removed_copies(connection, metadata.asset_id, str(metadata.path))
         _upsert_asset_row(connection, "raw", _AssetFile.of(metadata.asset_id, metadata), asset_metadata, app_rating=metadata.rating)
         upsert_asset_location_from_metadata(connection, metadata.asset_id, asset_metadata)
     if not register_source:

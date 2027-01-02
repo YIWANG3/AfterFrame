@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,7 @@ from .files import asset_id_at, canonical_path_of, is_in_library, is_photo
 from .locations import delete_asset_location
 from .raw_links import UNLINKED
 from .raw_pairs import files_of, hidden_raw_ids
-from .raw_sources import matched_from_a_copy
+from .raw_sources import is_as_read, is_matched_at, match_from_another_copy, part_from
 from .resource_sets import get_resource_set_for_asset
 
 
@@ -332,11 +333,10 @@ def claim_moved_original(
     hold(connection)
     if canonical_path_of(connection, asset_id) != was_at or asset_id_at(connection, new_str) != known:
         return None  # one of them was taken out of the library while the disk was looked at
-    if known is not None and (is_of_another(connection, known, new_str) or matched_from_a_copy(connection, known, new_str)):
+    if known is not None and not goes_by(connection, known, new_str):
         # A source had a copy of that photo here, or of a RAW. It is somewhere
-        # else, and this is another picture: the source reads it when it is scanned.
-        for table in ("raw_metadata_cache", "asset_files"):
-            connection.execute(f"DELETE FROM {table} WHERE path = ?", (new_str,))
+        # else. Another picture by now is read when the source is scanned.
+        part_from(connection, known, asset_id, new_str)
         set_record_of(connection, new_str, asset_id)
     elif known is not None:
         if not is_only_a_sources(connection, known):
@@ -516,6 +516,31 @@ def is_of_another(connection: sqlite3.Connection, asset_id: str, path: str) -> b
     if was_at is None or was_at == path or is_only_a_sources(connection, asset_id):
         return False
     return bool(probe([was_at])[was_at][0] != "missing")
+
+
+def goes_by(connection: sqlite3.Connection, asset_id: str, path: str) -> bool:
+    """Whether the file at `path` still goes by this record, which the catalog
+    has for it, and which the library doesn't show. What was a photo has its
+    own file, whatever was written to it since; anywhere else, it is that
+    while the file is the same. A source's goes by what was read: written over
+    since, that is a copy of it, where there is one (it is matched from that
+    then), and this is another."""
+    from ..metadata import quick_fingerprint
+
+    if is_of_another(connection, asset_id, path):
+        return False
+    if is_as_read(connection, asset_id, path):
+        return True
+    if is_only_a_sources(connection, asset_id):
+        return not is_matched_at(connection, asset_id) or (
+            is_matched_at(connection, asset_id, path) and not match_from_another_copy(connection, asset_id, path)
+        )
+    was_at, was = connection.execute("SELECT canonical_path, fingerprint FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()
+    if was_at == path:
+        return True
+    with suppress(OSError):
+        return not is_matched_at(connection, asset_id) and was in (quick_fingerprint(Path(path)), quick_fingerprint(Path(path), mode="head-only"))
+    return False
 
 
 def _held_elsewhere(connection: sqlite3.Connection, original: str, copy: str, copies: set[str]) -> bool:

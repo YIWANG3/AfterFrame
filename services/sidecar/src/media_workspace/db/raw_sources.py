@@ -19,7 +19,7 @@ from typing import Any, NamedTuple
 from ..models import ImageCandidate, RawMetadata
 from ..source_presence import probe_all
 from .core import hold, set_record_of
-from .files import asset_id_at
+from .files import asset_id_at, canonical_path_of
 from .folders import folder_clause
 from .raw_links import MADE_FROM_RAW, NOT_SOURCE_OF, UNLINKED
 from .resource_sets import link_id
@@ -52,20 +52,34 @@ def in_a_source(connection: sqlite3.Connection, path: str) -> bool:
     """Whether RAWs are matched from the folder this file is in. One that was
     imported as photos is on that list as theirs: it is a source where any of
     its files is matched from (_source_roots). One that was removed is none,
-    though the catalog may know files there."""
+    though the catalog may know files there. A file picked by hand is on the
+    list too, and its folder decides."""
     roots = [(str(row["path"]), row["root_type"]) for row in active_roots(connection)]
     around = [root for root, _ in roots if _holds(root, path)]
     if any(kind == "raw" for root, kind in roots if root in around):
         return True
-    if not around:
+    folder = max((root for root in around if root != path), key=len, default=None)
+    if folder is None:
         return False
-    folder = max(around, key=len)
-    inner, params = _within_any("cache.path", [root for root, _ in roots if root != folder and _holds(folder, root)])
-    start = folder.rstrip("/\\") + ("\\" if "\\" in folder else "/")
-    return connection.execute(
-        f"SELECT 1 FROM raw_metadata_cache AS cache WHERE cache.path > ? AND cache.path < ? AND NOT {inner} LIMIT 1",
-        (start, start + "\U0010ffff", *params),
-    ).fetchone() is not None
+    inner = [root for root, _ in roots if root != folder and _holds(folder, root)]
+    separator = "\\" if "\\" in folder else "/"
+    after = folder.rstrip("/\\") + separator
+    end = after + "\U0010ffff"
+    while (row := connection.execute(
+        "SELECT path FROM raw_metadata_cache WHERE path > ? AND path < ? ORDER BY path LIMIT 1", (after, end),
+    ).fetchone()) is not None:
+        its = min((root for root in inner if _holds(root, row[0])), key=len, default=None)
+        if its is None:
+            return True
+        after = row[0] if row[0] == its else its.rstrip("/\\") + separator + "\U0010ffff"  # past that folder
+    return False
+
+
+def is_a_sources_too(connection: sqlite3.Connection, asset_id: str, path: str) -> bool:
+    """Whether a source has this file of a record. The catalog knows the files
+    of sources only, next to the photos it shows (forget_copies), but for the
+    one a record is called by: a photo can have been there."""
+    return canonical_path_of(connection, asset_id) != path or in_a_source(connection, path)
 
 
 def _holds(root: str, path: str) -> bool:
@@ -350,13 +364,6 @@ def is_as_read(connection: sqlite3.Connection, raw_id: str, path: str) -> bool:
     return False
 
 
-def matched_from_a_copy(connection: sqlite3.Connection, raw_id: str, path: str) -> bool:
-    """Another file was written over what a source read as this RAW at `path`:
-    have it matched from a copy, where the catalog knows one that is there.
-    Whether it is."""
-    return not is_as_read(connection, raw_id, path) and match_from_another_copy(connection, raw_id, path)
-
-
 def part_from_copies(connection: sqlite3.Connection, asset_id: str, path: str, fingerprint: str) -> None:
     """The file at `path`, this record's, is about to be read again. Written
     over since, it is no longer what sources have copies of: those go by a
@@ -419,15 +426,25 @@ def _record_of_a_copy(connection: sqlite3.Connection, asset_id: str, path: str) 
     return made
 
 
+def part_from(connection: sqlite3.Connection, raw_id: str, photo_id: str, path: str) -> None:
+    """The file at `path`, which a source read as a copy of this RAW, is a
+    photo of its own. The RAW is matched from a third copy, where there is
+    one: with the source of that alone left, or with this one written over, it
+    still is."""
+    same = is_as_read(connection, raw_id, path)
+    if is_matched_at(connection, raw_id, path):
+        match_from_another_copy(connection, raw_id, path)
+    part_candidate(connection, raw_id, photo_id, path, same=same)
+
+
 def match_from_another_copy(connection: sqlite3.Connection, raw_id: str, path: str) -> bool:
     """Have this RAW matched from a copy of the file at `path`, one that a
-    source has and is still that. Not from where a photo was whose source is
-    gone. Whether there is one."""
+    source has and is still that. Whether there is one."""
     copies = connection.execute(
         "SELECT path FROM asset_files WHERE asset_id = ? AND path != ? AND path NOT IN (SELECT image_path FROM image_lookup_registry) ORDER BY path",
         (raw_id, path),
     ).fetchall()
-    copy = next((str(row[0]) for row in copies if is_as_read(connection, raw_id, str(row[0])) and in_a_source(connection, str(row[0]))), None)
+    copy = next((str(row[0]) for row in copies if is_as_read(connection, raw_id, str(row[0])) and is_a_sources_too(connection, raw_id, str(row[0]))), None)
     if copy is not None:
         match_at(connection, raw_id, copy)
     return copy is not None
@@ -518,6 +535,16 @@ def forget_copies(connection: sqlite3.Connection, root: str, others: list[str]) 
         f"WHERE {inside} AND NOT {elsewhere} AND assets.canonical_path != files.path "
         "AND files.path NOT IN (SELECT image_path FROM image_lookup_registry))", [*params, *other_params],
     )
+
+
+def forget_removed_copies(connection: sqlite3.Connection, raw_id: str, path: str) -> None:
+    """A source has the file at `path` of a RAW that none had any more, and
+    whose record stayed (it was ruled out for a photo): where that was before
+    is in no source."""
+    if not is_matched_at(connection, raw_id):
+        connection.execute(
+            "DELETE FROM asset_files WHERE asset_id = ? AND path != ? AND path NOT IN (SELECT image_path FROM image_lookup_registry)", (raw_id, path),
+        )
 
 
 def drop_root(connection: sqlite3.Connection, root: str) -> None:

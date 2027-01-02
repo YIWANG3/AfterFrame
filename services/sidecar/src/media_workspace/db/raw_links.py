@@ -17,14 +17,15 @@ UNLINKED = (
     "raw_asset_id = NULL, match_status = 'unmatched', score = 0, feature_vector_json = '{}', "
     "confirmed_at = NULL, updated_at = CURRENT_TIMESTAMP"
 )
-# A photo whose file another record has, one a source's scan made up to 0.6.3
-# (source_twins; only its id still says so, once the file was imported again).
-# Two such photos of one file: the newer, which the library showed last.
+# A photo whose file another record has. Up to 0.6.3 a source's scan made that
+# one (source_twins), or the next opening did, of a file that is in two folders,
+# or the next import, where the photo had been renamed and its source was gone
+# again. Two such photos of one file: the newer, which the library showed last.
 TWINS_SQL = """
     SELECT photo.asset_id AS photo_id, photo.canonical_path AS path, files.asset_id AS twin_id
     FROM assets AS photo
     JOIN asset_files AS files ON files.path = photo.canonical_path AND files.asset_id != photo.asset_id
-    WHERE photo.asset_type = 'image' AND files.asset_id GLOB 'raw_*'
+    WHERE photo.asset_type = 'image'
     ORDER BY photo.created_at, photo.asset_id
 """
 # Where a photo's RAW is, for a query that has it as `raw_assets`: where it is

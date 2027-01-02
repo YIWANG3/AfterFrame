@@ -290,9 +290,9 @@ def undo_unlink_raws(connection: sqlite3.Connection, batch: str) -> dict[str, in
     with connection:
         restored = 0
         for asset_id, entries in links.items():
-            # Of more than one record of that RAW (pass_matches_on), one it is matched from.
-            raw_id, note = next((entry for entry in entries if is_matched_at(connection, entry[0])), entries[0])
-            if _restore(connection, asset_id, raw_id, note):
+            # There can be more than one record of that RAW (pass_matches_on).
+            matched = next((entry for entry in entries if is_matched_at(connection, entry[0])), None)
+            if matched is not None and _restore(connection, asset_id, *matched):
                 restored += 1
                 for other_id, _ in entries:
                     drop_link(connection, other_id, asset_id, NOT_SOURCE_OF)
@@ -311,9 +311,9 @@ def rematch_raws(connection: sqlite3.Connection, asset_ids: list[str]) -> dict[s
             unlinked = [
                 (str(link["parent_asset_id"]), _parsed(link["recipe_json"], {})) for link in ruled_out_for(connection, asset_id)
             ]
-            unlinked = [entry for entry in unlinked if entry[1].get("was")]
+            unlinked = [entry for entry in unlinked if entry[1].get("was") and is_matched_at(connection, entry[0])]
             if unlinked:
-                before[asset_id] = max(unlinked, key=lambda entry: (float(entry[1].get("at") or 0), is_matched_at(connection, entry[0])))
+                before[asset_id] = max(unlinked, key=lambda entry: float(entry[1].get("at") or 0))
             forget_ruled_out(connection, asset_id)
     found = _match_again(connection, photos, read_files=True)
     with connection:

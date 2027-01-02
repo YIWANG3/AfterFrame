@@ -173,6 +173,7 @@ def _repair(connection: sqlite3.Connection, plan: _Plan) -> list[str] | None:
     _forget_self_matches(connection, [*photos, *plan.itself], gone)
     for photo_id in photos:
         _forget_ruled_out(connection, photo_id)
+        _forget_copies(connection, photo_id)
     _pair(connection, photos)
     return previews
 
@@ -260,7 +261,8 @@ def _same_picture(connection: sqlite3.Connection, photo_id: str, twin_id: str) -
     one, other = connection.execute(
         "SELECT asset_id, file_size, modified_time, extension, json_extract(metadata_json, '$.capture_time') AS taken, json_extract(metadata_json, '$.camera_make') AS make, "
         "json_extract(metadata_json, '$.camera_model') AS camera, json_extract(metadata_json, '$.capture_ids') AS ids, "
-        "json_extract(metadata_json, '$.width') AS width, json_extract(metadata_json, '$.height') AS height, fingerprint FROM assets WHERE asset_id IN (?, ?)", (photo_id, twin_id),
+        "json_extract(metadata_json, '$.width') AS width, json_extract(metadata_json, '$.height') AS height, fingerprint, "
+        "json_extract(metadata_json, '$.fingerprint_level') IS 'head-only' AS in_part FROM assets WHERE asset_id IN (?, ?)", (photo_id, twin_id),
     ).fetchall()
     ids = [None if row["ids"] is None else json.loads(row["ids"]) for row in (one, other)]
     if two_shots(*ids) or _two_cameras(one, other):
@@ -269,7 +271,7 @@ def _same_picture(connection: sqlite3.Connection, photo_id: str, twin_id: str) -
     # (an older version's) could take another one.
     alike = None in ids or None in (one["taken"], other["taken"]) or one["taken"] == other["taken"]
     sizes = [{row["width"], row["height"]} for row in (one, other)]  # lying or upright: readers differ
-    whole = {row["fingerprint"] for row in (one, other) if row["fingerprint"] and row["asset_id"] != f"raw_{row['fingerprint'][:24]}"}
+    whole = {row["fingerprint"] for row in (one, other) if row["fingerprint"] and not row["in_part"] and row["asset_id"] != f"raw_{row['fingerprint'][:24]}"}
     one_file = one["file_size"] == other["file_size"] and len(whole) < 2 and (None in sizes[0] | sizes[1] or sizes[0] == sizes[1])
     if alike and one_file and one["modified_time"] == other["modified_time"]:
         return True
@@ -414,7 +416,7 @@ def _leave_to_the_source(connection: sqlite3.Connection, twin_id: str, path: str
     for table in ("asset_tags", "people_asset_index", "asset_faces", "preview_entries"):
         connection.execute(f"DELETE FROM {table} WHERE asset_id = ?", (twin_id,))
     connection.execute(
-        "UPDATE assets SET canonical_path = ?, app_rating = NULL, rating_origin = NULL, app_flag = NULL, flag_origin = NULL, "
+        "UPDATE assets SET asset_type = 'raw', canonical_path = ?, app_rating = NULL, rating_origin = NULL, app_flag = NULL, flag_origin = NULL, "
         "user_description = NULL WHERE asset_id = ?", (path, twin_id),
     )
     name_after_path(connection, twin_id, path)
@@ -520,10 +522,14 @@ def _name_in_json(connection: sqlite3.Connection, replaced: dict[str, str]) -> N
     """An edit's document, a linked catalog's last sync, and a job (which an
     AI repaint was made by) name photos too."""
     def renamed(found: re.Match[str]) -> str:
-        return re.sub(r'"(raw_[^"\\]*)"', lambda name: f'"{replaced.get(name[1], name[1])}"', found[0])
+        return re.sub(r'"([a-z]+_[^"\\]*)"', lambda name: f'"{replaced.get(name[1], name[1])}"', found[0])
 
-    for table, column in (("asset_links", "recipe_json"), ("catalog_source_items", "data_json"), ("jobs", "payload_json"), ("jobs", "result_json")):
-        for row in connection.execute(f"SELECT rowid, {column} FROM {table} WHERE {column} GLOB '*\"raw_*'").fetchall():
+    kinds = sorted({asset_id.split("_")[0] for asset_id in replaced})
+    named = " OR ".join("{column} GLOB ?" for _ in kinds)
+    for table, column in (("asset_links", "recipe_json"), ("catalog_source_items", "data_json"), ("jobs", "payload_json"), ("jobs", "result_json")) if kinds else ():
+        for row in connection.execute(
+            f"SELECT rowid, {column} FROM {table} WHERE {named.format(column=column)}", [f'*"{kind}_*' for kind in kinds],
+        ).fetchall():
             text = _NAMES_PHOTOS.sub(renamed, row[1])
             if text != row[1]:
                 connection.execute(f"UPDATE {table} SET {column} = ? WHERE rowid = ?", (text, row[0]))
@@ -648,6 +654,27 @@ def _forget_ruled_out(connection: sqlite3.Connection, photo_id: str) -> None:
             "DELETE FROM asset_links WHERE parent_asset_id = ? AND child_asset_id = ? AND relation_type = 'source_of'", (raw_id, photo_id),
         )
     _drop_candidates(connection, row, ruled)
+
+
+def _forget_copies(connection: sqlite3.Connection, photo_id: str) -> None:
+    """Nor is a photo made from another of the same bytes: with its second
+    record split from that one's (split_shared_asset_ids, up to 0.6.3), that
+    was the best match."""
+    row = connection.execute(
+        "SELECT image_path, raw_asset_id, match_status, candidate_json FROM image_lookup_registry WHERE image_asset_id = ?", (photo_id,)
+    ).fetchone()
+    if row is None:
+        return
+    copies = {str(copy[0]) for copy in connection.execute(
+        "SELECT other.asset_id FROM assets AS mine JOIN assets AS other ON other.fingerprint = mine.fingerprint AND other.asset_type = 'image' "
+        "WHERE mine.asset_id = ? AND other.asset_id != mine.asset_id", (photo_id,),
+    )}
+    if row["raw_asset_id"] in copies and row["match_status"] != "manual_confirmed":
+        connection.execute(f"UPDATE image_lookup_registry SET {UNLINKED} WHERE image_path = ?", (row["image_path"],))
+        connection.execute(
+            "DELETE FROM asset_links WHERE parent_asset_id = ? AND child_asset_id = ? AND relation_type = 'source_of'", (row["raw_asset_id"], photo_id),
+        )
+    _drop_candidates(connection, row, copies)
 
 
 def _drop_candidates(connection: sqlite3.Connection, row: sqlite3.Row, ids: set[str]) -> None:
