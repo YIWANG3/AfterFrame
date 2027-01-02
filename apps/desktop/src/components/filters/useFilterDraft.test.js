@@ -279,13 +279,14 @@ describe("a slider of the filter bar", () => {
     act(() => {
       draft.hold(() => ({ color_share_min: 0.5 }));
       latest = { ...latest, rating_min: 3 };
-      draft.hold(() => ({ color_share_min: 0.6 }));
+      draft.hold(() => ({ color_share_min: undefined })); // back before it was drawn
     });
-    expect(written).toEqual([{ ...red, color_share_min: 0.5 }, { ...red, rating_min: 3, color_share_min: 0.6 }]);
-    expect(draft.shown).toEqual(written[1]);
+    expect(written).toStrictEqual([{ ...red, color_share_min: 0.5 }, { ...red, rating_min: 3 }]);
+    moveTo(0.6);
+    expect(draft.shown).toEqual({ ...red, rating_min: 3, color_share_min: 0.6 });
     settle();
     wait(10_000);
-    expect([told, written.length]).toEqual([0, 2]);
+    expect([told, written.length]).toEqual([0, 3]);
   });
 
   it("is written as another page is opened, which takes the bar away", () => {

@@ -67,17 +67,10 @@ export default function useFilterDraft({ filters, onChange, keys, visit, isAnswe
       write(next, (latest) => withValues(latest, values));
       return;
     }
-    let isWritten = false;
-    last.onChange((latest, at) => {
-      if (groundOf(latest, at) === last.ground) return latest;
-      // Changed elsewhere, which is about to be drawn and may take the panel away.
-      // This is the later choice: it goes in at once.
-      isWritten = true;
-      const filtered = withValues(latest, values);
-      Object.assign(last, { filters: filtered, visit: at, ground: groundOf(filtered, at), held: null });
-      return filtered;
-    });
-    if (!isWritten) last.held = { values, ground: last.ground, hasStopped: false };
+    // Changed elsewhere, which is about to be drawn and may take the panel away, it
+    // goes in at once: this is the later choice. What is held goes as that is drawn.
+    last.onChange((latest, at) => (groundOf(latest, at) === last.ground ? latest : withValues(latest, values)));
+    last.held = { values, ground: last.ground, hasStopped: false };
     setDraft(last.held);
   };
   // What is held goes: `next` was made from `shown`, which has it.
@@ -88,16 +81,10 @@ export default function useFilterDraft({ filters, onChange, keys, visit, isAnswe
     last.onChange(change);
   };
   const settle = () => {
-    const last = now.current;
-    if (!last.held) return;
-    const { values, ground: stood } = last.held;
+    const { held: one } = now.current;
+    if (!one) return;
     const next = shownNow();
-    if (own(next) !== own(last.filters)) {
-      write(next, (latest, at) => (groundOf(latest, at) === stood ? withValues(latest, values) : latest));
-      return;
-    }
-    last.held = null;
-    setDraft(null);
+    write(next, (latest, at) => (groundOf(latest, at) === one.ground && own(latest) !== own(next) ? withValues(latest, one.values) : latest));
   };
 
   // Written by itself, it is drawn before anything else can happen: a button

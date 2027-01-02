@@ -455,6 +455,14 @@ it("has the options of a view it went back to once they are in, not while anothe
   expect(workspace.facetsReady).toBe(false);
   await own.release();
   expect(workspace.facetsReady).toBe(true);
+
+  // Asked again for the same view, the ones there are stay.
+  const again = hold("getFacetValues");
+  act(() => { void workspace.refreshAll({ preserveView: true }); });
+  await settle();
+  expect(again.asked).toHaveBeenCalledTimes(1);
+  expect(workspace.facetsReady).toBe(true);
+  await again.release();
 });
 
 it("stays with the filters when one has begun to move since a photo was to be shown in All Assets", async () => {
