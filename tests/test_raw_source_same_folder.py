@@ -2466,6 +2466,27 @@ class RepairTest(Base):
                 self.assertEqual(self.stars(photo.with_suffix(".CR3"))[0], 3 if passed_on else 5)
                 self.assertEqual(self.record(photo)["rating_origin"], "user")
 
+    def test_stars_passed_on_to_a_raw_stand_over_those_its_jpg_came_with(self) -> None:
+        # The user gave them, and nobody gave the JPG any: also once the two
+        # are shown as one photo later.
+        for mode in ("merge", "separate"):
+            with self.subTest(mode):
+                set_mode(self.connection, mode)
+                folder = self.root / f"Came with two {mode}"
+                photo = jpeg(folder / "IMG_0022.JPG", 34)
+                beside = raw(folder / "IMG_0022.CR3", f"its RAW {mode}")
+                self.import_folder(folder)
+                self.connection.execute("DELETE FROM raw_pairs")
+                self.connection.execute(
+                    "UPDATE assets SET asset_type = 'raw', app_rating = 2, metadata_json = json_set(metadata_json, '$.rating', 2) WHERE asset_id = ?", (self.id_of(photo),),
+                )
+                self.connection.execute("UPDATE assets SET app_rating = 5, app_flag = 1 WHERE asset_id = ?", (self.id_of(beside),))
+                self.reopen()
+                self.assertEqual(self.stars(beside), (5, 1))
+                set_mode(self.connection, "merge")
+                self.assertEqual([self.stars(photo), self.stars(beside)], [(5, 1), (5, 1)])
+                self.assertEqual(self.record(photo)["rating_origin"], "user")
+
     def test_stars_that_a_file_of_the_pair_has_are_not_the_users(self) -> None:
         # Both of it have them. What the user gave the second record is no
         # other word than theirs.

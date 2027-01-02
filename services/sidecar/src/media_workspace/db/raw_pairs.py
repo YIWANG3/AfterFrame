@@ -217,10 +217,12 @@ def keep_both_apart(connection: sqlite3.Connection, asset_id: str) -> None:
 
 
 def _keep_apart(connection: sqlite3.Connection, pair: tuple[str, str]) -> bool:
-    if not values_differ(connection, *pair):
-        return False
-    connection.execute("INSERT INTO raw_pairs (image_asset_id, raw_asset_id, state) VALUES (?, ?, 'split')", pair)
-    return True
+    if values_differ(connection, *pair):
+        connection.execute("INSERT INTO raw_pairs (image_asset_id, raw_asset_id, state) VALUES (?, ?, 'split')", pair)
+        return True
+    # Whose they are decides which the two will share (reconcile).
+    connection.execute(f"UPDATE assets SET rating_origin = {RATING_ORIGIN}, flag_origin = {FLAG_ORIGIN} WHERE asset_id IN (?, ?)", pair)
+    return False
 
 
 def _left_by_a_source(connection: sqlite3.Connection, asset_id: str) -> bool:
