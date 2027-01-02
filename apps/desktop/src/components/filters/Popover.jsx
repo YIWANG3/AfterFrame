@@ -1,7 +1,7 @@
 // The facet chip and the panel it opens, the include / exclude switch at
 // the top of a list, and the classes the bar's chips share.
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, CircleMinus } from "lucide-react";
@@ -20,13 +20,20 @@ export const FACET_ITEM = "facet-item inline-flex h-5 items-center gap-1 rounded
 
 // Shared popover shell. The panel is portaled to <body> and fixed-positioned
 // under the trigger, so it can't be clipped or covered by sibling panels
-// (e.g. the Inspector) regardless of stacking context.
-export default function Popover({ label, active, summary, children, width = 220, excluded = false }) {
+// (e.g. the Inspector) regardless of stacking context. `onSettle`: the user is
+// closing it, and what it shows is still there, leaves one of its controls, or
+// uses something elsewhere with a key, which may be for what is being moved here:
+// Enter presses a button as it goes down, Space as it comes up (`click`).
+export default function Popover({ label, active, summary, children, width = 220, excluded = false, onSettle }) {
   const [open, setOpen] = useState(false);
   const Marker = excluded ? CircleMinus : Check;
   const btnRef = useRef(null);
   const panelRef = useRef(null);
   const [pos, setPos] = useState({ left: 0, top: 0 });
+  const close = () => {
+    onSettle?.();
+    setOpen(false);
+  };
 
   // Below the chip when the list fits there; otherwise above it, or pinned to
   // the window's bottom edge. A chip low on the screen (a group in the
@@ -54,7 +61,18 @@ export default function Popover({ label, active, summary, children, width = 220,
     return () => observer?.disconnect();
   }, [open, width]);
 
-  useDismiss([btnRef, panelRef], () => setOpen(false), { enabled: open });
+  useDismiss([btnRef, panelRef], close, { enabled: open });
+  const onUse = useEffectEvent((event) => { if (!event.repeat && !panelRef.current?.contains(event.target)) onSettle?.(); });
+  useEffect(() => {
+    if (!open) return undefined;
+    const heard = (event) => onUse(event);
+    window.addEventListener("keydown", heard, true);
+    window.addEventListener("click", heard, true);
+    return () => {
+      window.removeEventListener("keydown", heard, true);
+      window.removeEventListener("click", heard, true);
+    };
+  }, [open]);
 
   return (
     <>
@@ -63,7 +81,7 @@ export default function Popover({ label, active, summary, children, width = 220,
         type="button"
         aria-expanded={open}
         data-filter-active={active ? "true" : undefined}
-        onClick={() => setOpen((c) => !c)}
+        onClick={() => (open ? close() : setOpen(true))}
         data-excluded={excluded ? "true" : undefined}
         className={[
           FACET_PILL,
@@ -81,8 +99,9 @@ export default function Popover({ label, active, summary, children, width = 220,
           data-popover-panel="true"
           className="motion-popover fixed rounded-lg border border-border/60 bg-chrome p-2 shadow-overlay"
           style={{ ...pos, width: width === "auto" ? undefined : width, zIndex: Z.popover }}
+          onBlur={onSettle}
         >
-          {typeof children === "function" ? children(() => setOpen(false)) : children}
+          {typeof children === "function" ? children(close) : children}
         </div>,
         document.body,
       )}

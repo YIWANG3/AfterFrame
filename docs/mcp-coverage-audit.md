@@ -27,7 +27,7 @@
 | 图库维护 | 🟡 | `refresh-assets` `verify-assets` `relink-asset` `scan-new-media`、监听目录 IPC 全部无头，都没暴露；`compactAsset` 丢了 `exists_on_disk` / `source_changed`（agent 看不到"缺失原图"） |
 | RAW 手动配对 | 🟡 | `list-pending` / `confirm-match` 存在，MCP 只做了 `register-roots + import` |
 | 预览生成 / HD 预览 | 🟡 | `generate-previews --kind preview-hd`、`run-preview-job` 无头；未暴露 |
-| 重绘历史 / AI 风格预设 / 模型列表 | 🟡 | `list-repaint-history` `list-ai-models`、`get/save-ai-styles`（settingsStore）；未暴露 |
+| 重绘历史 / AI 风格预设 / 模型列表 | 🟡 | `list-repaint-history` `list-ai-models`、`get/update-ai-styles`（settingsStore）；未暴露 |
 | 标签自动补全 / facet 搜索 | 🟡 | `list-tags` `search-facet`；`get_catalog_info` 只给了固定 facet |
 | **单张拼图 / 批量拼图** | 🔴 | 模板 + 平移缩放 + 导出全在 `CollageCanvas.jsx`（canvas.toBlob）；唯一无头的是溯源 `collage-sources` / `quick-register --collage-source-ids` |
 | **相框 / EXIF 水印（含 Insta360 / Luna）** | 🔴 | `frameTemplates.js` + `frameRender.js` 纯 canvas |

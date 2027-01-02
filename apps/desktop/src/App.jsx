@@ -2331,12 +2331,18 @@ export default function App() {
                   facetValues={workspace.facetValues}
                   facetsReady={workspace.facetsReady}
                   filters={workspace.filters}
-                  onChange={workspace.setFilters}
+                  onChange={(next) => {
+                    // A slider says that it moves before the filters change
+                    // (useFilterDraft); what does change them ends the search itself.
+                    if (typeof next === "function") imageSearch.cancel();
+                    workspace.setFilters(next);
+                  }}
                   searching={!!workspace.query.trim()}
                   onClear={workspace.clearRefinement}
                   personGroup={peopleGroup}
                   onPersonGroup={setPeopleGroup}
                   facetScope={workspace.facetScope}
+                  visit={workspace.visit}
                   folders={manualFolders}
                   onEditGroups={() => setFilterGroupsOpen(true)}
                   // A list of names goes back to the search box.
