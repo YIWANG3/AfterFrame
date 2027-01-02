@@ -38,6 +38,14 @@ it("one end of a range leaves the other, and stops at it", () => {
   expect(move(RangePopover, range, "filter.min", 700, { iso_max: 500 })).toStrictEqual({ iso_min: 500, iso_max: 500 });
 });
 
+it("Reset takes both ends of a range as it is shown, and nothing else", () => {
+  const filters = { rating_min: 3, iso_min: 200, iso_max: 600 };
+  useFilterDraft.mockImplementation(() => ({ shown: filters, hold, settle, write }));
+  const range = { label: "ISO", bounds: { min: 100, max: 1300 }, step: 50, minKey: "iso_min", maxKey: "iso_max", filters: {} };
+  elementsOf(hookHost(RangePopover, range).tree).find((element) => element.props.children === "filter.reset").props.onClick();
+  expect(write.mock.lastCall).toStrictEqual([{ rating_min: 3 }]);
+});
+
 it("the share of a colour keeps the colours and their tolerance, written as picking one writes them", () => {
   const share = (filters, percent, latest) => move(ColorPopover, { filters }, "filter.colorShare", percent, latest);
   expect(share({ color: ["E53935", "#1e88e5"], color_tolerance: "strict" }, 40))

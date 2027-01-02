@@ -464,9 +464,25 @@ test("a slider in a condition group is the group's as it is moved: no photos are
   expect(await waiting()).toBe(0);
   await w().mouse.up();
   await w().keyboard.press("Escape");
+
+  // Beside the group's other condition, and not in the next group.
+  const addRating = async (to, n) => {
+    await to.getByRole("button", { name: "Add condition" }).click();
+    await w().locator('[data-facet-slot="rating"]').click();
+    await w().keyboard.press("Escape");
+    await to.getByTitle(`Rating ≥ ${n}`).click();
+  };
+  await addRating(group, 1);
+  await addRating(dialog.locator('[data-filter-group-index="1"]'), 5);
+  await group.locator('[data-facet-chip="iso"]').getByRole("button").click();
+  await dragTo(slider, 0.3);
+  const back = Number(await slider.inputValue());
+  expect(back).toBeLessThanOrEqual(500);
+  await w().mouse.up();
+  await w().keyboard.press("Escape");
   await dialog.locator("[data-filter-groups-apply]").click();
   await expect(dialog).toHaveCount(0);
-  await expect(galleryCards(w())).toHaveCount(withIso(reached));
+  await expect.poll(lastAsked).toEqual({ any_of: [{ iso_min: back, rating_min: 1 }, { rating_min: 5 }] });
 });
 
 test("a slider still held when an agent opens another page has its last value", async () => {
