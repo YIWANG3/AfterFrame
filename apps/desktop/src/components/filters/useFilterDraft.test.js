@@ -3,7 +3,11 @@ import { act, createElement, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COLOR_KEYS } from "./ColorPopover";
-import useFilterDraft, { PAUSE_MS, UNANSWERED_PAUSE_MS } from "./useFilterDraft";
+import useFilterDraft from "./useFilterDraft";
+
+// Written here too: another wait is a decision, not a detail.
+const PAUSE_MS = 180;
+const UNANSWERED_PAUSE_MS = 1000;
 
 const red = { color: "#e53935", color_tolerance: "strict" };
 
@@ -73,6 +77,18 @@ describe("a slider of the filter bar", () => {
     expect(written).toEqual([{ ...red, color_share_min: 0.3 }]);
     wait(10_000);
     expect(written).toHaveLength(1);
+  });
+
+  it("has not moved where it is at its end already", () => {
+    moveTo(0); // none, as it is
+    expect([told, written]).toEqual([0, []]);
+    moveTo(0.1);
+    expect(told).toBe(1);
+    wait(PAUSE_MS - 1);
+    moveTo(0.1);
+    wait(1);
+    expect(told).toBe(1);
+    expect(written).toEqual([{ ...red, color_share_min: 0.1 }]);
   });
 
   it("becomes the filter where it stops, button down or not, and goes on from there", () => {

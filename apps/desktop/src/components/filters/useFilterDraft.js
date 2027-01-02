@@ -57,6 +57,7 @@ export default function useFilterDraft({ filters, onChange, keys, visit, isAnswe
   const hold = (valuesOf) => {
     const last = now.current;
     const next = withValues(shownNow(), valuesOf(shownNow()));
+    if (own(next) === own(shownNow())) return; // moved on past its end
     // With what they belong to: a share is that of its colour.
     const values = Object.fromEntries(keys.map((key) => [key, next[key]]));
     let isWritten = false;

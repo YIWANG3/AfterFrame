@@ -38,7 +38,7 @@ const askedAnew = () => ctx.app.evaluate(() => { globalThis.__asked = { browse: 
 const lastAsked = () => ctx.app.evaluate(() => globalThis.__lastFilters);
 const settled = () => expect(bar()).toHaveAttribute("data-facets-ready", "true");
 
-const pauseForEver = () => sliders.pauseForEver(w());
+const pauseForEver = (waits) => sliders.pauseForEver(w(), waits);
 const waiting = () => sliders.waitingSliders(w());
 const dragTo = (slider, to) => sliders.dragSlider(w(), slider, to);
 
@@ -135,6 +135,7 @@ dragTest("so does ISO, whose photos show where the drag stops, the button still 
   await chip("iso").getByRole("button").click();
   const slider = panel().locator("input[type=range]").first();
   await askedAnew();
+  await pauseForEver([1000]); // the options are in, so it is the short wait that counts
   await dragTo(slider, 0.6);
   const reached = Number(await slider.inputValue());
   expect(reached).toBeGreaterThanOrEqual(700);
@@ -145,6 +146,7 @@ dragTest("so does ISO, whose photos show where the drag stops, the button still 
 
   // And on from there, let go of before it has stopped.
   await settled();
+  await sliders.endPauses(w());
   await pauseForEver();
   const box = await slider.boundingBox();
   await w().mouse.move(box.x + 8 + (box.width - 16) * 0.3, box.y + box.height / 2, { steps: 12 });
@@ -336,10 +338,18 @@ dragTest("a slider moved while an image is searched by is the later choice: its 
   await expect(w().getByTestId("gallery-title")).not.toHaveText("Matches");
 });
 
-test("a choice that leaves the filters as they are leaves a search by an image out", async () => {
+test("what leaves the filters as they are leaves a search by an image out", async () => {
   const answer = await searchByImage();
   await chip("camera").getByRole("button").click();
   await panel().getByRole("button", { name: "Any Camera" }).click();
+  await w().keyboard.press("Escape");
+  // The number is at its lower end, and dragged further.
+  await chip("iso").getByRole("button").click();
+  const { x, y, width, height } = await number().boundingBox();
+  await w().mouse.move(x + width / 2, y + height / 2);
+  await w().mouse.down();
+  await w().mouse.move(x + width / 2 - 12, y + height / 2, { steps: 6 });
+  await w().mouse.up();
   await answer();
   await expect(w().getByTestId("gallery-title")).toHaveText("Matches");
   await expect(galleryCards(w())).toHaveCount(1);

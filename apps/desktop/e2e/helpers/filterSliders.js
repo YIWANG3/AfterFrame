@@ -4,12 +4,12 @@
 
 // From here on they never have stopped (PAUSE_MS, UNANSWERED_PAUSE_MS): what
 // reaches the gallery, letting go or closing the panel has written. Until `endPauses`.
-const pauseForEver = (window) => window.evaluate(() => {
+// With [1000] only the longer wait never ends: a stop is written where the options are in.
+const pauseForEver = (window, waits = [180, 1000]) => window.evaluate((endless) => {
   const { setTimeout: start, clearTimeout: stop } = globalThis;
   const waiting = new Set();
   globalThis.setTimeout = (callback, delay, ...args) => {
-    const isPause = delay === 180 || delay === 1000;
-    const id = start(callback, isPause ? 3_600_000 : delay, ...args);
+    const id = start(callback, endless.includes(delay) ? 3_600_000 : delay, ...args);
     if (delay === 180) waiting.add(id);
     return id;
   };
@@ -18,7 +18,7 @@ const pauseForEver = (window) => window.evaluate(() => {
     stop(id);
   };
   globalThis.__pauses = { waiting, end() { Object.assign(globalThis, { setTimeout: start, clearTimeout: stop, __pauses: undefined }); } };
-});
+}, waits);
 const endPauses = (window) => window.evaluate(() => globalThis.__pauses?.end());
 // How many hold a value that is not written yet.
 const waitingSliders = (window) => window.evaluate(() => globalThis.__pauses.waiting.size);
