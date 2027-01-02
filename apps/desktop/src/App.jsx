@@ -2328,7 +2328,9 @@ export default function App() {
                   facetsReady={workspace.facetsReady}
                   filters={workspace.filters}
                   onChange={(next) => {
-                    imageSearch.cancel();
+                    // A slider says that it moves before the filters change
+                    // (useFilterDraft); what does change them ends the search itself.
+                    if (typeof next === "function") imageSearch.cancel();
                     workspace.setFilters(next);
                   }}
                   searching={!!workspace.query.trim()}

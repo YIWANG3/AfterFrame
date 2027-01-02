@@ -33,7 +33,7 @@ const libraryCount = () => w().evaluate(() => window.mediaWorkspace.browseImages
 
 // How often the gallery and the options' counts were asked for.
 const asked = () => ctx.app.evaluate(() => globalThis.__asked);
-const askedAnew = () => ctx.app.evaluate(() => { globalThis.__asked = { browse: 0, facets: 0 }; });
+const askedAnew = () => ctx.app.evaluate(() => { globalThis.__asked = { browse: 0, facets: 0, at: {} }; });
 // The filters the gallery was last asked with.
 const lastAsked = () => ctx.app.evaluate(() => globalThis.__lastFilters);
 const settled = () => expect(bar()).toHaveAttribute("data-facets-ready", "true");
@@ -66,14 +66,19 @@ test.beforeAll(async () => {
   });
   await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
   await ctx.app.evaluate(({ ipcMain }) => {
-    globalThis.__asked = { browse: 0, facets: 0 };
+    globalThis.__asked = { browse: 0, facets: 0, at: {} }; // `at`: when each filters were first asked with
     for (const [channel, name] of [["workspace:browse", "browse"], ["workspace:facet-values", "facets"]]) {
       const own = ipcMain._invokeHandlers.get(channel);
       ipcMain.removeHandler(channel);
-      ipcMain.handle(channel, (...args) => {
+      ipcMain.handle(channel, async (...args) => {
         globalThis.__asked[name] += 1;
-        if (name === "browse") globalThis.__lastFilters = args[1].filters;
-        return own(...args);
+        if (name === "browse") {
+          globalThis.__lastFilters = args[1].filters;
+          globalThis.__asked.at[JSON.stringify(args[1].filters)] ??= Date.now();
+        }
+        const answer = await own(...args);
+        if (name === "facets") await globalThis.__optionsHeld;
+        return answer;
       });
     }
   });
@@ -154,6 +159,31 @@ dragTest("so does ISO, whose photos show where the drag stops, the button still 
   await settled();
   expect((await asked()).browse).toBeLessThanOrEqual(8);
   expect(await chipOrder()).toEqual(order);
+});
+
+dragTest("while the options of the last stop are still out, the next stop waits for them, but no longer than a second", async () => {
+  await chip("iso").getByRole("button").click();
+  const slider = panel().locator("input[type=range]").first();
+  await slider.evaluate((el) => el.addEventListener("input", () => { globalThis.__movedAt = Date.now(); }));
+  await askedAnew();
+  await ctx.app.evaluate(() => { globalThis.__optionsHeld = new Promise((resolve) => { globalThis.__giveOptions = resolve; }); });
+  let reached;
+  try {
+    await dragTo(slider, 0.3);
+    await expect.poll(lastAsked).toEqual({ iso_min: Number(await slider.inputValue()) });
+    const box = await slider.boundingBox();
+    await w().mouse.move(box.x + 8 + (box.width - 16) * 0.6, box.y + box.height / 2, { steps: 12 });
+    reached = Number(await slider.inputValue());
+    expect(reached).toBeGreaterThanOrEqual(700);
+    await expect.poll(lastAsked).toEqual({ iso_min: reached });
+    await expect(bar()).toHaveAttribute("data-facets-ready", "false");
+    const { at } = await asked();
+    expect(at[JSON.stringify({ iso_min: reached })] - await w().evaluate(() => globalThis.__movedAt)).toBeGreaterThanOrEqual(950);
+  } finally {
+    await ctx.app.evaluate(() => { globalThis.__giveOptions(); globalThis.__optionsHeld = undefined; });
+  }
+  await w().mouse.up();
+  await expect(galleryCards(w())).toHaveCount(withIso(reached));
 });
 
 dragTest("Escape in the middle of a drag closes the panel on the last value, and letting go changes nothing", async () => {
@@ -269,8 +299,9 @@ dragTest("a slider still held when an agent opens another page has its last valu
   await expect(bar()).toBeVisible();
 });
 
-dragTest("a slider moved while an image is searched by is the later choice: its photos stay", async () => {
-  // The search answers when it is told to.
+// Pastes an image to search by. Its answer, one photo, comes when what this returns is called.
+async function searchByImage() {
+  await ctx.app.evaluate(() => { globalThis.__answerSearch = undefined; });
   await ctx.app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler("workspace:search-reference");
     ipcMain.handle("workspace:search-reference", () => new Promise((resolve) => { globalThis.__answerSearch = resolve; }));
@@ -284,19 +315,37 @@ dragTest("a slider moved while an image is searched by is the later choice: its 
     input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
   });
   await expect.poll(() => ctx.app.evaluate(() => typeof globalThis.__answerSearch)).toBe("function");
+  return async () => {
+    await ctx.app.evaluate((_, id) => globalThis.__answerSearch({ ids: [id], thumbnail: null, vision: "v" }), asset.asset_id);
+    await w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1 })); // the answer is in by then
+  };
+}
 
+dragTest("a slider moved while an image is searched by is the later choice: its photos stay", async () => {
+  const answer = await searchByImage();
   await chip("iso").getByRole("button").click();
   await pauseForEver();
   const slider = panel().locator("input[type=range]").first();
   await dragTo(slider, 0.6);
   const reached = Number(await slider.inputValue());
   expect(reached).toBeGreaterThanOrEqual(700);
-  await ctx.app.evaluate((_, id) => globalThis.__answerSearch({ ids: [id], thumbnail: null, vision: "v" }), asset.asset_id);
-  await w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1 })); // the answer is in by then
+  await answer();
   await w().mouse.up();
   await expect(galleryCards(w())).toHaveCount(withIso(reached));
   await expect(slider).toHaveValue(String(reached));
   await expect(w().getByTestId("gallery-title")).not.toHaveText("Matches");
+});
+
+test("a choice that leaves the filters as they are leaves a search by an image out", async () => {
+  const answer = await searchByImage();
+  await chip("camera").getByRole("button").click();
+  await panel().getByRole("button", { name: "Any Camera" }).click();
+  await answer();
+  await expect(w().getByTestId("gallery-title")).toHaveText("Matches");
+  await expect(galleryCards(w())).toHaveCount(1);
+  await w().keyboard.press("Escape");
+  await w().getByRole("button", { name: /^All Assets/ }).click();
+  await expect(galleryCards(w())).toHaveCount(await libraryCount());
 });
 
 // An agent shows the user a photo that the range leaves out: the view is cleared for it.

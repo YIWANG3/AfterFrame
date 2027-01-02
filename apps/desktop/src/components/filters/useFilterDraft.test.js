@@ -2,15 +2,15 @@
 import { act, createElement, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { COLOR_KEYS } from "./ColorPopover";
 import useFilterDraft, { PAUSE_MS, UNANSWERED_PAUSE_MS } from "./useFilterDraft";
 
-const KEYS = ["color", "color_tolerance", "color_share_min"];
 const red = { color: "#e53935", color_tolerance: "strict" };
 
 describe("a slider of the filter bar", () => {
   let root, draft, view, latest, visit, written, told, agents;
   const Panel = (props) => {
-    draft = useFilterDraft({ ...props, keys: KEYS });
+    draft = useFilterDraft({ ...props, keys: COLOR_KEYS });
     return null;
   };
   // The gallery as App has it: `latest` are its filters and `visit` its place, at once. The

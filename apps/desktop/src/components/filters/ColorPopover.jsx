@@ -14,6 +14,9 @@ const COLOR_PRESETS = [
   "#795548", "#ffffff", "#bdbdbd", "#616161", "#000000", "#f5e6c8", "#3e2723", "#1a237e",
 ];
 
+// The share and the tolerance are of the colours picked: they go when those do.
+export const COLOR_KEYS = ["color", "color_tolerance", "color_share_min"];
+
 const COLOR_TOLERANCES = ["strict", "normal", "loose"];
 
 const isHex = (value) => /^#?[0-9a-fA-F]{6}$/.test(String(value || "").trim());
@@ -23,8 +26,7 @@ const normalizeHex = (value) => `#${String(value).trim().replace(/^#/, "").toLow
 // `visit`, `isAnswered`: useFilterDraft.
 export default function ColorPopover({ filters, onChange, emptyNote, visit, isAnswered }) {
   const { t } = useTranslation("nav");
-  // The share is of the colours picked: it goes when they do.
-  const { shown, hold, settle, write } = useFilterDraft({ filters, onChange, keys: ["color", "color_tolerance", "color_share_min"], visit, isAnswered });
+  const { shown, hold, settle, write } = useFilterDraft({ filters, onChange, keys: COLOR_KEYS, visit, isAnswered });
   const picked = toList(shown.color).map(normalizeHex);
   const tolerance = shown.color_tolerance || "normal";
   // How much of the picture the colour covers at least, in percent; 0 is any
