@@ -32,6 +32,16 @@ describe("a press on a filter's chip", () => {
     expect(send("onClickCapture", 80).preventDefault).toHaveBeenCalled();
   });
 
+  it("is a click where it hardly moves", () => {
+    const { send, onMove, capture } = bar();
+    send("onPointerDown", 60);
+    send("onPointerMove", 64);
+    send("onPointerUp", 64);
+    expect(capture).not.toHaveBeenCalled();
+    expect(onMove).not.toHaveBeenCalled();
+    expect(send("onClickCapture", 64).preventDefault).not.toHaveBeenCalled();
+  });
+
   it("does not where it is in the chip's panel, also after one on the chip that was let go of elsewhere", () => {
     const { send, onMove, capture, inPanel, isDragging } = bar();
     const abandon = () => send("onPointerDown", 60);

@@ -356,6 +356,19 @@ describe("a slider of the filter bar", () => {
     expect(draft.shown).toEqual({});
   });
 
+  it("moved right after another change in the panel, before that is drawn, is held on top of it", () => {
+    moveTo(0.5);
+    let current;
+    act(() => {
+      draft.write({ ...red, color_tolerance: "loose" });
+      draft.hold((filters) => { current = filters; return { color_share_min: 0.3 }; });
+    });
+    expect(current).toEqual({ ...red, color_tolerance: "loose" });
+    expect(written).toHaveLength(1);
+    settle();
+    expect(written[1]).toEqual({ ...red, color_tolerance: "loose", color_share_min: 0.3 });
+  });
+
   it("dragged by a number, which keeps what it was given as the button went down, goes by what is there now", () => {
     const given = draft;
     show({ filters: { ...red, rating_min: 3, color_share_min: 0.2 } });

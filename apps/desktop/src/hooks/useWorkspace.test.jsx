@@ -383,6 +383,8 @@ it("tells who filters whether the gallery has been taken somewhere since, be it 
   const visit = () => {
     let seen;
     act(() => workspace.setFilters((latest, at) => { seen = at; return latest; }));
+    expect(seen).toBeTypeOf("number");
+    expect(workspace.visit).toBe(seen);
     return seen;
   };
   const first = visit();
